@@ -81,9 +81,10 @@ def stop():
 
 def _fail(reason):
     """Stop publishing for the rest of the run and say why once. Gathering carries on without the overlay."""
+    from modules.logging import terminal  # not at the top: the helper runs this file alone, without the modules folder
     _helper["failed"] = True
     _stop()
-    print(f"Detection overlay turned off: {reason}")
+    terminal.warn(f"Detection overlay turned off: {reason}", every=0)  # _helper["failed"] limits it
 
 
 def _read_errors(pipe, errors):

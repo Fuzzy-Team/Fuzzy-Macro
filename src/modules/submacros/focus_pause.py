@@ -4,6 +4,7 @@ import threading
 import time
 
 from modules.controls.sleep import is_paused
+from modules.logging import terminal
 from modules.misc import appManager
 
 RUNNING = 2
@@ -86,7 +87,7 @@ class FocusPauseWatcher:
             inFront = self._inFront()
         except Exception as error:
             if not self._unreadable:
-                print(f"Could not check which window is in front: {error}")
+                terminal.warn(f"Could not check which window is in front: {error}", every=0)  # _unreadable limits it
             self._unreadable = True
             return UNKNOWN
         self._unreadable = False
@@ -121,7 +122,7 @@ class FocusPauseWatcher:
                     bringAt = time.monotonic() + BRING_SECONDS
                     self._bringBack()
             except Exception as error:
-                print(f"Could not bring Roblox to the front: {error}")
+                terminal.warn(f"Could not bring Roblox to the front: {error}")
             time.sleep(POLL_SECONDS)
 
     def _loop(self):
@@ -129,7 +130,7 @@ class FocusPauseWatcher:
             try:
                 self.check(time.monotonic())
             except Exception as error:
-                print(f"The check for another window in front of Roblox failed: {error}")
+                terminal.warn(f"The check for another window in front of Roblox failed: {error}")
 
     def check(self, now):
         inFront = self._look()

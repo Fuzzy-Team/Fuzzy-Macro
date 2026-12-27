@@ -20,7 +20,9 @@ from .macro_profile import (
     _parse_setting,
 )
 
+from modules.logging import terminal
 from modules.misc import hive_colors
+from .pattern_names import resolve_pattern_name
 from .settings_defaults import (
     DEFAULT_AFB,
     DEFAULT_AI_PATTERN_PRESETS,
@@ -70,14 +72,14 @@ def loadCurrentProfile():
                 if saved_profile and os.path.exists(getProfilePath(saved_profile)):
                     profileName = saved_profile
     except Exception as e:
-        print(f"Warning: Could not load current profile: {e}")
+        terminal.warn(f"Could not load current profile: {e}")
 
 def saveCurrentProfile():
     """Save the current profile to persistent storage"""
     try:
         _writeAtomic(CURRENT_PROFILE_FILE, profileName)
     except Exception as e:
-        print(f"Warning: Could not save current profile: {e}")
+        terminal.warn(f"Could not save current profile: {e}")
 
 # Get the project root directory (4 levels up from this file: src/modules/misc/settingsManager.py)
 def getProjectRoot():
@@ -310,19 +312,19 @@ def migrateProfilesToGeneralSettings():
             continue
         try:
             shutil.copy2(global_generalsettings, generalsettings_file)
-            print(f"Migrated generalsettings.txt for profile: {profile_name}")
+            terminal.info(f"Migrated generalsettings.txt for profile: {profile_name}")
             migrated = True
         except Exception as e:
             migration_failed = True
-            print(f"Warning: Failed to migrate generalsettings.txt for profile '{profile_name}': {e}")
+            terminal.warn(f"Failed to migrate generalsettings.txt for profile '{profile_name}': {e}")
 
     # Every profile has its own copy now, so the global file is no longer needed
     if migrated and not migration_failed:
         try:
             os.remove(global_generalsettings)
-            print("Removed old global generalsettings.txt file")
+            terminal.info("Removed old global generalsettings.txt file")
         except Exception as e:
-            print(f"Warning: Failed to remove old global generalsettings.txt file: {e}")
+            terminal.warn(f"Failed to remove old global generalsettings.txt file: {e}")
 
 def ensureRuntimeData():
     """Create user/profile runtime directories and missing seed files."""
@@ -587,7 +589,7 @@ def loadFuzzyAITokenRankings(strict=False):
     except Exception as e:
         if strict:
             raise
-        print(f"Warning: Could not load AI token rankings: {e}")
+        terminal.warn(f"Could not load AI token rankings: {e}")
     return copy.deepcopy(DEFAULT_FUZZY_AI_TOKEN_RANKINGS)
 
 def saveFuzzyAITokenRankings(data):
@@ -661,7 +663,7 @@ def getMacroVersion():
                 version = f.read().strip()
                 return version if version else "1.0"
     except Exception as e:
-        print(f"Warning: Could not read version.txt: {e}")
+        terminal.warn(f"Could not read version.txt: {e}")
     return "1.0"
 
 def listProfiles():
@@ -1114,6 +1116,35 @@ def exportFieldSettings(field_name, entry_index=None):
     else:
         raise ValueError(f"Field '{field_name}' not found in current profile")
 
+def _mergeGatherImport(existing, settings, supplied):
+    shape = settings.get("shape")
+    if "shape" not in supplied:
+        # Normalization filled in the field's default, which the import never asked for.
+        shape = existing.get("shape", shape)
+    presets = _getFieldPatternPresets(settings)
+    supplied_presets = _getFieldPatternPresets(supplied)
+    preset_name = shape
+    old_name = supplied.get("shape")
+    if shape not in supplied_presets and isinstance(old_name, str) and MacroProfileStore.PATTERN_RENAMES.get(old_name) == shape:
+        preset_name = old_name
+    supplied_preset = presets[preset_name] if preset_name in supplied_presets else {}
+
+    remembered = _getFieldPatternPresets(existing).get(shape, presets.get(shape, {}))
+    if existing.get("shape") == shape:
+        remembered = {**remembered, **_fieldSettingsWithoutPatternPresets(existing)}
+
+    # Normalization fills gaps; only keys present in the JSON should override a preset.
+    merged = {
+        **settings,
+        **remembered,
+        **supplied_preset,
+        **{key: value for key, value in settings.items() if key in supplied},
+        "shape": shape,
+        FIELD_PATTERN_PRESETS_KEY: presets,
+    }
+    _saveFieldPatternPreset(presets, shape, merged)
+    return _applyFieldPatternPresets(existing, merged)
+
 def importFieldSettings(field_name, json_settings, entry_index=None):
     """Import field settings (or one gather-list entry's) from JSON string with backward compatibility"""
     try:
@@ -1141,7 +1172,8 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
                 "ignored_tokens": settings.get("fuzzy_ai_ignored_tokens"),
             }
 
-        settings = normalizeFieldSettings(field_name, settings)
+        supplied = settings
+        settings = normalizeFieldSettings(field_name, supplied)
 
         # Check for missing patterns and replace with defaults
         missing_patterns = []
@@ -1153,7 +1185,11 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
             if isinstance(requested_pattern, str):
                 requested_pattern = MacroProfileStore.PATTERN_RENAMES.get(requested_pattern, requested_pattern)
             settings["shape"] = requested_pattern
-            if requested_pattern not in available_patterns:
+            installed_pattern = resolve_pattern_name(requested_pattern, available_patterns)
+            # Gather recognises the AI patterns by their exact ID.
+            if installed_pattern is not None and installed_pattern.lower() in ("fuzzy_ai_gather", "blooms_ai"):
+                settings["shape"] = installed_pattern.lower()
+            if installed_pattern is None:
                 # Replace with first available pattern (default)
                 default_pattern = available_patterns[0] if available_patterns else "cornerxe_lol"
                 settings["shape"] = default_pattern
@@ -1183,7 +1219,11 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
         if entry_index is None:
             saveField(field_name, settings)
         else:
-            saveGatherEntry(entry_index, field_name, settings)
+            loadCurrentProfile()
+            _getMacroProfileStore().update_gather_entry(
+                profileName, entry_index, field_name,
+                lambda existing: _mergeGatherImport(existing, settings, supplied),
+            )
         if imported_token_ranking is not None:
             saveFuzzyAITokenRanking(field_name, imported_token_ranking)
 
@@ -1578,7 +1618,7 @@ ensureRuntimeData()
 try:
     initializeMacroProfile()
 except Exception as exc:
-    print(f"Warning: Could not initialize Macro Profile '{profileName}': {exc}")
+    terminal.warn(f"Could not initialize Macro Profile '{profileName}': {exc}")
 
 def clearFile(filePath):
     directory = os.path.dirname(os.path.abspath(filePath))

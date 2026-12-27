@@ -1,11 +1,11 @@
 import sys
-import traceback
 import cv2
 import numpy as np
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time
 from modules.hive_acquisition import confirm_claim, DetectionAfterWalkError
+from modules.logging import terminal
 from modules.macro.game_data import resetKernel, resetLower1, resetLower2, resetUpper1, resetUpper2
 from modules.misc.imageManipulation import pillowToCv2
 from modules.screen.imageSearch import locateImageOnScreen
@@ -23,6 +23,19 @@ def formatHoney(n):
         if n >= size:
             return f"{n / size:.3f}".rstrip("0").rstrip(".") + suffix
     return str(n)
+
+
+def convertReport(duration, limit, startHoney=0, endHoney=0):
+    """The title and lines of the webhook after converting. limit: the convert limit in minutes when
+    that ended it, or None. startHoney and endHoney are 0 when the balloon's honey is not known."""
+    title = f"Stopped converting at the {limit} min limit" if limit is not None else "Finished converting"
+    lines = []
+    if startHoney and endHoney >= startHoney:
+        lines.append(f"Honey made from the balloon: {formatHoney(endHoney - startHoney)}")
+        lines.append(f"Your honey went from {startHoney:,} to {endHoney:,}")
+        if limit is not None:
+            lines.append("The balloon isn't finished. The number on it is the honey still left in it.")
+    return f"{title} (Time: {duration})", lines
 
 
 def hiveRedMask(hsv):
@@ -96,7 +109,7 @@ class HiveMixin:
             except InterruptRequested:
                 raise
             except Exception:
-                print(f"Could not check the starting honey: {traceback.format_exc()}")
+                terminal.exception("Could not check the starting honey")
         if not bypass and not self.isBesideEImage("makehoney"):
             self.alreadyConverted = False
             return None
@@ -330,7 +343,7 @@ class HiveMixin:
             if liveGatherReport:
                 liveGatherReport.stop()
                 liveGatherReport = None
-            balloonLines = []
+            endHoney = balloonBlessing = 0
             if convertBalloon and convertedBackpack:
                 # One read can gain a digit (a spike) or lose one, and either lands in the balloon
                 # total. Read a few times and keep the middle of the readings that are at least the
@@ -345,18 +358,16 @@ class HiveMixin:
                         if honey >= balloonStartHoney:
                             endReadings.append(honey)
                 endHoney = sorted(endReadings)[(len(endReadings) - 1) // 2] if endReadings else 0
-                # getHoney returns 0 when OCR fails; leave the line out rather than report a wrong number.
-                if balloonStartHoney and endHoney >= balloonStartHoney:
-                    balloonLines.append(f"Balloon Honey: {formatHoney(endHoney - balloonStartHoney)}")
                 # The buff bar keeps the Balloon Blessing the balloon converted with.
                 balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
-                try:
-                    hasBlessing = float(balloonBlessing) > 0
-                except (TypeError, ValueError):
-                    hasBlessing = False
-                if hasBlessing:
-                    balloonLines.append(f"Balloon Blessing x{balloonBlessing}")
-            self.logger.webhook(f"Finished converting (Time: {self.convertSecsToMinsAndSecs(time.time()-st)})", "\n".join(balloonLines), "brown", "screen", ping_category="ping_conversion_events")
+            title, lines = convertReport(self.convertSecsToMinsAndSecs(time.time()-st), max_convert_time if timedOut else None,
+                                         balloonStartHoney, endHoney)
+            try:
+                if float(balloonBlessing) > 0:
+                    lines.append(f"Balloon Blessing x{balloonBlessing}")
+            except (TypeError, ValueError):
+                pass
+            self.logger.webhook(title, "\n".join(lines), "brown", "screen", ping_category="ping_conversion_events")
             wait = self.setdat["convert_wait"]
             if (wait):
                 self.logger.webhook("", f'Waiting for an additional {wait} seconds', "light green")
@@ -407,12 +418,10 @@ class HiveMixin:
             self.canDetectNight = False
             st = time.time()
             closeImg = self.adjustImage("./images/menu", "close") #sticker printer
-            print(f"adjusted sticker printer image: {time.time()-st}")
             if locateImageOnScreen(closeImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(100), self.robloxWindow.mw/4, self.robloxWindow.mh/3.5, 0.7, prescreen=True):
                 if is_stopped():
                     return _finish_reset(False)
                 self.keyboard.press("e")
-            print(f"check sticker printer popup: {time.time()-st}")
             
             mmImg = self.adjustImage("./images/menu", "mmopen") #memory match
             if locateImageOnScreen(mmImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/4), self.robloxWindow.mw/4, self.robloxWindow.mh/3.5, 0.8, prescreen=True):
@@ -422,15 +431,12 @@ class HiveMixin:
                 # solving it with the wrong reward list. The reset keys below use ESC too.
                 self.keyboard.press("esc")
                 time.sleep(0.3)
-            print(f"checked memory match popup: {time.time()-st}")
 
             blenderImg = self.adjustImage("./images/menu", "blenderclose") #blender
             if locateImageOnScreen(blenderImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/5), self.robloxWindow.mw/7, self.robloxWindow.mh/4, 0.8, prescreen=True):
                 self.closeBlenderGUI()
-            print(f"checked blender popup: {time.time()-st}")
             
             self.clickdialog(mustFindDialog=True)
-            print(f"checked dialog: {time.time()-st}")
 
             # Keep old and yes/no are searched in a middle-lower band, 35% to 80% of window height.
             # keepOldCheck() is untouched; its other callers still search the full height.
@@ -450,7 +456,6 @@ class HiveMixin:
                 mouse.click()
 
             self.clickNo() #yes/no popup
-            print(f"checked yes/no popup: {time.time()-st}")
 
             stickerBookImg = self.adjustImage("./images/menu", "stickerbookclose") #sticker book
             x = self.robloxWindow.mx+250
@@ -466,7 +471,8 @@ class HiveMixin:
                 mouse.moveBy(1,3)
                 time.sleep(0.1)
                 mouse.click()
-            print(f"checked sticker book popup: {time.time()-st}")
+
+            popupSeconds = time.time() - st
 
             # ensure movement is released immediately before pressing reset keys
             if is_stopped():
@@ -504,7 +510,8 @@ class HiveMixin:
             else:
                 time.sleep(8-3)
 
-            print(f"respawn complete: {time.time()-st}")
+            terminal.info(f"Reset: checked for open menus in {terminal.duration(popupSeconds)}"
+                          f"{'' if healthBar else ', empty health bar not seen'}")
             self.keyboard.releaseMovement()
 
             if is_stopped():
@@ -581,7 +588,7 @@ class HiveMixin:
             mask = cv2.erode(mask, resetKernel)
             #get contours. If contours exist, direction is correct
             contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            print(f"spin {i+1}")
+            terminal.debug(f"Looking for the hive, camera turn {i+1}")
             if contours:
                 return True
             #failed to detect, spin
@@ -649,7 +656,7 @@ class HiveMixin:
                     time.sleep(0.2)
             if not promptVisible and not stopped:
                 stopped = self._hiveAcquisitionControlStatus() == "stopped"
-            print(f"Step back after claim: Make Honey prompt visible={promptVisible} (stopped={stopped})")
+            terminal.debug(f"Step back after claim: Make Honey prompt visible={promptVisible} (stopped={stopped})")
             if not promptVisible and not stopped:
                 self.walkStuds("s", 4)
 

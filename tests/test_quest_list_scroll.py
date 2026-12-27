@@ -71,7 +71,7 @@ class Game:
         world[:] = WORLD
         return Image.fromarray(np.vstack([log, world])).convert("RGBA")
 
-    def read(self, image):
+    def read(self, image, *, bgr=False):
         self.reads += 1
         return [([(20, 8), (280, 8), (280, 22), (20, 22)], ("title", 0.9))]
 
@@ -317,7 +317,7 @@ def test_a_title_bar_is_read_once(monkeypatch, macro):
 
 def test_a_screen_without_the_log_colors_is_read_whole(monkeypatch, macro):
     sizes = []
-    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image: sizes.append(image.size) or [])
+    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image, *, bgr=False: sizes.append(image.size) or [])
     macro.readQuestTitles(Image.new("RGBA", (300, 500), WORLD + (255,)))
     assert sizes == [(300, 500)]
 
@@ -338,7 +338,7 @@ def cardFinder(monkeypatch, macro, tmp_path):
         bar = np.array(game.frames[0][card * CARD:card * CARD + 30])
         shownAt = []
 
-        def read(image):
+        def read(image, *, bgr=False):
             pixels = np.array(image)[..., :3]
             isCard = pixels.shape == bar.shape and np.array_equal(pixels, bar)
             return [([(20, 8), (280, 8), (280, 22), (20, 22)], (title, 0.9))] if isCard else []

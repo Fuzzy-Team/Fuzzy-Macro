@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager
+from modules.logging import terminal
 
 try:
     import fcntl
@@ -241,7 +242,7 @@ class MacroProfileStore:
             profile_dir = self._profile_dir(profile)
             os.makedirs(profile_dir, exist_ok=True)
             for warning in warnings:
-                print(f"Warning: Macro Profile '{profile}': {warning}")
+                terminal.warn(f"Macro Profile '{profile}': {warning}")
 
             # Migrations wait until every file reads, so a half-read profile is never migrated.
             pending = () if errors else self.MIGRATIONS[self._migrated_version(profile):]

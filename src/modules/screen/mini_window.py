@@ -15,6 +15,7 @@ import threading
 import time
 import webbrowser
 
+from modules.logging import terminal
 from modules.misc import settingsManager
 
 MINI_TITLE = "Fuzzy Macro Mini"
@@ -85,7 +86,7 @@ if sys.platform == "win32":
     def _set_topmost(hwnd, on_top):
         if not _user32.SetWindowPos(hwnd, _HWND_TOPMOST if on_top else _HWND_NOTOPMOST, 0, 0, 0, 0,
                                     _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE):
-            print(f"Could not change the mini window's Always on Top: {ctypes.WinError(ctypes.get_last_error())}")
+            terminal.warn(f"Could not change the mini window's Always on Top: {ctypes.WinError(ctypes.get_last_error())}")
 
     def _set_content_size(hwnd, width, height):
         """Size the window so its page area is width x height CSS pixels (None keeps the width)."""
@@ -181,7 +182,7 @@ def set_main_url(url):
 def _open_in_browser(url, browser, command):
     if browser:
         try:
-            subprocess.Popen(command(browser, url))
+            subprocess.Popen(command(browser, url), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return
         except OSError:
             pass  # the browser couldn't be launched, so use the default one below
@@ -283,7 +284,7 @@ def minimize_main():
             windows = _main_window_elements()
             return any(AS.AXUIElementSetAttributeValue(w, AS.kAXMinimizedAttribute, True) == 0 for _, w in windows)
     except Exception as error:
-        print(f"Could not minimize the main window: {error!r}")
+        terminal.warn(f"Could not minimize the main window: {error!r}")
     return False
 
 
@@ -308,5 +309,5 @@ def restore_main():
                     app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
             return bool(windows)
     except Exception as error:
-        print(f"Could not bring back the main window: {error!r}")
+        terminal.warn(f"Could not bring back the main window: {error!r}")
     return False

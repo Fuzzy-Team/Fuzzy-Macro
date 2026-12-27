@@ -144,7 +144,7 @@ def questReader(monkeypatch, screens):
     macro.readQuestScreen = lambda screen: texts[id(screen)]
     macro.questMenuOpen, macro.questGiverSteps, macro.questItemUses = False, {}, {}
     macro.questMenuStep = None
-    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image: [])
+    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image, *, bgr=False: [])
     monkeypatch.setattr(quests, "is_stopped", lambda: False)
     monkeypatch.setattr(quests, "sleep", lambda seconds: None)
     monkeypatch.setattr(quests, "time", SimpleNamespace(sleep=lambda seconds: None, time=lambda: 0))
@@ -347,7 +347,7 @@ def test_a_beesmas_title_bar_is_cut_off_before_its_rows_are_read(monkeypatch):
     actions = quest_data["science bear"]["science bear's beesmas lights"]
     monkeypatch.setitem(quest_data["science bear"], "science bear's beesmas lights", actions[:2])
     # the screen is BGR by the time it is read: the green bar reads as finished, the red row as not
-    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image: [[None, (
+    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image, *, bgr=False: [[None, (
         "complete!" if np.array(image)[..., 1].mean() > np.array(image)[..., 2].mean() else "0/1", 1.0)]])
     # the second row is off screen, and the title bar must not stand in for it
     assert macro.findQuest("science bear", questScreens=[screen[0]], logDetection=False) is None

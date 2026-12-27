@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 import requests
 
+from modules.logging import terminal
 import modules.misc.settingsManager as settingsManager
 
 ORDERS = {"emptiest": 1, "fullest": 2}  # Roblox's sortOrder: fewest players first, or most first
@@ -177,7 +178,7 @@ class HopHistory:
         try:
             settingsManager.saveUserJson(HISTORY_FILE, {"failed": self.failed, "visited": self.visited, "run": self.run})
         except OSError as error:
-            print(f"Could not save Server Hop history: {error}")
+            terminal.warn(f"Could not save Server Hop history: {error}")
 
 
 def hopOptions(settings, order):
@@ -230,7 +231,7 @@ class ServerBrowser:
             with self._lock:
                 self._pages[order]["error"] = str(error)
         except Exception as error:
-            print(f"Could not load the server list: {error!r}")
+            terminal.warn(f"Could not load the server list: {error!r}")
             with self._lock:
                 self._pages[order]["error"] = "Couldn't load the server list"
         finally:

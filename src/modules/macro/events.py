@@ -65,6 +65,7 @@ def vicious_ground_is_night(bgr):
 
 
 from modules.controls.sleep import pause_aware_time as time
+from modules.logging import terminal
 from modules.macro.game_data import BEESMAS_COLLECTS, startLocationDimensions
 from modules.submacros.tadAltSync import BOOST_OVER_SECONDS, REVERT_ENDING, broadcast_to_field_alts
 from modules.screen.imageSearch import captureRegionBGR, colorObjectPresent, locateImageInScreen
@@ -129,7 +130,7 @@ class EventDetectionMixin:
             self.beesmasCheckFailed = False
         except Exception as error:
             self.beesmasCheckFailed = not self.beesmasKnownOff
-            print(f"Could not check whether Beesmas is on ({error}); assuming it is off")
+            terminal.warn(f"Could not check whether Beesmas is on ({error}); assuming it is off")
         # a failed recheck keeps the last answer. /cooldowns runs in another process, so it reads this from a file
         settingsManager.saveUserText("beesmas_off.txt", "off" if self.beesmasKnownOff else "")
 

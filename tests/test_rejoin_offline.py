@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
+from modules.logging import terminal
 from modules.macro import rejoin
 
 
@@ -133,6 +134,7 @@ def app_manager_functions(*wanted, **namespace):
     source = Path(__file__).resolve().parents[1] / "src" / "modules" / "misc" / "appManager.py"
     nodes = [node for node in ast.parse(source.read_text()).body
              if isinstance(node, ast.FunctionDef) and node.name in wanted]
+    namespace.setdefault("terminal", terminal)
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), "exec"), namespace)
     return namespace
 

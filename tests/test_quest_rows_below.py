@@ -30,8 +30,9 @@ def box(top):
 
 
 def fakeOcr(offsets, view=VIEW):
-    def read(image):
+    def read(image, *, bgr=False):
         pixels = np.array(image)
+        assert bgr == (pixels.ndim == 3 and pixels.shape[2] == 3)
         if pixels.shape[0] == view + len(FLOOR):
             offset = next(o for o in offsets if np.array_equal(pixels, np.array(screenAt(o, view))))
             top = TITLE - offset
@@ -116,7 +117,7 @@ def test_rows_are_not_told_by_place_across_a_missed_row(monkeypatch, macro):
 
 def splitTitle(left, right):
     """A text engine that reads the title bar as two boxes and no rows."""
-    def read(image):
+    def read(image, *, bgr=False):
         if image.height > 40:
             return []
         return [([[40, 6], [120, 6], [120, 22], [40, 22]], (left, 0.9)),

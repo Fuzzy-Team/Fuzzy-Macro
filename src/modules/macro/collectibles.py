@@ -13,6 +13,7 @@ from modules.submacros import patternSync
 from modules.submacros.tadAltSync import GO_TO, GO_TO_END, REVERT_DISLIKED, REVERT_UNSEEN, STAY_IN, STAY_IN_END, broadcast_to_field_alts
 import modules.screen.ocr as ocr
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, paused_seconds, sleep
+from modules.logging import terminal
 from modules.macro.game_data import (
     BEESMAS_COLLECTS,
     blenderItems,
@@ -532,7 +533,9 @@ class CollectiblesMixin:
         st = time.time()
         def updateHourlyTime():
             self.hourlyReport.addHourlyStat("misc_time", time.time()-st)
-        for i in range(3):
+        # A Coconut Dispenser that has not been reached since it was backed off gets one try, not three.
+        tries = 1 if getattr(self, "unreachedDispenser", None) == objective else 3
+        for i in range(tries):
             if is_stopped():
                 updateHourlyTime()
                 return
@@ -628,14 +631,17 @@ class CollectiblesMixin:
                 updateHourlyTime()
                 return
             reached = self.isBesideE(objectiveData[0])
-            if objectiveData[1] is not None:
-                for _ in range(6):
-                    if reached: break
-                    if is_stopped():
-                        updateHourlyTime()
-                        return
-                    self.keyboard.walk(objectiveData[1], 0.2)
-                    reached = self.isBesideE(objectiveData[0])
+            steps = [] if objectiveData[1] is None else [objectiveData[1]] * 6
+            # A long glide lands between the Stockings circle and the fireplace, and the steps left pass behind
+            # the circle. Step back level with it and return across it. From against the fireplace that takes two steps.
+            if objective == "stockings": steps += ["s", "s"] + ["d"] * 6
+            for key in steps:
+                if reached: break
+                if is_stopped():
+                    updateHourlyTime()
+                    return
+                self.keyboard.walk(key, 0.2)
+                reached = self.isBesideE(objectiveData[0])
             if reached: break
             self.logger.webhook("", f"Failed to reach {displayName}", "orange", "screen")
             if objective == "buy_ant_pass":
@@ -643,7 +649,7 @@ class CollectiblesMixin:
             # The wreath is claimed with a full backpack, which the first reset already loses. Don't go again;
             # the caller resets.
             if objective == "wreath": break
-            if i != 2: self.reset(convert=False)
+            if i != tries - 1: self.reset(convert=False)
         
         if not reached:
             # The Coconut Crab stays until it is beaten and kills whoever walks past, so trying again right away fails too.
@@ -651,6 +657,7 @@ class CollectiblesMixin:
                 self.logger.webhook("", "The Coconut Crab may be in the way; leaving it for at least an hour", "orange")
                 self.saveTiming(objective, remaining=60*60)
                 self.collectBackedOff = objective
+                self.unreachedDispenser = objective
             elif objective == "wreath" and not is_stopped():
                 self.saveTiming(objective) # or the next full backpack goes straight back
                 self.collectBackedOff = objective
@@ -658,6 +665,8 @@ class CollectiblesMixin:
             return
         # Only a trip that arrives clears this: a Reset runs collect again within the same task, and that try can fail too.
         self.collectBackedOff = None
+        if getattr(self, "unreachedDispenser", None) == objective:
+            self.unreachedDispenser = None
         # A locked Beesmas item shows a message where the prompt goes, naming the item but with no E key.
         # A cooldown has no E key either, and is read off its timer below.
         # The Gummy Beacon's messages are told apart below.
@@ -975,14 +984,14 @@ class CollectiblesMixin:
         res = locateImageInScreen(doneImg, screen, 0.75)
         collected = bool(res)
         if res:
-            print("done")
+            terminal.info("Blender: crafting is done")
             clickOnBlenderElement(*res[1])
             screen = captureRegionBGR(x, y, 560, 480)
 
         cancelImg = self.adjustImage("images/menu", "blendercancel")
         res = locateImageInScreen(cancelImg, screen, 0.75)
         if res:
-            print("cancel")
+            terminal.info("Blender: cancelling the current craft")
             clickOnBlenderElement(*res[1])
             screen = captureRegionBGR(x, y, 560, 480)
 

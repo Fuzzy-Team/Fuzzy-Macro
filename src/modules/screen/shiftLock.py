@@ -5,6 +5,7 @@ import time
 import cv2
 import numpy as np
 
+from modules.logging import terminal
 from modules.screen.screenshot import mssScreenshotNP
 from modules.screen import virtual_display
 
@@ -144,7 +145,7 @@ def detect_shift_lock_with_retries(detect, retries=4, delay=0.2, sleep=time.slee
             return detect()
         except Exception as error:
             if log_failures:
-                print(f"Shift lock detection attempt {attempt + 1} failed: {error}")
+                terminal.warn(f"Shift lock detection attempt {attempt + 1} failed: {error}")
 
         if attempt < retries - 1:
             sleep(delay)

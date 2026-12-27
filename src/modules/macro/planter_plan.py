@@ -9,6 +9,7 @@ import math
 import re
 import time
 
+from modules.logging import terminal
 import modules.misc.settingsManager as settingsManager
 from modules.macro.game_data import autoPlanterRankings, nectarFields, nectarNames, planterNectarPercent
 from modules.misc.planter_clock import heldSeconds
@@ -214,7 +215,7 @@ def keepSetTimes(setdat):
         elif changed:
             settingsManager.saveUserJson("auto_planters.json", data)
     except Exception as error:
-        print(f"Could not keep planters on their set times: {error}")
+        terminal.warn(f"Could not keep planters on their set times: {error}")
 
 
 def nectarAfter(percent, seconds):
