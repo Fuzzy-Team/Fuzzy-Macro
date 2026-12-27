@@ -1743,8 +1743,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if not settingsManager.modeRunsTask(macro_mode, task_id):
             return False
 
-        if macro_mode == "normal" and task_id.startswith("gather_"):
+        if macro_mode in ("normal", "boost", "field") and task_id.startswith("gather_"):
             # One priority task represents all slots for that field, unlike a slot toggle.
+            # Boost and Field mode pick their gathers from the same task list, so they need the same rule.
             field_name = task_id[7:].replace("_", " ")
             return any(
                 enabled and configured_field == field_name
