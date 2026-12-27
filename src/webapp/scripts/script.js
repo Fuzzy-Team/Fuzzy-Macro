@@ -660,6 +660,7 @@ function updateDependentFields() {
   updateQuestProgressFields();
   updateComparePatternFields();
   updateBoostHotbarIcons();
+  refreshBuffItems();
 }
 
 function updateReturnDependentFields() {

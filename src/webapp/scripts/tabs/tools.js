@@ -836,6 +836,90 @@ function initializeSsaRollerTool() {
   refreshSsaRollerStatus();
 }
 
+function buffItem(slot) {
+  const field = document.getElementById(`hotbar_buff_tool_slot${slot}_item`);
+  return field && boostHotbarItems.find(item => item.every && item.value === getDropdownValue(field));
+}
+
+function refreshBuffItems() {
+  for (let slot = 1; slot <= 7; slot++) {
+    const button = document.getElementById(`apply-buff-${slot}`);
+    if (!button) continue;
+    const menu = document.querySelector(`#hotbar_buff_tool_slot${slot}_item .select-menu`);
+    if (menu && !menu.querySelector("input")) {
+      const search = document.createElement("input");
+      search.type = "search";
+      search.className = "textbox";
+      search.placeholder = "Search items";
+      search.setAttribute("aria-label", `Search items for slot ${slot}`);
+      search.style.width = "100%";
+      search.onclick = event => event.stopPropagation();
+      search.oninput = () => {
+        for (const option of menu.querySelectorAll(".option")) {
+          option.style.display = option.dataset.value.includes(search.value.trim().toLowerCase()) ? "" : "none";
+        }
+      };
+      menu.prepend(search);
+      menu.closest(".custom-select").querySelector(".select-area").addEventListener("click", () => {
+        search.value = "";
+        search.oninput();
+        menu.scrollTop = 0;
+      });
+    }
+    const item = buffItem(slot);
+    button.disabled = !item;
+    button.textContent = item ? `Apply ${item.every} ${item.unit}` : "Apply";
+    const id = `hotbar-buff-tool-slot-${slot}`;
+    for (const icon of document.querySelectorAll(`#${id} .boost-hotbar-slot-frame, #${id}-panel .boost-hotbar-panel-icon`)) {
+      const art = document.createElement(item ? "img" : "span");
+      if (item) {
+        art.src = item.icon;
+        art.alt = item.name;
+      } else {
+        art.className = "boost-hotbar-slot-empty";
+      }
+      icon.replaceChildren(art);
+      if (icon.classList.contains("boost-hotbar-panel-icon")) icon.classList.toggle("boost-hotbar-panel-icon-empty", !item);
+    }
+  }
+}
+
+async function pickBuffItem(field) {
+  const row = field.closest("form");
+  row.inert = true;
+  try {
+    await saveSetting(field, "profile");
+    refreshBuffItems();
+  } finally {
+    row.inert = false;
+  }
+}
+
+async function applyBuffPreset(slot) {
+  const item = buffItem(slot);
+  const panel = document.getElementById(`hotbar-buff-tool-slot-${slot}-panel`);
+  if (!item || panel.inert || panel.querySelector("form[inert]")) return;
+  const prefix = `hotbar_buff_tool_slot${slot}_`;
+  panel.inert = true;
+  try {
+    const profile = await eel.getCurrentProfile()();
+    await eel.saveDictProfileSettings({
+      [prefix + "presses"]: 1,
+      [prefix + "use_every_format"]: item.unit,
+      [prefix + "use_every_value"]: item.every,
+    }, profile)();
+    if (profile === await eel.getCurrentProfile()()) {
+      document.getElementById(prefix + "presses").value = 1;
+      setDropdownValue(document.getElementById(prefix + "use_every_format"), item.unit);
+      document.getElementById(prefix + "use_every_value").value = item.every;
+    }
+  } catch (error) {
+    await rejectSettingChange(prefix + "item", error?.errorText || String(error));
+  } finally {
+    panel.inert = false;
+  }
+}
+
 function renderHotbarBuffStatus(status) {
   if (!status) return;
 
