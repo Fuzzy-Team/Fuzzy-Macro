@@ -195,7 +195,9 @@ class fieldDriftCompensation():
         scale_x = imgSRC.shape[1] / float(self._sprinkler_input_size)
         scale_y = imgSRC.shape[0] / float(self._sprinkler_input_size)
         matching = [d for d in detections if not target_label or self._sprinkler_label_map.get(d[1]) == target_label]
-        (x1, y1, x2, y2), _class_id, _confidence = max(matching or detections, key=lambda d: d[2])
+        if not matching:
+            return None
+        (x1, y1, x2, y2), _class_id, _confidence = max(matching, key=lambda d: d[2])
         return ((x1 + x2) / 2.0) * scale_x, ((y1 + y2) / 2.0) * scale_y
 
     def getSprinklerLocation(self):
