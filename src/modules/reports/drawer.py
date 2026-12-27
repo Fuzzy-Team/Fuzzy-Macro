@@ -264,6 +264,22 @@ class HourlyReportDrawer(CardLayoutMixin):
                     planters.append((name, fields[i] if i < len(fields) else "", (harvestTimes[i] if i < len(harvestTimes) else 0) - time.time()))
         return planters
 
+    def _hourSlots(self, startTime, count):
+        """Where this hour's readings begin and end when the hour is split into count slots."""
+        base = self._hourBase().timestamp()
+        end = min(count, int((time.time() - base) / 3600 * count) + 1)
+        return min(max(0, int(((startTime or 0) - base) / 3600 * count)), end - 1), end
+
+    def _hourSeries(self, values, startTime):
+        """One value per minute of the hour, 0 before Start and after now, so it lines up with the time labels."""
+        first, end = self._hourSlots(startTime, 60)
+        values = list(values or [0])[first - end:]
+        if end - first == 60:
+            return values
+        # a rejoin takes no readings, so fewer values than minutes are spread over the time the macro ran
+        ran = [values[i * len(values) // (end - first)] for i in range(end - first)]
+        return [0] * first + ran + [0] * (60 - end)
+
     def _sessionHoneySeries(self, sessionSource, startHoney, onlyValidHourlyHoney, sessionTime, timeLabels):
         """Session honey over time with its axis labels; this hour's honey when no session samples were saved."""
         raw = sessionSource.get("honey_per_min") or []
@@ -430,6 +446,10 @@ class HourlyReportDrawer(CardLayoutMixin):
                                honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData,
                                uptimeBuffsValues, buffGatherIntervals, configuredUptimeBuffs=None,
                                configuredHourlyBuffs=None, sessionStats=None):
+        if reportTitle != "Session Report":
+            startTime = hourlyReportStats.get("start_time")
+            honeyPerSec = self._hourSeries(honeyPerSec, startTime)
+            hourlyReportStats = {**hourlyReportStats, "backpack_per_min": self._hourSeries(hourlyReportStats.get("backpack_per_min"), startTime)}
         if self.cardLayout:
             return self._drawCardReport(reportTitle, hourlyReportStats, sessionTime, honeyPerSec, sessionHoney,
                                         honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData,

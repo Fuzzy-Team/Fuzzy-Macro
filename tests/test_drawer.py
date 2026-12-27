@@ -3,6 +3,7 @@ import io
 import pickle
 import re
 import threading
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -11,7 +12,9 @@ from PIL import Image
 
 from modules.misc import settingsManager
 from modules.reports.buffs import NATRO_BUFF_CHARACTER_TEMPLATES, capUptimeStacks, uptimeChartMax
+from modules.reports import drawer
 from modules.reports.drawer import HourlyReportDrawer
+from modules.reports.final import FinalReportDrawer
 from modules.reports.hourly import HourlyReport
 from modules.submacros.hasteCompensation import HasteCompensationRevamped
 
@@ -104,3 +107,89 @@ def test_saved_stacks_above_the_cap_are_cut_on_load(tmp_path, monkeypatch):
     report.loadHourlyReportData(quarantine=False)
     assert report.uptimeBuffsValues == {"haste": [0, 10, 4]}
     assert report.sessionUptimeBuffsValues == {"haste": [10]}
+
+
+def drawnReport(monkeypatch, now, start, readings, slots, cardLayout=True, session=False):
+    """Draws a report of steady 1M/s honey with a Melody that is on in every sample. Returns the honey and backpack
+    values it plots and the texts it writes."""
+    moment = datetime.fromisoformat(now)
+
+    class Now(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment
+
+    monkeypatch.setattr(drawer, "datetime", Now)
+    monkeypatch.setattr(drawer, "time", SimpleNamespace(time=moment.timestamp))
+    monkeypatch.setattr(drawer, "loadUserLiteral", lambda name: [])
+    plotted, texts = [], []
+    kind = FinalReportDrawer if session else HourlyReportDrawer
+    if cardLayout:
+        points = kind._points
+        monkeypatch.setattr(kind, "_points", lambda self, values, box, top: plotted.append(list(values)) or points(self, values, box, top))
+        text = kind._text
+        monkeypatch.setattr(kind, "_text", lambda self, x, y, words, *args, **kwargs: texts.append(words) or text(self, x, y, words, *args, **kwargs))
+    else:
+        area = kind._drawAreaSeries
+        monkeypatch.setattr(kind, "_drawAreaSeries", lambda self, graph, values, *args, **kwargs: plotted.append(list(values)) or area(self, graph, values, *args, **kwargs))
+    startTime = datetime.fromisoformat(start).timestamp()
+    stats = {"start_time": startTime, "start_honey": 10 ** 9, "backpack_per_min": [50] * readings}
+    honey = [0] + [10 ** 6] * (readings - 1)
+    melody = {"melody": [int(slots[0] <= i < slots[1]) for i in range(600)]}
+    kwargs = dict(configuredUptimeBuffs=["melody"], configuredHourlyBuffs=[])
+    report = kind(24, cardLayout=cardLayout)
+    if session:
+        report.drawFinalReport(stats, {"total_session_time": moment.timestamp() - startTime}, honey, 0, [10 ** 9], [], [], "",
+                               melody, melody["melody"], **kwargs)
+    else:
+        report.drawHourlyReport(stats, moment.timestamp() - startTime, honey, 0, 0, [10 ** 9], [], [], "", melody, melody["melody"], **kwargs)
+    report.releaseCanvas()
+    return plotted[0], plotted[1], texts
+
+
+def uptime(texts):
+    return texts[texts.index("Melody") + 2]
+
+
+@pytest.mark.parametrize("cardLayout", [True, False])
+def test_the_first_hour_is_drawn_from_when_the_macro_started(monkeypatch, cardLayout):
+    """20 minutes of readings used to fill the whole hour, and a buff that was always on read 33%."""
+    honey, backpack, texts = drawnReport(monkeypatch, "2026-12-26T15:00:05", "2026-12-26T14:40:00", 20, (400, 600), cardLayout)
+    assert honey == [0] * 41 + [10 ** 6] * 19
+    assert backpack == [0] * 40 + [50] * 20
+    if cardLayout:
+        assert uptime(texts) == "100%"
+
+
+@pytest.mark.parametrize("cardLayout", [True, False])
+def test_a_report_asked_for_during_the_hour_stops_at_now(monkeypatch, cardLayout):
+    honey, backpack, texts = drawnReport(monkeypatch, "2026-12-26T14:30:03", "2026-12-26T10:00:00", 31, (0, 301), cardLayout)
+    assert honey == [0] + [10 ** 6] * 30 + [0] * 29
+    assert backpack == [50] * 31 + [0] * 29
+    if cardLayout:
+        assert uptime(texts) == "100%"
+
+
+def test_minutes_missed_by_a_rejoin_do_not_move_the_first_hour(monkeypatch):
+    honey, backpack, _ = drawnReport(monkeypatch, "2026-12-26T15:00:05", "2026-12-26T14:40:00", 15, (400, 600))
+    assert len(honey) == len(backpack) == 60
+    assert backpack == [0] * 40 + [50] * 20
+
+
+@pytest.mark.parametrize("readings", [60, 50])
+@pytest.mark.parametrize("cardLayout", [True, False])
+def test_a_full_hour_is_drawn_as_it_was_read(monkeypatch, cardLayout, readings):
+    honey, backpack, texts = drawnReport(monkeypatch, "2026-12-26T15:00:05", "2026-12-26T10:00:00", readings, (0, 300), cardLayout)
+    assert honey == [0] + [10 ** 6] * (readings - 1)
+    assert backpack == [50] * readings
+    if cardLayout:
+        assert uptime(texts) == "50%"
+
+
+@pytest.mark.parametrize("cardLayout", [True, False])
+def test_a_session_report_still_fills_its_own_time_axis(monkeypatch, cardLayout):
+    honey, backpack, texts = drawnReport(monkeypatch, "2026-12-26T15:00:05", "2026-12-26T14:40:00", 20, (400, 600), cardLayout, session=True)
+    assert honey == [0] + [10 ** 6] * 19
+    assert backpack == [50] * 20
+    if cardLayout:
+        assert uptime(texts) == "33%"
