@@ -255,7 +255,7 @@ def test_a_displayed_zero_is_read(monkeypatch, texts, honey):
     from PIL import Image
     from modules.macro import reports
     monkeypatch.setattr(reports, "mssScreenshot", lambda *args: Image.new("RGB", (245, 36)))
-    monkeypatch.setattr(reports.ocr, "ocrFunc", lambda image: [[None, (texts[image.height > 36], 1)]])
+    monkeypatch.setattr(reports.ocr, "ocrFunc", lambda image: [[((0, 0), (80, 0), (80, 20), (0, 20)), (texts[image.height > 36], 1)]])
     host = reports.ReportMixin()
     host.robloxWindow = types.SimpleNamespace(mx=0, my=0, mw=1920, yOffset=21)
     assert host.readHoney() == honey
