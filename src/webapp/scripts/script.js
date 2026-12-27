@@ -891,8 +891,20 @@ function keybindFromEvent(event) {
 
 function getKeybindConflict(keybind, currentId) {
   const alarmKeybindIds = Array.from(document.querySelectorAll("[data-trigger-function^='saveAlarmKeybind']")).map((element) => element.id);
-  return [...keybindIds, ...alarmKeybindIds].find((id) => id !== currentId &&
-    normalizeKeybindString(document.getElementById(id)?.dataset.keybind) === keybind);
+  return [...keybindIds, ...alarmKeybindIds].find((id) => {
+    if (id === currentId) return false;
+    const other = normalizeKeybindString(document.getElementById(id)?.dataset.keybind);
+    if (other === keybind) return true;
+    if (!keybindIds.includes(id) || !keybindIds.includes(currentId)) return false;
+
+    // The listener ignores empty fields, including those produced by a recorded literal "+".
+    const recorded = normalizeKeybindString(keybind);
+    const stop = currentId === "stop_keybind" ? recorded : id === "stop_keybind" ? other : "";
+    const action = currentId === "stop_keybind" ? other : recorded;
+    // Stop takes priority even when extra keys for Start, Pause or a tool are held.
+    const actionKeys = action.split("+");
+    return Boolean(stop) && stop.split("+").every((key) => actionKeys.includes(key));
+  });
 }
 
 function keybindValidationError(keybind, currentId) {
@@ -901,7 +913,7 @@ function keybindValidationError(keybind, currentId) {
   if (!nonModifierKeys.length) return "Include a non-modifier key in the keybind.";
 
   const conflictId = getKeybindConflict(keybind, currentId);
-  if (conflictId) return `That keybind is already assigned to ${keybindLabels[conflictId] || "an alarm"}.`;
+  if (conflictId) return `That keybind conflicts with ${keybindLabels[conflictId] || "an alarm"}.`;
 
   if (nonModifierKeys.some((key) => macroReservedKeybindKeys.has(key))) {
     return "That key is used by the macro while it runs. Choose a different keybind.";
