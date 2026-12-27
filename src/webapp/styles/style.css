@@ -96,6 +96,7 @@
   --text-dim: #A0A0A0;
   --border: #333333;
   --drag-item-bg: #262626;
+  --nectar-badge: #232327;
   --textbox-bg: #2b2b2b;
   /* Config > Appearance: the window font, and text size as a multiple (themes.js sets both) */
   --font-ui: "Poppins", sans-serif;
@@ -1368,8 +1369,10 @@ select:focus {
 }
 
 .multi-checklist-hotbar-buffs {
+  display: flex;
   flex-direction: row;
   flex-wrap: wrap;
+  gap: 0.6rem;
   max-height: none;
   padding: 0.6rem;
   overflow: visible;

@@ -352,11 +352,55 @@ function moveTaskInOrder(order, taskId, homeIds) {
   return rest;
 }
 
-function saveHomeTaskMove(taskId) {
-  const homeIds = [...new Set(homeTaskRows().map((row) => row.dataset.taskId))];
+// The field's priority covers its first unassigned entry. Extra copies get
+// their own slot in the order when a move is saved, including disabled copies.
+function homePriority(settings) {
+  const saved = settings.task_priority_order || [];
+  const entries = new Map();
+  const order = [];
+  for (const id of new Set(saved)) {
+    if (id.startsWith("slot:")) {
+      const index = Number(id.slice(5));
+      if (!settings.fields[index]) continue;
+      entries.set(id, index);
+    }
+    order.push(id);
+    if (!id.startsWith("gather_")) continue;
+    const field = id.slice(7).replaceAll("_", " ");
+    settings.fields.forEach((name, index) => {
+      const slot = `slot:${index}`;
+      if (name !== field || saved.includes(slot)) return;
+      if (!entries.has(id)) entries.set(id, index);
+      else {
+        order.push(slot);
+        entries.set(slot, index);
+      }
+    });
+  }
+  return { order, entries };
+}
+
+function saveHomeTaskMove(row) {
+  const rows = homeTaskRows();
+  const position = rows.indexOf(row);
+  const ids = rows.map(({ dataset }) => dataset.entry === "" ? dataset.taskId : Number(dataset.entry));
   return editTaskList(async (settings) => {
     const saved = settings.task_priority_order || [];
-    const order = moveTaskInOrder(saved, taskId, homeIds);
+    const priority = homePriority(settings);
+    const keys = new Map(Array.from(priority.entries, ([key, index]) => [index, key]));
+    const homeIds = ids.map((id) => keys.get(id) ?? id);
+    if (!homeIds.every((id) => typeof id === "string")) return;
+    const moved = moveTaskInOrder(priority.order, homeIds[position], homeIds);
+    // Leave unrelated fields grouped unless this move changed the order of their copies.
+    const order = moved.filter((id, index) => {
+      if (!id.startsWith("slot:") || saved.includes(id)) return true;
+      const field = settings.fields[priority.entries.get(id)];
+      const base = `gather_${field.replaceAll(" ", "_")}`;
+      const first = moved.indexOf(base);
+      const offset = priority.order.indexOf(id) - priority.order.indexOf(base);
+      return index !== first + offset || moved.slice(first, index).some((key, i) =>
+        key !== priority.order[priority.order.indexOf(base) + i]);
+    });
     if (order.join() === saved.join()) return;
     if (!(await saveSettingValue("profile", "task_priority_order", order))) return;
   });
@@ -448,45 +492,17 @@ async function renderTasksOnce(setdat) {
     return;
   }
 
+  const { order, entries } = homePriority(setdat);
+  function gatherRow(index) {
+    if (index === undefined || !setdat.fields_enabled[index]) return "";
+    const field = setdat.fields[index];
+    return taskHTML(`Gather ${index + 1}`, escapeHtml(field), `gather_${field.replaceAll(" ", "_")}`, index);
+  }
+
   if (setdat.macro_mode === "field") {
     out += taskHTML("Field Only Mode", "Gathering in fields only");
-
-    // Get priority order and filter to only include gather tasks for enabled fields
-    const priorityOrder = setdat.task_priority_order || [];
-    const fieldOnlyTasks = [];
-
-    for (const taskId of priorityOrder) {
-      if (taskId.startsWith("gather_")) {
-        const fieldName = taskId.replace("gather_", "").replace("_", " ");
-        for (let i = 0; i < setdat.fields_enabled.length; i++) {
-          if (setdat.fields_enabled[i] && setdat.fields[i] === fieldName) {
-            fieldOnlyTasks.push(taskId);
-            break;
-          }
-        }
-      }
-    }
-
-    // If no gather tasks are in priority order, fall back to sequential order of enabled fields
-    if (fieldOnlyTasks.length === 0) {
-      for (let i = 0; i < setdat.fields_enabled.length; i++) {
-        if (setdat.fields_enabled[i]) {
-          const field = setdat.fields[i];
-          fieldOnlyTasks.push(`gather_${field.replaceAll(" ", "_")}`);
-        }
-      }
-    }
-
-    let gatherIndex = 1;
-    for (const taskId of fieldOnlyTasks) {
-      const fieldName = taskId.replace("gather_", "").replace("_", " ");
-      out += taskHTML(
-        `Gather ${gatherIndex}`,
-        escapeHtml(fieldName),
-        taskId
-      );
-      gatherIndex++;
-    }
+    out += (entries.size ? order.map((id) => entries.get(id)) : setdat.fields.map((_, i) => i))
+      .map(gatherRow).join("");
 
     setTaskListHTML(out);
     return;
@@ -550,7 +566,7 @@ async function renderTasksOnce(setdat) {
   }
 
   // Get priority order from settings, or use default order if not set
-  const priorityOrder = (setdat.task_priority_order || []).filter((id) => !modeRunsTask || modeRunsTask(id));
+  const priorityOrder = order.filter((id) => !modeRunsTask || modeRunsTask(id) || (setdat.macro_mode === "boost" && entries.has(id)));
 
   function blenderItems() {
     const items = new Set();
@@ -716,26 +732,11 @@ async function renderTasksOnce(setdat) {
     return;
   }
 
-  // Show all tasks in priority order, but expand gather tasks to show all instances from fields array
-  if (priorityOrder && priorityOrder.length > 0) {
-    // A saved order can list a task more than once; it is one row here, as in Task Priority.
-    for (const taskId of new Set(priorityOrder)) {
-      if (taskId.startsWith("gather_")) {
-        // For gather tasks, show all instances of that field type from fields array
-        const fieldName = taskId.replace("gather_", "").replace("_", " ");
-        for (let i = 0; i < setdat.fields.length; i++) {
-          if (setdat.fields_enabled[i] && setdat.fields[i] === fieldName) {
-            const field = setdat.fields[i];
-            out += taskHTML(
-              `Gather ${i + 1}`,
-              escapeHtml(field),
-              taskId,
-              i
-            );
-          }
-        }
+  if (priorityOrder.length > 0) {
+    for (const taskId of priorityOrder) {
+      if (taskId.startsWith("gather_") || entries.has(taskId)) {
+        out += gatherRow(entries.get(taskId));
       } else {
-        // For non-gather tasks, show them normally
         const taskInfo = getTaskDisplayInfo(taskId);
         if (taskInfo.enabled) {
           out += taskHTML(taskInfo.title, taskInfo.desc, taskId);
@@ -800,12 +801,7 @@ async function renderTasksOnce(setdat) {
     }
 
     //load gather tasks (enabled fields)
-    for (let i = 0; i < setdat.fields_enabled.length; i++) {
-      if (setdat.fields_enabled[i]) {
-        const field = setdat.fields[i];
-        out += taskHTML(`Gather ${i + 1}`, escapeHtml(field), "", "", `gather_${field.replaceAll(" ", "_")}`);
-      }
-    }
+    out += setdat.fields.map((_, i) => gatherRow(i)).join("");
   }
 
   setTaskListHTML(out);
@@ -1017,39 +1013,35 @@ $("#home-placeholder")
     const { taskId } = event.currentTarget.dataset;
     event.originalEvent.dataTransfer.effectAllowed = "move";
     event.originalEvent.dataTransfer.setData("text/plain", taskId);
-    // Entries for the same field share one place in the order, so they move together.
-    const rows = homeTaskRows().filter((row) => row.dataset.taskId === taskId);
-    setTimeout(() => rows.forEach((row) => row.classList.add("dragging")));
+    const row = event.currentTarget;
+    setTimeout(() => row.classList.add("dragging"));
   })
   .on("dragover", ".home-tasks", (event) => {
-    const rows = homeTaskRows().filter((row) => row.classList.contains("dragging"));
-    if (!rows.length) return;
+    const row = document.querySelector("#task-list .home-task.dragging");
+    if (!row) return;
     event.preventDefault();
     const list = document.getElementById("task-list");
     const after = getDragAfterRowElement(list, event.originalEvent.clientY, ".home-task[data-task-id]:not(.dragging)");
-    rows.forEach((row) => list.insertBefore(row, after));
+    list.insertBefore(row, after);
   })
   .on("drop", ".home-tasks", (event) => event.preventDefault())
   .on("dragend", ".home-task[data-task-id]", (event) => {
-    homeTaskRows().forEach((row) => row.classList.remove("dragging"));
+    event.currentTarget.classList.remove("dragging");
     // dropped outside the list, or Esc: put everything back
     if (event.originalEvent.dataTransfer.dropEffect === "none") reloadEditedTaskList();
-    else saveHomeTaskMove(event.currentTarget.dataset.taskId);
+    else saveHomeTaskMove(event.currentTarget);
   })
   .on("keydown", ".home-task-grip", (event) => {
     const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
     if (!step) return;
     event.preventDefault();
-    const { taskId } = event.currentTarget.closest(".home-task").dataset;
+    const row = event.currentTarget.closest(".home-task");
     const rows = homeTaskRows();
-    const homeIds = [...new Set(rows.map((row) => row.dataset.taskId))];
-    const otherId = homeIds[homeIds.indexOf(taskId) + step];
-    if (!otherId) return;
-    const others = rows.filter((row) => row.dataset.taskId === otherId);
-    const before = step < 0 ? others[0] : others[others.length - 1].nextSibling;
-    rows.filter((row) => row.dataset.taskId === taskId).forEach((row) => row.parentElement.insertBefore(row, before));
+    const other = rows[rows.indexOf(row) + step];
+    if (!other) return;
+    row.parentElement.insertBefore(row, step < 0 ? other : other.nextSibling);
     event.currentTarget.focus();
-    saveHomeTaskMove(taskId);
+    saveHomeTaskMove(row);
   })
   .on("click", "#clear-timers-btn", async (event) => {
     const btn = event.currentTarget;

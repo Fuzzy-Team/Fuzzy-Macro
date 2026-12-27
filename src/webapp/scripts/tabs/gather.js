@@ -576,7 +576,7 @@ function drawGatherCard(number, field, enabled, data) {
   const html = `${itemIcon(TASK_ICONS, `gather_${String(field).replaceAll(" ", "_")}`, name)}<span class="split-card-text gather-wide"><span>${escapeHtml(name)}</span><small><span>${escapeHtml(details)}</span>${escapeHtml(time)}</small></span>`;
   if (card.drawn !== html) card.innerHTML = html;
   card.drawn = html;
-  card.title = `${name} (${details}${time})`;
+  card.title = `${name} (${details}${time}). Drag or use Alt + ↑/↓ to reorder`;
   card.setAttribute("aria-label", card.title);
   card.classList.toggle("off", !enabled);
 }
@@ -589,10 +589,12 @@ function renderGatherTabs(settings) {
   while (list.children.length > count) list.lastElementChild.remove();
   for (let i = 1; i <= count; i++) {
     if (i > list.children.length) {
-      const card = document.createElement("button");
-      card.type = "button";
+      const card = document.createElement("div");
+      card.setAttribute("role", "button");
+      card.tabIndex = 0;
       card.id = `field-${i}`;
       card.className = "gather-tab-item split-card";
+      card.draggable = true;
       list.appendChild(card);
     }
     const field = settings.fields[i - 1];
@@ -614,9 +616,9 @@ function drawOpenGatherCard() {
 }
 
 //the lists are saved in one write so a running macro never reads them with different lengths
-async function saveGatherFields(fields, fields_enabled, fields_settings) {
+async function saveGatherFields(fields, fields_enabled, fields_settings, priority = {}) {
   try {
-    await eel.saveDictProfileSettings({ fields, fields_enabled, fields_settings })();
+    await eel.saveDictProfileSettings({ fields, fields_enabled, fields_settings, ...priority })();
     return true;
   } catch (error) {
     await rejectSettingChange("fields", String(error?.errorText || error));
@@ -624,16 +626,38 @@ async function saveGatherFields(fields, fields_enabled, fields_settings) {
   }
 }
 
-async function removeGatherField(number) {
+// Keep the settings, enabled flag and any separate Home priority with their card.
+async function changeGatherOrder(from, to) {
   const settings = await loadSettings();
-  const fields = settings.fields.filter((_, i) => i !== number - 1);
-  const fields_enabled = settings.fields_enabled.filter((_, i) => i !== number - 1);
-  const fields_settings = (settings.fields_settings || []).filter((_, i) => i !== number - 1);
-  if (fields.length < MIN_GATHER_FIELD_COUNT) return;
-  if (!(await saveGatherFields(fields, fields_enabled, fields_settings))) return;
-  const current = Number(fieldNo);
-  const next = number < current ? current - 1 : Math.min(current, fields.length);
-  await switchGatherTab(document.getElementById(`field-${next}`));
+  const indices = settings.fields.map((_, i) => i);
+  if (!indices.includes(from)) return;
+  if (to === undefined) {
+    if (indices.length <= MIN_GATHER_FIELD_COUNT) return;
+    indices.splice(from, 1);
+  } else {
+    if (!indices.includes(to) || from === to) return;
+    indices.splice(to, 0, indices.splice(from, 1)[0]);
+  }
+  const priority = {};
+  const saved = settings.task_priority_order || [];
+  if (saved.some((id) => id.startsWith("slot:"))) {
+    priority.task_priority_order = saved.flatMap((id) => {
+      if (!id.startsWith("slot:")) return [id];
+      const index = indices.indexOf(Number(id.slice(5)));
+      return index < 0 ? [] : [`slot:${index}`];
+    });
+  }
+  if (!(await saveGatherFields(
+    indices.map((i) => settings.fields[i]),
+    indices.map((i) => settings.fields_enabled[i]),
+    indices.map((i) => settings.fields_settings?.[i] || {}),
+    priority
+  ))) return;
+  const current = indices.indexOf(Number(fieldNo) - 1);
+  const next = current < 0 ? Math.min(from, indices.length - 1) : current;
+  await switchGatherTab(document.getElementById(`field-${next + 1}`));
+  if (to !== undefined) document.getElementById(`field-${to + 1}`).focus({ preventScroll: true });
+  await loadTasks();
 }
 
 async function addGatherField() {
@@ -701,8 +725,48 @@ $("#gather-placeholder")
   .on("click", "#remove-field-button", () => {
     const number = Number(fieldNo);
     if (!confirm(`Remove Field ${number} (${toTitleCase(getSelectedGatherField())}) and its settings? This can't be undone.`)) return;
-    runFieldOperation(() => removeGatherField(number));
+    runFieldOperation(() => changeGatherOrder(number - 1));
   })
+  .on("keydown", ".gather-tab-item", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      event.currentTarget.click();
+      return;
+    }
+    const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!event.altKey || !step) return;
+    event.preventDefault();
+    const from = Number(event.currentTarget.id.slice(6)) - 1;
+    runFieldOperation(() => changeGatherOrder(from, from + step));
+  })
+  .on("dragstart", ".gather-tab-item", (event) => {
+    if (fieldOperationRunning) return false;
+    const card = event.currentTarget;
+    event.originalEvent.dataTransfer.effectAllowed = "move";
+    event.originalEvent.dataTransfer.setData("text/plain", card.id);
+    card.classList.add("dragging");
+  })
+  .on("dragover", "#gather-field-list", (event) => {
+    const list = event.currentTarget;
+    const card = list.querySelector(".dragging");
+    if (!card) return;
+    event.preventDefault();
+    const after = getDragAfterRowElement(list, event.originalEvent.clientY, ".gather-tab-item:not(.dragging)");
+    list.insertBefore(card, after);
+  })
+  .on("dragend", ".gather-tab-item", (event) => {
+    const card = event.currentTarget;
+    const list = card.parentElement;
+    const from = Number(card.id.slice(6)) - 1;
+    const to = Array.from(list.children).indexOf(card);
+    card.classList.remove("dragging");
+    // Restore numbered DOM slots before repainting their new contents.
+    list.insertBefore(card, document.getElementById(`field-${from + 2}`));
+    if (event.originalEvent.dataTransfer.dropEffect !== "none") {
+      runFieldOperation(() => changeGatherOrder(from, to));
+    }
+  })
+  .on("drop", "#gather-field-list", (event) => event.preventDefault())
   .on("click", ".gather-tab-item", (event) =>
     switchGatherTab(event.currentTarget)
   ) //navigate between fields

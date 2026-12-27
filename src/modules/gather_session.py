@@ -66,7 +66,18 @@ def field_pattern_variables(field_setting):
     }
 
 
-def gather_entries(settings, field_settings, field=None):
+def gather_task_id(key, settings):
+    """A separately ordered slot still uses its field's rules and mode filters."""
+    if not key.startswith("slot:"):
+        return key
+    index = key[5:]
+    fields = settings.get("fields", [])
+    if not index.isdecimal() or int(index) >= len(fields):
+        return ""
+    return "gather_" + fields[int(index)].replace(" ", "_")
+
+
+def gather_entries(settings, field_settings, field=None, *, queue_key=None, order=()):
     """Enabled gather-list entries as (field, settings) in list order, optionally only those in one field.
     An entry's own settings win; keys it doesn't have come from its field's settings."""
     fields = list(settings.get("fields", []))
@@ -77,6 +88,11 @@ def gather_entries(settings, field_settings, field=None):
         name = str(name).replace("_", " ")
         if index >= len(enabled) or not enabled[index] or (field is not None and name != field):
             continue
+        if queue_key is not None:
+            slot = f"slot:{index}"
+            # Old profiles group all copies under the field. A moved copy runs only at its own slot.
+            if (slot if slot in order else "gather_" + name.replace(" ", "_")) != queue_key:
+                continue
         own = saved[index] if index < len(saved) and isinstance(saved[index], dict) else {}
         entries.append((name, {**field_settings.get(name, {}), **own}))
     return entries

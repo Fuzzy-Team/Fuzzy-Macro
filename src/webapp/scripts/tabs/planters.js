@@ -137,7 +137,18 @@ function planterNectarsHTML(){
 
 const planterSheetHTML = (file, name) => `<img src="./assets/cheatsheet/${file}.webp" alt="${name}" class="zoomable-image planter-sheet" loading="lazy" decoding="async">`
 
-const fieldStampHTML = (id, field) => `<label class="planter-stamp" for="${id}"><input type="checkbox" id="${id}" onchange="${saveProfileTriggerFunction}">${fieldPicture(field)}<span>${planterName(field)}</span></label>`
+function fieldStampHTML(id, field) {
+    const nectar = fieldNectarIcons[field]
+    const description = `${planterName(nectar)} Nectar`
+    return `<label class="planter-stamp" for="${id}" title="${description}">
+        <input type="checkbox" id="${id}" onchange="${saveProfileTriggerFunction}">
+        <span class="planter-stamp-art">
+            ${fieldPicture(field)}
+            <span class="planter-stamp-nectar"><img src="./assets/icons/${nectar}.png" alt="${description}" draggable="false"></span>
+        </span>
+        <span>${planterName(field)}</span>
+    </label>`
+}
 
 function allowedPlantersHTML(){
     const tiles = planters.map((planter) => `<form class="planter-tile" data-planter="${planter}" onsubmit="return false">

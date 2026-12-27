@@ -194,7 +194,7 @@ async function loadTaskRules() {
 
   const picker = ruleSelect([["", "Choose a task to add rules to"],
     ...(settings.task_priority_order || [])
-      .filter((id) => !rules[id] && id !== openTask && supportedRuleKeys(id).length)
+      .filter((id) => !id.startsWith("slot:") && !rules[id] && id !== openTask && supportedRuleKeys(id).length)
       .map((id) => [id, taskRuleName(id)])], "");
   picker.setAttribute("aria-label", "Add rules to a task");
   picker.onchange = () => {

@@ -38,8 +38,10 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
         if count[0] > passes:
             raise _StopAfterPasses()
 
+    mode_runs_task = macro_loop.settingsManager.modeRunsTask
     run, skip_task, status, update_gui, calls, webhooks = _make_stub_macro(
         monkeypatch, settings, {**(hooks or {}), "on_pass": on_pass})
+    monkeypatch.setattr(macro_loop.settingsManager, "modeRunsTask", mode_runs_task)
     if "time" in (hooks or {}):
         monkeypatch.setattr(macro_loop.time, "time", hooks["time"])
     monkeypatch.setattr(macro_loop, "is_stopped", (hooks or {}).get("is_stopped", lambda: False))
@@ -552,3 +554,29 @@ def test_roblox_is_kept_awake_while_every_field_is_held(monkeypatch, tmp_path, m
         "time": lambda: next(clock), "click": lambda: clicks.append(next(clock))})
     assert calls == [] and len(clicks) > 1
     assert all(later - earlier >= 60 for earlier, later in zip(clicks, clicks[1:]))
+
+
+@pytest.mark.parametrize("mode", ["normal", "boost", "field"])
+def test_duplicate_gathers_run_in_individual_priority_slots(monkeypatch, tmp_path, mode):
+    settings = _settings(["slot:2", "collect_wealth_clock", "gather_rose"],
+                         macro_mode=mode, fields=["rose", "rose", "rose"],
+                         fields_enabled=[True, False, True],
+                         fields_settings=[{"mins": 3}, {"mins": 5}, {"mins": 7}])
+    minutes = []
+
+    def gather(self, field, override, *args):
+        minutes.append(override["mins"])
+
+    def collect(self, name):
+        minutes.append(name)
+
+    _run(monkeypatch, tmp_path, settings, stubs={"gather": gather, "collect": collect})
+    assert minutes == ([7, "wealth_clock", 3] if mode == "normal" else [7, 3])
+
+
+def test_separate_gather_slots_obey_field_rules(monkeypatch, tmp_path):
+    settings = _settings(["gather_rose", "collect_wealth_clock", "slot:1"],
+                         {"gather_rose": {"when": "night"}},
+                         fields=["rose", "rose"], fields_enabled=[True, True])
+    calls, _, _ = _run(monkeypatch, tmp_path, settings)
+    assert calls == [CLOCK]
