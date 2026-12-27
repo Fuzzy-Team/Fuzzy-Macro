@@ -754,6 +754,7 @@ class CollectiblesMixin:
                 if completed:
                     self.logger.webhook("", f"Completed: {displayName}", "bright green", "blue")
             elif objective in fieldBoosterData:
+                claimedAt = time.time()
                 sleep(3)
                 bluetexts = ""
                 #get the blue texts 4 times to avoid missing the field
@@ -786,6 +787,7 @@ class CollectiblesMixin:
                         kwargs={
                             "extend_with_glitter": False if extendFieldBooster else None,
                             "extension_duration": 15 * 60 if extendFieldBooster else 0,
+                            "claimed_at": claimedAt,
                         },
                         name="tad-alt-sync-boost",
                         daemon=True,
