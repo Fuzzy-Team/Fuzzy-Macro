@@ -923,6 +923,21 @@ async function applyBuffPreset(slot) {
 function renderHotbarBuffStatus(status) {
   if (!status) return;
 
+  const live = document.getElementById("hotbar-buff-live");
+  if (live) {
+    live.replaceChildren(...(status.slots || []).map(row => {
+      const card = document.createElement("div");
+      card.className = "bond-calc-summary-item";
+      const label = document.createElement("span");
+      const item = boostHotbarItems.find(item => item.value === row.item);
+      label.textContent = item ? `Slot ${row.slot} · ${item.name}` : `Slot ${row.slot}`;
+      const value = document.createElement("strong");
+      const next = row.remaining > 0 ? `${Math.ceil(row.remaining)}s` : row.buffs ? "Waiting for buffs" : "Due";
+      value.textContent = `${next} · ${row.presses} ${row.presses === 1 ? "press" : "presses"}`;
+      card.append(label, value);
+      return card;
+    }));
+  }
   const state = document.getElementById("hotbar-buff-state");
   const lastSlot = document.getElementById("hotbar-buff-last-slot");
   const message = document.getElementById("hotbar-buff-message");
