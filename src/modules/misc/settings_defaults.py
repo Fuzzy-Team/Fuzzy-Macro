@@ -696,6 +696,8 @@ for _slot in range(1, 8):
         f"hotbar_buff_tool_slot{_slot}_use_every_value": 30,
         f"hotbar_buff_tool_slot{_slot}_use_every_format": "secs",
         f"hotbar_buff_tool_slot{_slot}_delay": 0,
+        f"hotbar_buff_tool_slot{_slot}_presses": 2,
+        f"hotbar_buff_tool_slot{_slot}_gap_ms": 400,
         f"hotbar_buff_tool_slot{_slot}_buff_conditions": [],
     })
 

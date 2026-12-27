@@ -197,6 +197,26 @@
                 length: 8,
               })}
             </form>
+            <form class="boost-hotbar-form-row">
+              <div class="boost-hotbar-form-copy">
+                <label for="hotbar_buff_tool_slot${slot}_presses">Presses per Use</label>
+                <p>Press the slot 1 to 10 times each time it is due.</p>
+              </div>
+              ${buildInput(`hotbar_buff_tool_slot${slot}_presses`, {
+                name: "textbox", inputType: "int", inputLimit: 2, length: 8,
+                triggerFunction: saveProfileTriggerFunction,
+              })}
+            </form>
+            <form class="boost-hotbar-form-row">
+              <div class="boost-hotbar-form-copy">
+                <label for="hotbar_buff_tool_slot${slot}_gap_ms">Between Presses (ms)</label>
+                <p>Wait 50 to 5000 ms between presses of this slot.</p>
+              </div>
+              ${buildInput(`hotbar_buff_tool_slot${slot}_gap_ms`, {
+                name: "textbox", inputType: "int", inputLimit: 4, length: 8,
+                triggerFunction: saveProfileTriggerFunction,
+              })}
+            </form>
             ${buildHotbarBuffConditionsRow(`hotbar_buff_tool_slot${slot}_buff_conditions`)}
           </div>
         `;
