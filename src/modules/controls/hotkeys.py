@@ -11,6 +11,8 @@ from modules.misc import messageBox
 
 DEBOUNCE_SECONDS = 0.3
 STUCK_KEY_RESET_SECONDS = 5.0
+# A held key repeats at least this often, so a longer silence means its release was missed
+KEY_REPEAT_SECONDS = 3.0
 SETTINGS_CACHE_SECONDS = 1.0
 
 # (setting, default keybind, gui function, display name) for tools startable from a hotkey
@@ -118,6 +120,7 @@ def release_inputs():
 
 def watch_for_hotkeys(run):
     """Return a function that starts the hotkey listener. Call it on the main thread."""
+    material_key_seen = 0  # when the held material keybind was last seen, 0 once it is released
     pressed_keys = set()
     key_lock = threading.Lock()
     last_trigger_time = defaultdict(float)
@@ -170,7 +173,7 @@ def watch_for_hotkeys(run):
         gui_call("toggleStartStop")
 
     def on_press(key):
-        nonlocal last_stuck_key_reset
+        nonlocal last_stuck_key_reset, material_key_seen
         with key_lock:
             try:
                 if time.time() - last_stuck_key_reset > STUCK_KEY_RESET_SECONDS:
@@ -216,6 +219,15 @@ def watch_for_hotkeys(run):
                             show_message(title, result.get("message", f"Could not start {title}."))
                         return
 
+                if keys_match_keybind(settings.get("alt_material_keybind")):
+                    now = time.time()
+                    held = now - material_key_seen < KEY_REPEAT_SECONDS
+                    material_key_seen = now
+                    if not held:
+                        from modules.submacros.tadAltSync import TadAltSync
+                        threading.Thread(target=TadAltSync(settings).request_materials, daemon=True).start()
+                        return
+
                 # an alarm's key silences it and counts down again, whatever the macro is doing
                 alarms = settings.get("alarms")
                 for alarm in alarms if isinstance(alarms, list) else []:
@@ -242,8 +254,12 @@ def watch_for_hotkeys(run):
                 terminal.warn(f"Error in on_press: {e}")
 
     def on_release(key):
+        nonlocal material_key_seen
         with key_lock:
-            pressed_keys.discard(listener_key_name(key))
+            name = listener_key_name(key)
+            pressed_keys.discard(name)
+            if material_key_seen and name in parse_keybind(get_settings().get("alt_material_keybind")):
+                material_key_seen = 0
 
     def start_keyboard_listener():
         # pynput must start on the main thread on macOS

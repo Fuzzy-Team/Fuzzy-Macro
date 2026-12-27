@@ -30,7 +30,7 @@ from modules.logging import webhook as logWebhook
 from modules.logging import app_log, terminal
 from modules.misc.planter_clock import planterTime
 from modules.macro.planter_plan import dueTimes
-from modules.submacros.tadAltSync import record_alt_buff_state
+from modules.submacros.tadAltSync import record_alt_buff_state, record_material_request
 from modules.misc.cooldowns import get_cooldown_rows
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import field_alt_update, is_field_alt
@@ -943,6 +943,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             return
 
         if message.webhook_id is not None:
+            if message.content.strip().lower() == "?materials":
+                if run.value == 2:
+                    record_material_request(settingsManager.loadAllSettings(), message.webhook_id, message.created_at.timestamp())
+                return
             sync_message = patternSync.parse(message.content)
             if sync_message is not None:
                 await handle_pattern_sync(sync_message)
