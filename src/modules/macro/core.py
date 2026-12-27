@@ -4,7 +4,6 @@ import math
 import os
 import sys
 import threading
-import traceback
 import ctypes
 import time as raw_time
 from contextlib import contextmanager
@@ -26,6 +25,7 @@ from modules.controls.sleep import (
     set_resume_callback,
     set_run_state,
 )
+from modules.logging import terminal
 from modules.macro.game_data import mergedCollectData, PING_SETTING_KEYS
 from modules.misc import messageBox
 from modules.task_rules import needs_night_detection
@@ -141,6 +141,9 @@ class macro(
         self.balloonConvertedAt = time.time()
         # the gather conversion rules time their minimum/maximum minutes from here
         self.lastConvertTime = time.time()
+        self.finishedPattern = None #the pattern of the last gather that ended on its own limits
+        self.finishedAt = 0 #when it ended
+        self.patternTries = {} #see pattern_trips.choose
         self.taskHeld = lambda taskId: False #set by the macro loop from the task rules
         self.chainKillHeld = lambda mob: False
         self.noteChainedKill = lambda mob: None
@@ -219,6 +222,7 @@ class macro(
         self.questMenuStep = None
         self.questGiverSteps = {}
         self.converting = False
+        self.convertingBalloon = False #the bag is empty and the bees are on the balloon
         self.alreadyConverted = False
         self.cannonFromHive = False
         self._inactiveHoneyResetResumeBlockUntil = 0.0
@@ -318,16 +322,17 @@ class macro(
         self.vicFields = [x for x in vicFields if self.setdat["stinger_{}".format(x.replace(" ","_"))]]
 
     #get the size of the roblox window and update the relevant variables
-    def setRobloxWindowInfo(self, setYOffset=True):
-        self.robloxWindow.setRobloxWindowBounds(setYOffset=setYOffset)
+    def setRobloxWindowInfo(self, setYOffset=True, cancelled=None):
+        self.robloxWindow.setRobloxWindowBounds(setYOffset=setYOffset, cancelled=cancelled)
 
     def _redetect_y_offset_after_resume(self):
+        # First, so a Pause during a stalled helper leaves all of this for the next resume.
+        self.setRobloxWindowInfo(setYOffset=True, cancelled=is_paused)
         with self._gatherInputLock:
             # A gather stopped during pause must defer its Shift toggle until resume.
             if not self.isGathering and self._gatherShiftLockEnabled:
-                self.keyboard.press("shift")
+                self.releaseShiftLock()
                 self._gatherShiftLockEnabled = False
-        self.setRobloxWindowInfo(setYOffset=True)
 
     def set_task_status(self, status_key=None, *, update_presence=True, **presence):
         """Set the GUI status and, optionally, the Discord presence (activity, task, field, state, details)."""
@@ -356,19 +361,26 @@ class macro(
         self.raiseIfInterrupted()
         # Wait while paused (state 6)
         wasPaused = False
-        while is_paused():
-            wasPaused = True
+        while True:
+            while is_paused():
+                wasPaused = True
+                self._inactiveHoneyResetResumeBlockUntil = time.monotonic() + 2
+                # Keep inputs released while paused
+                self.keyboard.releaseMovement()
+                mouse.mouseUp()
+                raw_time.sleep(0.1)
+                if stop_event is not None and stop_event.is_set():
+                    return True
+                self.raiseIfInterrupted()
+            if not wasPaused:
+                break
             self._inactiveHoneyResetResumeBlockUntil = time.monotonic() + 2
-            # Keep inputs released while paused
-            self.keyboard.releaseMovement()
-            mouse.mouseUp()
-            raw_time.sleep(0.1)
-            if stop_event is not None and stop_event.is_set():
-                return True
-            self.raiseIfInterrupted()
-        if wasPaused:
-            self._inactiveHoneyResetResumeBlockUntil = time.monotonic() + 2
-            self._redetect_y_offset_after_resume()
+            try:
+                self._redetect_y_offset_after_resume()
+                break
+            except virtual_display.DisplayWaitStopped:
+                if is_stopped():
+                    raise
         # Check if stop was requested (state 0)
         if stop_event is not None and stop_event.is_set():
             return True
@@ -412,7 +424,7 @@ class macro(
                 local.data = data
         if name is not None:
             if not name in data:
-                print(f"could not find timing for {name}, setting a new one")
+                terminal.debug(f"No saved time for {name} yet, starting a new one")
                 settingsManager.saveSettingFile(name, 0, settingsManager.getUserDataPath("timings.txt"))
                 if use_snapshot:
                     data[name] = 0
@@ -439,7 +451,7 @@ class macro(
     def hasRespawned(self, name, cooldown, applyMobRespawnBonus = False, timing = None):
         if timing is None: timing = self.getTiming(name)
         if not isinstance(timing, float) and not isinstance(timing, int):
-            print(f"Timing is not a valid number? {timing}")
+            terminal.warn(f"The saved time for {name} is not a number: {timing}")
             timing = 0 #treat a corrupted entry as never done
         mobRespawnBonus = 1
         if applyMobRespawnBonus:
@@ -574,6 +586,8 @@ class macro(
             return False
         elif slotUseWhen == "converting" and not self.status.value == "converting":
             return False
+        elif slotUseWhen == "converting_balloon" and not (self.status.value == "converting" and self.convertingBalloon):
+            return False
         elif slotUseWhen == "attacking" and not self.status.value == "attacking":
             return False
         elif slotUseWhen in ALT_BUFF_STATE_USE_WHEN and ALT_BUFF_STATE_USE_WHEN[slotUseWhen] not in mainBuffs:
@@ -618,7 +632,7 @@ class macro(
             sproutHotbarSlot = self._sproutHotbarSlot(i)
             if is_stopped() or is_paused():
                 return
-            print(f"pressed hotbar {i}")
+            terminal.info(f"Pressed hotbar slot {i}")
             for _ in range(2):
                 keyboard.pagPress(str(i))
                 # One bean is used per press that actually went out, so count it now.
@@ -689,16 +703,24 @@ class macro(
         while True:
             try:
                 self.backgroundOnce()
+            except virtual_display.DisplayWaitStopped:
+                return
             except virtual_display.DisplayError as error:
                 self.keyboard.releaseMovement()
                 mouse.mouseUp()
-                self.logger.webhook("Virtual Display Error", str(error), "red")
-                if self.run is not None:
-                    logModule.finishMessages()
-                    self.run.value = 0
-                return
+                # With Roblox gone, the main thread or the app rejoins.
+                try:
+                    closed = virtual_display.roblox_closed()
+                except virtual_display.DisplayWaitStopped:
+                    return
+                if not closed:
+                    self.logger.webhook("Virtual Display Error", str(error), "red")
+                    if self.run is not None:
+                        logModule.finishMessages()
+                        self.run.value = 0
+                    return
             except Exception:
-                print(traceback.format_exc())
+                terminal.exception("A background check failed")
             raw_time.sleep(1)
 
     def _hasUnscaledMacNotch(self):
@@ -790,7 +812,7 @@ class macro(
         time.sleep(1)
 
     def start(self):
-        print("macro object started")
+        terminal.debug("macro object started")
         self.resetAFBSessionTimings()
         self.checkBeesmas()
 
@@ -835,8 +857,11 @@ class macro(
         if is_stopped():
             return False
     
+        window = self.robloxWindow
+        terminal.info(f"Roblox window: {window.mw}x{window.mh} at {window.mx},{window.my}")
         if not benchmarkMSS():
-            self.logger.webhook("", "MSS is too slow, switching to pillow", "orange")
+            self.logger.webhook("", "MSS is too slow, switching to pillow", "orange",
+                                appLog=("Screen capture", "It is slow on this computer, so the macro switched to another method."))
         elif screen_stream.problem():
             self.logger.webhook("", f"Fast screen capture is off, so screen checks are slower: {screen_stream.problem()}", "orange")
         

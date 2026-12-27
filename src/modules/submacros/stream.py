@@ -15,6 +15,7 @@ import secrets
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
+from modules.logging import terminal
 from modules.misc.cooldowns import get_cooldown_rows
 from modules.misc.docs import docsUrl
 
@@ -330,7 +331,7 @@ class cloudflaredStream:
             return [{"name": name.replace("_", " ").title(), "ready_in": max(0, ready_at - now)}
                     for name, ready_at in get_cooldown_rows()]
         except Exception as e:
-            print(f"Cooldowns unavailable: {e}")
+            terminal.warn(f"Cooldowns unavailable: {e}")
             return []
 
     def update_fps(self, fps_history):
@@ -382,7 +383,7 @@ class cloudflaredStream:
                 try:
                     yield from self.generateFrames(videoKey)
                 except Exception as e:
-                    print(f"Frame generation error: {e}. Restarting capture...")
+                    terminal.warn(f"Frame generation error: {e}. Restarting capture...")
                     time.sleep(0.5)  # Brief pause before restart
                     restart_count += 1
         finally:
@@ -391,7 +392,7 @@ class cloudflaredStream:
                 if videoKey == self.videoKey:
                     self.viewers -= 1
 
-        print("Max restarts reached or streaming stopped.")
+        terminal.warn("Max restarts reached or streaming stopped.")
 
     def start_capture_thread(self, videoKey):
         # under the lock so a viewer arriving while the thread exits still gets a new one
@@ -401,7 +402,7 @@ class cloudflaredStream:
             if self.capture_thread is None or not self.capture_thread.is_alive():
                 self.capture_thread = threading.Thread(target=self._capture_screen, args=(videoKey,), daemon=True)
                 self.capture_thread.start()
-                print("Capture thread started")
+                terminal.debug("Capture thread started")
     
     def _encode_jpeg(self, screen, encode_param):
         try:
@@ -479,12 +480,12 @@ class cloudflaredStream:
                     # "no verified game area" is normal while rejoining; a real helper
                     # error is printed once, not once per frame.
                     if msg != "Roblox has no verified game area on Fuzzy Display." and msg != last_error:
-                        print(f"Capture error: {msg}")
+                        terminal.warn(f"Capture error: {msg}")
                         last_error = msg
                     time.sleep(0.5)
                     continue
                 except Exception as e:
-                    print(f"Capture error: {e}")
+                    terminal.warn(f"Capture error: {e}")
 
                 # no point capturing faster than frames are sent
                 time.sleep(max(0.0, 1 / self.target_fps - (time.monotonic() - iteration_start)))
@@ -594,7 +595,7 @@ class cloudflaredStream:
                     try:
                         self._send(200, "application/json", json.dumps(buildReportPayload()).encode())
                     except Exception as error:
-                        print(f"Interactive report data failed: {error}")
+                        terminal.warn(f"Interactive report data failed: {error}")
                         self._send(500, "application/json", b'{"error": "report data unavailable"}')
                 elif path == "/report/statistics":
                     from modules.reports.statistics import payload
@@ -650,7 +651,7 @@ class cloudflaredStream:
             # publish a URL with nothing behind it, and every later start would
             # short-circuit on the stale streaming flag instead of retrying.
             if self.serverThread is threading.current_thread():
-                print(f"Stream server could not start: {error}")
+                terminal.error(f"Stream server could not start: {error}")
                 with self._cfLock:
                     self.streaming = False
                     if self.serverThread is threading.current_thread():
@@ -690,7 +691,7 @@ class cloudflaredStream:
             try:
                 self._abandonTunnel(token, launch)
             except Exception as abandonError:
-                self._printTailLine(
+                terminal.warn(
                     f"Cloudflare tunnel could not be retired after a worker error: {abandonError}")
             raise
         finally:
@@ -725,19 +726,19 @@ class cloudflaredStream:
                 return
             if attempt < self.TUNNEL_MAX_ATTEMPTS:
                 reason = "quick Tunnel ID parse error" if kind == "parse" else "no URL"
-                print(f"Cloudflare tunnel attempt {attempt}/{self.TUNNEL_MAX_ATTEMPTS} failed "
-                      f"({reason}); retrying in {self.TUNNEL_RETRY_DELAY}s")
+                terminal.warn(f"Cloudflare tunnel attempt {attempt}/{self.TUNNEL_MAX_ATTEMPTS} failed "
+                              f"({reason}); retrying in {self.TUNNEL_RETRY_DELAY}s")
                 continue
             # Retries exhausted: report the last attempt's reason and output. A
             # stop is checked just above and a published URL never reaches this point.
             if kind == "parse":
-                print("Cloudflare tunnel produced no URL (quick Tunnel ID parse error)")
+                terminal.error("Cloudflare tunnel produced no URL (quick Tunnel ID parse error)")
             elif exitCode is None:
-                print("Cloudflare tunnel produced no URL (exit status unavailable)")
+                terminal.error("Cloudflare tunnel produced no URL (exit status unavailable)")
             else:
-                print(f"Cloudflare tunnel exited without a URL (exit code {exitCode})")
+                terminal.error(f"Cloudflare tunnel exited without a URL (exit code {exitCode})")
             for line in tail:
-                self._printTailLine("  " + line)
+                terminal.info(line, "tunnel")
             # Every attempt is spent: stop advertising the stream so a later
             # start() is not refused by a stale streaming flag.
             self._abandonTunnel(token, launch)
@@ -823,7 +824,7 @@ class cloudflaredStream:
 
     def _runCloudflaredAttemptWithConfig(self, token, configPath):
         """Run one attempt with its own empty config; the caller removes the file."""
-        print("Launching Cloudflare tunnel")
+        terminal.info("Launching Cloudflare tunnel")
         proc = subprocess.Popen(
             [self.cloudflaredPath, "tunnel", "--config", configPath,
              "--url", f"http://127.0.0.1:{self.port}"],
@@ -887,7 +888,7 @@ class cloudflaredStream:
                     self.publicURL = url
                     streamURL = self._syncStreamURLFile()
                 publishedURL = url
-                print("Cloudflare URL:", streamURL)
+                terminal.info(f"Cloudflare URL: {streamURL}")
         finally:
             # Every exit path retires the local child, so cloudflared is never left
             # running without a reader.
@@ -922,28 +923,6 @@ class cloudflaredStream:
         if publishedURL:
             return ("published", None)
         return ("failed", (kind, exitCode, list(tail)))
-
-    @staticmethod
-    def _printTailLine(text):
-        """Print one cloudflared line without ever raising on the console.
-
-        errors="replace" can leave U+FFFD in the text, and a cp1252 or ascii
-        console cannot encode it. Escape only the characters that console
-        rejects, so ordinary text stays readable; pythonw's sys.stdout is None
-        and print is already a no-op there.
-        """
-        try:
-            print(text)
-            return
-        except UnicodeEncodeError:
-            pass
-        except (OSError, ValueError):
-            return
-        encoding = getattr(sys.stdout, "encoding", None) or "ascii"
-        try:
-            print(text.encode(encoding, "backslashreplace").decode(encoding))
-        except (OSError, ValueError):
-            pass
 
     @staticmethod
     def _terminateProc(proc):
@@ -1006,7 +985,7 @@ class cloudflaredStream:
             with open(stream_url_file, 'w') as f:
                 f.write(url)
         except OSError as e:
-            print(f"Failed to write stream URL to file: {e}")
+            terminal.warn(f"Failed to write stream URL to file: {e}")
             return False
         return True
 
@@ -1016,7 +995,7 @@ class cloudflaredStream:
             if os.path.exists(stream_url_file):
                 os.remove(stream_url_file)
         except Exception as e:
-            print(f"Failed to remove stream URL file: {e}")
+            terminal.warn(f"Failed to remove stream URL file: {e}")
 
     def retryStreamURLSync(self):
         """Retry a failed URL file write so the next enable repairs the served link."""
@@ -1062,13 +1041,13 @@ class cloudflaredStream:
             launch.failed = True
             launch.done.set()
             return launch
-        print(f"Stream started on http://127.0.0.1:{self.port}/?k={self.videoKey} (Target: {self.target_fps} FPS)")
+        terminal.info(f"Stream started on http://127.0.0.1:{self.port}/?k={self.videoKey} (Target: {self.target_fps} FPS)")
             
         if not self.cloudflaredPath:
             with self._cfLock:
                 if self.cfToken is token:
                     self.cfToken = None
-            print("Cloudflare tunnel not started: cloudflared is not installed (local stream still works). Guide: " + docsUrl("discord-setup/stream-setup"))
+            terminal.warn("Cloudflare tunnel not started: cloudflared is not installed (local stream still works). Guide: " + docsUrl("discord-setup/stream-setup"))
             # No worker runs for this start and it can never publish a URL, so it is
             # finished here rather than left for a waiter to time out on.
             launch.failed = True
@@ -1140,8 +1119,8 @@ class cloudflaredStream:
         if thread and thread.is_alive():
             thread.join(timeout=1.0)
         if keepReport:
-            print("Stream video stopped; the report link stays up.")
+            terminal.info("Stream video stopped; the report link stays up.")
         else:
             if was_streaming:
-                print("Stream stopped.")
+                terminal.info("Stream stopped.")
             self._terminateProc(proc)

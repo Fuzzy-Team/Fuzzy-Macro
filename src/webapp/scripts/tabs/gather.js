@@ -566,7 +566,7 @@ async function updateFieldEnable(ele) {
   await saveSettingValue("profile", "fields_enabled", fields_enabled);
 }
 
-//point this entry at the field selected in the dropdown; it starts from that field's default settings
+//point this entry at the field selected in the dropdown; it gets back the settings it last had there, or starts from the field's defaults
 async function loadAndSaveField(ele) {
   try {
     await eel.setGatherEntryField(fieldNo - 1, getDropdownValue(ele))();
@@ -594,39 +594,32 @@ function renderGatherTabs(count) {
   addButton.parentElement.classList.toggle("can-remove-field", count > MIN_GATHER_FIELD_COUNT);
 }
 
-//the lists are saved in one write so a running macro never reads them with different lengths
-async function saveGatherFields(fields, fields_enabled, fields_settings) {
+async function removeGatherField(number) {
+  const { fields } = await loadSettings();
+  if (fields.length <= MIN_GATHER_FIELD_COUNT) return;
+  let count;
   try {
-    await eel.saveDictProfileSettings({ fields, fields_enabled, fields_settings })();
-    return true;
+    count = await eel.removeGatherEntry(number - 1, fields[number - 1])();
   } catch (error) {
     await rejectSettingChange("fields", String(error?.errorText || error));
-    return false;
+    await switchGatherTab(document.getElementById(`field-${fieldNo}`));
+    return;
   }
-}
-
-async function removeGatherField(number) {
-  const settings = await loadSettings();
-  const fields = settings.fields.filter((_, i) => i !== number - 1);
-  const fields_enabled = settings.fields_enabled.filter((_, i) => i !== number - 1);
-  const fields_settings = (settings.fields_settings || []).filter((_, i) => i !== number - 1);
-  if (fields.length < MIN_GATHER_FIELD_COUNT) return;
-  if (!(await saveGatherFields(fields, fields_enabled, fields_settings))) return;
   const current = Number(fieldNo);
-  const next = number < current ? current - 1 : Math.min(current, fields.length);
+  const next = number < current ? current - 1 : Math.min(current, count);
   await switchGatherTab(document.getElementById(`field-${next}`));
 }
 
 async function addGatherField() {
-  const settings = await loadSettings();
-  const fields = [...settings.fields, "pine tree"];
-  const fields_enabled = [...settings.fields_enabled, false];
-  //the new entry starts from its field's default settings
-  const fields_settings = [...(settings.fields_settings || []), ...Array(fields.length - (settings.fields_settings || []).length).fill({})].slice(0, fields.length);
-  fields_settings[fields.length - 1] = (await eel.loadFields()())["pine tree"];
-  if (!(await saveGatherFields(fields, fields_enabled, fields_settings))) return;
-  renderGatherTabs(fields.length);
-  await switchGatherTab(document.getElementById(`field-${fields.length}`));
+  let count;
+  try {
+    count = await eel.addGatherEntry()();
+  } catch (error) {
+    await rejectSettingChange("fields", String(error?.errorText || error));
+    return;
+  }
+  renderGatherTabs(count);
+  await switchGatherTab(document.getElementById(`field-${count}`));
 }
 
 async function switchGatherTab(target) {

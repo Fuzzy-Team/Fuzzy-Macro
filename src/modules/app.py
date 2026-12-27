@@ -5,6 +5,7 @@ import gevent
 import json
 import multiprocessing
 import os
+import queue
 import signal
 import subprocess
 import sys
@@ -15,12 +16,13 @@ from modules.controls.hotkeys import release_inputs, watch_for_hotkeys
 from modules.controls.sleep import HANG_FILE, summarize_hang
 from modules.discord_bot.richPresence import RichPresenceManager
 from modules.gather_session import gather_entries
+from modules.logging import app_log, terminal, terminal_log
 from modules.misc import messageBox
 from modules.misc.docs import docsUrl, guide
 from modules.misc.ColorProfile import DisplayColorProfile
-from modules.misc.appManager import getWindowSize, missingPermissions
-from modules.misc.formatting import millify
+from modules.misc.appManager import getWindowSize, isRobloxPlayerRunningMac, missingPermissions
 from modules.misc.imageManipulation import adjustImage
+from modules.reports import session_end
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.submacros.convertAhkPattern import ahkPatternToPython
 from modules.submacros.tadAltSync import host_sync
@@ -54,7 +56,7 @@ def convertAhkPatterns(patterns_dir):
             python = ahkPatternToPython(data.decode(encoding, errors="replace").replace("\r\n", "\n"))
             with open(output_path, "w", encoding="utf-8") as f:
                 f.write(python)
-            print(f"Converted: {pattern}")
+            terminal.info(f"Converted: {pattern}")
         except Exception:
             messageBox.msgBox(title="Failed to convert pattern", text=f"There was an error converting {pattern}. The pattern will not be used.")
 
@@ -70,19 +72,7 @@ def killProcess(proc):
     try:
         proc.kill()
     except PermissionError:
-        print(f"Process {proc.pid} did not exit after terminate")
-
-def isRobloxPlayerRunningMac():
-    """True while this macOS account runs the Roblox player; Roblox Studio and Roblox's menu bar helper do not match."""
-    try:
-        listing = subprocess.run(["ps", "-xo", "comm="], capture_output=True, text=True, check=True, timeout=10).stdout
-    except (OSError, subprocess.SubprocessError):
-        return True  # keep the old "still open" answer when the process list cannot be read
-    for line in listing.splitlines():
-        if line.strip().rsplit("/", 1)[-1] == "RobloxPlayer":
-            return True
-    return False
-
+        terminal.warn(f"Process {proc.pid} did not exit after terminate")
 
 def offerFastCapture():
     """Offer to install the package fast screen captures need on macOS. Older installs don't have it."""
@@ -90,7 +80,7 @@ def offerFastCapture():
     from modules.screen import screen_stream
     if not screen_stream.package_missing():
         return
-    print("Fast screen capture is off: pyobjc-framework-ScreenCaptureKit is not installed")
+    terminal.warn("Fast screen capture is off: pyobjc-framework-ScreenCaptureKit is not installed")
     declined = settingsManager.getUserDataPath("fast_capture_declined.txt")
     # nobody may be there to answer when the launcher starts the macro
     if os.environ.get("FUZZY_AUTOSTART") == "1" or os.path.exists(declined):
@@ -104,35 +94,54 @@ def offerFastCapture():
         return
     error = screen_stream.install_package()
     if error:
-        print(f"Could not install fast screen capture: {error}")
+        terminal.warn(f"Could not install fast screen capture: {error}")
         messageBox.msgBox(title="Could not install", text=f"Fast screen capture could not be installed. Run install_dependencies.command to try again.\n\n{error}")
     else:
         messageBox.msgBox(title="Faster screen capture", text="Installed. It is used the next time you start the macro.")
 
+_exitHandlers = []
+
+
+def shutDown():
+    """Run the app's exit cleanup once. main.py calls it before the interpreter shuts down, because early
+    Python 3.12 releases can't start the threads that send Discord messages after that; atexit covers any other way out."""
+    while _exitHandlers:
+        _exitHandlers.pop()()
+
+
 def runApp(macroTarget):
-    print("Loading gui...")
+    # First, so a failure below is in the log together with the version and system it happened on.
+    import modules.logging.log as logModule
+    import modules.misc.settingsManager as settingsManager
+    try:
+        terminal_log.start(logModule.getLogDir())
+    except OSError as error:
+        terminal.warn(f"Could not make the log folder, so there will be no log to export: {error}")
+    terminal.startup(settingsManager.getMacroVersion())
+    logModule.installCrashLog()
+
+    terminal.info("Loading the window...")
     import gui
     import modules.screen.screenData as screenData
     from modules.controls.keyboard import keyboard as keyboardModule
     from modules.screen import virtual_display
-    import modules.logging.log as logModule
     import modules.misc.appManager as appManager
-    import modules.misc.settingsManager as settingsManager
     import modules.misc.diagnostics as diagnostics
     from modules.submacros.stream import cloudflaredStream
 
-    logModule.installCrashLog()
-
     if sys.version_info[1] <= 7:
-        print("start method set to spawn")
+        terminal.debug("start method set to spawn")
         multiprocessing.set_start_method("spawn")
     macroProc = None
+    nightHopRun = False
+    sessionWatch = session_end.SessionWatch()
     macroProcStartedAt = 0.0
     nextRestartAt = 0.0
     crashRestartCount = 0
     displaySession = virtual_display.DisplaySession()
     screenData.setScreenData()
     screenInfo = screenData.getScreenData()
+    terminal.info(f"Screen: {screenInfo['display_type']}, {screenInfo['screen_width']}x{screenInfo['screen_height']}")
     from modules.controls.interrupt_slot import register_interrupt_slot
     register_interrupt_slot()
     manager = multiprocessing.Manager()
@@ -149,6 +158,7 @@ def runApp(macroTarget):
     # The macro process that is about to stop itself. It sets this before it waits for its last messages to be sent.
     stoppingPid = multiprocessing.Value('i', 0, lock=False)
     gui.setRunState(3)
+    logRepeats = app_log.Repeats()
     recentLogs = manager.list()  # Shared list to store recent log entries for discord bot
     gui.setRecentLogs(recentLogs)
     updateGUI = manager.Value('i', 0)
@@ -159,6 +169,7 @@ def runApp(macroTarget):
     ssaCommand = manager.Value(ctypes.c_wchar_p, "")  # SSA Roller tool <-> /ssa command
     presence = manager.Value(ctypes.c_wchar_p, "")
     logQueue = manager.Queue()
+    app_log.setQueue(logQueue)
     discordMessageQueue = manager.Queue()
     planterCommandQueue = manager.Queue()
     streamControlQueue = manager.Queue()
@@ -175,11 +186,17 @@ def runApp(macroTarget):
     gui.remoteStatus = status
     gui.remotePresence = presence
 
+    statusBeforePause = ""
     disconnectCheckAt = 0
     disconnectPopupIgnoredUntil = 0 #after a disconnect, so its pop-up isn't counted twice
     disconnectDetected = False
     robloxWindowSeenBy = None #the macro process that has had a Roblox window, for the Windows check below
     robloxWindowMisses = 0
+    displayCheck = None #(macro process, thread, result) while a display error is checked for a closed Roblox
+    robloxConfirmedClosed = False #the pending replacement is for a Roblox already seen to be closed
+    hidePending = False #the pause's hide is waiting for another command to finish
+    robloxClosedRestarts = 0 #macros replaced for a closed Roblox since one last played for a minute
+    robloxPlayingChecks = 0
 
     #add missing defaults to the current profile's files and apply migrations
     settingsManager.ensureRuntimeData()
@@ -187,7 +204,7 @@ def runApp(macroTarget):
     try:
         diagnostics.recover()
     except Exception as error:
-        print(f"Could not close the last diagnostics session: {error}")
+        terminal.warn(f"Could not close the last diagnostics session: {error}")
 
     convertAhkPatterns(settingsManager.getPatternsDir())
 
@@ -232,16 +249,52 @@ def runApp(macroTarget):
             )
             return True
         except Exception as e:
-            print(f"Failed to start Macro Standby keep-awake process: {e}")
+            terminal.warn(f"Failed to start Macro Standby keep-awake process: {e}")
             standbyCaffeinateProc = None
             return False
 
+    def finishDiscordMessages(timeout=20):
+        """Give Discord messages that are still queued time to go out. Returns whether they all did."""
+        deadline = time.monotonic() + timeout
+        finished = logModule.finishMessages(timeout)
+        if botCanSend():
+            botFinished = []
+
+            def waitForBot():
+                try:
+                    discordMessageQueue.join()
+                    botFinished.append(True)
+                except (EOFError, OSError):
+                    pass  # the queue's process is gone
+
+            # The queue's join has no timeout, so it waits on its own thread.
+            waiting = Thread(target=waitForBot, daemon=True)
+            waiting.start()
+            waiting.join(max(0, deadline - time.monotonic()))
+            finished = finished and bool(botFinished)
+        return finished
+
+    def botCanSend():
+        """run_macro.command stops the bot and the queue's process together with the app."""
+        try:
+            discordMessageQueue.qsize()
+            return bool(discordBotProc and discordBotProc.is_alive())
+        except (EOFError, OSError, NameError):
+            return False
+        except NotImplementedError:
+            return True
+
     def onExit():
+        for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+            if sig is not None:
+                signal.signal(sig, signal.SIG_IGN)  # a second one must not cut the cleanup short
+        sessionOpen = sessionWatch.active  # also true while a Stop is still making its report
+        stopReportQueued = sessionWatch.reportQueued
         try:
             # before the children go, so they can hand over their last capture totals
             diagnostics.stop("app closed", wait=True)
         except Exception as error:
-            print(f"Could not finish the diagnostics session: {error}")
+            terminal.warn(f"Could not finish the diagnostics session: {error}")
         stopStandbyKeepAwake()
         try:
             # let the macro process see the stop and clean up before stopApp ends it
@@ -253,7 +306,7 @@ def runApp(macroTarget):
         try:
             stopApp()
         except Exception as e:
-            print(f"Error during shutdown cleanup: {e!r}")
+            terminal.warn(f"Error during shutdown cleanup: {e!r}")
         displaySession.close()
         gui.closeWindow()
         # Reset timed bear quest states on exit so macro resumes checking next run
@@ -265,6 +318,24 @@ def runApp(macroTarget):
             settingsManager.saveSettingFile("black_bear_quest_state", 0, settingsManager.getUserDataPath("timings.txt"))
         except Exception:
             pass
+        # The macro has stopped and released its keys. The Discord bot still runs, as it may carry the report.
+        botMessages = None
+        reportSent = False
+        if not botCanSend():
+            botMessages = logger.discordMessageQueue = queue.Queue()  # sent from here instead
+        if sessionOpen:
+            # Reading the screen could bring Roblox to the front just as the user closes the app.
+            session_end.sendSessionReport(logger, setdat, time.time(), readScreen=False)
+        try:
+            reportSent = finishDiscordMessages()
+            if botMessages is not None:
+                reportSent = session_end.sendBotMessages(logger, setdat, botMessages, 15) and reportSent
+            if discordBotProc and not botCanSend() and (stopReportQueued or botMessages is None):
+                reportSent = False  # the report was with the bot, which is gone
+        except Exception as error:
+            terminal.warn(f"Could not finish sending Discord messages: {error!r}")
+        if reportSent:
+            sessionWatch.end()  # otherwise the helper sends the report once the app is gone
         try:
             if discordBotProc and discordBotProc.is_alive():
                 discordBotProc.terminate()
@@ -309,11 +380,46 @@ def runApp(macroTarget):
         release_inputs()
         release_inputs()
     
+    def stopRestarting(message, reason):
+        nonlocal macroProc, macroProcStartedAt, nextRestartAt
+        release_inputs()
+        if macroProc and macroProc.is_alive():
+            killProcess(macroProc)
+            macroProc.join(timeout=2)
+        logger.webhook("", message, "red", ping_category="ping_critical_errors")
+        diagnostics.stop(reason)
+        sessionWatch.end()
+        macroProc = None
+        macroProcStartedAt = 0.0
+        nextRestartAt = 0.0
+        run.value = 3
+        showRunState(3)
+        # No restart owns the session resources now. The normal stop
+        # path tears the stream down in stopApp(), so a public tunnel
+        # must not outlive a session that gave up on restarting.
+        stream.stop()
+        # No restart owns the virtual display now, so release it.
+        displaySession.close()
+
+    def rejoinAfterRobloxClosed():
+        nonlocal disconnectDetected, robloxClosedRestarts, robloxConfirmedClosed
+        if disconnectDetected:
+            return
+        robloxClosedRestarts += 1
+        if robloxClosedRestarts <= len(CRASH_RESTART_DELAYS):
+            disconnectDetected = robloxConfirmedClosed = True
+            return
+        stopRestarting(f"Macro stopped after Roblox closed {robloxClosedRestarts} times in a row. Check that Roblox opens before starting again.",
+                       "macro stopped after repeated Roblox closures")
+
     def startMacroProcess():
-        nonlocal disconnectDetected
-        # both belong to the previous process
-        disconnectDetected = False
+        nonlocal disconnectDetected, robloxPlayingChecks, robloxConfirmedClosed
+        # all belong to the previous process, and one that ended around a rejoin left
+        # "rejoining", which would hide this one's disconnects
+        disconnectDetected = robloxConfirmedClosed = False
+        robloxPlayingChecks = 0
         stoppingPid.value = 0
+        status.value = ""
         proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), kwargs={"stoppingPid": stoppingPid}, daemon=True)
         proc.start()
         diagnostics.labelProcess(proc.pid, "macro")
@@ -326,7 +432,7 @@ def runApp(macroTarget):
                     stderr=subprocess.DEVNULL,
                 )
             except OSError as error:
-                print(f"Failed to start macro keep-awake process: {error}")
+                terminal.warn(f"Failed to start macro keep-awake process: {error}")
         return proc
 
     def showRunState(state):
@@ -336,7 +442,8 @@ def runApp(macroTarget):
         except Exception:
             pass  # eel may not be ready yet
 
-    atexit.register(onExit)
+    _exitHandlers.append(onExit)
+    atexit.register(shutDown)
     # run_macro.command stops the app with SIGTERM, and closing the Terminal window sends SIGHUP
     # (Windows has no SIGHUP). Exit through SystemExit so onExit still stops the macro and releases keys.
     for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
@@ -360,7 +467,7 @@ def runApp(macroTarget):
     # Start keyboard listener after GUI launch to ensure it's on the main thread (required on macOS)
     # This prevents TIS/TSM errors on macOS
     start_keyboard_listener_fn()
-    print("Keyboard listener started successfully")
+    terminal.info("Ready. Start the macro from the window or with its hotkey")
     
     #color profile, screen recording and keyboard access only apply to macOS
     if sys.platform == "darwin":
@@ -390,7 +497,7 @@ def runApp(macroTarget):
                 messageBox.msgBox(title="Full Keyboard Access", text = "Full Keyboard Access is enabled. The macro will not work properly\
                     \nTo disable it, go to System Settings -> Accessibility -> Keyboard -> uncheck 'Full Keyboard Access'")
         except Exception as e:
-            print("Error reading Full Keyboard Access:", e)
+            terminal.warn(f"Could not read Full Keyboard Access: {e}")
 
         Thread(target=offerFastCapture, name="fast-capture-offer", daemon=True).start()
 
@@ -438,12 +545,13 @@ def runApp(macroTarget):
                             'channel_id': webhookModule.last_channel_id,
                             'search_text': 'Stream URL'
                         })
-                        print("Pin request queued for stream URL message")
+                        terminal.debug("Pin request queued for stream URL message")
                     except Exception as e:
-                        print(f"Error queueing pin request: {e}")
+                        terminal.warn(f"Error queueing pin request: {e}")
 
         def postStreamFailed():
-            logger.webhook("", 'Stream could not start. Check terminal for more info', "red", ping_category="ping_critical_errors", route_category="stream")
+            logger.webhook("", 'Stream could not start. Check terminal for more info', "red", ping_category="ping_critical_errors", route_category="stream",
+                           appLog=("Stream", f"The stream could not start. The reason is in {app_log.detailsPlace()}."))
 
         def waitForStreamURL(launch):
             # The tunnel retries in the background, so watch this launch until it
@@ -599,6 +707,7 @@ def runApp(macroTarget):
             except Exception:
                 pass
             if run.value != 3:
+                sessionWatch.end()
                 run.value = 0
                 stopApp()
                 run.value = 3
@@ -613,7 +722,7 @@ def runApp(macroTarget):
             try:
                 appManager.closeApp("Roblox")
             except RuntimeError as exc:
-                print(f"Could not close Roblox: {exc}")
+                terminal.warn(f"Could not close Roblox: {exc}")
             duration_text = "until disabled" if duration_seconds is None else f"for {duration_seconds / 60:g} minute(s)"
             logger.webhook(
                 "Macro Standby Enabled",
@@ -681,16 +790,7 @@ def runApp(macroTarget):
             gui_settings_cache = settingsManager.loadAllSettings()
             last_gui_settings_load = current_time
         setdat = gui_settings_cache
-        logger.enableWebhook = logModule.delivery_uses_webhook(setdat)
-        logger.enableDiscordBot = logModule.delivery_uses_bot_messages(setdat)
-        logger.webhookURL = logModule.get_default_delivery_route(setdat)
-        logger.routeSettings = logModule.build_route_settings(setdat)
-        logger.sendScreenshots = setdat.get("send_screenshot", True)
-        logger.hourlyReportOnly = setdat.get("only_send_hourly_report", False)
-        logger.discordUserID = setdat.get("discord_user_id", "")
-        logger.pingSettings = {
-            key: value for key, value in setdat.items() if str(key).startswith("ping_")
-        }
+        session_end.applySettings(logger, setdat)
         processStreamControlCommands(setdat)
 
         if autoStopStartTime is not None and run.value in (2, 4, 6):
@@ -720,20 +820,20 @@ def runApp(macroTarget):
             # Keep discord.py out of the GUI process; only the bot process imports it.
             from modules.discord_bot.startBot import startDiscordBot
             if discordBotProc is not None and discordBotProc.is_alive():
-                print("Detected change in discord bot token or command style, killing previous bot process")
+                terminal.info("Discord bot token or command style changed, restarting the bot")
                 discordBotProc.terminate()
                 discordBotProc.join(timeout=2)
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
-            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks), daemon=True)
+            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks), kwargs={"logQueue": logQueue}, daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
             prevDiscordCommandStyle = currentDiscordCommandStyle
             discordBotStartedAt = current_time
             discordBotProc.start()
             diagnostics.labelProcess(discordBotProc.pid, "discord bot")
         elif not shouldRunDiscordBot and discordBotProc is not None and discordBotProc.is_alive():
-            print("Discord bot mode disabled, stopping bot process")
+            terminal.info("Discord bot turned off, stopping it")
             discordBotProc.terminate()
             discordBotProc.join(timeout=2)
             if discordBotProc.is_alive():
@@ -746,9 +846,9 @@ def runApp(macroTarget):
         discord_rp_enabled = setdat.get("discord_rich_presence", False)
         
         if richPresenceManager is None and discord_rp_enabled:
-            richPresenceManager = RichPresenceManager(status, enabled=True, presence_value=presence)
+            richPresenceManager = RichPresenceManager(status, enabled=True, presence_value=presence, run_value=run)
             richPresenceManager.start()
-            print("Discord Rich Presence started")
+            terminal.info("Discord Rich Presence started")
         elif richPresenceManager is not None:
             richPresenceManager.set_enabled(discord_rp_enabled)
             run_value = run.value
@@ -762,11 +862,23 @@ def runApp(macroTarget):
                     status.value = "idle_main_menu"
             elif run_value == 6:  # Paused
                 if status.value != "paused":
+                    statusBeforePause = status.value
                     status.value = "paused"
+            elif status.value == "paused":
+                # The macro only sets its status when it changes, and a rejoin's is needed below.
+                status.value = statusBeforePause
 
         # Stream, Discord and presence operations can block while a hotkey changes run.
         run_value = run.value
-        if run_value != prevRunState:
+        resumeHeld = False
+        if prevRunState == 6 and run_value == 2 and virtual_display.active():
+            try:
+                virtual_display.state(wait=False)
+            except virtual_display.DisplayStalled:
+                resumeHeld = True # moving Roblox back would block the app until the helper answers
+            except virtual_display.DisplayError:
+                pass # the resume below reports it
+        if run_value != prevRunState and not resumeHeld:
             # Check for resume (transition from paused to running)
             if prevRunState == 6 and run_value == 2:
                 try:
@@ -774,30 +886,28 @@ def runApp(macroTarget):
                 except Exception:
                     pass
                 if virtual_display.active():
+                    # Stop or Pause must end a wait on a stalled helper.
+                    def interrupted():
+                        gevent.sleep(0.01) # the app window's buttons are only handled when gevent gets to run
+                        return run.value != 2
                     try:
                         # Moves Roblox back onto the virtual display it left on pause.
-                        virtual_display.prepare_window()
-                        virtual_display.command("show")
+                        virtual_display.prepare_window(interrupted)
+                        virtual_display.command("show", cancelled=interrupted)
+                    except virtual_display.DisplayWaitStopped:
+                        continue # handled on the next pass
                     except virtual_display.DisplayError as error:
                         logger.webhook("Virtual Display Error", str(error), "red")
                         run.value = 0
                         continue
+                hidePending = False # only now: a resume ended early still has to hide
                 if run.value == 2:
                     logger.webhook("Macro Resumed", "Fuzzy Macro", "bright green", route_category="macro_status")
             # Check for pause (transition from running to paused)
             elif prevRunState == 2 and run_value == 6:
                 keyboardModule.releaseMovement()
                 mouse.mouseUp()
-                if virtual_display.active():
-                    try:
-                        # The bundled helper only implements prepare/hide/show/quit.
-                        # Sending release is answered with "Unknown helper command.",
-                        # which stops the macro, so hide the preview instead.
-                        virtual_display.command("hide")
-                    except virtual_display.DisplayError as error:
-                        logger.webhook("Virtual Display Error", str(error), "red")
-                        run.value = 0
-                        run_value = 0
+                hidePending = True
                 if run.value == 6:
                     logger.webhook("Macro Paused", "Use F2 or /resume to continue", "orange", route_category="macro_status")
 
@@ -807,12 +917,25 @@ def runApp(macroTarget):
             showRunState(run.value)
             run_value = run.value
 
+        # The bundled helper only implements prepare/hide/show/quit; sending release is answered with
+        # "Unknown helper command.", which stops the macro, so a pause hides the preview instead.
+        # Retried here rather than waited on. A resume drops it, once it is no longer held by a stall.
+        if hidePending and run.value == 6 and virtual_display.active():
+            try:
+                hidePending = virtual_display.command("hide", wait=False) is False
+            except virtual_display.DisplayError as error:
+                hidePending = False
+                logger.webhook("Virtual Display Error", str(error), "red")
+                run.value = 0
+                run_value = 0
+
         if run_value == 1:
             # Taken first so a start that fails below can't leave the request for the next start.
             # Server Hop runs as a night hop with options, so it shares that mode's behaviour.
             serverHopRun = gui.takeServerHopRequest()
             nightHopRun = gui.takeNightHopRequest() or bool(serverHopRun)
             disconnectDetected = False
+            robloxClosedRestarts = 0
             missingPerms = missingPermissions()
             if missingPerms:
                 names = " and ".join(missingPerms)
@@ -847,7 +970,7 @@ def runApp(macroTarget):
             if setdat.get("enable_stream", False):
                 startStreamIfNeeded(setdat)
 
-            print("starting macro proc")
+            terminal.info("Starting the macro")
             #check if user enabled color-based field drift compensation but sprinkler is not supreme saturator
             #skip when using AI sprinkler model (works with any sprinkler)
             fieldSettings = settingsManager.loadFields()
@@ -882,6 +1005,7 @@ def runApp(macroTarget):
             host_sync(setdat, logger).cancel()  # the macro takes over the alts, so drop a Stop restart still waiting
             #macro proc; the Tools tab asks for a one-off night-hop run, which the macro process reads from the environment
             if nightHopRun:
+                sessionWatch.end()  # a slow Stop can leave the last session's helper, and this run has no report
                 os.environ["FUZZY_NIGHT_HOP"] = "1"
             else:
                 os.environ.pop("FUZZY_NIGHT_HOP", None)
@@ -893,6 +1017,11 @@ def runApp(macroTarget):
             macroProcStartedAt = time.time()
             nextRestartAt = 0.0
             crashRestartCount = 0
+            if not nightHopRun:
+                try:
+                    sessionWatch.begin()
+                except OSError as error:
+                    terminal.warn(f"A force quit won't send the session report: {error}")
 
             macro_version = settingsManager.getMacroVersion()
             macro_mode = "server_hop" if serverHopRun else "night" if nightHopRun else str(setdat.get("macro_mode", "normal") or "normal").strip().lower()
@@ -932,11 +1061,11 @@ def runApp(macroTarget):
                 try:
                     gui.startAlarmsWithMacro()
                 except Exception as error:
-                    print(f"Could not start alarms with the macro: {error}")
+                    terminal.warn(f"Could not start alarms with the macro: {error}")
                 try:
                     gui.hideOnRun()
                 except Exception as error:
-                    print(f"Could not hide the window on run: {error!r}")
+                    terminal.warn(f"Could not hide the window on run: {error!r}")
         elif run_value == 0:
             had_macro_proc = bool(macroProc)
             autoStopStartTime = None
@@ -967,74 +1096,36 @@ def runApp(macroTarget):
                 displaySession.close()
             except Exception:
                 # A cleanup step failing must not leave the GUI on "Stopping..." forever.
-                import traceback
-                print(f"Error stopping the macro:\n{traceback.format_exc()}")
+                terminal.exception("Could not stop the macro cleanly")
                 try:
                     if macroProc and macroProc.is_alive():
                         killProcess(macroProc)
                 except Exception:
                     pass
             finally:
+                # A forced Stop can skip the worker's task cleanup. Retire both
+                # values before Start is accepted again, even during final reporting.
+                try:
+                    presence.value = ""
+                    status.value = ""  # Discord's /status would keep showing the last task
+                except (EOFError, OSError) as error:
+                    terminal.warn(f"Could not clear stopped macro activity: {error}")
                 run.value = 3
                 showRunState(3)
 
             # Standby is an intentional low-power transition, not a completed
             # farming session, so do not generate a final report for it.
             if not had_macro_proc or standbyState.active or nightHopRun:
+                sessionWatch.end()
                 continue
 
             # Generate and send final report AFTER stopping inputs
-            try:
-                print("Generating final report...")
-                from modules.reports.final import FinalReport
-                
-                finalReportObj = FinalReport()
-                sessionStats = finalReportObj.generateFinalReport(setdat, stop_time=time.time())
-                try:
-                    from modules.reports.vicious import send_report
-                    send_report(logger, finalReportObj.hourlyReport, session=True)
-                except Exception as exc:
-                    print(f"Error sending Vic Hop session report: {exc}")
-                
-                if sessionStats and os.path.exists("finalReport.png"):
-                    sessionTime = sessionStats.get("total_session_time", 0)
-                    hours = int(sessionTime / 3600)
-                    minutes = int((sessionTime % 3600) / 60)
-                    seconds = int(sessionTime % 60)
-                    if hours > 0:
-                        timeStr = f"{hours}h {minutes}m {seconds}s"
-                    elif minutes > 0:
-                        timeStr = f"{minutes}m {seconds}s"
-                    else:
-                        timeStr = f"{seconds}s"
-                    
-                    totalHoney = sessionStats.get("total_honey", 0)
-                    avgHoneyPerHour = sessionStats.get("avg_honey_per_hour", 0)
-                    
-                    # Add "Estimated" label if session was less than 1 hour
-                    avgLabel = "Est. Avg/Hour" if sessionTime < 3600 else "Avg/Hour"
-                    description = f"Runtime: {timeStr}\nTotal Honey: {millify(totalHoney)}\n{avgLabel}: {millify(avgHoneyPerHour)}"
-                    
-                    logger.finalReport("Session Complete", description, "purple", fields=getattr(finalReportObj, "lastEmbedFields", None))
-                    print("Final report sent successfully")
-
-                    item_path = getattr(finalReportObj, "lastItemReportPath", None)
-                    if item_path and os.path.exists(item_path):
-                        logger.itemReport(
-                            "Item Monitor",
-                            "",
-                            "purple",
-                            fields=getattr(finalReportObj, "lastItemEmbedFields", None),
-                            imagePath=item_path,
-                        )
-                        print("Item monitor report sent successfully")
-                else:
-                    print("Failed to generate final report - no data available")
-                    
-            except Exception as e:
-                print(f"Error generating final report: {e}")
-                import traceback
-                traceback.print_exc()
+            botWasUp = botCanSend()
+            session_end.sendSessionReport(logger, setdat, time.time())
+            sessionWatch.active = False
+            # The helper stays while the report may still be waiting, so /close or a kill can't lose it.
+            if finishDiscordMessages(10) and botCanSend() == botWasUp:
+                sessionWatch.end()
         # a macro that is already stopping itself is left to finish
         elif run_value == 4 or (run_value == 2 and disconnectDetected and not (macroProc and macroProc.pid == stoppingPid.value)): #disconnected
             if macroProc and macroProc.is_alive():
@@ -1052,7 +1143,7 @@ def runApp(macroTarget):
                     report.addHourlyStat("disconnects", 1)
                     report.saveHourlyReportData()
                 except Exception as exc:
-                    print(f"Could not record disconnect in report stats: {exc}")
+                    terminal.warn(f"Could not record disconnect in report stats: {exc}")
                 disconnectDetected = False
             logger.webhook("","Disconnected", "red", "screen", ping_category="ping_disconnects")
             #release held input before Roblox quits, otherwise WindowServer can hang on the orphaned gesture
@@ -1060,11 +1151,13 @@ def runApp(macroTarget):
             mouse.mouseUp()
             time.sleep(0.2)
             try:
-                appManager.closeApp("Roblox")
+                # Roblox may have been reopened since it was seen closed; /rejoin still closes it.
+                if run_value == 4 or not robloxConfirmedClosed:
+                    appManager.closeApp("Roblox")
                 # Closing can take 15 seconds, so the pause starts once Roblox is gone.
                 disconnectPopupIgnoredUntil = time.time() + 120
             except RuntimeError as exc:
-                print(f"Could not close Roblox: {exc}")
+                terminal.warn(f"Could not close Roblox: {exc}")
                 # The old pop-up is still up, so check for it again instead of waiting out the pause.
                 disconnectPopupIgnoredUntil = 0
             # Stop can arrive while Roblox is closing. A paused reconnect (6)
@@ -1082,14 +1175,47 @@ def runApp(macroTarget):
                 showRunState(2)
         # Note: run.value == 6 (paused) is handled in the macro process loop - it waits for resume
         
-        if virtual_display.active() and run.value in (2, 6):
+        displayStalled = False
+        if not (virtual_display.active() and run.value in (2, 6)):
+            displayCheck = None
+        elif displayCheck:
+            displayStalled = True
+            checkedProc, checkThread, closed, displayError = displayCheck
+            if not checkThread.is_alive():
+                displayCheck = None
+                # A replacement started meanwhile has nothing to do with this error.
+                if checkedProc is macroProc:
+                    if closed != [True]:
+                        # A rejoin can reopen Roblox before the check ends, so only an error still there stops it.
+                        try:
+                            virtual_display.state(wait=False)
+                        except virtual_display.DisplayStalled:
+                            pass # the next pass handles it
+                        except virtual_display.DisplayError as error:
+                            logger.webhook("Virtual Display Error", str(error), "red")
+                            run.value = 0
+                    # A rejoin reopens Roblox itself, so its failed attempts don't count as restarts.
+                    elif run.value == 2 and (statusBeforePause if status.value == "paused" else status.value) != "rejoining":
+                        rejoinAfterRobloxClosed()
+        else:
+            displayError = None
             try:
-                virtual_display.state()
+                virtual_display.state(wait=False)
+            except virtual_display.DisplayStalled as error:
+                # Waiting here would hold up Stop and Pause. A helper that has exited can't recover.
+                displayStalled = True
+                if displaySession.process and displaySession.process.poll() is not None:
+                    displayError = error
             except virtual_display.DisplayError as error:
+                displayError = error
+            if displayError:
                 release_inputs()
-                logger.webhook("Virtual Display Error", str(error), "red")
-                run.value = 0
-                continue
+                displayStalled = True
+                # Finding out whether Roblox closed takes seconds, so Stop and Pause stay live meanwhile.
+                closed = []
+                checkThread = Thread(target=lambda result=closed: result.append(virtual_display.roblox_closed()), daemon=True)
+                checkThread.start()
+                displayCheck = (macroProc, checkThread, closed, str(displayError))
 
         # Check for crash (non-zero exitcodes). This must be independent of the
         # display health check above: the helper is owned by this process and can
@@ -1098,7 +1224,9 @@ def runApp(macroTarget):
         # Pause and standby keep seeing a running session during the backoff.
         # The restart itself is a deadline checked on later ticks; blocking here
         # would hold up the logQueue, /standby and auto-stop handling.
-        if run.value == 2 and macroProc and not macroProc.is_alive() and macroProc.exitcode:
+        if run.value == 2 and macroProc and not macroProc.is_alive() and macroProc.exitcode == virtual_display.ROBLOX_CLOSED_EXIT:
+            rejoinAfterRobloxClosed()
+        elif run.value == 2 and macroProc and not macroProc.is_alive() and macroProc.exitcode:
             if nextRestartAt == 0.0:
                 extra = ""
                 if macroProc.exitcode < 0:
@@ -1108,7 +1236,7 @@ def runApp(macroTarget):
                     except ValueError:
                         signame = str(signum)
                     extra = f" (terminated by signal {signame})"
-                print(f"Macro process exited{extra}")
+                terminal.error(f"The macro stopped unexpectedly after {terminal.duration(time.time() - macroProcStartedAt)}: exit code {macroProc.exitcode}{extra}")
                 # a macro that froze leaves the stacks of every thread here (see controls/sleep.py)
                 hangDesc = ""
                 hangPath = settingsManager.getUserDataPath(HANG_FILE)
@@ -1117,10 +1245,11 @@ def runApp(macroTarget):
                         hangTrace = f.read()
                     open(hangPath, "w").close()
                     if hangTrace.strip():
-                        print(hangTrace)
+                        terminal.error("The macro froze. What each of its threads was doing:", details=hangTrace)
                         logModule.logHang(hangTrace)
                         hangDesc = "\nThe macro froze, restarting.\n```\n" + summarize_hang(hangTrace) + "\n```"
-                logger.webhook("","Macro Crashed{0}{1}".format(extra, hangDesc), "red", "screen", ping_category="ping_critical_errors")
+                logger.webhook("","Macro Crashed{0}{1}".format(extra, hangDesc), "red", "screen", ping_category="ping_critical_errors",
+                               appLog=("Macro crashed", f"It {'froze' if hangDesc else 'closed unexpectedly'} after {terminal.duration(time.time() - macroProcStartedAt)}. Details are in errors.log (Config tab, Open Log Folder)."))
                 macroProc.join()
                 release_inputs()
                 time.sleep(0.2)
@@ -1129,23 +1258,13 @@ def runApp(macroTarget):
                     crashRestartCount = 0
                 crashRestartCount += 1
                 if crashRestartCount > len(CRASH_RESTART_DELAYS):
-                    print(f"Macro crashed {crashRestartCount} times in a row; automatic restarts stopped.")
-                    logger.webhook("", f"Macro stopped after {crashRestartCount} rapid crashes. Check the error log before starting again.", "red", ping_category="ping_critical_errors")
-                    diagnostics.stop("macro stopped after repeated crashes")
-                    macroProc = None
-                    macroProcStartedAt = 0.0
-                    nextRestartAt = 0.0
-                    run.value = 3
-                    showRunState(3)
-                    # No restart owns the session resources now. The normal stop
-                    # path tears the stream down in stopApp(), so a public tunnel
-                    # must not outlive a session that gave up on restarting.
-                    stream.stop()
-                    # No restart owns the virtual display now, so release it.
-                    displaySession.close()
+                    terminal.warn(f"Macro crashed {crashRestartCount} times in a row; automatic restarts stopped.")
+                    stopRestarting(f"Macro stopped after {crashRestartCount} rapid crashes. Check the error log before starting again.",
+                                   "macro stopped after repeated crashes")
                 else:
                     restartDelay = getCrashRestartDelay(crashRestartCount)
-                    print(f"Restarting macro in {restartDelay}s (crash {crashRestartCount}/{len(CRASH_RESTART_DELAYS)})")
+                    terminal.info(f"Restarting macro in {restartDelay}s (crash {crashRestartCount}/{len(CRASH_RESTART_DELAYS)})")
+                    app_log.tell("Restarting", f"The macro starts again in {restartDelay} seconds (try {crashRestartCount} of {len(CRASH_RESTART_DELAYS)}).", "orange")
                     nextRestartAt = time.time() + restartDelay
             elif time.time() >= nextRestartAt:
                 nextRestartAt = 0.0
@@ -1156,8 +1275,11 @@ def runApp(macroTarget):
         #show every log message queued since the last tick
         while not logQueue.empty():
             logData = logQueue.get()
+            if logRepeats.skip(logData):
+                continue
             recentLogs.append({key: logData[key] for key in ("time", "title", "desc", "color")})
             gui.log(logData["time"], f"{logData['title']}<br>{logData['desc']}", logData["color"])
+            terminal.appLog(logData)
         # keep only the last 100 entries for the discord bot
         if len(recentLogs) > 100:
             try:
@@ -1185,11 +1307,15 @@ def runApp(macroTarget):
         
         # Only read the screen once a macro process is actually running; during a
         # crash backoff Roblox may be gone and the pending restart owns the window.
-        if run.value == 2 and macroProc and macroProc.is_alive() and time.time() > disconnectCheckAt:
+        if run.value == 2 and macroProc and macroProc.is_alive() and time.time() > disconnectCheckAt and not displayStalled:
             # checking every few seconds is enough to catch a disconnect
             disconnectCheckAt = time.time() + 5
             disconnected = False
-            if time.time() > disconnectPopupIgnoredUntil:
+            robloxExited = False
+            # A rejoin reads the pop-ups it gets itself, and can wait minutes with one open.
+            # A resume since the presence update above leaves the status on "paused" until the next tick.
+            rejoining = (statusBeforePause if status.value == "paused" else status.value) == "rejoining"
+            if time.time() > disconnectPopupIgnoredUntil and not rejoining:
                 img = adjustImage("./images/menu", "disconnect", screenInfo["display_type"])
                 try:
                     wmx, wmy, wmw, wmh = getWindowSize("roblox roblox")
@@ -1203,15 +1329,28 @@ def runApp(macroTarget):
             # It runs during the pop-up's 2 minute pause, since only the replacement macro's own window counts.
             # macOS has no pop-up either when Roblox crashes or is quit, so it checks for the process instead.
             if sys.platform in ("win32", "darwin"):
-                if appManager.hasRobloxWindow() if sys.platform == "win32" else isRobloxPlayerRunningMac():
+                robloxOpen = appManager.hasRobloxWindow() if sys.platform == "win32" else isRobloxPlayerRunningMac()
+                # A launch that fails stays "rejoining", so only a macro that got into the game clears the count.
+                robloxPlayingChecks = robloxPlayingChecks + 1 if robloxOpen and not rejoining else 0
+                if robloxPlayingChecks >= 12: #about a minute
+                    robloxClosedRestarts = 0
+                if robloxOpen:
                     robloxWindowSeenBy, robloxWindowMisses = macroProc, 0
-                elif robloxWindowSeenBy is macroProc and status.value != "rejoining":
+                elif robloxWindowSeenBy is macroProc and not rejoining:
                     robloxWindowMisses += 1
                     if robloxWindowMisses >= 2:
                         robloxWindowSeenBy = None
-                        disconnected = True
-            if disconnected:
-                print("disconnected")
-                disconnectDetected = True
+                        # On the virtual display an exited macOS process has nothing to close, and its restarts
+                        # are limited. Elsewhere it is an ordinary disconnect.
+                        if sys.platform == "darwin" and virtual_display.active():
+                            robloxExited = True
+                        else:
+                            disconnected = True
+            if disconnected or robloxExited:
+                terminal.warn("Roblox disconnected or closed, rejoining")
+                if robloxExited:
+                    rejoinAfterRobloxClosed()
+                else:
+                    disconnectDetected = True
                 # Keep the detection local so it cannot overwrite a concurrent Stop.
                 disconnectPopupIgnoredUntil = time.time() + 120

@@ -15,6 +15,7 @@ from typing import Optional
 
 import discord
 from discord.ext import commands
+from modules.logging import terminal
 
 IS_LEGACY = int(discord.__version__.split(".")[0]) < 2
 PREFIX = "fuzz!"
@@ -38,7 +39,7 @@ def make_bot(intents):
 
     return PrefixBot(command_prefix=PREFIX, intents=intents)
 INTERACTIVE_UNAVAILABLE = (
-    "ℹ️ Buttons, menus, and forms aren't available on this macOS version. "
+    "ℹ️ Buttons, menus, and forms aren't available in Prefix mode. "
     "Use the macro's GUI or the text commands in `" + PREFIX + "help` instead."
 )
 
@@ -293,4 +294,4 @@ def attach(bot):
         if isinstance(error, (commands.MissingRequiredArgument, commands.BadArgument, commands.TooManyArguments)):
             await ctx.send(f"❌ Usage: {ctx.command.usage}")
             return
-        print(f"Discord command error: {error}")
+        terminal.warn(f"Discord command error: {error}")

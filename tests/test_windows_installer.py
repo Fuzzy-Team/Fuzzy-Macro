@@ -1,0 +1,78 @@
+"""Exercise the Windows installer's Python probe without running the batch file."""
+import hashlib
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+INSTALLER = Path(__file__).resolve().parents[1] / "install_dependencies.bat"
+
+# Simulate the interpreter build and host independently. Use CPython's real Windows
+# sysconfig.get_platform() branch, but do not pretend to run Windows or CMD.
+PROBE_ENV = """
+import os, platform, struct, sys, sysconfig
+from types import SimpleNamespace
+
+probe, minor, build, host = sys.argv[1:]
+sysconfig.os = SimpleNamespace(name='nt')
+sys.platform = 'win32'
+sys.version_info = (3, int(minor), 0, 'final', 0)
+sys.version = f'3.{minor}.0 (tags/v3.{minor}.0) [MSC v.1938 {32 if build == "Intel" else 64} bit ({build})]'
+platform.machine = lambda: host
+os.environ['PROCESSOR_ARCHITECTURE'] = host
+struct.calcsize = lambda fmt: 4 if build == 'Intel' else 8
+exec(compile(probe, 'install_dependencies.bat:VERSION_CHECK', 'exec'))
+"""
+
+
+class WindowsInstallerProbeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        source = INSTALLER.read_bytes()
+        print(f"{INSTALLER.name} sha256: {hashlib.sha256(source).hexdigest()}", flush=True)
+        (probe,) = re.findall(rb'^set "VERSION_CHECK=(.*)"\r?$', source, re.MULTILINE)
+        cls.probe = probe.decode("ascii")
+
+    def check_probe(self, minor, build, host, expected):
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", PROBE_ENV, self.probe, str(minor), build, host],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.returncode, expected, f"Python 3.{minor} {build} on {host}")
+
+    def test_compatible_x64_versions(self):
+        for minor in (9, 10, 11, 12):
+            with self.subTest(minor=minor):
+                self.check_probe(minor, "AMD64", "AMD64", 0)
+
+    def test_emulated_x64_on_arm64_host(self):
+        self.check_probe(12, "AMD64", "ARM64", 0)
+
+    def test_native_arm64_on_arm64_host(self):
+        self.check_probe(12, "ARM64", "ARM64", 1)
+
+    def test_x86_on_x64_host(self):
+        self.check_probe(12, "Intel", "AMD64", 1)
+
+    def test_x64_versions_outside_range(self):
+        for minor in (8, 13):
+            with self.subTest(minor=minor):
+                self.check_probe(minor, "AMD64", "AMD64", 1)
+
+
+class WindowsBitmapMatcherTests(unittest.TestCase):
+    def test_x64_python_on_an_arm_pc_loads_the_x64_matcher(self):
+        from modules import bitmap_matcher
+
+        minor = sys.version_info.minor
+        with patch.object(sys, "platform", "win32"), patch.object(bitmap_matcher, "EXTENSION", ".pyd"), \
+                patch("sysconfig.get_platform", return_value="win-amd64"), \
+                patch("platform.machine", return_value="ARM64"):
+            found = bitmap_matcher.find_compatible_so()
+        self.assertEqual(found and found.name, f"bitmap_matcher_py3{minor}_x86_64.pyd")
+
+if __name__ == "__main__":
+    unittest.main()

@@ -10,6 +10,17 @@ QUEST_GIVERS = ("polar bear", "brown bear", "black bear", "honey bee", "bucko be
                 "panda bear", "science bear", "mother bear", "onett", "spirit bear")
 # Givers with a fixed list of quests that ends: they are switched off after the last one.
 FIXED_LINE_GIVERS = ("panda bear", "science bear", "mother bear", "onett", "spirit bear")
+# Listed beside a giver's normal quest, so finishing one says nothing about where their line is
+BEESMAS_LINE_QUESTS = ("onett's yard art on the lid", "panda bear's snowbear", "science bear's beesmas lights")
+
+
+def empty_hand_in_switch_off(title, last_title, submitting, empty_count):
+    """After a visit that brought no quest: "off" saves the giver off, "skip" leaves them for this run, None waits."""
+    if submitting and title == last_title:
+        return "off"
+    if (submitting and title in BEESMAS_LINE_QUESTS) or empty_count >= 3:
+        return "skip"
+    return None
 # Hive bees needed before a giver talks to you; givers above the config's bee count stay locked.
 QUEST_GIVER_MIN_BEES = {"panda bear": 5, "science bear": 10, "onett": 30, "spirit bear": 35}
 # Items quest rows can use: key -> (inventory name, setting that allows it, when the macro uses it).

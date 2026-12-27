@@ -1,4 +1,8 @@
+import importlib.util
 import json
+from pathlib import Path
+import sys
+from types import ModuleType
 from unittest import mock
 
 import pytest
@@ -93,6 +97,121 @@ def profiles(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.mark.parametrize("import_settings, shape, stored, filename, fallback", [
+    (False, "pineskirt", "pineskirt", "PineSkirt.py", False),
+    (True, "pineskirt", "pineskirt", "PineSkirt.py", False),
+    (True, "PineSkirt", "PineSkirt", "PineSkirt.py", False),
+    (True, "pine_dupe_v12", "pine_dupe", "pine_dupe.py", False),
+    (False, "e_lol", "e_lol", "e_lol.py", False),
+    (True, "not-installed", "auryn", "auryn.py", False),
+    (False, "not-installed", "not-installed", "e_lol.py", True),
+])
+def test_gather_pattern_filename_after_reload(profiles, monkeypatch, import_settings, shape, stored, filename, fallback):
+    project = Path(settingsManager.getProjectRoot())
+    patterns = profiles / "settings" / "patterns"
+    monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: str(patterns))
+    settingsManager.ensureDefaultPatterns()
+    defaults = profiles / "settings" / "defaults" / "patterns"
+    defaults.mkdir(parents=True)
+    (defaults / "e_lol.py").write_bytes((patterns / "e_lol.py").read_bytes())
+
+    keyboard_module = ModuleType("modules.controls.keyboard")
+    keyboard_module.keyboard = mock.Mock()
+    spec = importlib.util.spec_from_file_location("gather_session_test", project / "src/modules/gather_session.py")
+    gather = importlib.util.module_from_spec(spec)
+    with mock.patch.dict(sys.modules, {keyboard_module.__name__: keyboard_module}):
+        spec.loader.exec_module(gather)
+    # Record the real file the runner reads without compiling or executing its movement code.
+    monkeypatch.setattr(gather, "compile", lambda source, path, mode: Path(path), raising=False)
+    monkeypatch.setattr(gather, "exec", lambda path, ns: ns.update(opened=path), raising=False)
+
+    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
+    monkeypatch.setattr(settingsManager, "profileName", "roundtrip")
+    settingsManager.initializeMacroProfile("roundtrip")
+    field = settingsManager.loadSettings()["fields"][0]
+    assert field == "pine tree"
+    settingsManager.saveGatherEntry(0, field, {**settingsManager.loadGatherEntry(0), "shape": shape})
+    if import_settings:
+        exported = settingsManager.exportFieldSettings(field, 0)
+        assert json.loads(exported)["settings"]["shape"] == shape
+        result = settingsManager.importFieldSettings(field, exported, 0)
+        assert result["success"]
+        assert result["missing_patterns"] == (["'not-installed' → 'auryn'"] if shape == "not-installed" else [])
+
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    profile = settingsManager.loadMacroProfile("roundtrip")
+    assert not profile["errors"]
+    entry = gather.gather_entries(profile["profile_settings"], profile["fields"], field)[0][1]
+    assert entry["shape"] == stored
+    alerts = []
+    runner = gather.GatherPatternRunner(profiles, entry["shape"], lambda name, error: alerts.append(name))
+    namespace = {}
+    assert runner.run_cycle(namespace) == ("e_lol" if fallback else stored)
+    assert namespace["opened"] == (defaults if fallback else patterns) / filename
+    assert alerts == ([shape] if fallback else [])
+    assert keyboard_module.keyboard.releaseMovement.call_count == int(fallback)
+
+
+@pytest.mark.parametrize("method", ["create", "duplicate", "fuzzy_import", "natro_import"])
+def test_new_profiles_reject_dot_prefixed_names(profiles, method):
+    assert settingsManager.createProfile("source")[0]
+    if method == "create":
+        result = settingsManager.createProfile("  .Evening  ")
+    elif method == "duplicate":
+        result = settingsManager.duplicateProfile("source", ".evening")
+    elif method == "fuzzy_import":
+        ok, content, _ = settingsManager.exportProfile("source")
+        assert ok
+        result = settingsManager.importProfileContent(content, ".evening")
+    else:
+        ini = "[Gather]\nFieldName1=Sunflower\nFieldPattern1=Squares\n"
+        result = settingsManager.importNatroConfig(ini, ".evening")
+
+    ok, message = result
+    assert (ok, message, sorted(p.name for p in profiles.iterdir())) == (
+        False, "Profile name cannot start with a dot", ["source"],
+    )
+
+
+@pytest.mark.parametrize("name", [".", ".."])
+def test_new_profiles_still_reject_special_directory_names(profiles, name):
+    assert settingsManager.createProfile(name) == (False, "Invalid profile name")
+    assert not list(profiles.iterdir())
+
+
+def test_existing_hidden_profile_can_still_be_read_and_copied(profiles):
+    settingsManager.ensureProfileFiles(".legacy")
+    settings_file = profiles / ".legacy" / "settings.txt"
+    original = settings_file.read_bytes()
+
+    assert not settingsManager.loadMacroProfile(".legacy")["errors"]
+    assert settingsManager.listProfiles() == []
+    ok, message = settingsManager.duplicateProfile(".legacy", " Evening.v2 ")
+    assert ok, message
+    assert settingsManager.listProfiles() == ["evening.v2"]
+    assert (profiles / "evening.v2" / "settings.txt").read_bytes() == original
+    assert settings_file.read_bytes() == original
+
+
+@pytest.mark.parametrize("shape, installed", [
+    ("Fuzzy_AI_Gather", "fuzzy_ai_gather"),
+    ("BLOOMS_AI", "blooms_ai"),
+])
+def test_importing_an_ai_pattern_in_another_case_stores_its_id(profiles, monkeypatch, shape, installed):
+    patterns = profiles / "patterns"
+    patterns.mkdir()
+    (patterns / f"{installed}.py").write_text("")
+    monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: str(patterns))
+    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
+    monkeypatch.setattr(settingsManager, "profileName", "roundtrip")
+    settingsManager.initializeMacroProfile("roundtrip")
+
+    result = settingsManager.importFieldSettings("pine tree", json.dumps({"shape": shape}), 0)
+
+    assert result["success"] and not result["missing_patterns"]
+    assert settingsManager.loadGatherEntry(0)["shape"] == installed
+
+
 def import_profile(**sections):
     data = {"profile_name": "shared", "settings": {}, "fields": {}, "generalsettings": {}, **sections}
     ok, message = settingsManager.importProfileContent(json.dumps(data), "shared")
@@ -154,6 +273,39 @@ def test_natro_import_keeps_one_line_per_setting(profiles):
     assert not settingsManager._getMacroProfileStore().load("shared")["settings"]["webhook_link"]
 
 
+@pytest.mark.parametrize("collect, enabled, loot, wait, warned", [
+    pytest.param("MondoAction=Buff\nMondoSecs=90", True, False, 1.5, False, id="timed-buff"),
+    pytest.param("MondoAction=Buff\nMondoSecs=0", True, False, 0, False, id="zero-second-buff"),
+    pytest.param("MondoAction=Buff", True, False, 2, False, id="default-buff-duration"),
+    pytest.param("MondoSecs=45", True, False, 0.75, False, id="default-action"),
+    pytest.param("MondoAction=Kill\nMondoLootDirection=Random\nMondoSecs=90", True, True, 2, False, id="kill-with-loot"),
+    pytest.param("MondoAction=Kill\nMondoLootDirection=Ignore", False, False, 2, True, id="kill-without-loot"),
+    pytest.param("MondoAction=Tag", False, False, 2, True, id="tag"),
+    pytest.param("MondoAction=Guid", False, False, 2, True, id="guid"),
+])
+def test_natro_mondo_choice_survives_profile_reload(profiles, monkeypatch, collect, enabled, loot, wait, warned):
+    ini = "[Gather]\nFieldName1=Sunflower\nFieldPattern1=Squares\n[Collect]\nMondoBuffCheck=1\n" + collect + "\n"
+    ok, message = settingsManager.importNatroConfig(ini, "shared")
+    assert ok, message
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    loaded = settingsManager.loadMacroProfile("shared")
+    assert not loaded["errors"]
+    settings = loaded["settings"]
+    assert (settings["mondo_buff"], settings["mondo_buff_loot"], settings["mondo_buff_wait"]) == (enabled, loot, wait)
+    assert settings["mondo_buff_damage"] is False
+    assert ("Not carried over: Mondo Buff" in message) is warned
+
+
+def test_natro_disabled_mondo_keeps_fuzzy_defaults(profiles, monkeypatch):
+    ini = "[Gather]\nFieldName1=Sunflower\nFieldPattern1=Squares\n[Collect]\nMondoBuffCheck=0\nMondoAction=Guid\n"
+    ok, message = settingsManager.importNatroConfig(ini, "shared")
+    assert ok, message
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    settings = settingsManager.loadMacroProfile("shared")["settings"]
+    assert (settings["mondo_buff"], settings["mondo_buff_loot"], settings["mondo_buff_wait"]) == (False, True, 2)
+    assert "Mondo Buff" not in message
+
+
 @pytest.mark.parametrize("key,value", [("note", f"1\u2028webhook_link={URL}"), ("x\nwebhook_link", URL),
                                        ("webhook_link=x", URL)])
 def test_writers_refuse_entries_that_would_read_back_differently(profiles, key, value):
@@ -192,3 +344,161 @@ def test_imported_field_settings_can_still_be_saved(profiles, sections):
 def test_import_keeps_superscript_digits(profiles):
     message, loaded = import_profile(settings={"note": "²"}, fields={"sunflower": {"note": "².1"}})
     assert loaded["settings"]["note"] == "²" and "Left out" not in message
+
+
+@pytest.fixture
+def gather_profile(profiles, monkeypatch):
+    bundled_patterns = f"{settingsManager.getSettingsDir()}/defaults/patterns"
+    monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: bundled_patterns)
+    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
+    monkeypatch.setattr(settingsManager, "profileName", "default")
+    settingsManager.initializeMacroProfile()
+
+
+def test_gather_json_import_uses_exported_width_instead_of_slot_preset(gather_profile, monkeypatch):
+    source, target = settingsManager.loadSettings()["fields"][:2]
+    raw = settingsManager.exportFieldSettings(source, 0)
+    exported = json.loads(raw)["settings"]
+    assert "pattern_presets" not in exported
+
+    original = settingsManager.loadGatherEntry(1)
+    settingsManager.saveGatherEntry(1, target, {**original, "width": 5})
+    settingsManager.saveGatherEntry(1, target, {**settingsManager.loadGatherEntry(1), "shape": exported["shape"]})
+    settingsManager.saveGatherEntry(1, target, {**settingsManager.loadGatherEntry(1), "width": 6})
+    settingsManager.saveGatherEntry(1, target, {**settingsManager.loadGatherEntry(1), "shape": original["shape"]})
+    assert settingsManager.loadGatherEntry(1)["width"] == 5
+
+    result = settingsManager.importFieldSettings(target, raw, 1)
+    assert result["success"] and not result["missing_patterns"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    imported = settingsManager.loadGatherEntry(1)
+    assert imported["shape"] == exported["shape"]
+    assert imported["width"] == exported["width"]
+    assert imported["pattern_presets"][imported["shape"]]["width"] == exported["width"]
+    assert imported["pattern_presets"][original["shape"]]["width"] == 5
+    assert settingsManager.loadGatherEntry(0)["width"] == exported["width"]
+
+
+def test_gather_json_import_uses_exported_shift_lock_instead_of_nested_preset(gather_profile, monkeypatch):
+    source, target = settingsManager.loadSettings()["fields"][:2]
+    original = settingsManager.loadGatherEntry(0)
+    settingsManager.saveGatherEntry(0, source, original)
+    settingsManager.saveBasicGatherSlot(0, source, source, True, shift_lock=False)
+    raw = settingsManager.exportFieldSettings(source, 0)
+    exported = json.loads(raw)["settings"]
+    assert exported["shift_lock"] is False
+    assert exported["pattern_presets"][exported["shape"]]["shift_lock"] is True
+
+    result = settingsManager.importFieldSettings(target, raw, 1)
+    assert result["success"] and not result["missing_patterns"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    imported = settingsManager.loadGatherEntry(1)
+    assert imported["shape"] == exported["shape"]
+    assert imported["shift_lock"] is False
+    assert imported["pattern_presets"][imported["shape"]]["shift_lock"] is False
+
+
+def _save_gather_shape(field, shape, **changes):
+    current = settingsManager.loadGatherEntry(1)
+    preset = current.get("pattern_presets", {}).get(shape, {})
+    settingsManager.saveGatherEntry(1, field, {**current, **preset, "shape": shape, **changes})
+
+
+# Unedited Stump export from the bundled profile at 44e516cd25b5c4d6dd4910b9bbbeb28f87f5947a.
+LEGACY_STUMP_EXPORT = '''{
+  "shift_lock": false,
+  "field_drift_compensation": false,
+  "shape": "squares",
+  "size": "s",
+  "width": 2,
+  "invert_lr": false,
+  "invert_fb": false,
+  "turn": "right",
+  "turn_times": 2,
+  "mins": 8,
+  "backpack": 95,
+  "return": "walk",
+  "start_location": "lower right",
+  "distance": 3,
+  "goo": false,
+  "goo_interval": 3
+}'''
+
+
+def test_gather_json_import_keeps_infinite_gathering_omitted_from_legacy_export(gather_profile, monkeypatch):
+    target = settingsManager.loadSettings()["fields"][1]
+    outgoing = settingsManager.loadGatherEntry(1)["shape"]
+    _save_gather_shape(target, "squares")
+    _save_gather_shape(target, "squares", infinite_gather=True, width=6)
+    _save_gather_shape(target, outgoing)
+
+    result = settingsManager.importFieldSettings(target, LEGACY_STUMP_EXPORT, 1)
+    assert result["success"] and not result["missing_patterns"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    saved = settingsManager.loadGatherEntry(1)
+    assert (saved["shape"], saved["width"], saved["infinite_gather"]) == ("squares", 2, True)
+
+    _save_gather_shape(target, outgoing)
+    _save_gather_shape(target, "squares")
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    restored = settingsManager.loadGatherEntry(1)
+    assert (restored["width"], restored["infinite_gather"]) == (2, True)
+
+
+def test_gather_json_import_only_overrides_options_present_in_partial_presets(gather_profile, monkeypatch):
+    target = settingsManager.loadSettings()["fields"][1]
+    outgoing = settingsManager.loadGatherEntry(1)["shape"]
+    _save_gather_shape(target, "lines")
+    _save_gather_shape(target, "lines", width=6, mins=16, infinite_gather=True)
+    _save_gather_shape(target, outgoing)
+
+    raw = json.dumps({"metadata": {}, "settings": {
+        "shape": "lines", "width": "5", "pattern_presets": {"lines": {"width": "7", "mins": "12"}},
+    }})
+    result = settingsManager.importFieldSettings(target, raw, 1)
+    assert result["success"] and not result["missing_patterns"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    saved = settingsManager.loadGatherEntry(1)
+    for actual in (saved, saved["pattern_presets"]["lines"]):
+        assert (actual["width"], actual["mins"], actual["infinite_gather"]) == (5, 12, True)
+
+
+def test_gather_json_import_preserves_omitted_active_setting_on_same_shape(gather_profile, monkeypatch):
+    target = settingsManager.loadSettings()["fields"][1]
+    shape = settingsManager.loadGatherEntry(1)["shape"]
+    _save_gather_shape(target, shape, shift_lock=False)
+    settingsManager.saveBasicGatherSlot(1, target, target, True, shift_lock=True)
+
+    result = settingsManager.importFieldSettings(target, json.dumps({"shape": shape, "width": 6}), 1)
+    assert result["success"] and not result["missing_patterns"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    saved = settingsManager.loadGatherEntry(1)
+    assert saved["width"] == 6
+    assert saved["shift_lock"] is True
+    assert saved["pattern_presets"][shape]["shift_lock"] is True
+
+
+def test_gather_json_import_matches_nested_preset_for_renamed_shape(gather_profile, monkeypatch):
+    target = settingsManager.loadSettings()["fields"][1]
+    raw = json.dumps({"shape": "octo_v4", "pattern_presets": {"octo_v4": {"width": "7"}}})
+    result = settingsManager.importFieldSettings(target, raw, 1)
+    assert result["success"] and not result["missing_patterns"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    saved = settingsManager.loadGatherEntry(1)
+    assert (saved["shape"], saved["width"]) == ("octo", 7)
+    assert saved["pattern_presets"]["octo"]["width"] == 7
+
+
+def test_gather_json_import_without_a_shape_keeps_the_slot_shape(gather_profile, monkeypatch):
+    target = settingsManager.loadSettings()["fields"][1]
+    default_shape = settingsManager.loadGatherEntry(1)["shape"]
+    _save_gather_shape(target, "lines", mins=16)
+
+    result = settingsManager.importFieldSettings(target, json.dumps({"width": 6}), 1)
+
+    assert result["success"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    saved = settingsManager.loadGatherEntry(1)
+    assert default_shape != "lines"
+    assert (saved["shape"], saved["width"], saved["mins"]) == ("lines", 6, 16)
+    assert saved["pattern_presets"]["lines"]["width"] == 6

@@ -3,6 +3,7 @@ import threading
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time
+from modules.logging import terminal
 from modules.macro.game_data import startLocationDimensions
 
 
@@ -69,7 +70,7 @@ class AFBMixin:
             time.sleep(0.1)
         data = data or {}
         if not name in data:
-            print(f"could not find timing for {name}, setting a new one")
+            terminal.debug(f"No saved time for {name} yet, starting a new one")
             self.saveAFB(name)
             return time.time()
         return data[name]
@@ -77,7 +78,7 @@ class AFBMixin:
     def hasAFBRespawned(self, name, cooldown, applyMobRespawnBonus = False, timing = None):
         if timing is None: timing = self.getAFBtiming(name)
         if not isinstance(timing, float) and not isinstance(timing, int):
-            print(f"Timing is not a valid number? {timing}")
+            terminal.warn(f"The saved time for {name} is not a number: {timing}")
             timing = 0 #treat a corrupted entry as never done
         return self.hasRespawned(name, cooldown, applyMobRespawnBonus, timing)
 
@@ -105,7 +106,11 @@ class AFBMixin:
         if glitterslot == 0 and glitterCoords:
             if is_stopped():
                 return False
-            self.useItemInInventory(x=glitterCoords[0], y=glitterCoords[1], closeInventoryAfter=False)
+            if self.useItemInInventory(x=glitterCoords[0], y=glitterCoords[1], closeInventoryAfter=False) is None:
+                self.toggleInventory("close")
+                # the box couldn't be confirmed: go back to dice, or every gather would be interrupted to try again
+                self.AFBglitter = self.cAFBglitter = False
+                return False
             if is_stopped():
                 return False
             if self.goToField(targetField) is False:
@@ -141,6 +146,9 @@ class AFBMixin:
                     self.toggleInventory("close")
                 return False
             if is_stopped():
+                return False
+            if results.get("glitter") is None:
+                self.AFBglitter = self.cAFBglitter = False  # not confirmed: back to dice, as above
                 return False
             if not results.get("glitter"):
                 self.logger.webhook("", "Glitter: Not found in inventory", "red")

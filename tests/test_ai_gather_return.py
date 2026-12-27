@@ -20,10 +20,11 @@ class FakeKeyboard:
         self.events.append(("down", key))
         self.held.append(key)
 
-    def tileWait(self, tiles):
+    def tileWait(self, tiles, on_progress=None):
         self.events.append(("wait", tiles))
         if self._on_wait is not None:
             self._on_wait(tiles)
+        return True
 
     def keyUp(self, key, log=False):
         self.events.append(("up", key))
@@ -463,7 +464,7 @@ def test_whirligig_return(monkeypatch, pattern, used, outcome):
     from modules.macro import hive
 
     class Host(_FakeOwner, hive.HiveMixin):
-        pass
+        serverGeneration = conversions = 0
 
     host = Host(FakeKeyboard(), [])
     host._blooms_ai_state = {"gather_end_offset": (3.0, 0.0)}
@@ -495,7 +496,7 @@ def test_whirligig_return(monkeypatch, pattern, used, outcome):
     start = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
     gather.body = gather.body[start:]
     env = dict(time=clock, os=os, is_stopped=lambda: False, pattern=pattern, aiPatternLabels={"blooms_ai"},
-               returnType="whirligig", fieldSetting={"turn": "none"}, honeyWreathPending=False,
+               returnType="whirligig", fieldSetting={"turn": "none"}, honeyWreathPending=False, readyQuestMobs=[],
                gatherNameSpace=dict(tcfbkey="w", afcfbkey="s", tclrkey="a", afclrkey="d"))
     exec(compile(ast.Module(body=[gather], type_ignores=[]), path, "exec"), env)
     env["gather"](host, "pine tree")
@@ -512,6 +513,64 @@ def test_whirligig_return(monkeypatch, pattern, used, outcome):
     else:
         host.reset.assert_called_once_with(convert=False)
         assert host.events == []
+
+
+def test_wreath_claim_keeps_the_full_backpack():
+    from unittest.mock import Mock
+    from modules.macro import navigation
+
+    class Host(_FakeOwner, navigation.NavigationMixin):
+        serverGeneration = conversions = 0
+
+    host = Host(FakeKeyboard(), [])
+    host.location = "pine tree"
+    host.cannon = Mock(return_value=True)
+    host.noteTaskRun = lambda task: None
+    host.reset = lambda convert=False, **kwargs: host.events.append(("reset", convert))
+    host.collect = lambda name: (host.travelViaCannon(name), host.events.append(("collect", name)))
+
+    # Run everything after walkToHive, which has reached the hive with the bag still full.
+    path = os.path.join(SRC_DIR, "modules", "macro", "gather.py")
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read(), filename=path)
+    gather = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "gather")
+    start = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
+    gather.body = gather.body[start + 1:]
+    env = dict(walkToHive=lambda **kwargs: True, honeyWreathPending=True, readyQuestMobs=[], returnType="walk",
+               is_stopped=lambda: False, convert_due=lambda *args: True, time=types.SimpleNamespace(),
+               balloonSetting="", endedForBalloon=False, endedForFullBag=False, isHiveHubField=False,
+               isSproutGather=False)
+    exec(compile(ast.Module(body=[gather], type_ignores=[]), path, "exec"), env)
+    host.isBalloonEveryDue = lambda: False
+    env["gather"](host, "pine tree")
+
+    # No reset before the claim; the one after it converts
+    assert host.events == [("collect", "wreath"), ("reset", True)]
+
+
+@pytest.mark.parametrize("elapsed, backpack, ready, ends, claims", [
+    (601, 50, True, False, False),   # time is up, but the bag still has a while to fill
+    (601, 95, True, True, True),
+    (1201, 50, True, True, True),    # the bag never filled
+    (601, 50, False, True, False),
+])
+def test_wreath_wait_ends(elapsed, backpack, ready, ends, claims):
+    # Run the gather loop's own time limit branch.
+    path = os.path.join(SRC_DIR, "modules", "macro", "gather.py")
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read(), filename=path)
+    branch = next(n for n in ast.walk(tree) if isinstance(n, ast.If)
+                  and all(name in ast.unparse(n.test) for name in ("infiniteGather", "getGatherTime() > maxGatherTime")))
+    owner = _FakeOwner(FakeKeyboard(), [])
+    owner.getBackpack = lambda: backpack
+    env = dict(self=owner, infiniteGather=False, stopWhen=None, maxGatherTime=600, getGatherTime=lambda: elapsed,
+               honeyWreathReturnEnabled=True, isHoneyWreathReady=lambda: ready, fieldSetting={"backpack": 95},
+               gatherTime="", returnType="walk", honeyWreathPending=False, honeyWreathWaitLogged=False,
+               keepGathering=True)
+    branch.orelse = []
+    exec(compile(ast.Module(body=[branch], type_ignores=[]), path, "exec"), env)
+    assert env["keepGathering"] is not ends
+    assert env["honeyWreathPending"] is claims
 
 
 class _TimedKeyboard:

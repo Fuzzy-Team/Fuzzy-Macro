@@ -359,6 +359,7 @@ class AutoGiftedBasicBeeRunner:
             time.sleep(0.12)
 
         previous_hash = None
+        unchanged = 0
 
         for _ in range(180):
             self._raise_if_stopped()
@@ -373,7 +374,9 @@ class AutoGiftedBasicBeeRunner:
                 cv2.COLOR_BGRA2RGB,
             )
             current_hash = average_hash(Image.fromarray(scan))
-            if previous_hash is not None and previous_hash == current_hash:
+            # One lagged frame looks like the end of the list, so wait for three.
+            unchanged = unchanged + 1 if current_hash == previous_hash else 0
+            if unchanged >= 3:
                 break
             previous_hash = current_hash
         return None
@@ -524,6 +527,8 @@ class AutoGiftedBasicBeeRunner:
             "next_item": "basicegg",
             "result_code": "other",
             "message": "",
+            "is_gifted": is_gifted,
+            "is_legendary": is_legendary,
         }
 
         if is_gifted and is_basic:
@@ -638,7 +643,9 @@ class AutoGiftedBasicBeeRunner:
                     return
 
                 if inspection["result_code"] == "mythic":
-                    if self._should_pause_for("mythic"):
+                    if self._should_pause_for("mythic") or (
+                        inspection["is_gifted"] and self._should_pause_for("gifted_other")
+                    ):
                         if self._prompt_pause_decision(
                             "Auto Gifted Basic Bee Tool",
                             "Mythic bee detected.\nPress OK to keep it and stop, or Cancel to continue rerolling.",
@@ -660,7 +667,9 @@ class AutoGiftedBasicBeeRunner:
                     self._update_status(message=inspection["message"])
 
                 if inspection["result_code"] == "gifted_other":
-                    if self._should_pause_for("gifted_other"):
+                    if self._should_pause_for("gifted_other") or (
+                        inspection["is_legendary"] and self._should_pause_for("legendary")
+                    ):
                         if self._prompt_pause_decision(
                             "Auto Gifted Basic Bee Tool",
                             "Gifted non-Basic bee detected.\nPress OK to keep it and stop, or Cancel to continue rerolling.",

@@ -27,6 +27,7 @@ from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AF
 from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
 from modules.logging import webhook as logWebhook
+from modules.logging import app_log, terminal
 from modules.misc.planter_clock import planterTime
 from modules.macro.planter_plan import dueTimes
 from modules.submacros.tadAltSync import record_alt_buff_state
@@ -622,7 +623,7 @@ def _recent_log_chunks(entries, limit=5500):
     return chunks
 
 def _set_gather_slot_field(slot_index, field, current=None, allow_extend=False):
-    """Point a gather slot at another field. The slot takes that field's settings, not the old field's."""
+    """Point a gather slot at another field. The slot takes its settings for that field, not the old field's."""
     try:
         if current is None:
             settingsManager.ensureGatherEntry(slot_index)
@@ -765,7 +766,7 @@ _fallbackSlots = threading.BoundedSemaphore(_FALLBACK_LIMIT)
 def _queue_fallback(data):
     """Hand a refused message to the one fallback worker, unless too many are already waiting."""
     if not _fallbackSlots.acquire(blocking=False):
-        print("Warning: Discord fallback webhook queue is full. Dropping refused message.")
+        terminal.warn("Discord fallback webhook queue is full. Dropping refused message.")
         return False
     try:
         sent = _fallbackExecutor.submit(send_with_fallback_webhook, data)
@@ -773,7 +774,7 @@ def _queue_fallback(data):
         _fallbackSlots.release()
         return False
     sent.add_done_callback(lambda _: _fallbackSlots.release())
-    return True
+    return sent
 
 
 def send_with_fallback_webhook(data):
@@ -783,7 +784,7 @@ def send_with_fallback_webhook(data):
         if logWebhook.webhook(data["fallback_webhook"], data["title"], data["desc"], data["time"], data["color"],
                               imagePath if os.path.exists(imagePath or "") else None,
                               data["ping_user_id"], data["time_format"], data["fields"]):
-            print("Sent it through the webhook instead")
+            terminal.info("Sent it through the webhook instead")
     finally:
         if data.get("_temporaryImage"):
             try:
@@ -864,7 +865,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def on_app_command_error(interaction, error):
         if isinstance(error, app_commands.CheckFailure):
             return
-        print(f"Discord command error: {error}")
+        terminal.warn(f"Discord command error: {error}")
         try:
             if interaction.response.is_done():
                 await interaction.followup.send(f"❌ Command failed: {str(error)}", ephemeral=True)
@@ -875,20 +876,19 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     @bot.event
     async def on_ready():
-        print("Bot is Ready!")
+        terminal.info("Discord bot is ready")
+        app_log.tell("Discord bot", "Connected.", "bright green", every=3600)
         try:
             synced = await bot.tree.sync()
-            print(f"Synced {len(synced)} commands")
-        except Exception as e:
-            print(f"Error syncing commands: {e}")
-            import traceback
-            traceback.print_exc()
+            terminal.info(f"Synced {len(synced)} commands")
+        except Exception:
+            terminal.exception("Could not sync the slash commands")
         # Set bot presence/status (include macro version from version.txt)
         try:
             status_name = f"Fuzzy Macro v{settingsManager.getMacroVersion()}!"
             await bot.change_presence(activity=discord.Game(name=status_name))
         except Exception as e:
-            print(f"Failed to set Discord status: {e}")
+            terminal.warn(f"Failed to set Discord status: {e}")
         
         # on_ready runs again after a reconnect, so start only one consumer
         # for each shared queue.
@@ -907,7 +907,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         try:
             await asyncio.get_running_loop().run_in_executor(None, patternSync.record, sync_message)
         except OSError as error:
-            print(f"Could not save a pattern sync message: {error}")
+            terminal.warn(f"Could not save a pattern sync message: {error}")
             return
         if sync_message[0] == "arrived" and patternSync.is_coordinator(settings):
             await coordinate_pattern_sync(sync_message[2], True)
@@ -917,7 +917,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         try:
             go, check_in = await asyncio.get_running_loop().run_in_executor(None, patternSync.coordinate, settings, field, arrival)
         except OSError as error:
-            print(f"Could not read the pattern sync wait: {error}")
+            terminal.warn(f"Could not read the pattern sync wait: {error}")
             return
         if go:
             await asyncio.get_running_loop().run_in_executor(None, patternSync.post, settings, patternSync.go_message(field))
@@ -956,7 +956,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 update = field_alt_update(message.content, settings, time.time())
                 if update is not None:
                     if update.get("main_boosted_field", "") and update["main_boosted_field"] not in settingsManager.loadFields():
-                        print(f"Ignored field alt message for an unknown field: {message.content}")
+                        terminal.warn(f"Ignored field alt message for an unknown field: {message.content}")
                         return
                     settingsManager.saveDictProfileSettings(update)
                     clear_settings_cache()
@@ -978,11 +978,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if action == "set_field_1":
                 valid_fields = settingsManager.loadFields()
                 if value not in valid_fields:
-                    print(f"Ignored Alt Sync field: {value}")
+                    terminal.warn(f"Ignored Alt Sync field: {value}")
                     return
                 settingsManager.ensureGatherEntry(2)
                 # the entry takes the new field's settings, not the ones it had for the old field
-                settingsManager.setGatherEntryField(0, value)
+                settingsManager.setGatherEntryField(0, value, restore=False)
                 settingsManager.saveProfileSetting("alt_mode_field", value)
                 settingsManager.saveProfileSetting("alt_mode_field_pending", True)
                 clear_settings_cache()
@@ -1013,24 +1013,30 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 while discord_message_queue and not discord_message_queue.empty():
                     try:
                         data = discord_message_queue.get_nowait()
+                        fallback = None
                         try:
-                            await send_logger_message(data)
+                            fallback = await send_logger_message(data)
                         finally:
                             if data.get("_temporaryImage"):
                                 try:
                                     os.remove(data["_temporaryImage"])
                                 except OSError:
                                     pass  # the copy is already gone
+                            # a closing app waits for this
+                            if fallback:
+                                fallback.add_done_callback(lambda _: discord_message_queue.task_done())
+                            else:
+                                discord_message_queue.task_done()
                     except Exception as e:
-                        print(f"Error processing Discord logger message: {e}")
+                        terminal.warn(f"Error processing Discord logger message: {e}")
             except Exception as e:
-                print(f"Error in process_discord_messages loop: {e}")
+                terminal.warn(f"Error in process_discord_messages loop: {e}")
                 await asyncio.sleep(1)
 
     async def send_logger_message(data):
         channel_id = str(data.get("channel_id", "")).strip()
         if not channel_id.isdigit():
-            print(f"Invalid Discord channel route: {channel_id}")
+            terminal.warn(f"Invalid Discord channel route: {channel_id}")
             return
         channel = None
         content = None
@@ -1050,11 +1056,15 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await channel.send(content=content, embed=embed, file=file_obj, **options)
         except Exception as e:
             what = " ".join(f"{data.get('title', '')} {data.get('desc', '')}".split())[:80]
-            print(f"Discord logger send error: {e} (channel #{getattr(channel, 'name', '?')} {channel_id}, message: {what})")
+            terminal.warn(f"Discord logger send error: {e} (channel #{getattr(channel, 'name', '?')} {channel_id}, message: {what})")
+            if isinstance(e, (discord.Forbidden, discord.NotFound)):
+                app_log.tell("Discord bot", f"It can't post in #{getattr(channel, 'name', None) or channel_id}. Check that the channel exists and that the bot may post there.", "orange", every=3600)
             # Only a refusal is certain not to have posted; after a timeout this could send it twice.
             if data.get("fallback_webhook") and isinstance(e, (discord.Forbidden, discord.NotFound)):
-                if _queue_fallback(dict(data)):
+                fallback = _queue_fallback(dict(data))
+                if fallback:
                     data.pop("_temporaryImage", None)  # the fallback deletes the copy once it has sent it
+                    return fallback
     
     async def process_pin_requests():
         """Process pin requests from the queue"""
@@ -1072,9 +1082,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                         if channel_id:
                             await pin_message_by_search(channel_id, search_text)
                     except Exception as e:
-                        print(f"Error processing pin request: {e}")
+                        terminal.warn(f"Error processing pin request: {e}")
             except Exception as e:
-                print(f"Error in process_pin_requests loop: {e}")
+                terminal.warn(f"Error in process_pin_requests loop: {e}")
                 await asyncio.sleep(1)
     
     async def pin_message_by_search(channel_id, search_text):
@@ -1109,11 +1119,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     if should_unpin:
                         try:
                             await pinned_msg.unpin()
-                            print(f"Unpinned old stream message: {pinned_msg.id}")
+                            terminal.debug(f"Unpinned old stream message: {pinned_msg.id}")
                         except Exception as unpin_error:
-                            print(f"Error unpinning message {pinned_msg.id}: {unpin_error}")
+                            terminal.warn(f"Error unpinning message {pinned_msg.id}: {unpin_error}")
             except Exception as e:
-                print(f"Error checking/unpinning old messages: {e}")
+                terminal.warn(f"Error checking/unpinning old messages: {e}")
             
             # Now search for and pin the new message
             # Search for message with the search text
@@ -1132,17 +1142,15 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if found:
                     try:
                         await message.pin()
-                        print(f"Successfully pinned stream message in channel {channel_id}")
+                        terminal.debug(f"Successfully pinned stream message in channel {channel_id}")
                         return
                     except Exception as pin_error:
-                        print(f"Error pinning message {message.id}: {pin_error}")
+                        terminal.warn(f"Error pinning message {message.id}: {pin_error}")
                         return
             
-            print(f"Could not find message with '{search_text}' in channel {channel_id}")
-        except Exception as e:
-            print(f"Error pinning message by search: {e}")
-            import traceback
-            traceback.print_exc()
+            terminal.warn(f"Could not find message with '{search_text}' in channel {channel_id}")
+        except Exception:
+            terminal.exception("Could not pin the stream message")
 
     def _parse_id_list(value: Optional[str]) -> List[int]:
         if not value:
@@ -1284,7 +1292,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     ]
 
     RETURN_OPTIONS = [
-        ("reset", "Reset"),
+        ("reset", "Reset (loses pollen)"),
         ("walk", "Walk"),
         ("rejoin", "Rejoin"),
         ("whirligig", "Whirligig"),
@@ -1734,6 +1742,14 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             return False
         if not settingsManager.modeRunsTask(macro_mode, task_id):
             return False
+
+        if macro_mode == "normal" and task_id.startswith("gather_"):
+            # One priority task represents all slots for that field, unlike a slot toggle.
+            field_name = task_id[7:].replace("_", " ")
+            return any(
+                enabled and configured_field == field_name
+                for configured_field, enabled in zip(settings.get("fields", []), settings.get("fields_enabled", []))
+            )
 
         return _is_task_toggle_enabled(task_id, settings)
 
@@ -4026,6 +4042,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     try:
         bot.run(token)
     except discord.errors.LoginFailure:
-        print("Incorrect Bot Token", "The discord bot token you entered is invalid.")
+        terminal.error("Discord bot could not start: the bot token you entered is invalid.")
+        app_log.tell("Discord bot", "It could not start because the bot token is wrong. Check it in Config.", "red", every=3600)
     except discord.errors.PrivilegedIntentsRequired:
-        print("Discord bot could not start: turn on Message Content Intent for the bot in the Discord Developer Portal.")
+        terminal.error("Discord bot could not start: turn on Message Content Intent for the bot in the Discord Developer Portal.")
+        app_log.tell("Discord bot", "It could not start. Turn on Message Content Intent for it in the Discord Developer Portal.", "red", every=3600)

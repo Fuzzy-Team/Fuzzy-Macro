@@ -1,5 +1,8 @@
 """The app loop next to a real macro process that stops itself, with the screen, input and Roblox faked."""
+import importlib
+import io
 import json
+import subprocess
 import os
 import sys
 import time
@@ -18,11 +21,38 @@ def fakeMacro(status, logQueue, updateGUI, run, *args):
     """Runs in the macro process. Each process takes the next step of the plan."""
     plan = Path(os.environ[PLAN])
     steps = json.loads(plan.read_text())
+    started = plan.with_name("started")  # the status each macro process began with
+    started.write_text(json.dumps([*(json.loads(started.read_text()) if started.exists() else []), status.value]))
     plan.write_text(json.dumps(steps[1:]))
     if not steps or steps[0] == "play":
         status.value = "playing"
+    elif steps[0].startswith("rejoining"):
+        status.value = "rejoining"
+        if steps[0] == "rejoining crash":
+            os._exit(1)
     elif steps[0] == "disconnect":
         status.value = "popup"
+    elif steps[0] == "roblox closed":
+        from modules.screen import virtual_display
+        sys.exit(virtual_display.ROBLOX_CLOSED_EXIT)
+    elif steps[0] == "play, then roblox closed":
+        status.value = "playing"
+        time.sleep(5)  # over a minute for the sped-up app
+        from modules.screen import virtual_display
+        sys.exit(virtual_display.ROBLOX_CLOSED_EXIT)
+    elif steps[0] == "still saving":
+        from modules.macro import rejoin
+        rejoin.mouse = rejoin.keyboard = MagicMock()  # no real input
+        rejoin.time = SimpleNamespace(sleep=lambda seconds: time.sleep(seconds / 60))
+        macro = rejoin.RejoinMixin()
+        macro.logger, macro.run, macro.skipServer = MagicMock(), run, None
+        status.value = "rejoining"  # as _rejoin sets it
+        kick = plan.with_name("kick")
+        kick.touch()
+        macro._applyJoinError({"code": "267", "reason": "still saving", "action": "saving"}, False, "", set())
+        kick.unlink()
+        plan.write_text(json.dumps(["waited", *steps[1:]]))
+        status.value = "playing"
     else:
         from modules.logging import log as logModule
         from modules.macro import rejoin
@@ -70,6 +100,7 @@ def runPlan(monkeypatch, tmp_path):
 
     def closeRoblox(name):
         gui.remoteStatus.value = "closed"  # its pop-up goes with it
+        (tmp_path / "kick").unlink(missing_ok=True)
 
     appManager.closeApp.side_effect = closeRoblox
     for name, fake in {
@@ -82,6 +113,7 @@ def runPlan(monkeypatch, tmp_path):
         monkeypatch.setattr(__import__(package, fromlist=["_"]), attribute, fake, raising=False)
     monkeypatch.setattr(keyboard, "keyboard", MagicMock())
     monkeypatch.setattr(logModule, "installCrashLog", lambda: None)
+    monkeypatch.setattr(app.terminal_log, "start", MagicMock(side_effect=FileExistsError))  # the app opens without a log
     monkeypatch.setattr(logModule, "log", lambda *a, **k: logger)
     monkeypatch.setattr(virtual_display, "DisplaySession", MagicMock())
     monkeypatch.setattr(screenData, "setScreenData", lambda: None)
@@ -91,8 +123,10 @@ def runPlan(monkeypatch, tmp_path):
     monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: str(tmp_path))
     monkeypatch.setattr(settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
     monkeypatch.setattr(settingsManager, "loadFields", lambda: {})
-    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {"blender_enable": False, "blender_slots": 0})
-    for name in ("atexit", "signal", "subprocess", "mouse", "messageBox", "host_sync", "watch_for_hotkeys",
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {
+        "blender_enable": False, "blender_slots": 0, "discord_rich_presence": True})
+    # release_inputs is bound to the real mouse module, so it would post real releases.
+    for name in ("release_inputs", "atexit", "signal", "subprocess", "mouse", "messageBox", "host_sync", "watch_for_hotkeys",
                  "DisplayColorProfile", "offerFastCapture", "RichPresenceManager", "adjustImage"):
         monkeypatch.setattr(app, name, MagicMock())
     monkeypatch.setattr(app, "missingPermissions", lambda: [])
@@ -103,7 +137,7 @@ def runPlan(monkeypatch, tmp_path):
         time=lambda: time.time() * SPEED, monotonic=time.monotonic, sleep=lambda seconds: None))
 
     def popup(*args, **kwargs):
-        if gui.remoteStatus.value != "popup":
+        if gui.remoteStatus.value != "popup" and not (tmp_path / "kick").exists():
             return False
         time.sleep(0.6)  # long enough for the macro to decide to stop in the meantime
         return True
@@ -144,6 +178,65 @@ def test_a_popup_does_not_restart_a_macro_that_is_stopping_itself(runPlan, step)
     assert closed == 0
 
 
+@pytest.mark.parametrize("pause", [None, "between ticks", "inside a tick"])
+def test_a_kick_the_rejoin_is_waiting_out_does_not_restart_the_macro(runPlan, monkeypatch, tmp_path, pause):
+    import modules.screen.virtual_display as virtual_display
+    gui, ticks = sys.modules["gui"], []
+
+    def displayActive():
+        # The app asks this between updating the status and looking for a pop-up.
+        if pause == "inside a tick" and len(ticks) >= 20 and gui.run.value == 6 and gui.remoteStatus.value == "paused":
+            gui.run.value = 2
+        return False
+
+    monkeypatch.setattr(virtual_display, "active", displayActive)
+
+    def finished(run, left):
+        if pause and (tmp_path / "kick").exists():
+            ticks.append(run.value)
+            if len(ticks) == 5:
+                run.value = 6
+            elif len(ticks) == 15 and pause == "between ticks":
+                run.value = 2
+        return left == ["waited", "play"] or not left
+
+    titles, closed = runPlan(["still saving", "play"], finished)
+    assert titles == ["Macro Started"] + ["Macro Paused", "Macro Resumed"] * bool(pause)
+    assert closed == 0
+
+
+@pytest.mark.parametrize("ending", ["stop", "crash", "crashes in a row", "/rejoin"])
+def test_a_new_macro_process_does_not_start_as_rejoining(runPlan, monkeypatch, tmp_path, ending):
+    import modules.misc.settingsManager as settingsManager
+    from modules import app
+    # Discord presence would set its own idle status.
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {
+        "blender_enable": False, "blender_slots": 0, "discord_rich_presence": False})
+    sys.modules["modules.misc.appManager"].closeApp.side_effect = None  # it only sets a status in these tests
+    gui = sys.modules["gui"]
+    steps = ["rejoining", "play"]
+    if ending == "crash":
+        steps = ["rejoining crash", "play"]
+    elif ending == "crashes in a row":
+        monkeypatch.setattr(app, "CRASH_RESTART_DELAYS", (1,))
+        steps = ["rejoining crash", "rejoining crash", "play"]
+    asked = []
+
+    def finished(run, left):
+        if run.value == 3 and left == ["play"]:
+            if ending == "stop":
+                assert gui.remoteStatus.value == "", "Discord's /status still shows the stopped task"
+            run.value = 1  # the user presses Start
+        elif not asked and gui.remoteStatus.value == "rejoining" and ending in ("stop", "/rejoin"):
+            asked.append(True)
+            run.value = 0 if ending == "stop" else 4
+        return not left
+
+    runPlan(steps, finished)
+    started = json.loads((tmp_path / "started").read_text())
+    assert len(started) == len(steps) and "rejoining" not in started
+
+
 def test_a_popup_seen_before_a_crash_does_not_restart_the_replacement(runPlan):
     titles, closed = runPlan(["crash while stopping", "play"], lambda run, left: not left)
     assert titles == ["Macro Started", "Macro Crashed"]
@@ -179,3 +272,424 @@ def test_start_ends_the_popup_pause_from_the_last_run(runPlan, monkeypatch):
     titles, closed = runPlan(["join error seen by the app first", "disconnect", "play"], startAgainInRealTime)
     assert titles == ["Macro Started", "Macro Stopped", "Macro Started", "Disconnected"]
     assert closed == 1
+
+
+def test_a_macro_that_lost_roblox_is_replaced_like_a_disconnect(runPlan):
+    titles, closed = runPlan(["roblox closed", "play"], lambda run, left: not left)
+    assert titles == ["Macro Started", "Disconnected"]
+    assert closed == 0  # there is no Roblox to close
+
+
+def onTheFuzzyDisplay(monkeypatch, failures, closed=False):
+    """The app's display check raises each failure in turn, then finds the display healthy."""
+    import modules.screen.virtual_display as virtual_display
+    failures = list(failures)
+
+    def state(**kwargs):
+        assert kwargs == {"wait": False}, "the app's loop must never wait on the helper"
+        if failures:
+            raise failures.pop(0)
+        return {"window_ready": True}
+
+    monkeypatch.setattr(virtual_display, "active", lambda: True)
+    monkeypatch.setattr(virtual_display, "screen_size", lambda: (1920, 1080))
+    monkeypatch.setattr(virtual_display, "state", state)
+    monkeypatch.setattr(virtual_display, "roblox_closed", lambda: closed)
+    virtual_display.DisplaySession.return_value.process.poll.return_value = None
+    return failures
+
+
+def test_a_short_display_stall_does_not_stop_the_app(runPlan, monkeypatch):
+    from modules.screen.virtual_display import DisplayStalled
+    failures = onTheFuzzyDisplay(monkeypatch, [DisplayStalled("slow")] * 3)
+    titles, closed = runPlan(["play"], lambda run, left: not failures and not left and run.value == 2)
+    assert titles == ["Macro Started"]
+    assert closed == 0
+
+
+def test_a_display_error_from_a_closing_roblox_rejoins(runPlan, monkeypatch):
+    from modules.screen.virtual_display import DisplayError
+    armed = []
+
+    def finished(run, left):
+        # Fail the display check once the first macro is running.
+        if len(left) == 1 and not armed:
+            armed.append(onTheFuzzyDisplay(monkeypatch, [DisplayError("Cannot read Roblox window geometry.")], closed=True))
+        return not left
+
+    titles, closed = runPlan(["play", "play"], finished)
+    assert titles == ["Macro Started", "Disconnected"]
+    assert closed == 0  # there is no Roblox to close
+
+
+def test_replacements_for_a_roblox_that_never_opens_are_limited(runPlan):
+    titles, closed = runPlan(["roblox closed"] * 6 + ["play"], lambda run, left: run.value == 3 or not left)
+    assert titles[:-1] == ["Macro Started"] + ["Disconnected"] * 5
+    assert "closed 6 times in a row" in titles[-1]
+    assert closed == 0  # there is no Roblox to close
+
+
+def test_playing_for_a_while_clears_the_replacement_limit(runPlan):
+    steps = ["roblox closed"] * 5 + ["play, then roblox closed", "play"]
+    titles, closed = runPlan(steps, lambda run, left: run.value == 3 or not left)
+    assert titles == ["Macro Started"] + ["Disconnected"] * 6
+    assert closed == 0  # there is no Roblox to close
+
+
+@pytest.mark.parametrize("persists", [True, False])
+def test_a_display_error_stops_the_app_only_if_it_outlasts_the_closed_roblox_check(runPlan, monkeypatch, persists):
+    """Roblox was not found closed, as when a rejoin has already opened a new one."""
+    import modules.screen.virtual_display as virtual_display
+    from modules.screen.virtual_display import DisplayError
+    armed, ticks = [], []
+
+    def finished(run, left):
+        if left:
+            return False
+        if not armed:
+            # A helper keeps some errors until its next command, so those are still there after the check.
+            errors = [DisplayError("first")] + [DisplayError("still there")] * (1000 if persists else 0)
+            armed.append(onTheFuzzyDisplay(monkeypatch, errors))
+        ticks.append(None)
+        return run.value == 3 if persists else len(ticks) == 30 and run.value == 2
+
+    titles, _ = runPlan(["play"], finished)
+    if persists:
+        assert titles == ["Macro Started", "Virtual Display Error", "Macro Stopped"]
+    else:
+        assert titles == ["Macro Started"]
+
+
+def test_stop_works_while_a_display_error_is_being_checked(runPlan, monkeypatch):
+    import threading
+    import modules.screen.virtual_display as virtual_display
+    from modules.screen.virtual_display import DisplayError
+    release, checking, armed = threading.Event(), threading.Event(), []
+
+    def slowCheck():
+        checking.set()
+        release.wait(20)
+        return False
+
+    def finished(run, left):
+        if len(left) == 1 and not armed:
+            armed.append(onTheFuzzyDisplay(monkeypatch, [DisplayError("Cannot read Roblox window geometry.")]))
+            monkeypatch.setattr(virtual_display, "roblox_closed", slowCheck)
+        elif checking.is_set() and run.value == 2:
+            run.value = 0  # Stop
+        return run.value == 3
+
+    started = time.monotonic()
+    try:
+        titles, _ = runPlan(["play", "play"], finished)
+    finally:
+        release.set()
+    assert time.monotonic() - started < 15
+    assert titles == ["Macro Started", "Macro Stopped"]
+
+
+def test_resume_waits_for_a_stalled_helper_without_blocking_the_app(runPlan, monkeypatch):
+    import modules.screen.virtual_display as virtual_display
+    from modules.screen.virtual_display import DisplayStalled
+    calls, seen = [], {"ticks": 0, "armed": False}
+
+    def finished(run, left):
+        if left:
+            return False
+        if not seen["armed"]:
+            seen["armed"] = True
+            stalls = onTheFuzzyDisplay(monkeypatch, [])
+            seen["stalls"] = stalls
+            monkeypatch.setattr(virtual_display, "command", lambda action, **k: calls.append((action, {n: v for n, v in k.items() if n != "cancelled"})))
+            monkeypatch.setattr(virtual_display, "prepare_window", lambda cancelled=None: calls.append(("prepare", {})))
+            run.value = 6
+            return False
+        seen["ticks"] += 1
+        if seen["ticks"] == 5:
+            assert calls == [("hide", {"wait": False})]
+            seen["stalls"].extend([DisplayStalled("slow")] * 10)
+            run.value = 2
+        elif seen["ticks"] == 8:
+            assert calls == [("hide", {"wait": False})], "resume must not send commands to a stalled helper"
+        return ("show", {}) in calls
+
+    runPlan(["play"], finished)
+    assert calls == [("hide", {"wait": False}), ("prepare", {}), ("show", {})]
+
+
+def test_stop_during_a_resume_wait_stops_without_a_display_error(runPlan, monkeypatch):
+    import gevent
+    import modules.screen.virtual_display as virtual_display
+    seen = {"ticks": 0, "armed": False, "stopped": False}
+
+    def finished(run, left):
+        if left:
+            return False
+        if not seen["armed"]:
+            seen["armed"] = True
+            onTheFuzzyDisplay(monkeypatch, [])
+
+            def prepare(cancelled):
+                assert not cancelled()
+                gevent.spawn(setattr, run, "value", 3)  # the window's Stop button, while the helper is stalled
+                assert cancelled()
+                seen["stopped"] = True
+                raise virtual_display.DisplayWaitStopped("Stopped while waiting for Fuzzy Display.")
+
+            monkeypatch.setattr(virtual_display, "command", lambda action, **kwargs: None)
+            monkeypatch.setattr(virtual_display, "prepare_window", prepare)
+            run.value = 6
+            return False
+        seen["ticks"] += 1
+        if seen["ticks"] == 5:
+            run.value = 2
+        return seen["stopped"] and run.value == 3
+
+    titles, _ = runPlan(["play"], finished)
+    assert "Virtual Display Error" not in titles and "Macro Resumed" not in titles
+
+
+def test_pausing_again_during_a_resume_wait_still_hides_the_preview(runPlan, monkeypatch, tmp_path):
+    """The real hide and placement wait, on a helper whose status is 2 s old. Another command holds the lock at
+    the first Pause, so its hide is still unsent when the resume starts."""
+    import fcntl
+    import json
+    import threading
+    import time
+    import modules.screen.virtual_display as virtual_display
+    sent = tmp_path / "command.json"
+    seen = {"ticks": 0}
+
+    with open(tmp_path / "command.lock", "a") as lock:
+        def finished(run, left):
+            if left:
+                return False
+            if not seen["ticks"]:
+                onTheFuzzyDisplay(monkeypatch, [])
+                monkeypatch.setenv(virtual_display.ENV, str(tmp_path))
+                status = {"protocol": 1, "updated": time.time() - 2, "window_ready": True, "error": ""}
+                (tmp_path / "status.json").write_text(json.dumps(status))
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                run.value = 6
+            seen["ticks"] += 1
+            if seen["ticks"] == 5:
+                assert not sent.exists()
+                run.value = 2
+                threading.Timer(0.5, setattr, (run, "value", 6)).start()
+            elif seen["ticks"] > 5 and run.value == 6:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+            return sent.exists()
+
+        titles, _ = runPlan(["play"], finished)
+    assert json.loads(sent.read_text())["action"] == "hide"
+    assert "Virtual Display Error" not in titles and "Macro Resumed" not in titles
+
+
+def test_a_roblox_reopened_after_it_was_seen_closed_is_left_open(runPlan):
+    """The user pauses as the macro exits for a closed Roblox, opens Roblox again and resumes."""
+    ticks = []
+
+    def finished(run, left):
+        if left == ["play"]:
+            ticks.append(run.value)
+            if len(ticks) == 1:
+                run.value = 6
+            elif len(ticks) == 30:
+                run.value = 2
+        return not left
+
+    titles, closed = runPlan(["roblox closed", "play"], finished)
+    assert titles == ["Macro Started", "Macro Paused", "Macro Resumed", "Disconnected"]
+    assert closed == 0
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS checks for the Roblox process")
+def test_a_roblox_that_exited_is_not_closed_again_after_it_is_reopened(runPlan, monkeypatch):
+    """The app itself notices the process is gone, as the user pauses and then opens Roblox again."""
+    from modules import app
+    running, checks, ticks = [True], [], []
+
+    def isRunning():
+        checks.append(running[0])
+        return running[0]
+
+    monkeypatch.setattr(app, "isRobloxPlayerRunningMac", isRunning)
+    onTheFuzzyDisplay(monkeypatch, [])
+    import modules.screen.virtual_display as virtual_display
+    monkeypatch.setattr(virtual_display, "prepare_window", lambda cancelled=None: None)
+    monkeypatch.setattr(virtual_display, "command", lambda action, **kwargs: None)
+
+    def finished(run, left):
+        if len(left) != 1:
+            return not left
+        if running[0] and True in checks and not ticks:
+            running[0] = False
+        elif checks.count(False) >= 2:
+            ticks.append(run.value)
+            if len(ticks) == 1:
+                run.value, running[0] = 6, True
+            elif len(ticks) == 30:
+                run.value = 2
+        return False
+
+    titles, closed = runPlan(["play", "play"], finished)
+    assert titles == ["Macro Started", "Macro Paused", "Macro Resumed", "Disconnected"]
+    assert closed == 0
+
+
+@pytest.fixture
+def realAppManager():
+    """Taken before runPlan puts a fake in its place."""
+    return importlib.import_module("modules.misc.appManager")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Roblox's background copy is a macOS process")
+def test_resume_does_not_open_the_background_copy_of_a_quit_roblox(realAppManager, runPlan, monkeypatch):
+    """Opening it brings up Roblox's home page, which looks like a game and stops the rejoin."""
+    import Quartz
+    from modules import app
+    player = "/Applications/Roblox.app/Contents/MacOS/RobloxPlayer"
+    args, opened, ticks = [player], [], []
+
+    def ps(command, **kwargs):
+        stdout = "    7 {}\n".format(player) if command[-1] == "pid=,comm=" else args[0]
+        return SimpleNamespace(stdout=stdout, returncode=0)
+
+    monkeypatch.setattr(realAppManager, "subprocess",
+                        SimpleNamespace(run=ps, SubprocessError=subprocess.SubprocessError))
+    monkeypatch.setattr(realAppManager, "os", SimpleNamespace(popen=lambda command: io.StringIO(player)))
+    monkeypatch.setattr(realAppManager, "NSWorkspace", MagicMock())
+    for name in ("runAppleScript", "openWith"):
+        monkeypatch.setattr(realAppManager, name, lambda *a: opened.append(a))
+    monkeypatch.setattr(Quartz, "CGWindowListCopyWindowInfo", lambda *a: [])
+    sys.modules["modules.misc.appManager"].openApp.side_effect = realAppManager.openAppMac
+    monkeypatch.setattr(app, "isRobloxPlayerRunningMac", realAppManager.isRobloxPlayerRunningMac)
+    onTheFuzzyDisplay(monkeypatch, [])
+    import modules.screen.virtual_display as virtual_display
+    monkeypatch.setattr(virtual_display, "prepare_window", lambda cancelled=None: None)
+    monkeypatch.setattr(virtual_display, "command", lambda action, **kwargs: None)
+
+    def finished(run, left):
+        if len(left) != 1:
+            return not left
+        ticks.append(run.value)
+        if len(ticks) == 3:  # the game has been seen open
+            run.value, args[0] = 6, player + " -launchToTray"
+        elif len(ticks) == 30:
+            run.value = 2
+        return False
+
+    titles, closed = runPlan(["play", "play"], finished)
+    assert titles == ["Macro Started", "Macro Paused", "Macro Resumed", "Disconnected"]
+    assert opened == [] and closed == 0
+
+
+def test_pausing_again_during_a_stall_still_hides_the_preview(runPlan, monkeypatch):
+    import modules.screen.virtual_display as virtual_display
+    from modules.screen.virtual_display import DisplayStalled
+    calls, seen = [], {"ticks": 0, "busy": True, "stalls": None}
+
+    def command(action, **kwargs):
+        if seen["busy"]:
+            return False
+        calls.append(action)
+
+    def finished(run, left):
+        if left:
+            return False
+        if not seen["ticks"]:
+            seen["stalls"] = onTheFuzzyDisplay(monkeypatch, [])
+            monkeypatch.setattr(virtual_display, "command", command)
+            run.value = 6
+        seen["ticks"] += 1
+        if seen["ticks"] == 4:
+            seen["stalls"].extend([DisplayStalled("slow")] * 100)
+            run.value = 2  # held by the stall
+        elif seen["ticks"] == 8:
+            run.value, seen["busy"] = 6, False
+        return seen["ticks"] == 12
+
+    runPlan(["play"], finished)
+    assert calls == ["hide"]
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_a_pause_hides_the_preview_once_the_other_command_ends(runPlan, monkeypatch, resume):
+    import modules.screen.virtual_display as virtual_display
+    calls, seen = [], {"ticks": 0, "busy": True}
+
+    def command(action, **kwargs):
+        sent = not (action == "hide" and seen["busy"])
+        calls.append((action, sent))
+        return sent and None
+
+    def finished(run, left):
+        if left:
+            return False
+        if not seen["ticks"]:
+            onTheFuzzyDisplay(monkeypatch, [])
+            monkeypatch.setattr(virtual_display, "command", command)
+            monkeypatch.setattr(virtual_display, "prepare_window", lambda cancelled=None: None)
+            run.value = 6
+        seen["ticks"] += 1
+        if seen["ticks"] == 5:
+            assert calls and not any(sent for _, sent in calls)
+            if resume:
+                run.value = 2
+            else:
+                seen["busy"] = False
+        elif seen["ticks"] == 8 and resume:
+            seen["busy"] = False  # too late for the pause's hide
+        return seen["ticks"] == 12
+
+    runPlan(["play"], finished)
+    sent = [action for action, was in calls if was]
+    assert sent == (["show"] if resume else ["hide"])
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS checks for the Roblox process")
+@pytest.mark.parametrize("virtualDisplay", [False, True])
+def test_only_the_virtual_display_limits_restarts_for_a_roblox_that_exits(runPlan, monkeypatch, virtualDisplay):
+    from modules import app
+    plan = Path(os.environ[PLAN])
+    seen = {}
+
+    def isRunning():
+        """Each macro process gets a Roblox window, which then exits."""
+        left = plan.read_text()
+        if left in ("", json.dumps(["play"] * 7 + ["spare"])):
+            return False  # the first macro process hasn't started yet
+        seen[left] = seen.get(left, 0) + 1
+        return seen[left] == 1
+
+    monkeypatch.setattr(app, "isRobloxPlayerRunningMac", isRunning)
+    if virtualDisplay:
+        onTheFuzzyDisplay(monkeypatch, [])
+
+    titles, closed = runPlan(["play"] * 7 + ["spare"], lambda run, left: run.value == 3 or left == [])
+    if virtualDisplay:
+        assert titles[:-1] == ["Macro Started"] + ["Disconnected"] * 5
+        assert "closed 6 times in a row" in titles[-1]
+        assert closed == 0
+    else:
+        assert titles == ["Macro Started"] + ["Disconnected"] * 7
+        assert closed == 7
+
+
+def test_a_roblox_that_closes_during_a_rejoin_is_left_to_the_rejoin(runPlan, monkeypatch):
+    """An outage: the join attempts keep failing, and Roblox quits in one of them."""
+    import modules.screen.virtual_display as virtual_display
+    from modules.screen.virtual_display import DisplayError
+    failures, ticks = [], []
+
+    def finished(run, left):
+        if left:
+            return False
+        if not ticks:
+            failures.append(onTheFuzzyDisplay(monkeypatch, [DisplayError("Cannot read Roblox window geometry.")], closed=True))
+        ticks.append(None)
+        return len(ticks) == 30
+
+    titles, closed = runPlan(["rejoining"], finished)
+    assert failures == [[]]
+    assert titles == ["Macro Started"] and closed == 0

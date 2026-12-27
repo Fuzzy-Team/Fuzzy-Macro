@@ -4,6 +4,7 @@ import threading
 import time
 import urllib.request
 
+from modules.logging import terminal
 from modules.misc import settingsManager
 from modules.submacros import patternSync
 from modules.misc.macro_profile import fileLock, readFile, replaceFile
@@ -676,7 +677,7 @@ def broadcast_to_field_alts(settings, message):
         try:
             TadAltSync._post_command(url, message)
         except Exception as error:
-            print(f"Could not message the field alts: {error}")
+            terminal.warn(f"Could not message the field alts: {error}")
 
     threading.Thread(target=post, name="field-alt-broadcast", daemon=True).start()
 

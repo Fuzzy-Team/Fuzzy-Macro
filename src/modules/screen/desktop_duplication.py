@@ -16,6 +16,7 @@ import time
 import uuid
 
 import numpy as np
+from modules.logging import terminal
 
 RETRY_SECONDS = (1, 2, 5, 15, 60)
 STABLE_SECONDS = 60  # a display that worked this long starts the retry times over
@@ -357,7 +358,7 @@ def _open_checked():
         speeds = f"full screen {capture.width}x{capture.height} {full}; small area {w}x{h} {small}"
         if smallFast >= smallSlow or fast > slow * FULL_SCREEN_MARGIN:
             raise NotUsable(f"it is not faster ({speeds})")
-        print(f"[screen stream] Using Desktop Duplication: {speeds}")
+        terminal.info(f"Using Desktop Duplication: {speeds}", "screen")
         return capture
     except BaseException:
         capture.close()
@@ -434,13 +435,13 @@ def _ready():
             _openFailuresOnly = False
         return True
     except NotUsable as reason:
-        print(f"[screen stream] Not using Desktop Duplication, {reason}")
+        terminal.warn(f"Not using Desktop Duplication, {reason}", "screen")
         _enabled = False
     except Exception as error:
         if getattr(error, "code", 0) == DXGI_ERROR_UNSUPPORTED and not _openedAt:
             # A laptop's display can belong to the other graphics card than the one this process runs on.
             # Once a display has worked, a locked screen or mode change can cause this too, so retry.
-            print(f"[screen stream] Not using Desktop Duplication: {error}")
+            terminal.warn(f"Not using Desktop Duplication: {error}", "screen")
             _enabled = False
         else:
             _failed(error)
@@ -458,9 +459,9 @@ def _failed(error):
             _openFailuresOnly = False
     if _failures == 0:
         if _capture is not None:
-            print(f"[screen stream] Desktop Duplication stopped, using mss until it is back: {error}")
+            terminal.warn(f"Desktop Duplication stopped, using mss until it is back: {error}", "screen")
         else:
-            print(f"[screen stream] Could not start Desktop Duplication, using mss: {error}")
+            terminal.warn(f"Could not start Desktop Duplication, using mss: {error}", "screen")
     delay = RETRY_SECONDS[min(_failures, len(RETRY_SECONDS) - 1)]
     _failures += 1
     _retryAt = time.monotonic() + delay

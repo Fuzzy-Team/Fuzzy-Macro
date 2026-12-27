@@ -46,7 +46,7 @@
         settingCheckbox("infinite_gather", "Infinite Gathering", "Ignore the time and backpack limits and keep gathering until interrupted", triggerFunction),
         settingTextbox("mins", "Mins", "Maximum number of minutes to gather for", "float", 4, triggerFunction),
         settingTextbox("backpack", "Backpack%", "Maximum backpack capacity to gather until. It is recommended not to set it to 100, use 95 instead", "int", 3, triggerFunction),
-        settingDropdown("return", "Return To Hive", "The method used to return to hive", ["💀 Reset", "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"], triggerFunction),
+        settingDropdown("return", "Return To Hive", "The method used to return to hive", [{ label: "💀 Reset (loses pollen)", value: "reset" }, "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"], triggerFunction, 16),
         settingCheckbox("use_whirlwig_fallback", "Use Whirlwig Fallback", "If walking fails to find the hive, attempt a whirligig before resetting", triggerFunction),
       ]);
       buildStandardContainer(
