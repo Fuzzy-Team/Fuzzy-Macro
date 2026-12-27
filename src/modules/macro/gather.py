@@ -783,10 +783,7 @@ class GatherMixin:
                     inactive.update(False, time.time())
                 time.sleep(1)
 
-        diedAfter = 0 #seconds of gathering when the death was seen
-
         def deathWatchThread():
-            nonlocal diedAfter
             #a death puts the character back at the hive, where the held click can open a bee's window
             while not gatherStopped and not is_stopped():
                 time.sleep(1)
@@ -798,11 +795,15 @@ class GatherMixin:
                     if not self.blueTextImageSearch("died"):
                         continue
                     with self._gatherInputLock:
-                        if not gatherStopped and not isGatherPaused():
-                            diedAfter = getGatherTime()
-                            self.died = True
-                            mouse.mouseUp()
-                            return
+                        if gatherStopped or isGatherPaused():
+                            continue
+                        quickDeath = getGatherTime() <= QUICK_DEATH_SECONDS
+                        self.died = True
+                        mouse.mouseUp()
+                    #recorded here, so nothing that ends the gather afterwards can lose it
+                    if quickDeath:
+                        self.noteDeadlyField(normalized_field)
+                    return
                 except Exception:
                     terminal.exception("Could not look for a death")
 
@@ -1028,6 +1029,10 @@ class GatherMixin:
                         keepGathering = False
                         continue
 
+                #a death goes before the other reasons to end the gather, and is handled after the loop
+                if self.died:
+                    break
+
                 if inactiveHoneyEvent.is_set():
                     stopGather()
                     self.logger.webhook("Gathering: interrupted", "Inactive Honey Reset (Beta)", "orange", "screen")
@@ -1135,16 +1140,7 @@ class GatherMixin:
                         readyQuestMobs = respawnedQuestMobs
                         keepGathering = False
                         break
-                if self.died:
-                    self.clear_task_status()
-                    stopGather()
-                    self.logger.webhook("","Player died", "red","screen", ping_category="ping_character_deaths")
-                    if diedAfter <= QUICK_DEATH_SECONDS:
-                        self.noteDeadlyField(normalized_field)
-                    time.sleep(0.4)
-                    self.reset()
-                    break
-                elif (
+                if (
                     self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "boost")
                     and not isSproutGather
                     and self.isBalloonEveryDue()
@@ -1205,6 +1201,15 @@ class GatherMixin:
                 mouse.mouseUp()
                 stopGather()
             raise
+
+        #however the loop ended, a death comes first. Stop still wins
+        if self.died:
+            stopGather()
+            if not is_stopped():
+                self.logger.webhook("","Player died", "red","screen", ping_category="ping_character_deaths")
+                time.sleep(0.4)
+                self.reset()
+            return
 
         #gathering was interrupted
         if keepGathering:

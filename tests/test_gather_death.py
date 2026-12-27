@@ -42,6 +42,34 @@ def test_a_death_ends_the_gather(monkeypatch, matches, gatherSeconds, died, dead
     assert host.noteDeadlyField.called is deadly
 
 
+@pytest.mark.parametrize("stopped", [False, True], ids=["auto-field-boost-due", "stopped"])
+def test_a_death_goes_before_other_reasons_to_end_the_gather(monkeypatch, stopped):
+    """Anything else due after the pattern ended the gather first, and the field wasn't skipped. A Stop still wins."""
+    host = _gatherHost(monkeypatch, [])
+    host.stumpTapDue.return_value = False
+    host.stingerHuntDue.return_value = False
+    host.setdat["Auto_Field_Boost"], host.AFBLIMIT = True, False
+    host.canAFBInterruptGather.return_value = True
+    host.blueTextImageSearch = lambda name: name == "died"
+    monkeypatch.setattr(gather.GatherSession, "elapsed", lambda self: 5)
+    cycles = []
+    monkeypatch.setattr(gather, "is_stopped", lambda: stopped and bool(cycles))
+
+    def run_cycle(*args, **kwargs):
+        end = time.time() + 2.5
+        while time.time() < end and host.died is not True:
+            time.sleep(0.05)
+        cycles.append(1)
+        return "e_lol"
+
+    monkeypatch.setattr(gather.GatherSession, "run_cycle", run_cycle)
+    gather.GatherMixin.gather(host, "pine tree", {"skip_travel": True})
+
+    host.noteDeadlyField.assert_called_once_with("pine tree")
+    assert not host.AFB.called
+    assert host.reset.called is not stopped
+
+
 def test_quests_leave_a_deadly_field_alone_for_a_while(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(gather, "time", type("Time", (), {"time": staticmethod(lambda: now[0])}))

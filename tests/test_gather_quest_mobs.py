@@ -14,14 +14,12 @@ SOURCE = Path(gather.__file__).read_text(encoding="utf-8")
 def end_of_gather(owner, returnType, walkToHive, readyAt, **gatherLocals):
     """Run the real quest mob and death checks and everything gather() does after its loop, without a field."""
     function = next(node for node in ast.walk(ast.parse(SOURCE)) if isinstance(node, ast.FunctionDef) and node.name == "gather")
-    checks = sorted((node for node in ast.walk(function) if isinstance(node, ast.If)
-                     and ast.unparse(node.test) in ("respawnedQuestMobs and (not self.died)", "self.died")),
-                    key=lambda node: node.lineno)
-    assert len(checks) == 2
-    checks[1].orelse = []  # the other reasons to end a gather
-    interrupted = next(index for index, node in enumerate(function.body)
-                       if isinstance(node, ast.If) and ast.unparse(node.test) == "keepGathering")
-    after = [node for node in function.body[interrupted:]
+    checks = [node for node in ast.walk(function) if isinstance(node, ast.If)
+              and ast.unparse(node.test) == "respawnedQuestMobs and (not self.died)"]
+    assert len(checks) == 1
+    died = next(index for index, node in enumerate(function.body)
+                if isinstance(node, ast.If) and ast.unparse(node.test) == "self.died")
+    after = [node for node in function.body[died:]
              if walkToHive is None or not (isinstance(node, ast.FunctionDef) and node.name == "walkToHive")]
     code = "\n".join(["def run():", "    keepGathering, readyQuestMobs = True, []", "    while True:",
                       *(textwrap.indent(ast.unparse(node), " " * 8) for node in checks), "        break",
@@ -156,8 +154,7 @@ def test_a_trip_home_that_rejoined_only_counts_once_the_pollen_is_converted(monk
 def test_a_dead_player_resets_instead_of_walking_home_or_fighting(monkeypatch):
     owner, events = macro(monkeypatch)
     owner.died = True
-    end_of_gather(owner, "walk", lambda **kwargs: events.append("walk home"), LADYBUGS,
-                  diedAfter=300, normalized_field="pine tree")
+    end_of_gather(owner, "walk", lambda **kwargs: events.append("walk home"), LADYBUGS)
     assert events == ["stop gather", ("reset", True)]
 
 
