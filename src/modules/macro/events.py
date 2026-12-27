@@ -1,7 +1,6 @@
 import cv2
 import numpy as np
 import re
-import requests
 import threading
 from pathlib import Path
 from functools import lru_cache
@@ -65,7 +64,7 @@ def vicious_ground_is_night(bgr):
 
 
 from modules.controls.sleep import pause_aware_time as time
-from modules.logging import terminal
+from modules.macro import game_data
 from modules.macro.game_data import BEESMAS_COLLECTS, startLocationDimensions
 from modules.submacros.tadAltSync import BOOST_OVER_SECONDS, REVERT_ENDING, broadcast_to_field_alts
 from modules.screen.imageSearch import captureRegionBGR, colorObjectPresent, locateImageInScreen
@@ -97,62 +96,17 @@ TAP_GATHER_WINDOW = 15 * 60
 PINE_TAP_INTERVAL = 14.98 * 60
 
 
-def readBeesmasFile():
-    """"true" or "false" from the file on GitHub. Raises when it can't be read."""
-    response = requests.get(BEESMAS_URL, timeout=5,
-                            headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
-    response.raise_for_status()
-    answer = response.text.strip().lower()
-    if answer not in ("true", "false"):
-        raise ValueError("the answer was not true or false")
-    return answer
-
-
-# a one-word file on main ("true" or "false") that says whether Beesmas is running. It is read from
-# GitHub when the macro starts and again while Beesmas is off, so turning Beesmas on or off needs no macro update.
-BEESMAS_URL = "https://raw.githubusercontent.com/Fuzzy-Team/Fuzzy-Macro/refs/heads/main/beesmas.txt"
-BEESMAS_RECHECK = 30 * 60  # seconds between checks while it is off, so a running macro notices it starting
-BEESMAS_RETRY = 60  # seconds before trying again after a check that got no answer
-
-
 class EventDetectionMixin:
-    def checkBeesmas(self):
-        """Set self.beesmas: the "Force Beesmas" setting, else the file on GitHub. Beesmas is
-        off until the file can be read."""
-        self.beesmasCheckedAt = time.time()
-        self.beesmas = bool(self.setdat.get("beesmas_override", False))
-        if self.beesmas:
-            return
-        try:
-            answer = readBeesmasFile()
-            self.beesmas = answer == "true"
-            self.beesmasKnownOff = answer == "false"
-            self.beesmasCheckFailed = False
-        except Exception as error:
-            self.beesmasCheckFailed = not self.beesmasKnownOff
-            terminal.warn(f"Could not check whether Beesmas is on ({error}); assuming it is off")
-        # a failed recheck keeps the last answer. /cooldowns runs in another process, so it reads this from a file
-        settingsManager.saveUserText("beesmas_off.txt", "off" if self.beesmasKnownOff else "")
-
     def beesmasOn(self):
-        """Whether Beesmas is on. After a failed check this tries again in the background and
-        answers from what is known now, so it never waits for the network."""
-        if self.setdat.get("beesmas_override"):
-            return True
-        if self.beesmasCheckFailed and time.time() - self.beesmasCheckedAt >= BEESMAS_RETRY:
-            self.beesmasCheckedAt = time.time()
-            threading.Thread(target=self.checkBeesmas, daemon=True).start()
-        return self.beesmas
+        """Whether Beesmas is on: the "Force Beesmas On" setting, else the value this version ships with."""
+        return game_data.BEESMAS_ON or bool(self.setdat.get("beesmas_override"))
+
+    # Target Sense reads this, and updates keep the copies of it that users already have
+    beesmas = property(beesmasOn)
 
     def beesmasSkips(self, item):
-        """True for a Beesmas-only collect task while Beesmas is off. When the online check failed nothing is skipped."""
-        if item not in BEESMAS_COLLECTS:
-            return False
-        # Force Beesmas On can be changed while the macro runs
-        overrideChanged = self.beesmas != bool(self.setdat.get("beesmas_override"))
-        if self.beesmasKnownOff and (overrideChanged or time.time() - self.beesmasCheckedAt >= BEESMAS_RECHECK):
-            self.checkBeesmas()
-        if self.beesmas or not self.beesmasKnownOff:
+        """True for a Beesmas-only collect task while Beesmas is off."""
+        if item not in BEESMAS_COLLECTS or self.beesmasOn():
             return False
         if not self.beesmasSkipNoted:
             self.beesmasSkipNoted = True

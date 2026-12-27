@@ -1740,15 +1740,10 @@ def checkForUpdates():
         return None
 
 @eel.expose
-def getBeesmasOnline():
-    """True or False from the online Beesmas check, or None when it couldn't be read"""
-    from modules.macro.events import readBeesmasFile
-    try:
-        # on a worker for the same reason as checkForUpdates
-        return gevent.get_hub().threadpool.apply(readBeesmasFile) == "true"
-    except Exception as e:
-        terminal.warn(f"Could not check whether Beesmas is on: {e}")
-        return None
+def getBeesmasOn():
+    """Whether this version ships with Beesmas on"""
+    from modules.macro.game_data import BEESMAS_ON
+    return BEESMAS_ON
 
 @eel.expose
 def disableAutoUpdateCheck():
