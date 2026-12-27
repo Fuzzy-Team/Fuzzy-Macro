@@ -250,6 +250,27 @@ class MobMixin:
     def stumpSnailHeld(self):
         return time.time() < self.stumpSnailRetryAt
 
+    # A boss attempt that ends without a kill leaves the respawn timing alone, so the queue needs a hold of
+    # its own or it would fight the boss again on every pass. Each failure in a row doubles the wait, so a
+    # boss this hive cannot beat stops eating the macro's time.
+    BOSS_RETRY_FIRST_WAIT = 30 * 60
+    BOSS_RETRY_MAX_WAIT = 4 * 60 * 60
+
+    def bossHeld(self, mob):
+        """Whether an attempt that did not kill this boss still holds it back."""
+        return time.time() < getattr(self, "bossRetryState", {}).get(mob, (0, 0))[1]
+
+    def _setBossRetry(self, mob, killed):
+        """Release the boss after a kill, or hold it for a wait that grows with each failed attempt."""
+        state = dict(getattr(self, "bossRetryState", {}))
+        if killed:
+            state.pop(mob, None)
+        else:
+            failures = state.get(mob, (0, 0))[0]
+            wait = min(self.BOSS_RETRY_FIRST_WAIT * 2 ** failures, self.BOSS_RETRY_MAX_WAIT)
+            state[mob] = (failures + 1, time.time() + wait)
+        self.bossRetryState = state
+
     def bugRunAllows(self, mob, field):
         """Whether the bug run kills this mob in this field: the field is picked for the mob, and its
         minimum time between kills has passed since it was last killed in any field.
@@ -1005,7 +1026,9 @@ class MobMixin:
         if is_stopped():
             return
         self.hourlyReport.addHourlyStat("bug_run_time", time.time()-st)
-        self.saveTiming("coconut_crab")
+        if self.bossStatus == "defeated":
+            self.saveTiming("coconut_crab")
+        self._setBossRetry("coconut_crab", self.bossStatus == "defeated")
         self.reset()
 
     def _collectKingBeetleLoot(self):
@@ -1083,12 +1106,21 @@ class MobMixin:
         elif self.bossStatus == "defeated":
             self.logger.webhook("", f"Defeated: {label}", "bright green", "screen", ping_category="ping_mob_events")
         self.hourlyReport.addHourlyStat("bug_run_time", time.time()-st)
-        self.saveTiming(timing_key)
+        defeated = self.bossStatus == "defeated"
+        if defeated:
+            self.saveTiming(timing_key)
+        self._setBossRetry(timing_key, defeated)
         if amulet is not None:
             # Only some kills drop an amulet. Check after a time limit too, in case the defeat message was missed.
             for _ in range(3):
                 keepOldData = self.keepOldCheck()
                 if keepOldData is not None:
+                    if not defeated:
+                        # The popup only opens for an amulet drop, so a kill happened even though
+                        # the defeat message was not read. Saved before the popup is answered, so an
+                        # interrupt while answering cannot lose the kill.
+                        self.saveTiming(timing_key)
+                        self._setBossRetry(timing_key, True)
                     self._answerAmulet(amulet, keepOldData)
                     break
                 sleep(0.5)
