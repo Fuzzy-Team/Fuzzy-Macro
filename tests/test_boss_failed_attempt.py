@@ -546,6 +546,9 @@ class QueueBosses(mobs.MobMixin):
     def antChallenge(self):
         self.calls.append(("antChallenge",))
 
+    def stingerHuntDue(self):
+        return False
+
     def stingerHunt(self):
         self.calls.append(("stingerHunt",))
 
