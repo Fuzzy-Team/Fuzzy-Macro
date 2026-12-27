@@ -474,6 +474,8 @@ def test_material_request_is_scoped_and_expires(monkeypatch, clock, pressed):
     host.useHotbar()
     assert not pressed
     sync.record_material_request(host.setdat, 123, clock.now)
+    sync.record_material_request(host.setdat, 123, clock.now - 10)
+    assert states["alt"]["materials"] == clock.now
     host.useHotbar()
     host.useHotbar()
     assert pressed == ["1", "1"]

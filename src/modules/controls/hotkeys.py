@@ -176,6 +176,7 @@ def watch_for_hotkeys(run):
             try:
                 if time.time() - last_stuck_key_reset > STUCK_KEY_RESET_SECONDS:
                     pressed_keys.clear()
+                    material_key_down = False
                     last_stuck_key_reset = time.time()
 
                 settings = get_settings()

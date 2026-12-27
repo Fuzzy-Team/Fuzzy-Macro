@@ -64,6 +64,9 @@ def record_material_request(settings, webhook_id, created):
     mine = seen.get(profile)
     if not isinstance(mine, dict):
         mine = {}
+    previous = mine.get("materials")
+    if isinstance(previous, (int, float)) and previous >= created:
+        return
     mine["materials"] = created
     seen[profile] = mine
     settingsManager.saveUserLiteral(ALT_BUFF_STATES_FILE, seen)
