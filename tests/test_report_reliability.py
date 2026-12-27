@@ -151,6 +151,19 @@ def test_honey_with_a_short_comma_group_is_read_again(monkeypatch, texts, honey)
     assert host.getHoney() == honey
 
 
+def test_the_converting_message_says_where_the_balloon_honey_comes_from():
+    pytest.importorskip("mss")
+    from modules.macro.hive import convertReport
+    start, end = 15236907330975, 15278461330975
+    made = ["Honey made from the balloon: 41.554B", "Your honey went from 15,236,907,330,975 to 15,278,461,330,975"]
+    assert convertReport("3m 10s", None, start, end) == ("Finished converting (Time: 3m 10s)", made)
+    title, lines = convertReport("5m 01s", 5, start, end)
+    assert title == "Stopped converting at the 5 min limit (Time: 5m 01s)"
+    assert lines == made + ["The balloon isn't finished. The number on it is the honey still left in it."]
+    # no line rather than a wrong number when the honey could not be read
+    assert convertReport("1m 00s", None, start, 0)[1] == convertReport("1m 00s", 5, 0, end)[1] == []
+
+
 def test_honey_is_read_once_when_the_macro_is_stopping(monkeypatch):
     pytest.importorskip("mss")
     from modules.macro import reports

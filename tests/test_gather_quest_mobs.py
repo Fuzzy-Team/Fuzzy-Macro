@@ -29,7 +29,7 @@ def end_of_gather(owner, returnType, walkToHive, readyAt, **gatherLocals):
     namespace = dict(vars(gather), self=owner, returnType=returnType,
                      respawnedQuestMobs=readyAt, stopGather=lambda: owner.events.append("stop gather"),
                      honeyWreathPending=False, endedForBalloon=False, endedForFullBag=False,
-                     isHiveHubField=False, isSproutGather=False)
+                     isHiveHubField=False, isSproutGather=False, patternRunner=SimpleNamespace(active_pattern="e_lol"))
     if walkToHive is not None:  # None runs gather()'s own walkToHive()
         namespace["walkToHive"] = walkToHive
     namespace.update(gatherLocals)
@@ -42,6 +42,7 @@ def macro(monkeypatch, **settings):
     owner = gather.GatherMixin()
     owner.events = events = []
     owner.setdat, owner.died, owner.lastConvertTime = settings, False, time.time()
+    owner.finishedPattern = None
     owner.logger = SimpleNamespace(webhook=lambda *args, **kwargs: None)
     owner.questGatherInterruptMobs = {"polar bear": {"ladybug"}}
     owner.isBalloonEveryDue = lambda: False
@@ -73,6 +74,7 @@ def test_quest_mobs_wait_until_the_pollen_is_converted(monkeypatch, returnType, 
     end_of_gather(owner, returnType, walk_home, LADYBUGS)
     assert events == ["stop gather", trip, *FIGHT]
     assert owner.questGatherInterruptMobs == {"polar bear": set()}  # a finished quest stops interrupting
+    assert owner.finishedPattern is None  # the gather was cut short, so Compare Patterns leaves it out
 
 
 def test_a_stop_on_the_way_home_skips_the_fight(monkeypatch):

@@ -38,7 +38,7 @@ def make_bot(intents):
 
     return PrefixBot(command_prefix=PREFIX, intents=intents)
 INTERACTIVE_UNAVAILABLE = (
-    "ℹ️ Buttons, menus, and forms aren't available on this macOS version. "
+    "ℹ️ Buttons, menus, and forms aren't available in Prefix mode. "
     "Use the macro's GUI or the text commands in `" + PREFIX + "help` instead."
 )
 

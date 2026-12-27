@@ -155,6 +155,8 @@
         settingCheckbox("inactive_honey_reset", "Inactive Honey Reset (Beta)", "Reset and retry when the macro detects no active honey gain for an extended period while gathering or converting.", saveGeneralTriggerFunction),
         settingTextbox("inactive_honey_timeout", "Inactive Honey Timeout (secs)", "With Inactive Honey Reset on, how long a gather can go without making honey before it stops", "int", 3, saveGeneralTriggerFunction),
         settingTextbox("full_bag_timeout", "Full Bag Timeout (secs)", "End an infinite gather once the backpack has been full for this long. Set to 0 to keep gathering. Alt gathers are never ended by it", "int", 4, saveGeneralTriggerFunction),
+        settingCheckbox("pause_when_unfocused", "Pause Gathering When Roblox Isn't in Front", "Pause a gather while you use another window, then continue with the time it had left", saveGeneralTriggerFunction),
+        settingTextbox("pause_when_unfocused_limit", "Longest Pause (mins)", "Bring Roblox back and continue after this long, so a popup can't stop the macro overnight. Set to 0 to wait until you return", "float", 4, saveGeneralTriggerFunction),
         settingTextbox("auto_stop_after", "Stop Macro After X Hours", "Automatically stop the macro after this many hours from startup. Set to 0 to disable auto stop.", "float", 5, saveGeneralTriggerFunction),
       ]);
 
@@ -192,7 +194,7 @@
       ]);
       document.getElementById("use_1080p_virtual_display")?.setAttribute("aria-label", "Use virtual display");
       buildStandardContainer(parentOther, "Detection Overlay", "", [
-        settingCheckbox("ai_detection_overlay", "Show AI detections over Roblox", "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. Applies from the next gather.", saveGeneralTriggerFunction),
+        settingCheckbox("ai_detection_overlay", "Show AI detections over Roblox", "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. " + (isMac ? "" : "Needs Windows 10 version 2004 or newer. ") + "Applies from the next gather.", saveGeneralTriggerFunction),
       ]);
       document.getElementById("ai_detection_overlay").setAttribute("aria-label", "Show AI detections over Roblox");
       // the Mac runs these models through Core ML
@@ -595,7 +597,7 @@
         {
           id: "discord_user_id",
           title: "Discord User ID",
-          desc: "Used by the ping options below",
+          desc: "Who the options below ping. This is a long number, not your username. To get it, use /id in the Fuzzy Macro Discord server. Or turn on Developer Mode in Discord's settings, then right-click your name and choose Copy User ID",
           type: {
             name: "textbox",
             inputType: "string",

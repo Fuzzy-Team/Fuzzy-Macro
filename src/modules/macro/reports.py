@@ -61,15 +61,24 @@ class ReportMixin:
         )
 
     def getHoney(self):
+        """The honey in the bar, or 0 when it can't be read."""
+        return self.readHoney() or 0
+
+    def readHoney(self):
+        """The honey in the bar, which can be 0, or None when it can't be read."""
         # the bar starts about 270 points left of centre and the Pollen bar begins to the right of centre;
         # a 14-digit number is ~145 points wide in the new font, so a narrow crop cuts off the leading digits
         cap = mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw//2-275), self.robloxWindow.my+self.robloxWindow.yOffset+5, 245, 36)
         # the same picture at another size usually reads right
-        return self._readHoneyNumber(cap) or self._readHoneyNumber(cap.resize((cap.width*2, cap.height*2), Image.BICUBIC))
+        first = self._readHoneyNumber(cap)
+        if first:
+            return first
+        second = self._readHoneyNumber(cap.resize((cap.width*2, cap.height*2), Image.BICUBIC))
+        return first if second is None else second
 
     @staticmethod
     def _readHoneyNumber(cap):
-        """The honey number in the picture, or 0 when it can't be read or a comma group is short of digits.
+        """The honey number in the picture, or None when it can't be read or a comma group is short of digits.
         macOS can read the last digit as letters ("5,038,974,954,12îš"), which made the number ten times too small."""
         ocrres = ocr.ocrFunc(cap)
         honeyText = ""
@@ -87,7 +96,19 @@ class ReportMixin:
                 return int(honeyText.replace(",", ""))
         except Exception:
             pass
-        return 0
+        return None
+
+    def getAgreedHoney(self):
+        """Honey that two reads in a row agree on, which can be 0, or None without agreement in four reads."""
+        last = None
+        for _ in range(4):
+            honey = self.readHoney()
+            if None not in (honey, last) and abs(honey - last) <= honey * 0.005:
+                return honey
+            if is_stopped():
+                return None
+            last = honey
+        return None
 
     def getSettledHoney(self, agreedOnly=False):
         """Honey that two reads in a row agree on, so one misread digit is not recorded. Without agreement in
