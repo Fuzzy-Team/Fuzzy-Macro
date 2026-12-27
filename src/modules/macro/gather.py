@@ -411,7 +411,7 @@ class GatherMixin:
                 if isSproutGather and pattern == "fuzzy_ai_gather":
                     self._fuzzy_ai_gather_state = {}
                 preloadedAIGatherNameSpace = {**locals(), **aiPatternVariables, **field_pattern_variables(fieldSetting), **vars(patternEnvironment)}
-                pattern = patternRunner.warmup(preloadedAIGatherNameSpace)
+                pattern = patternRunner.warmup(preloadedAIGatherNameSpace, owner=self)
             except InterruptRequested:
                 raise
             except Exception as error:
