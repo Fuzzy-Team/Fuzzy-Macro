@@ -377,6 +377,8 @@ class HotbarBuffRunner:
         self._thread = None
         self._status = self._fresh_status()
         # When the tool started, for the slots' start delays, and when it was paused, if it is.
+        self._presses = {}
+        self._waiting_buffs = set()
         self.input = HotbarInput()
         self._started_at = 0.0
         self._paused_at = None
@@ -408,7 +410,25 @@ class HotbarBuffRunner:
 
     def get_status(self):
         with self._lock:
-            return dict(self._status)
+            status = dict(self._status)
+            if not status["running"]:
+                return status
+            now = self._paused_at or time.time()
+            timings = self._load_timings()
+            settings = settingsManager.loadAllSettings()
+            status["slots"] = []
+            for slot in range(1, 8):
+                prefix = f"hotbar_buff_tool_slot{slot}_"
+                if not settings.get(prefix + "enabled"):
+                    continue
+                due = max(self._started_at + self._slot_delay_seconds(settings, slot),
+                          timings[slot] + self._slot_interval_seconds(settings, slot))
+                status["slots"].append({
+                    "slot": slot, "item": settings.get(prefix + "item", "none"),
+                    "remaining": max(0, due - now), "buffs": slot in self._waiting_buffs,
+                    "presses": self._presses.get(slot, 0),
+                })
+            return status
 
     def is_active(self):
         with self._lock:
@@ -445,6 +465,8 @@ class HotbarBuffRunner:
             if self._thread and self._thread.is_alive():
                 return {"ok": False, "message": "The tool is still stopping. Try again in a moment."}
             self._stop_event.clear()
+            self._presses.clear()
+            self._waiting_buffs.clear()
             self.input = HotbarInput()
             self._started_at = time.time()
             self._paused_at = None
@@ -561,11 +583,15 @@ class HotbarBuffRunner:
                         continue
                     conditions = normalizeHotbarBuffConditions(settings.get(f"hotbar_buff_tool_slot{slot}_buff_conditions"))
                     if conditions and not self._buff_conditions_met(conditions):
+                        with self._lock:
+                            self._waiting_buffs.add(slot)
                         waiting_for_buffs.append(slot)
                         continue
                     if self._stop_event.is_set() or self._paused_at is not None:
                         break # stopped or paused while reading the buff bar: press nothing and leave the timer alone
 
+                    with self._lock:
+                        self._waiting_buffs.discard(slot)
                     count, gap = press_options(settings, slot)
                     sent = False
                     for index in range(count):
@@ -574,6 +600,8 @@ class HotbarBuffRunner:
                         if self.input.waiting_for():
                             break
                         keyboardModule.keyboard.pagPress(str(slot))
+                        with self._lock:
+                            self._presses[slot] = self._presses.get(slot, 0) + 1
                         sent = True
                         if index + 1 < count and self._stop_event.wait(gap):
                             break
