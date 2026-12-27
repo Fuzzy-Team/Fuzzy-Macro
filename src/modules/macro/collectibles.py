@@ -13,6 +13,7 @@ from modules.submacros import patternSync
 from modules.submacros.tadAltSync import GO_TO, GO_TO_END, REVERT_DISLIKED, REVERT_UNSEEN, STAY_IN, STAY_IN_END, broadcast_to_field_alts
 import modules.screen.ocr as ocr
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, paused_seconds, sleep
+from modules.logging import terminal
 from modules.macro.game_data import (
     BEESMAS_COLLECTS,
     blenderItems,
@@ -983,14 +984,14 @@ class CollectiblesMixin:
         res = locateImageInScreen(doneImg, screen, 0.75)
         collected = bool(res)
         if res:
-            print("done")
+            terminal.info("Blender: crafting is done")
             clickOnBlenderElement(*res[1])
             screen = captureRegionBGR(x, y, 560, 480)
 
         cancelImg = self.adjustImage("images/menu", "blendercancel")
         res = locateImageInScreen(cancelImg, screen, 0.75)
         if res:
-            print("cancel")
+            terminal.info("Blender: cancelling the current craft")
             clickOnBlenderElement(*res[1])
             screen = captureRegionBGR(x, y, 560, 480)
 

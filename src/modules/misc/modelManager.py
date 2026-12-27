@@ -3,7 +3,6 @@ import os
 import platform
 import shutil
 import subprocess
-import sys
 from contextlib import ExitStack, contextmanager
 import tempfile
 import threading
@@ -12,6 +11,7 @@ import zipfile
 
 import requests
 from modules.controls.sleep import pause_hang_watchdog
+from modules.logging import terminal
 from modules.misc.macro_profile import fileLock
 
 
@@ -88,7 +88,7 @@ def import_coreml():
             import CoreML
             _coreml = CoreML
         except Exception as exc:
-            print(f"[models] Could not load Core ML, so Core ML models are unavailable: {exc}")
+            terminal.warn(f"Could not load Core ML, so Core ML models are unavailable: {exc}", "models")
         return _coreml
 
 
@@ -224,7 +224,7 @@ def _supported_model_names():
 def _delete_path(path):
     try:
         if os.path.islink(path):
-            print(f"[models] Kept symlink {path}")
+            terminal.info(f"Kept symlink {path}", "models")
             return False
         if os.path.isdir(path):
             for name in os.listdir(path):
@@ -234,14 +234,14 @@ def _delete_path(path):
             os.rmdir(path)
         elif os.path.isfile(path):
             if path.lower().endswith(".pt"):
-                print(f"[models] Kept .pt file {path}")
+                terminal.info(f"Kept .pt file {path}", "models")
                 return False
             os.remove(path)
         else:
             return False
         return True
     except Exception as exc:
-        print(f"[models] Could not delete obsolete model {path}: {exc}")
+        terminal.warn(f"Could not delete obsolete model {path}: {exc}", "models")
         return False
 
 
@@ -255,7 +255,7 @@ def _download_lock():
 def cleanup_unused_models():
     """Remove every local model not used by this release on this platform."""
     if os.path.islink(MODEL_DIR):
-        print(f"[models] Skipping cleanup through symlinked model folder {MODEL_DIR}")
+        terminal.info(f"Skipping cleanup through symlinked model folder {MODEL_DIR}", "models")
         return []
     supported = set(_supported_model_names())
     deleted = []
@@ -272,18 +272,18 @@ def cleanup_unused_models():
                     continue
                 deleted.append(name)
             except OSError as exc:
-                print(f"[models] Could not delete retired model {path}: {exc}")
+                terminal.warn(f"Could not delete retired model {path}: {exc}", "models")
         try:
             entries = list(os.scandir(MODEL_DIR))
         except OSError as exc:
-            print(f"[models] Could not list model folder: {exc}")
+            terminal.warn(f"Could not list model folder: {exc}", "models")
             return []
         for entry in entries:
             if entry.name not in supported and entry.name != DOWNLOAD_LOCK_NAME and _delete_path(entry.path):
                 deleted.append(entry.name)
     deleted_models = [name for name in deleted if not _is_macos_metadata(name)]
     if deleted_models:
-        print(f"[models] Deleted unused models: {', '.join(deleted_models)}")
+        terminal.info(f"Deleted unused models: {', '.join(deleted_models)}", "models")
     return deleted
 
 
@@ -510,21 +510,21 @@ def ensure_supported_models():
                     if _local_matches_remote(local_path, remote_files, model_name):
                         skipped.append(model_name)
                         continue
-                    print(f"[models] Downloading {model_name}...")
+                    terminal.info(f"Downloading {model_name}...", "models")
                     _download_remote_tree(remote_files, model_name, local_path)
                     downloaded.append(model_name)
                 except Exception as exc:
                     if os.path.exists(local_path):
-                        print(f"[models] Skipping remote hash check for {model_name}: {exc}")
+                        terminal.warn(f"Could not check {model_name} for an update, using the installed one: {exc}", "models")
                         skipped.append(model_name)
                         continue
-                    print(f"[models] Downloading {model_name} from repository zip...")
+                    terminal.info(f"Downloading {model_name} from repository zip...", "models")
                     _extract_model_from_archive(get_repo_zip(), model_name, local_path)
                     downloaded.append(model_name)
     if downloaded:
-        print(f"[models] Downloaded/updated: {', '.join(downloaded)}")
+        terminal.info(f"Downloaded/updated: {', '.join(downloaded)}", "models")
     elif skipped:
-        print("[models] Models are up to date")
+        terminal.info("Models are up to date", "models")
     cleanup_unused_models()
     return {"downloaded": downloaded, "skipped": skipped, "model_dir": MODEL_DIR}
 
@@ -537,25 +537,17 @@ download_progress = None
 @contextmanager
 def _model_download_progress(total):
     global download_progress
-    width = 0
 
     def update(completed, message):
         global download_progress
-        nonlocal width
         download_progress = (completed, total)
-        filled = 24 * completed // total if total else 24
-        line = f"[models] [{'#' * filled}{'-' * (24 - filled)}] {completed}/{total} {message}"
-        sys.stdout.write("\r" + line.ljust(width))
-        sys.stdout.flush()
-        width = len(line)
+        terminal.progress(completed, total, f"{completed}/{total} {message}", "models")
 
     try:
         yield update
     finally:
         download_progress = None
-        if width:
-            sys.stdout.write("\n")
-            sys.stdout.flush()
+        terminal.endProgress("models")
 
 
 def ensure_missing_supported_models():
@@ -608,13 +600,13 @@ def ensure_missing_models(model_names):
                         continue
                     try:
                         remote_files = _remote_tree(f"{MODELS_API_URL}/{model_name}")
-                        print(f"[models] Downloading missing {model_name}...")
+                        terminal.info(f"Downloading missing {model_name}...", "models")
                         _download_remote_tree(remote_files, model_name, local_path)
                         downloaded.append(model_name)
                     except Exception as exc:
-                        print(f"[models] Remote check failed for {model_name}: {exc}")
+                        terminal.warn(f"Remote check failed for {model_name}: {exc}", "models")
                         try:
-                            print(f"[models] Checking repository zip for {model_name}...")
+                            terminal.info(f"Checking repository zip for {model_name}...", "models")
                             _extract_model_from_archive(get_repo_zip(), model_name, local_path)
                             downloaded.append(model_name)
                         except Exception as zip_exc:

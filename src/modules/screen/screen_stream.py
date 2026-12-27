@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 
+from modules.logging import terminal
 from modules.screen import capture_timing
 
 _lock = threading.Lock()
@@ -74,7 +75,7 @@ def start():
             try:
                 _displays = _queryDisplays()
             except Exception as error:
-                print(f"[screen stream] ScreenCaptureKit is unavailable, using mss: {error}")
+                terminal.warn(f"ScreenCaptureKit is unavailable, using mss: {error}", "screen")
                 _problem = str(error)
                 _displays = []
         if _displays and not _enabled:
@@ -95,7 +96,7 @@ def stop():
         try:
             stream.stream.stopCaptureWithCompletionHandler_(None)
         except Exception as error:
-            print(f"[screen stream] Could not stop a stream: {error}")
+            terminal.warn(f"Could not stop a stream: {error}", "screen")
     if streams:
         # Let ScreenCaptureKit finish tearing down on its own queues before Python does.
         time.sleep(0.3)
@@ -138,7 +139,7 @@ def grab_without_notifications(x, y, w, h):
         pixels, width, height, rowBytes = _compositeWindows(ids, int(x), int(y), int(w), int(h))
         return np.frombuffer(pixels, dtype=np.uint8).reshape(height, rowBytes // 4, 4)[:, :width].copy()
     except Exception as error:
-        print(f"[screen stream] Could not leave notifications out of a capture: {error}")
+        terminal.warn(f"Could not leave notifications out of a capture: {error}", "screen")
         capture_timing.failed("no-banner", error)
         return None
 
@@ -209,7 +210,7 @@ def _streamFor(x, y, w, h):
                 try:
                     stream = _Stream(display, (left, top, width, height))
                 except Exception as error:
-                    print(f"[screen stream] Could not stream display {key}, using mss: {error}")
+                    terminal.warn(f"Could not stream display {key}, using mss: {error}", "screen")
                     _problem = str(error)
                     stream = None
                 _streams[key] = stream
@@ -217,7 +218,7 @@ def _streamFor(x, y, w, h):
         _streams[key] = None
         # Mid-run, so unlike stop() at exit a completion handler is safe here.
         stream.stream.stopCaptureWithCompletionHandler_(
-            lambda error: print(f"[screen stream] Could not stop the failed stream: {error}") if error else None)
+            lambda error: terminal.warn(f"Could not stop the failed stream: {error}", "screen") if error else None)
         return None
     return stream
 
@@ -293,7 +294,7 @@ def _output_class():
 
             def stream_didStopWithError_(self, stream, error):
                 global _problem
-                print(f"[screen stream] Stream stopped, using mss: {error}")
+                terminal.warn(f"Stream stopped, using mss: {error}", "screen")
                 _problem = str(error)
                 self.owner.failed = True
 

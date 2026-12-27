@@ -34,3 +34,11 @@ def statisticsFile(tmp_path, monkeypatch):
     monkeypatch.setattr(statistics, "_counted", type(statistics._counted)(maxlen=64))
     monkeypatch.setattr(statistics, "_lastFlush", 0.0)
     return path
+
+
+@pytest.fixture(autouse=True)
+def freshTerminal():
+    """One test's warnings and process name must not change what the next one prints."""
+    from modules.logging import terminal
+    terminal._repeats.clear()
+    terminal.setSource("app")

@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 import time
 from PIL import Image, ImageOps
+from modules.logging import terminal
 from modules.misc import appManager
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateTransparentImage
@@ -398,7 +399,7 @@ class BuffDetector():
                 for key in conditions
             )
         except Exception as error:
-            print(f"Could not read the buff bar: {error}")
+            terminal.warn(f"Could not read the buff bar: {error}")
             return False
 
     @staticmethod
@@ -796,7 +797,7 @@ class BuffDetector():
                     break
 
                 if tileRaw.size == 0:
-                    print(f"Warning: Empty image for buff '{buff}' at ({cropX}, {cropY})")
+                    terminal.warn(f"Empty image for buff '{buff}' at ({cropX}, {cropY})")
                     finalBuffValues.append(1)
                     if not ownScreen:
                         break
@@ -835,9 +836,7 @@ class BuffDetector():
         cropped = screen[int(y1):int(y2), max(int(x1),0):int(x2)]
 
         if cropped is None or cropped.size == 0:
-            print("Image is blank")
-            print(f"Image Size: {screen.size}")
-            print(f"Crop info: {(x1,y1,x2,y2)}")
+            terminal.warn(f"Nothing to read: {(x1, y1, x2, y2)} is outside the {screen.shape[1]}x{screen.shape[0]} image")
             return []
 
         mask = cv2.inRange(cropped, lower, upper)

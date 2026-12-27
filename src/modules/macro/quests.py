@@ -5,7 +5,6 @@ import re
 import fuzzywuzzy.process
 from modules.misc.imageManipulation import average_hash
 import numpy as np
-import traceback
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 from difflib import SequenceMatcher
@@ -19,6 +18,7 @@ from modules.quest_planning import (BEESMAS_LINE_QUESTS, make_quest_objectives, 
                                     quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS)
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotPillowRGBA
+from modules.logging import terminal
 
 
 # What the OCR tends to read in place of the number at the end of a numbered title ("Star Journey 3").
@@ -428,7 +428,7 @@ class QuestMixin:
             except InterruptRequested:
                 raise
             except Exception:
-                print(traceback.format_exc())
+                terminal.exception("Could not start watching a quest")
                 if self.questMenuOpen and not is_stopped():
                     self.toggleQuest()
                     self.moveMouseToDefault()
@@ -482,7 +482,7 @@ class QuestMixin:
         except InterruptRequested:
             raise
         except Exception:
-            print(traceback.format_exc())
+            terminal.exception("Could not check a watched quest")
         finally:
             if not is_stopped():
                 if self.questMenuOpen:
@@ -1250,7 +1250,7 @@ class QuestMixin:
                     else:
                         questTitleYPos = ry
                         if logDetection:
-                            print(questTitleYPos)
+                            terminal.debug(f"Quest title at y {questTitleYPos}")
                         if questGiver == "brown bear":
                             questTitle = text
                         else:
@@ -1758,7 +1758,7 @@ class QuestMixin:
                 completionText = ' '.join(textChunk)
                 textChunk = ''.join(textChunk)
                 if logDetection:
-                    print(textChunk)
+                    terminal.debug(f"Quest row reads: {textChunk}")
 
                 # A missed panel shifts the later rows up, so only read a feed
                 # quantity from the row this panel's text identifies (or from
@@ -1847,7 +1847,7 @@ class QuestMixin:
                 if cutOffTop is not None and y >= cutOffTop:
                     continue
                 if logDetection:
-                    print(textChunk)
+                    terminal.debug(f"Quest row reads: {textChunk}")
 
                 #detect amount of items to feed
                 # A missing row shifts the later contours up, so only read a feed
@@ -1885,8 +1885,6 @@ class QuestMixin:
                 
                 #draw bounding boxes and add the quest text
                 drawY = y+endIndex
-                if logDetection:
-                    print(drawY)
                 cv2.rectangle(screenOriginal, (x, drawY), (x+w, drawY+h), color, 2)
                 cv2.putText(screenOriginal, objectives[i], (x, drawY-10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
 
@@ -1944,8 +1942,6 @@ class QuestMixin:
                 cv2.rectangle(row, (0, 0), (row.shape[1] - 1, row.shape[0] - 1), color, 2)
                 screenOriginal = np.vstack([screenOriginal, row])
             cv2.imwrite(questImgPath, screenOriginal)
-            print(completedObjectives)
-            print(incompleteObjectives)
             self.logger.webhook(f"Detected {questGiver.title()} Quest: {questTitle.title()}",
                                 formatQuestReport(completedObjectives, incompleteObjectives, unreadObjectives),
                                 "light blue", imagePath=questImgPath)
@@ -2044,7 +2040,7 @@ class QuestMixin:
         else:
             if mustFindDialog:
                 return
-            print("unable to locate dialog position")
+            terminal.warn("Could not find the dialog's Click to Continue line, clicking where it usually is")
             # fast-mode OCR can misread the line completely ("Cllck to ccfitlrxjg"). The dialog box
             # always sits at the same place, with that line at 83% of the window height, so aim there
             xr = 0
@@ -2092,12 +2088,12 @@ class QuestMixin:
                 checkChoice = False
                 talk = self.findTalkChoice()
                 if talk is False:
-                    print("A Give Present choice is open and \"Talk to\" can't be read; not clicking it")
+                    terminal.warn("A Give Present choice is open and \"Talk to\" can't be read; not clicking it")
                     return False
                 if is_stopped():
                     break
                 if talk:
-                    print("Give Present choice: picking Talk to")
+                    terminal.info("Give Present choice: picking Talk to")
                     # not a Yes click, which can be refused while a quest giver is talking
                     mouse.moveTo(*talk)
                     time.sleep(0.2)

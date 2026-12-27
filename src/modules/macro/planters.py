@@ -7,6 +7,7 @@ from difflib import SequenceMatcher
 from modules.controls.keyboard import keyboard
 # path files run by goToPlanter use time and sleep
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
+from modules.logging import terminal
 from modules.macro.game_data import planterFullGrowSeconds
 from modules.macro.planter_plan import scheduledHarvest
 from modules.misc.docs import guide
@@ -419,7 +420,7 @@ class PlanterMixin:
                 time.sleep(0.02)
                 #taking too long, just give up
                 if i >= 100:
-                    print("give up")
+                    terminal.warn("Gave up lining up with the planter")
                     keyboard.releaseMovement()
                     break
                 location = getPlanterLocation()
