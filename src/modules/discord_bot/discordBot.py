@@ -756,6 +756,20 @@ def _build_logger_embed(data):
     return embed
 
 
+async def answer_unserved_player_requests(bot, requests, state):
+    """The macro only takes /players requests while it runs, so answer the ones a stop or pause left waiting."""
+    if state not in (3, 6) or requests is None or requests.empty():
+        return
+    from modules.submacros.player_list import takeRequests
+    status = "stopped" if state == 3 else "paused"
+    for channel_id in takeRequests(requests):
+        try:
+            channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+            await channel.send(f"❌ The macro {status} before it could send the player list. Use the players command again to get it now.")
+        except Exception as e:
+            terminal.warn(f"Could not answer a players request in channel {channel_id}: {e}")
+
+
 # One worker, so a slow webhook doesn't hold up the bot's other messages and refused ones stay in order
 _fallbackExecutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="webhook-fallback")
 # The executor's queue has no limit, so a rate-limited webhook would pile up messages and their screenshots
@@ -793,7 +807,7 @@ def send_with_fallback_webhook(data):
                 pass
 
 
-def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None):
+def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, player_list_queue=None):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
     _patch_discord_response_footers(legacyCommands.InteractionResponse if prefixMode else None)
@@ -1014,6 +1028,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         while True:
             try:
                 await asyncio.sleep(1)
+                await answer_unserved_player_requests(bot, player_list_queue, getattr(run, "value", None))
                 while discord_message_queue and not discord_message_queue.empty():
                     try:
                         data = discord_message_queue.get_nowait()
@@ -2521,9 +2536,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @requires_discord_permission("observation")
     async def players(interaction: discord.Interaction):
         """Running macro: queue it, the macro posts it at a safe point. Stopped or paused: capture here."""
-        state = run.value
-        if state not in (2, 3, 6):
-            await interaction.response.send_message("Macro is starting, stopping or reconnecting. Try again in a moment.")
+        busy = "Macro is starting, stopping or reconnecting. Try again in a moment."
+        if run.value not in (2, 3, 6):
+            await interaction.response.send_message(busy)
             return
         await interaction.response.defer()
         try:
@@ -2532,15 +2547,19 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if not await loop.run_in_executor(None, appManager.isAppOpen, "roblox"):
                 await interaction.followup.send("❌ Roblox isn't open, so there is no player list to show.")
                 return
+            state = run.value  # it can change while the two calls above wait
+            if state not in (2, 3, 6):
+                await interaction.followup.send(busy)
+                return
             if state == 2:
-                planter_command_queue.put({"action": "players"})
-                await interaction.followup.send("The macro will post the player list once it is between tasks or gather patterns. This can take a few minutes.")
+                player_list_queue.put(interaction.channel_id)
+                await interaction.followup.send("The macro will post the player list here once it is between tasks or gather patterns. This can take a few minutes.")
                 return
             from modules.submacros.player_list import capturePlayerList
-            message, images = await loop.run_in_executor(None, capturePlayerList)
+            message, images = await loop.run_in_executor(None, capturePlayerList, lambda: run.value == state)
             status = "stopped" if state == 3 else "paused"
             if not images:
-                await interaction.followup.send(f"❌ Macro is {status}. {message}")
+                await interaction.followup.send(f"❌ Macro was {status}. {message}")
                 return
             files = []
             for number, image in enumerate(images, 1):

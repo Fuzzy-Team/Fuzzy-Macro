@@ -755,10 +755,23 @@ class log:
         app_log.tell(title, desc, color)
         self._deliver(title, desc, color, "finalReport.png", "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)
 
-    def commandReply(self, desc, color, imagePath=None):
-        """Answer a Discord command through the macro. Someone is waiting, so hourly-report-only mode doesn't drop it."""
-        app_log.tell("", desc, color)
-        self._deliver("", desc, color, imagePath, time_format=self.webhookTimeFormat, allow_hourly_only_filter=False)
+    def replyToChannel(self, channel_id, desc, color, imagePath=None):
+        """Answer a Discord command in the channel it was used in. The bot took the command, so this
+        skips the notification routes and their settings."""
+        app_log.tell("Discord", desc or "Sent a picture", color)
+        imageCopy = self._snapshot_image(imagePath)
+        data = {
+            "channel_id": str(channel_id),
+            "title": "",
+            "desc": desc,
+            "time": timeModule.strftime("%H:%M:%S", timeModule.localtime()),
+            "color": colors[color],
+            "imagePath": imageCopy,
+            "time_format": self.webhookTimeFormat,
+        }
+        if imageCopy != imagePath:
+            data["_temporaryImage"] = imageCopy
+        self.discordMessageQueue.put(data)
 
     def itemReport(self, title, desc, color, time_format=None, fields=None, imagePath="itemReport.png"):
         self._deliver(title, desc, color, imagePath, "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)

@@ -3,6 +3,7 @@
 Whether the list is open can't be asked, so the screen is captured, Tab is pressed, it is captured again and
 Tab is pressed back. One capture has the list whichever way it started, and the list ends as it was.
 """
+import queue
 import threading
 import time
 
@@ -17,20 +18,17 @@ MIN_EXTRA_CHARACTERS = 6
 _lock = threading.Lock()
 
 
-def takeRequests(commandQueue):
-    """Remove queued /players requests, leaving other commands queued. True if there was one."""
-    if commandQueue is None or commandQueue.empty():
-        return False
-    commands = []
-    while not commandQueue.empty():
-        commands.append(commandQueue.get())
-    found = False
-    for command in commands:
-        if command.get("action") == "players":
-            found = True
-        else:
-            commandQueue.put(command)
-    return found
+def takeRequests(requests):
+    """Empty the /players queue and return the channels waiting for a picture, each once."""
+    channels = []
+    while requests is not None and not requests.empty():
+        try:
+            channel = requests.get_nowait()
+        except queue.Empty: # the bot and the macro both read this queue
+            break
+        if channel not in channels:
+            channels.append(channel)
+    return channels
 
 
 def _focusRoblox():
@@ -43,9 +41,9 @@ def _focusRoblox():
     return appManager.isRobloxPlayerFocused()
 
 
-def _pressTab():
+def _pressTab(kind="key"):
     from modules.controls.keyboard import keyboard
-    if not _focusRoblox() or not keyboard.pagPress("tab"):
+    if not _focusRoblox() or not keyboard.pagPress("tab", kind=kind):
         return False
     time.sleep(TOGGLE_SECONDS)
     return True
@@ -73,8 +71,9 @@ def _pickListImages(before, after):
     return [before, after]
 
 
-def capturePlayerList():
-    """Returns (message, images). No images means the message says why."""
+def capturePlayerList(allowed=lambda: True):
+    """Returns (message, images). No images means the message says why.
+    allowed() is asked right before the first key press."""
     from modules.misc import appManager
     from modules.screen.screenshot import screenshotRobloxWindow
 
@@ -84,12 +83,19 @@ def capturePlayerList():
         if not _focusRoblox():
             return "Could not bring Roblox to the front, so no keys were pressed.", []
         before = screenshotRobloxWindow()
+        if not allowed():
+            return "The macro started or stopped something before a key was pressed. Use /players again.", []
         if not _pressTab():
             return "Could not press Tab in Roblox, so the player list was not changed.", []
         try:
             after = screenshotRobloxWindow()
         finally:
-            restored = _pressTab()
+            try:
+                # "cleanup" also goes through on the virtual display after Stop. A pause still holds it back.
+                restored = _pressTab("cleanup")
+            except Exception:
+                terminal.exception("Could not put the player list back")
+                restored = False
     images = _pickListImages(before, after)
     message = "Player list" if len(images) == 1 else \
         "Could not tell which picture has the player list, so here are both (before and after pressing Tab)."

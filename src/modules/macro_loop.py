@@ -207,11 +207,11 @@ def idle_wait(seconds, run_state):
             return
         time.sleep(min(0.05, remaining))
     
-def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None):
+def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None, playerListQueue=None):
     from modules.screen.virtual_display import DisplayError
     app_log.setQueue(logQueue)
     try:
-        _run_macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer)
+        _run_macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, playerListQueue)
     except DisplayError as error:
         from modules.controls.keyboard import keyboard
         from modules.logging import log as logModule
@@ -252,7 +252,7 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
         statistics.flush()
 
 
-def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None):
+def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None, playerListQueue=None):
     start_hang_watchdog(settingsManager.getUserDataPath(HANG_FILE))
     # An interrupt belongs to the task that was running when it was requested.
     # This is a fresh process, so any value left by a previous one is stale.
@@ -270,29 +270,30 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     if macro.setdat.get("macro_mode", "normal") == "alt" and altHostAuthorized:
         settingsManager.saveProfileSetting("alt_mode_field_pending", False)
         macro.setdat["alt_mode_field_pending"] = False
-    # A /players request left from before this run would post a picture nobody is waiting for
-    takePlayerListRequests(planterCommandQueue)
-
-    def postPlayerList():
+    def postPlayerList(channels):
         try:
             message, images = capturePlayerList()
-            if not images:
-                macro.logger.commandReply(message, "red")
-                return
+            replies = []
             for number, image in enumerate(images, 1):
                 path = f"playerList{number}.png"
                 image.save(path, compress_level=1)
-                macro.logger.commandReply(message if number == 1 else "", "bright green", imagePath=path)
+                replies.append((message if number == 1 else "", "bright green", path))
+            replies = replies or [(message, "red", None)]
         except InterruptRequested:
             raise
         except Exception as error:
             terminal.exception("Could not capture the player list")
-            macro.logger.commandReply(f"Could not capture the player list: {error}", "red")
+            replies = [(f"Could not capture the player list: {error}", "red", None)]
+        for channel in channels:
+            for message, color, path in replies:
+                macro.logger.replyToChannel(channel, message, color, imagePath=path)
 
     def servePlayerList():
-        """Answer a waiting /players. Only call where the macro has no key sequence or dialog in progress."""
-        if run.value == 2 and takePlayerListRequests(planterCommandQueue):
-            postPlayerList()
+        """Answer waiting /players requests. Only call where the macro has no key sequence or dialog in progress."""
+        if run.value == 2:
+            channels = takePlayerListRequests(playerListQueue)
+            if channels:
+                postPlayerList(channels)
 
     macro.servePlayerList = servePlayerList
 
@@ -525,8 +526,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         if planterCommandQueue is None:
             return False
         handled = False
-        # these stay queued for the next safe point, so the loop below never sees them
-        servePlayerList()
         while not planterCommandQueue.empty():
             command = planterCommandQueue.get()
             if command.get("action") == "finditem":
