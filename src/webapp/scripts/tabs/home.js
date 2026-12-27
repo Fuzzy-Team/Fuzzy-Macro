@@ -1013,6 +1013,7 @@ $("#home-placeholder")
     disableHomeTask(taskId, entry);
   })
   .on("dragstart", ".home-task[data-task-id]", (event) => {
+    if (fieldOperationRunning) return false; // the rows are about to be redrawn
     const { taskId } = event.currentTarget.dataset;
     event.originalEvent.dataTransfer.effectAllowed = "move";
     event.originalEvent.dataTransfer.setData("text/plain", taskId);
