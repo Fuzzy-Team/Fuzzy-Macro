@@ -113,7 +113,11 @@ class HourlyReportDrawer(CardLayoutMixin):
                 tick = 45 if i % 10 == 0 else 25
                 self.draw.line((gx, y + h + 20, gx, y + h + 20 + tick), fill=self.graphTickColor, width=3)
 
+    hourStart = None  # start of the hour to label, for a report sent later than the first minute after it
+
     def _hourBase(self):
+        if self.hourStart:
+            return datetime.fromtimestamp(self.hourStart)
         now = datetime.now()
         # a report sent in the first minute of an hour covers the hour that just ended
         if now.minute == 0:

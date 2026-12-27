@@ -1074,6 +1074,7 @@ class ItemReportDrawer:
         collected = (snapshot or {}).get("collected_items") or {}
         timeline = (snapshot or {}).get("item_timeline") or {}
         self.start_time = (snapshot or {}).get("start_time")
+        self._base.hourStart = (snapshot or {}).get("hour_start")
         timeline_is_session = (snapshot or {}).get("timeline_is_session")
         session_duration = (snapshot or {}).get("session_duration")
         sorted_items = ItemMonitor.sorted_items(collected)[:len(ITEM_META)]
@@ -1221,7 +1222,7 @@ class ItemReportDrawer:
                     values[int(key)] += int(count or 0)
             labels = [formatHMS(span * 60 * i / 6) for i in range(7)]
         else:
-            # Hourly reports sent in the first minute cover the hour that just ended.
+            # Hourly reports sent in the first minute cover the hour that just ended; later ones say which hour.
             labels = self._base._timeLabels()
             values = [int(timeline.get(m, timeline.get(str(m), 0)) or 0) for m in range(60)]
             span = 60

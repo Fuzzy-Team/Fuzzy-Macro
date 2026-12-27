@@ -52,7 +52,7 @@ from modules.macro.collectibles import CollectiblesMixin
 from modules.macro.inventory import InventoryMixin
 from modules.macro.hive import HiveMixin
 from modules.macro.rejoin import RejoinMixin
-from modules.macro.reports import ReportMixin
+from modules.macro.reports import ReportMixin, hourStart
 from modules.macro.gather import GatherMixin
 from modules.macro.mobs import MobMixin
 from modules.macro.mondo import MondoMixin
@@ -839,6 +839,9 @@ class macro(
         self.prevItemMonitorSec = -1
         self.multi = self.robloxWindow.multi
         self.lastHourlyReport = 0
+        # after a crash the loaded stats can be from an hour before this one; stats without an hour are from an older version
+        if not self.hourlyReport.reportHour:
+            self.hourlyReport.reportHour = hourStart(self.hourlyReport.snapshotSavedAt or time.time())
 
         backgroundThread = threading.Thread(target=self.background, daemon=True)
         backgroundThread.start()

@@ -26,6 +26,11 @@ def fieldBoostIcon(key):
     return cv2.imread(f"hourly_report/assets/{BUFF_RENDER_CONFIG[key][3]}.png", cv2.IMREAD_UNCHANGED)
 
 
+def hourStart(seconds):
+    """When the clock hour of a time.time() value began."""
+    return datetime.fromtimestamp(seconds).replace(minute=0, second=0, microsecond=0).timestamp()
+
+
 class ReportMixin:
     def liveGatherReportEnabled(self):
         return (
@@ -134,10 +139,17 @@ class ReportMixin:
             currMin = datetime.now().minute
             currSec = datetime.now().second
 
-            #check if its time to send hourly report
-            if currMin == 0 and time.time() - self.lastHourlyReport > 120:
+            #check if its time to send hourly report. A pause can cover the start of the hour, so compare hours, not minutes
+            hour = hourStart(time.time())
+            stats = self.hourlyReport.hourlyReportStats
+            if not stats["start_time"] and not stats.get("vic_servers"):
+                # the session is still starting, so the hour before has nothing to report. Vic Hop starts it at its first night server
+                self.hourlyReport.reportHour = hour
+            elif hour != self.hourlyReport.reportHour and time.time() - self.lastHourlyReport > 120:
                 # mark first so a failing report is not retried every second
                 self.lastHourlyReport = time.time()
+                endedHour = self.hourlyReport.reportHour
+                lastHoney = 0
                 try:
                     itemSnapshot = self.itemMonitor.get_snapshot() if self.setdat.get("item_monitor", True) else None
                     try:
@@ -146,7 +158,9 @@ class ReportMixin:
                     except Exception:
                         self.logger.webhook("Vic Hop Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors",
                                             appLog=("Vic Hop report", f"It could not be made. The macro keeps running. The reason is in {app_log.detailsPlace()}."))
-                    hourlyReportData = self.hourlyReport.generateHourlyReport(self.setdat)
+                    hourlyReportData = self.hourlyReport.generateHourlyReport(self.setdat, hourStart=endedHour)
+                    if any(self.hourlyReport.hourlyReportStats["honey_per_min"]):
+                        lastHoney = hourlyReportData["current_honey"]
                     self.logger.hourlyReport("Hourly Report", "", "purple", fields=getattr(self.hourlyReport, "lastEmbedFields", None))
                     hourHoney = max(0, hourlyReportData["honey_per_min"][-1] - hourlyReportData["honey_per_min"][0])
                     app_log.tell("Hourly report", f"{millify(hourHoney)} honey this hour", "purple")
@@ -154,7 +168,7 @@ class ReportMixin:
                     if itemSnapshot and itemSnapshot.get("collected_items"):
                         try:
                             from modules.reports.item_monitor import generate_item_report
-                            path, fields = generate_item_report(itemSnapshot, self.setdat, report_type="hourly")
+                            path, fields = generate_item_report({**itemSnapshot, "hour_start": endedHour}, self.setdat, report_type="hourly")
                             if path:
                                 self.logger.itemReport("Item Monitor", "", "purple", fields=fields, imagePath=path)
                         except Exception:
@@ -162,7 +176,7 @@ class ReportMixin:
                                                 appLog=("Item Monitor report", f"It could not be made. The macro keeps running. The reason is in {app_log.detailsPlace()}."))
 
                     from modules.reports.interactive import archiveHour
-                    archiveHour(self.hourlyReport, self.setdat)
+                    archiveHour(self.hourlyReport, self.setdat, endedHour)
 
                     #add to history
                     try:
@@ -185,8 +199,12 @@ class ReportMixin:
                     settingsManager.saveUserLiteral("hourly_report_history.txt", history)
                 finally:
                     #reset stats even if the report failed, so this hour's data is not carried forward
+                    self.hourlyReport.reportHour = hour
                     self.hourlyReport.resetHourlyStats()
                     self.itemMonitor.reset_hourly()
+                    # the next hour starts from this reading, or the honey made before its first one is in no hour
+                    if lastHoney:
+                        self.hourlyReport.hourlyReportStats["honey_per_min"].append(lastHoney)
 
             if virtual_display.active():
                 try:
