@@ -20,6 +20,7 @@ from .macro_profile import (
 )
 
 from modules.misc import hive_colors
+from .pattern_names import resolve_pattern_name
 from .settings_defaults import (
     DEFAULT_AFB,
     DEFAULT_AI_PATTERN_PRESETS,
@@ -1099,7 +1100,11 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
             if isinstance(requested_pattern, str):
                 requested_pattern = MacroProfileStore.PATTERN_RENAMES.get(requested_pattern, requested_pattern)
             settings["shape"] = requested_pattern
-            if requested_pattern not in available_patterns:
+            installed_pattern = resolve_pattern_name(requested_pattern, available_patterns)
+            # Gather recognises the AI patterns by their exact ID.
+            if installed_pattern is not None and installed_pattern.lower() in ("fuzzy_ai_gather", "blooms_ai"):
+                settings["shape"] = installed_pattern.lower()
+            if installed_pattern is None:
                 # Replace with first available pattern (default)
                 default_pattern = available_patterns[0] if available_patterns else "cornerxe_lol"
                 settings["shape"] = default_pattern
