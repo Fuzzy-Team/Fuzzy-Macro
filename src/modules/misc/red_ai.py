@@ -48,7 +48,6 @@ MARK_REACH = {
     "Festive Mark Station": 2.5,
 }
 
-TILES_PER_FLOWER = 3.908 / 4
 TARGET_RADIUS = 0.75
 REACHED = 0.3
 CLEAR_DISTANCE = 1.1        # standing or walking this far from a target's middle can't hit it
@@ -59,6 +58,10 @@ TARGET_LIFE = 6.0           # a target the camera has moved off is kept this lon
 TARGET_SECONDS = 3.0        # a target is shot at most this long after it shows up, hit or not
 MARK_MEMORY = 3.0
 TOKEN_MEMORY = 0.5
+PRACTICE_TOKEN = "Target Practice Token"     # the three targets only show up once this is taken
+PRACTICE_MEMORY = 4.0       # one the camera has moved off is kept this long
+PRACTICE_WAIT = 1.2         # after taking one, wait for its targets near the middle of the field this long
+MIDDLE_SLACK = 3.0
 HIT_REACH = 2.0             # a target can only have been hit if the player came this close, with room for position error
 HIT_CONFIRM = 0.5           # a target still shown as not hit this long after being walked over was missed
 SURE_SIGHTINGS = 2          # flames look like a target, or a hit one like a missed one, for a single frame
@@ -77,6 +80,7 @@ SPRINKLER_CHECK = 3.0       # look for the sprinkler this often even while stand
 SEARCH_STEP = 4.0           # the camera shows least of the ground on the player's near side, so that is where to look
 SEARCH_STEPS = 3
 STAR_REACH = 4.5
+HOME_REACH = 5.5            # marks further from the start than this aren't worth leaving the sprinkler for, whatever the width
 NEAR_TOKEN = 3.0
 SAME_GOAL = 0.4
 
@@ -491,19 +495,6 @@ def steer(start, end, obstacles):
     return best
 
 
-def field_bounds(flowers, center, margin):
-    """The (left, bottom, right, top) of the field in tiles, or None when its size or middle is unknown.
-    flowers: how many the field is (long, wide). center: the field's middle, as tiles from where the gather started."""
-    try:
-        half_h, half_w = (float(value) * TILES_PER_FLOWER / 2 for value in flowers)
-        x, y = (float(value) for value in center)
-    except (TypeError, ValueError):
-        return None
-    if half_w <= 0 or half_h <= 0:
-        return None
-    return x - half_w - margin, y - half_h - margin, x + half_w + margin, y + half_h + margin
-
-
 # --- deciding ---
 
 
@@ -511,14 +502,17 @@ class RedBrain:
     """Remembers what was seen and picks where to go next. observe() runs on the scanner thread and the rest
     on the gather's thread, so callers hold one lock around every call."""
 
-    def __init__(self, token_order=(), ignored=(), leash=8.0, field=None, stand_on_hits=False):
+    def __init__(self, token_order=(), ignored=(), leash=8.0, field=None, stand_on_hits=False, token_area=None):
         """leash: how far from the start tokens may be. field: the (left, bottom, right, top) targets and marks
         may be in, because a set is spread over the whole field. Without it they keep to the leash too.
+        token_area: the part of the field tokens may be in, however far the leash reaches.
         stand_on_hits: be shot on a hit target after every Target Practice, not only to empty a nearly full bag."""
         self.token_order = {name: index for index, name in enumerate(token_order)}
         self.ignored = set(ignored)
         self.leash = leash
         self.field = field
+        self.token_area = token_area
+        self.practice_until = -math.inf
         self.version = 0
         self.targets = []   # {kind, far, x, y, born, seen, spotted, sightings, missed, walked, counted, started}
         self.marks = []     # {name, x, y, seen, sightings}
@@ -566,6 +560,10 @@ class RedBrain:
                 target["unseen"] += 1
             if in_view and now - target["spotted"] <= TARGET_LIFE and not in_view(target["x"], target["y"]):
                 target["seen"] = now
+        for token in self.tokens:
+            if (in_view and token["name"] == PRACTICE_TOKEN and now - token["spotted"] <= PRACTICE_MEMORY
+                    and not in_view(token["x"], token["y"])):
+                token["seen"] = now
         self._mark_started_sets()
         self._count_full_set(now)
         gone = [t for t in self.targets if now - t["seen"] > TARGET_MEMORY]
@@ -594,9 +592,9 @@ class RedBrain:
         if same:
             item = min(same, key=lambda item: distance((item["x"], item["y"]), (x, y)))
             RedBrain._see_again(item, x, y)
-            item["seen"] = now
+            item["seen"] = item["spotted"] = now
         else:
-            known.append({"name": name, "x": x, "y": y, "seen": now, "sightings": 1})
+            known.append({"name": name, "x": x, "y": y, "seen": now, "spotted": now, "sightings": 1})
 
     @staticmethod
     def _see_again(item, x, y):
@@ -667,6 +665,15 @@ class RedBrain:
     def _in_leash(self, item):
         return math.hypot(item["x"], item["y"]) <= self.leash
 
+    def _near_home(self, item):
+        return math.hypot(item["x"], item["y"]) <= min(self.leash, HOME_REACH)
+
+    def _in_token_area(self, item):
+        if self.token_area is None:
+            return self._in_leash(item)
+        left, bottom, right, top = self.token_area
+        return left <= item["x"] <= right and bottom <= item["y"] <= top
+
     def _in_field(self, item):
         if self.field is None:
             return self._in_leash(item)
@@ -676,7 +683,7 @@ class RedBrain:
     def _in_reach(self, item, now):
         """A star grows in the flames around the player, so it isn't left for a mark on the far side of the field.
         Only the targets of a set that Precision needs are worth that."""
-        return self._in_leash(item) if self.star_active(now) else self._in_field(item)
+        return self._near_home(item) if self.star_active(now) else self._in_field(item)
 
     def arrived(self, goal, now):
         """The player reached a goal."""
@@ -689,6 +696,8 @@ class RedBrain:
             self.search = None
         elif goal.kind == "token":
             self.taken.append((goal.name, goal.x, goal.y, now))
+            if goal.name == PRACTICE_TOKEN and not self.precision_safe(now):
+                self.practice_until = now + PRACTICE_WAIT
             self.tokens = [t for t in self.tokens
                            if t["name"] != goal.name or distance((t["x"], t["y"]), (goal.x, goal.y)) >= SAME_TARGET]
 
@@ -749,7 +758,21 @@ class RedBrain:
                 return goal
         return self._target_goal(position, now, mode, current) or self._last_shot_goal(position, now, mode) \
             or (self.search and Goal("search", "", *self.search)) \
+            or self._practice_goal(position, now) \
             or self._token_goal(position, now, mode, current) or self._stay_goal(position, now, current)
+
+    def _practice_goal(self, position, now):
+        """While Precision needs a set, the closest Target Practice token anywhere on the field: without one no targets show up.
+        They land on the far side from the bee, so after taking it the middle is the closest place to all of the field."""
+        if self.precision_safe(now) or PRACTICE_TOKEN in self.ignored:
+            return None
+        if now < self.practice_until and self.field:
+            left, bottom, right, top = self.field
+            middle = (left + right) / 2, (bottom + top) / 2
+            return Goal("stay", "", *middle) if distance(position, middle) > MIDDLE_SLACK else None
+        tokens = [t for t in self.tokens if t["name"] == PRACTICE_TOKEN and self._in_token_area(t)]
+        nearest = min(tokens, key=lambda t: distance((t["x"], t["y"]), position), default=None)
+        return Goal("token", PRACTICE_TOKEN, nearest["x"], nearest["y"]) if nearest else None
 
     def _shot_goal(self, position, wanted=lambda _target: True):
         hit = [t for t in self.targets if t["walked"] is not None and self._in_field(t) and wanted(t)]
@@ -777,7 +800,7 @@ class RedBrain:
                 not self.precision_safe(now) and any(abs(t["born"] - born) <= SET_SPREAD for born in hits))]
         elif mode == "star" and self.precision_safe(now):
             centre = self._mark(position, now) or {"x": 0.0, "y": 0.0}
-            targets = [t for t in targets if self._in_leash(t)
+            targets = [t for t in targets if self._near_home(t)
                        and distance((t["x"], t["y"]), (centre["x"], centre["y"])) <= STAR_REACH]
         # one that is gone before the player gets there only costs the others
         targets = [t for t in targets
@@ -811,7 +834,9 @@ class RedBrain:
             spot = token["x"], token["y"]
             # a mark can lie past the leash, and the tokens in it are close by while the player stands there
             beside = inside and distance(spot, (mark["x"], mark["y"])) <= MARK_REACH[mark["name"]]
-            if not (beside or self._in_leash(token)) or any(distance(spot, d) < CLEAR_DISTANCE for d in dangers):
+            # standing in a mark is worth more than a token on the far side of the field
+            near = self._near_home(token) if inside else self._in_leash(token)
+            if not (beside or (near and self._in_token_area(token))) or any(distance(spot, d) < CLEAR_DISTANCE for d in dangers):
                 continue
             rank = self.token_order.get(token["name"], len(self.token_order))
             away = distance(spot, position)
@@ -833,7 +858,7 @@ class RedBrain:
     def _mark(self, position, now):
         """The mark worth standing in: a Precise Mark before any other, then the closest. Only a Precise Mark is worth
         leaving the sprinkler and the tokens around it for."""
-        marks = [m for m in self.marks if self._in_leash(m) or (m["name"] == "Precise Mark Station" and self._in_reach(m, now))]
+        marks = [m for m in self.marks if self._near_home(m) or (m["name"] == "Precise Mark Station" and self._in_reach(m, now))]
         return min(marks, key=lambda m: (m["name"] != "Precise Mark Station", distance((m["x"], m["y"]), position)),
                    default=None)
 

@@ -412,22 +412,22 @@ def test_a_set_with_a_target_left_is_not_precision():
 
 
 def test_field_bounds():
-    assert red_ai.field_bounds([31, 20], [0, -11.25], 2) == pytest.approx((-11.77, -28.39, 11.77, 5.89), abs=0.01)
-    assert red_ai.field_bounds([0, 0], [0, 0], 2) is None
-    assert red_ai.field_bounds(None, [0, 0], 2) is None
-    assert red_ai.field_bounds([31, 20], None, 2) is None
+    assert agc.field_bounds([31, 20], [0, -11.25], 2) == pytest.approx((-11.77, -28.39, 11.77, 5.89), abs=0.01)
+    assert agc.field_bounds([0, 0], [0, 0], 2) is None
+    assert agc.field_bounds(None, [0, 0], 2) is None
+    assert agc.field_bounds([31, 20], None, 2) is None
 
 
 def test_targets_on_the_edge_of_the_field_are_followed():
     from modules.macro.game_data import fieldFlowers, startLocationDimensions
     # where a tester's recording in Rose showed them, started a third of the way to the upper left
-    b = RedBrain(RED_ORDER, leash=5, field=red_ai.field_bounds(fieldFlowers["rose"], [2.03, -3.38], 2))
+    b = RedBrain(RED_ORDER, leash=5, field=agc.field_bounds(fieldFlowers["rose"], [2.03, -3.38], 2))
     b.observe([(FAR, 11.9, 11.3)], 0)
     assert b.choose((7, 7), 0)[:2] == ("target", "far")
     # no start position is past the last flowers
     for field, (length, width) in fieldFlowers.items():
         up, right = (value * 18 / 4000 for value in startLocationDimensions[field])
-        left, bottom, edge_right, edge_top = red_ai.field_bounds((length, width), (0, 0), 0)
+        left, bottom, edge_right, edge_top = agc.field_bounds((length, width), (0, 0), 0)
         assert 1 < edge_top - up < 9 and 1 < edge_right - right < 9, field
 
 
@@ -788,6 +788,81 @@ def test_a_big_correction_needs_two_looks_that_agree():
     assert confirm((6.0, -4.0), None, (6.3, -4.2)) == (6.3, -4.2)
 
 
+PRACTICE = "Target Practice Token"
+ROSE = agc.field_bounds((31, 20), (0, 0), 2)
+ROSE_TOKENS = agc.token_area((31, 20), (0, 0))
+
+
+def field_brain(precision, leash=6, ignored=(), star=False):
+    made = RedBrain(RED_ORDER, ignored, leash, ROSE, token_area=ROSE_TOKENS)
+    made.read_buffs(0, (10, 60) if precision else None, star, False)
+    return made
+
+
+def test_a_far_target_practice_token_is_fetched_only_while_precision_is_needed():
+    seen = [("Token Link", 1, 1), (PRACTICE, -7, 12)]
+    red = field_brain(False)
+    red.observe(seen, 0)
+    assert red.choose((0, 0), 0) == Goal("token", PRACTICE, -7, 12)
+    for other in (field_brain(True), field_brain(False, ignored={PRACTICE})):
+        other.observe(seen, 0)
+        assert other.choose((0, 0), 0) == Goal("token", "Token Link", 1, 1)
+    past_the_edge = field_brain(False)
+    past_the_edge.observe([(PRACTICE, 9.5, 0)], 0)
+    assert past_the_edge.choose((0, 0), 0) is None or past_the_edge.choose((0, 0), 0).kind != "token"
+
+
+def test_targets_come_before_the_next_target_practice_token():
+    red = field_brain(False)
+    red.observe([(PRACTICE, 1, 0), *SET], 0)
+    assert red.choose((0, 0), 0).kind == "target"
+
+
+def test_a_target_practice_token_off_the_screen_is_remembered():
+    red = field_brain(False)
+    red.observe([(PRACTICE, -7, 12), ("Token Link", -6, 12)], 0)
+    for now in (1, 2, 3):
+        red.observe([], now, lambda _x, y: y < 5)
+    assert red.choose((0, 0), 3) == Goal("token", PRACTICE, -7, 12)
+    red.observe([], 3.5, lambda *_spot: True)       # looked there, and it is gone
+    red.observe([], 4.5, lambda *_spot: True)
+    assert not red.tokens
+
+
+def test_the_middle_is_where_a_new_set_is_waited_for():
+    red = field_brain(False)
+    red.observe([(PRACTICE, -7, 12), ("Token Link", -6, 11)], 0)
+    red.arrived(Goal("token", PRACTICE, -7, 12), 0)
+    assert red.choose((-7, 12), 0.1) == Goal("stay", "", 0, 0)
+    red.observe(SET, 0.5)
+    assert red.choose((-5, 8), 0.5).kind == "target"
+    # no targets showed up, so the wait ends
+    late = field_brain(False)
+    late.arrived(Goal("token", PRACTICE, -7, 12), 0)
+    late.observe([("Token Link", -2, 5)], red_ai.PRACTICE_WAIT + 0.1)
+    assert late.choose((-7, 12), red_ai.PRACTICE_WAIT + 0.1).kind == "token"
+    # with Precision safe there is nothing to wait for
+    safe = field_brain(True)
+    safe.arrived(Goal("token", PRACTICE, -7, 12), 0)
+    assert safe.practice_until < 0
+
+
+def test_a_wide_gather_does_not_leave_marks_or_a_star_for_the_far_side():
+    red = field_brain(True, leash=17)
+    red.observe([("Token Link", 0, 12)], 0)
+    assert red.choose((0, 0), 0).kind == "token"
+    in_mark = field_brain(True, leash=17)
+    for now in (0, 0.1, 0.2):
+        in_mark.observe([("Precise Mark Station", 0, 0), ("Token Link", 0, 12)], now)
+    goal = in_mark.choose((0, 0), 0.2)
+    assert goal is None or goal.kind != "token"
+    in_star = field_brain(True, leash=17, star=True)
+    for now in (0, 0.1, 0.2):
+        in_star.observe([("Precise Mark Station", 0, 12)], now)
+    goal = in_star.choose((0, 0), 0.2)
+    assert goal is None or goal.kind != "mark"
+
+
 def test_the_sprinkler_is_searched_for_once_it_should_have_been_seen():
     watch = red_ai.SprinklerWatch()
     assert not any(watch.looked(now, False, True) for now in range(20))      # none was placed
@@ -1122,3 +1197,15 @@ def test_precision_stacks_are_read_with_the_real_buff_reader(pattern, monkeypatc
     assert stacks == 6 and left == pytest.approx(30, abs=2)
     tile = strip[-crops[0].shape[0]:, 38 * scale:76 * scale]
     np.testing.assert_array_equal(crops[0][:, :38 * scale], tile)
+
+
+def test_a_sprinkler_too_far_off_to_find_is_not_missing(pattern):
+    runtime = pattern.runtime
+    runtime["red_sprinkler"].looked(0, True, True)
+    runtime.update(current_x=0.0, current_y=-9.5)       # it is straight up the screen, in view
+    for _ in range(8):
+        runtime["last_idle_return_time"] = 0.0
+        if runtime["red_sprinkler"].missing_since is not None:
+            runtime["red_sprinkler"].missing_since -= 1.5
+        pattern.run()
+    assert runtime["red_brain"].search is None

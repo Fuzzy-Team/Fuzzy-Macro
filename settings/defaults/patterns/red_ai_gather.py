@@ -3,8 +3,8 @@ Pattern: Red AI
 Description: Plays Precise Bee's targets for a red hive. It fills all three to keep Precision up, takes only the
 far one for Precise Marks the rest of the time, stands in marks and stays put when nothing is worth walking to.
 Best for: Red hives with Precise Bee in Pepper, Rose or Strawberry.
-Width and size: How far from the start it goes for tokens. Targets and Precise Marks are followed across the
-whole field.
+Width and size: How far from the start it goes for tokens, up to the whole field at width 8. Targets, Precise
+Marks and, while Precision is needed, Target Practice tokens are followed across the whole field at any width.
 
 Uses the same token and sprinkler models as Fuzzy AI Gather. The decisions are in modules/misc/red_ai.py.
 """
@@ -61,8 +61,11 @@ IGNORED_TOKENS = agc.ignored_token_names(globals().get("pattern_ignored_tokens")
 _DEBUG_LOG_TIMES = {}
 
 size, width = agc.parse_size_and_width(size, sizeword, width)
-LEASH = agc.leash_metrics(width, size, FIELD_DRIFT_COMPENSATION, FIELD_DIMENSIONS, LEASH_HARD_MARGIN)["hard_leash"]
-FIELD = red_ai.field_bounds(
+TOKEN_AREA = agc.token_area(
+    globals().get("pattern_field_flowers"), globals().get("pattern_field_center")
+) if globals().get("pattern_field_axis_aligned") else None
+LEASH = agc.leash_metrics(width, size, FIELD_DRIFT_COMPENSATION, FIELD_DIMENSIONS, LEASH_HARD_MARGIN, TOKEN_AREA)["hard_leash"]
+FIELD = agc.field_bounds(
     globals().get("pattern_field_flowers"), globals().get("pattern_field_center"), FIELD_EDGE_MARGIN
 ) if globals().get("pattern_field_axis_aligned") else None
 
@@ -316,7 +319,9 @@ def _recalibrate(runtime):
     x, y = _position(runtime)
     spot = agc.nearest_sprinkler_spot(runtime, -x, -y)
     seen = seen or shift is not None
-    search = watch.looked(now, seen, _view(runtime, x, y)(*spot))
+    # one too far off to be found isn't missing
+    close = red_ai.distance(spot, (x, y)) < 0.9 * MAX_SPRINKLER_DISTANCE
+    search = watch.looked(now, seen, close and _view(runtime, x, y)(*spot))
     with agc.scan_lock_for(runtime):
         if seen:
             brain.search = None
@@ -419,7 +424,7 @@ if not runtime.get("ready"):
 elif not warmup_only:
     try:
         if runtime.get("red_brain") is None:
-            runtime["red_brain"] = red_ai.RedBrain(TOKEN_ORDER, IGNORED_TOKENS, LEASH, FIELD, STAND_ON_TARGETS)
+            runtime["red_brain"] = red_ai.RedBrain(TOKEN_ORDER, IGNORED_TOKENS, LEASH, FIELD, STAND_ON_TARGETS, TOKEN_AREA)
             _debug_log(f"leash={LEASH:.1f} field={FIELD}")
             runtime["red_path"] = deque(maxlen=PATH_POINTS)
             runtime["red_goal"] = None

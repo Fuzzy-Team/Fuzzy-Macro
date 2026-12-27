@@ -2,7 +2,7 @@
 Pattern: Fuzzy AI Gather
 Description: Uses CoreML models for token targeting and sprinkler returns.
 Best for: Blue-focused gathering where you want token chasing instead of a fixed path.
-Width: Expands the leash radius and target clustering range.
+Width: How far from the start it goes, from close by at 1 to the whole field at 8, and the target clustering range.
 Size: Scales each movement step so the pattern still respects the GUI controls.
 
 Requirements:
@@ -28,8 +28,10 @@ IDLE_RETURN_INTERVAL = 1.5
 NO_TARGET_SWEEP_INTERVAL = 0.35
 NO_TOKEN_RECALIBRATION_TIMEOUT = 12.0
 MOVEMENTS_BEFORE_RECALIBRATION = 10
+TILES_BEFORE_RECALIBRATION = 40.0    # the tracked position drifts with every tile walked, so long walks count for more
 SPRINKLER_ARRIVAL_THRESHOLD = 0.8
 MAX_SPRINKLER_DISTANCE = 10.0
+SPRINKLER_VIEW_DISTANCE = 5.0        # this close the sprinkler is well inside the picture
 SPRINKLER_RESCAN_ATTEMPTS = 3
 SPRINKLER_RESCAN_DELAY = 0.3
 DEBUG_MODE = False
@@ -102,6 +104,10 @@ SPROUT_IDLE_SQUARE = agc.coerce_bool(globals().get("pattern_sprout_idle_square")
 
 
 size, width = agc.parse_size_and_width(size, sizeword, width)
+# where tokens may be, when the field's size and the start's place in it are known
+TOKEN_AREA = agc.token_area(
+    globals().get("pattern_field_flowers"), globals().get("pattern_field_center")
+) if globals().get("pattern_field_axis_aligned") else None
 
 
 def _debug_log(message, min_interval=0.0, key=None):
@@ -242,9 +248,9 @@ def _candidate_priority_rank(candidate):
 
 
 def _token_metrics():
-    metrics = agc.leash_metrics(width, size, FIELD_DRIFT_COMPENSATION, FIELD_DIMENSIONS, LEASH_HARD_MARGIN)
+    metrics = agc.leash_metrics(width, size, FIELD_DRIFT_COMPENSATION, FIELD_DIMENSIONS, LEASH_HARD_MARGIN, TOKEN_AREA)
     metrics.update({
-        "max_consider": metrics["max_leash"] + 1.0 + (0.15 * width),
+        "max_consider": metrics["view"] + 1.0 + (0.15 * width),
         "cluster_radius": 1.6 + (0.1 * width),
         "toward_home_bonus": 1.4,
         "away_from_home_penalty": 0.8,
@@ -253,8 +259,10 @@ def _token_metrics():
     return metrics
 
 
-def _beyond_leash(metrics, future_dist, distance):
-    return future_dist > metrics["hard_leash"] and (
+def _beyond_leash(metrics, future_x, future_y, distance):
+    if TOKEN_AREA and not agc.in_area(TOKEN_AREA, future_x, future_y):
+        return True
+    return math.hypot(future_x, future_y) > metrics["hard_leash"] and (
         metrics["field_bounded"] or distance > LEASH_NEAR_TOKEN_ALLOWANCE
     )
 
@@ -294,7 +302,7 @@ def _find_best_token(runtime, detections):
         future_x = current_x + tx
         future_y = current_y + ty
         future_dist = math.hypot(future_x, future_y)
-        if _beyond_leash(metrics, future_dist, distance):
+        if _beyond_leash(metrics, future_x, future_y, distance):
             record_rejected({"name": token_name, "reason": "hard_leash", "confidence": confidence, "distance": distance, "future_dist": future_dist, "tx": tx, "ty": ty})
             continue
 
@@ -563,7 +571,7 @@ def _execute_planned_movement(runtime):
 
     # An anchor can move even a locked target past the boundary after scoring.
     if shift != runtime.get("_anchor_shift") or _beyond_leash(
-        _token_metrics(), math.hypot(target["future_x"], target["future_y"]), math.hypot(remaining_x, remaining_y)
+        _token_metrics(), target["future_x"], target["future_y"], math.hypot(remaining_x, remaining_y)
     ):
         agc.clear_locked_target(runtime)
         return False
@@ -612,6 +620,21 @@ def _clear_targets(runtime, reset_spot=None, frame_time=0.0):
         runtime.update(latest_target=None, latest_targets=[], locked_target=None)
 
 
+def _walk_back_to_sprinkler(runtime):
+    """Far from it the sprinkler is off screen or too small to find, and the tracked position would go on drifting. Walks to
+    where it should be. Returns whether it did."""
+    x, y = runtime["current_x"], runtime["current_y"]
+    tx, ty = agc.nearest_sprinkler_spot(runtime, 0.0, 0.0)
+    tx, ty = tx - x, ty - y
+    if math.hypot(tx, ty) < SPRINKLER_VIEW_DISTANCE:
+        return False
+    _debug_log(f"sprinkler not found, walking back to it: move=({tx:.2f},{ty:.2f})")
+    # found or not, the next try waits for more walking
+    runtime["movement_count"] = 0
+    runtime["tiles_walked"] = 0.0
+    return _execute_movement(tx, ty, update_token_time=False)
+
+
 def _recalibrate(runtime):
     _debug_log(
         f"recalibrating from pos=({runtime['current_x']:.2f},{runtime['current_y']:.2f}) moves={runtime['movement_count']}",
@@ -619,6 +642,8 @@ def _recalibrate(runtime):
         key="recalibrate_start",
     )
     result, frame_time = _find_sprinkler_with_retry(runtime, return_frame_time=True)
+    if not result and _walk_back_to_sprinkler(runtime):
+        result, frame_time = _find_sprinkler_with_retry(runtime, return_frame_time=True)
     if not result:
         _debug_log("recalibration failed: no sprinkler found", min_interval=1.0, key="recalibrate_failed")
         return False
@@ -643,6 +668,7 @@ def _recalibrate(runtime):
 
     _clear_targets(runtime, (spot_x, spot_y), frame_time)
     runtime["movement_count"] = 0
+    runtime["tiles_walked"] = 0.0
     runtime["last_idle_return_time"] = time.time()
     runtime["last_anchor_time"] = time.time()
     _debug_log("recalibration complete")
@@ -650,7 +676,7 @@ def _recalibrate(runtime):
 
 
 def _should_recalibrate(runtime):
-    if runtime["movement_count"] >= MOVEMENTS_BEFORE_RECALIBRATION:
+    if runtime["movement_count"] >= MOVEMENTS_BEFORE_RECALIBRATION or runtime.get("tiles_walked", 0.0) >= TILES_BEFORE_RECALIBRATION:
         return True
 
     last_token_time = runtime.get("last_token_time", 0.0)
