@@ -532,7 +532,9 @@ class CollectiblesMixin:
         st = time.time()
         def updateHourlyTime():
             self.hourlyReport.addHourlyStat("misc_time", time.time()-st)
-        for i in range(3):
+        # A Coconut Dispenser that has not been reached since it was backed off gets one try, not three.
+        tries = 1 if getattr(self, "unreachedDispenser", None) == objective else 3
+        for i in range(tries):
             if is_stopped():
                 updateHourlyTime()
                 return
@@ -646,7 +648,7 @@ class CollectiblesMixin:
             # The wreath is claimed with a full backpack, which the first reset already loses. Don't go again;
             # the caller resets.
             if objective == "wreath": break
-            if i != 2: self.reset(convert=False)
+            if i != tries - 1: self.reset(convert=False)
         
         if not reached:
             # The Coconut Crab stays until it is beaten and kills whoever walks past, so trying again right away fails too.
@@ -654,6 +656,7 @@ class CollectiblesMixin:
                 self.logger.webhook("", "The Coconut Crab may be in the way; leaving it for at least an hour", "orange")
                 self.saveTiming(objective, remaining=60*60)
                 self.collectBackedOff = objective
+                self.unreachedDispenser = objective
             elif objective == "wreath" and not is_stopped():
                 self.saveTiming(objective) # or the next full backpack goes straight back
                 self.collectBackedOff = objective
@@ -661,6 +664,8 @@ class CollectiblesMixin:
             return
         # Only a trip that arrives clears this: a Reset runs collect again within the same task, and that try can fail too.
         self.collectBackedOff = None
+        if getattr(self, "unreachedDispenser", None) == objective:
+            self.unreachedDispenser = None
         # A locked Beesmas item shows a message where the prompt goes, naming the item but with no E key.
         # A cooldown has no E key either, and is read off its timer below.
         # The Gummy Beacon's messages are told apart below.

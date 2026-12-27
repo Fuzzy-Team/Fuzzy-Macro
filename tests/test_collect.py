@@ -165,3 +165,57 @@ def test_sticker_stack_only_runs_out_of_tickets_when_it_used_one(monkeypatch, st
 
     assert collectibles.CollectiblesMixin.claimStickerStack(host) is stickerFound
     assert saved == ({} if stickerFound else {"sticker_stack": False})
+
+
+def _walker(monkeypatch):
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    macro = MagicMock()
+    macro.unreachedDispenser = None
+    macro.collectCooldowns = dict.fromkeys(["coconut_dispenser", "treat_dispenser"], 4 * 60 * 60)
+
+    def visit(objective="coconut_dispenser", arrives=False):
+        """Run one visit and return (trips, resets between them)."""
+        macro.reset_mock()
+        macro.isBesideE.return_value = "use dispenser" if arrives else False
+        collectibles.CollectiblesMixin.collect(macro, objective)
+        return macro.runPath.call_args_list.count(((f"collect/{objective}",), {"fileMustExist": False})), macro.reset.call_count
+
+    return macro, visit
+
+
+def test_a_backed_off_dispenser_gets_one_try_until_it_is_reached(monkeypatch):
+    macro, visit = _walker(monkeypatch)
+    assert visit() == (3, 2)
+    assert visit("treat_dispenser", arrives=True) == (1, 0)  # reaching another dispenser proves nothing about this one
+    for _ in range(2):
+        assert visit() == (1, 0)
+        macro.saveTiming.assert_called_once_with("coconut_dispenser", remaining=60 * 60)
+    assert visit(arrives=True) == (1, 0)
+    assert macro.unreachedDispenser is None
+    assert visit() == (3, 2)
+
+
+def test_other_dispensers_keep_three_tries(monkeypatch):
+    macro, visit = _walker(monkeypatch)
+    visit()
+    for _ in range(2):
+        assert visit("treat_dispenser") == (3, 2)
+        macro.saveTiming.assert_not_called()
+    assert macro.unreachedDispenser == "coconut_dispenser"
+
+
+def test_a_stop_during_the_one_try_saves_no_wait(monkeypatch):
+    macro, visit = _walker(monkeypatch)
+    visit()
+    macro.runPath.side_effect = lambda *_a, **_k: monkeypatch.setattr(collectibles, "is_stopped", lambda: True)
+    assert visit() == (1, 0)
+    macro.saveTiming.assert_not_called()
+
+
+def test_a_failed_wreath_does_not_give_the_dispenser_three_tries_again(monkeypatch):
+    macro, visit = _walker(monkeypatch)
+    macro.collectCooldowns["wreath"] = 30 * 60
+    visit()
+    visit("wreath")
+    assert macro.collectBackedOff == "wreath"
+    assert visit() == (1, 0)
