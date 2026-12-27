@@ -117,7 +117,7 @@ def test_rows_are_not_told_by_place_across_a_missed_row(monkeypatch, macro):
 
 def splitTitle(left, right):
     """A text engine that reads the title bar as two boxes and no rows."""
-    def read(image):
+    def read(image, *, bgr=False):
         if image.height > 40:
             return []
         return [([[40, 6], [120, 6], [120, 22], [40, 22]], (left, 0.9)),
