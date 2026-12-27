@@ -20,8 +20,8 @@ from modules.misc import messageBox
 from modules.misc.docs import docsUrl, guide
 from modules.misc.ColorProfile import DisplayColorProfile
 from modules.misc.appManager import getWindowSize, isRobloxPlayerRunningMac, missingPermissions
-from modules.misc.formatting import millify
 from modules.misc.imageManipulation import adjustImage
+from modules.reports import session_end
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.submacros.convertAhkPattern import ahkPatternToPython
 from modules.submacros.tadAltSync import host_sync
@@ -98,6 +98,16 @@ def offerFastCapture():
     else:
         messageBox.msgBox(title="Faster screen capture", text="Installed. It is used the next time you start the macro.")
 
+_exitHandlers = []
+
+
+def shutDown():
+    """Run the app's exit cleanup once. main.py calls it before the interpreter shuts down, because early
+    Python 3.12 releases can't start the threads that send Discord messages after that; atexit covers any other way out."""
+    while _exitHandlers:
+        _exitHandlers.pop()()
+
+
 def runApp(macroTarget):
     # First, so a failure below is in the log together with the version and system it happened on.
     import modules.logging.log as logModule
@@ -122,6 +132,8 @@ def runApp(macroTarget):
         terminal.debug("start method set to spawn")
         multiprocessing.set_start_method("spawn")
     macroProc = None
+    nightHopRun = False
+    sessionWatch = session_end.SessionWatch()
     macroProcStartedAt = 0.0
     nextRestartAt = 0.0
     crashRestartCount = 0
@@ -240,7 +252,25 @@ def runApp(macroTarget):
             standbyCaffeinateProc = None
             return False
 
+    def finishDiscordMessages(timeout=20):
+        """Give Discord messages that are still queued time to go out before the app exits."""
+        deadline = time.monotonic() + timeout
+        logModule.finishMessages(timeout)
+        if discordBotProc and discordBotProc.is_alive():
+            # The queue's join has no timeout, so it waits on its own thread.
+            waiting = Thread(target=discordMessageQueue.join, daemon=True)
+            waiting.start()
+            waiting.join(max(0, deadline - time.monotonic()))
+
     def onExit():
+        for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+            if sig is not None:
+                signal.signal(sig, signal.SIG_IGN)  # a second one must not cut the cleanup short
+        try:
+            # Same rule as a normal Stop. A paused macro still has its process.
+            sessionOpen = bool(macroProc) and not nightHopRun and not standbyState.active
+        except Exception:
+            sessionOpen = bool(macroProc) and not nightHopRun  # the shared state is already gone
         try:
             # before the children go, so they can hand over their last capture totals
             diagnostics.stop("app closed", wait=True)
@@ -269,6 +299,14 @@ def runApp(macroTarget):
             settingsManager.saveSettingFile("black_bear_quest_state", 0, settingsManager.getUserDataPath("timings.txt"))
         except Exception:
             pass
+        # The macro has stopped and released its keys. The Discord bot still runs, as it may carry the report.
+        if sessionOpen:
+            session_end.sendSessionReport(logger, setdat, time.time())
+        try:
+            finishDiscordMessages()
+        except Exception as error:
+            terminal.warn(f"Could not finish sending Discord messages: {error!r}")
+        sessionWatch.end()  # after the report, so being killed while it is sent still leaves the helper to send it
         try:
             if discordBotProc and discordBotProc.is_alive():
                 discordBotProc.terminate()
@@ -321,6 +359,7 @@ def runApp(macroTarget):
             macroProc.join(timeout=2)
         logger.webhook("", message, "red", ping_category="ping_critical_errors")
         diagnostics.stop(reason)
+        sessionWatch.end()
         macroProc = None
         macroProcStartedAt = 0.0
         nextRestartAt = 0.0
@@ -374,7 +413,8 @@ def runApp(macroTarget):
         except Exception:
             pass  # eel may not be ready yet
 
-    atexit.register(onExit)
+    _exitHandlers.append(onExit)
+    atexit.register(shutDown)
     # run_macro.command stops the app with SIGTERM, and closing the Terminal window sends SIGHUP
     # (Windows has no SIGHUP). Exit through SystemExit so onExit still stops the macro and releases keys.
     for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
@@ -720,16 +760,7 @@ def runApp(macroTarget):
             gui_settings_cache = settingsManager.loadAllSettings()
             last_gui_settings_load = current_time
         setdat = gui_settings_cache
-        logger.enableWebhook = logModule.delivery_uses_webhook(setdat)
-        logger.enableDiscordBot = logModule.delivery_uses_bot_messages(setdat)
-        logger.webhookURL = logModule.get_default_delivery_route(setdat)
-        logger.routeSettings = logModule.build_route_settings(setdat)
-        logger.sendScreenshots = setdat.get("send_screenshot", True)
-        logger.hourlyReportOnly = setdat.get("only_send_hourly_report", False)
-        logger.discordUserID = setdat.get("discord_user_id", "")
-        logger.pingSettings = {
-            key: value for key, value in setdat.items() if str(key).startswith("ping_")
-        }
+        session_end.applySettings(logger, setdat)
         processStreamControlCommands(setdat)
 
         if autoStopStartTime is not None and run.value in (2, 4, 6):
@@ -955,6 +986,11 @@ def runApp(macroTarget):
             macroProcStartedAt = time.time()
             nextRestartAt = 0.0
             crashRestartCount = 0
+            if not nightHopRun:
+                try:
+                    sessionWatch.begin()
+                except OSError as error:
+                    terminal.warn(f"A force quit won't send the session report: {error}")
 
             macro_version = settingsManager.getMacroVersion()
             macro_mode = "server_hop" if serverHopRun else "night" if nightHopRun else str(setdat.get("macro_mode", "normal") or "normal").strip().lower()
@@ -1049,60 +1085,12 @@ def runApp(macroTarget):
             # Standby is an intentional low-power transition, not a completed
             # farming session, so do not generate a final report for it.
             if not had_macro_proc or standbyState.active or nightHopRun:
+                sessionWatch.end()
                 continue
 
             # Generate and send final report AFTER stopping inputs
-            try:
-                terminal.info("Generating final report...")
-                from modules.reports.final import FinalReport
-                
-                finalReportObj = FinalReport()
-                sessionStats = finalReportObj.generateFinalReport(setdat, stop_time=time.time())
-                try:
-                    from modules.reports.vicious import send_report
-                    send_report(logger, finalReportObj.hourlyReport, session=True)
-                except Exception as exc:
-                    terminal.warn(f"Error sending Vic Hop session report: {exc}")
-                
-                if sessionStats and os.path.exists("finalReport.png"):
-                    sessionTime = sessionStats.get("total_session_time", 0)
-                    hours = int(sessionTime / 3600)
-                    minutes = int((sessionTime % 3600) / 60)
-                    seconds = int(sessionTime % 60)
-                    if hours > 0:
-                        timeStr = f"{hours}h {minutes}m {seconds}s"
-                    elif minutes > 0:
-                        timeStr = f"{minutes}m {seconds}s"
-                    else:
-                        timeStr = f"{seconds}s"
-                    
-                    totalHoney = sessionStats.get("total_honey", 0)
-                    avgHoneyPerHour = sessionStats.get("avg_honey_per_hour", 0)
-                    
-                    # Add "Estimated" label if session was less than 1 hour
-                    avgLabel = "Est. Avg/Hour" if sessionTime < 3600 else "Avg/Hour"
-                    description = f"Runtime: {timeStr}\nTotal Honey: {millify(totalHoney)}\n{avgLabel}: {millify(avgHoneyPerHour)}"
-                    
-                    logger.finalReport("Session Complete", description, "purple", fields=getattr(finalReportObj, "lastEmbedFields", None))
-                    terminal.info("Final report sent successfully")
-
-                    item_path = getattr(finalReportObj, "lastItemReportPath", None)
-                    if item_path and os.path.exists(item_path):
-                        logger.itemReport(
-                            "Item Monitor",
-                            "",
-                            "purple",
-                            fields=getattr(finalReportObj, "lastItemEmbedFields", None),
-                            imagePath=item_path,
-                        )
-                        terminal.info("Item monitor report sent successfully")
-                else:
-                    terminal.warn("Failed to generate final report - no data available")
-                    app_log.tell("Session report", "There was not enough data to make one.", "orange")
-                    
-            except Exception:
-                terminal.exception("Could not create the final report")
-                app_log.tell("Session report", f"It could not be made. The reason is in {app_log.detailsPlace()}.", "red")
+            session_end.sendSessionReport(logger, setdat, time.time())
+            sessionWatch.end()
         # a macro that is already stopping itself is left to finish
         elif run_value == 4 or (run_value == 2 and disconnectDetected and not (macroProc and macroProc.pid == stoppingPid.value)): #disconnected
             if macroProc and macroProc.is_alive():

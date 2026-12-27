@@ -1021,6 +1021,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                                     os.remove(data["_temporaryImage"])
                                 except OSError:
                                     pass  # the copy is already gone
+                            discord_message_queue.task_done()  # a closing app waits for this
                     except Exception as e:
                         terminal.warn(f"Error processing Discord logger message: {e}")
             except Exception as e:

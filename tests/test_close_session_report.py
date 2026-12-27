@@ -1,0 +1,171 @@
+"""Closing the app during a session, paused or not, still sends the session report."""
+import ast
+import json
+import os
+import queue
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from modules.logging import webhook
+from modules.reports import session_end
+
+APP = Path(__file__).resolve().parents[1] / "src" / "modules" / "app.py"
+
+
+def compileFunctions(*names):
+    tree = ast.parse(APP.read_text(encoding="utf-8"))
+    found = {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in names}
+    return compile(ast.Module(body=[found[name] for name in names], type_ignores=[]), str(APP), "exec")
+
+
+@pytest.fixture
+def app():
+    events = []
+
+    def note(name):
+        return lambda *args, **kwargs: events.append(name)
+
+    scope = dict(
+        signal=SimpleNamespace(SIGTERM=signal.SIGTERM, SIG_IGN=signal.SIG_IGN, signal=lambda *args: None),
+        time=time, Thread=threading.Thread, macroProc=object(), nightHopRun=False,
+        standbyState=SimpleNamespace(active=False), run=SimpleNamespace(value=6),
+        diagnostics=SimpleNamespace(stop=note("diagnostics")), stopStandbyKeepAwake=lambda: None,
+        stopApp=note("macro stopped"), displaySession=SimpleNamespace(close=lambda: None),
+        gui=SimpleNamespace(closeWindow=note("window closed")),
+        settingsManager=SimpleNamespace(saveSettingFile=lambda *args: None, getUserDataPath=lambda name: name),
+        logModule=SimpleNamespace(finishMessages=note("webhooks sent")),
+        discordMessageQueue=queue.Queue(), richPresenceManager=None, terminal=SimpleNamespace(warn=note("warning")),
+        sessionWatch=SimpleNamespace(end=note("helper dismissed")), setdat={}, logger=None,
+        session_end=SimpleNamespace(sendSessionReport=note("report")),
+        discordBotProc=SimpleNamespace(is_alive=lambda: "bot stopped" not in events, terminate=note("bot stopped"),
+                                       join=lambda timeout=None: None),
+    )
+    exec(compileFunctions("finishDiscordMessages", "onExit"), scope)
+    return SimpleNamespace(scope=scope, events=events, close=lambda: scope["onExit"]())
+
+
+@pytest.mark.parametrize("state", [2, 6])
+def test_closing_during_a_session_sends_the_report_after_the_macro_stops(app, state):
+    app.scope["run"].value = state
+    app.close()
+    assert app.events == ["diagnostics", "macro stopped", "window closed", "report", "webhooks sent",
+                          "helper dismissed", "bot stopped"]
+
+
+@pytest.mark.parametrize("change", [
+    {"macroProc": None}, {"nightHopRun": True}, {"standbyState": SimpleNamespace(active=True)}])
+def test_no_report_where_a_normal_stop_sends_none(app, change):
+    app.scope.update(change)
+    app.close()
+    assert "report" not in app.events
+    assert "webhooks sent" in app.events  # the report of a Stop just before may still be on its way
+
+
+def test_the_report_is_sent_when_the_shared_state_is_already_gone(app):
+    class Gone:
+        def __getattr__(self, name):
+            raise EOFError
+
+    app.scope["standbyState"] = Gone()
+    app.close()
+    assert "report" in app.events
+
+
+def test_the_bot_stays_up_until_it_has_sent_its_messages(app):
+    messages = app.scope["discordMessageQueue"]
+    app.scope["session_end"].sendSessionReport = lambda *args: messages.put("report")
+
+    def bot():
+        messages.get()
+        time.sleep(0.2)
+        app.events.append("bot sent")
+        messages.task_done()
+
+    threading.Thread(target=bot, daemon=True).start()
+    app.close()
+    assert app.events.index("bot sent") < app.events.index("bot stopped")
+
+
+def test_a_bot_that_never_sends_cannot_hold_up_closing(app):
+    app.scope["discordMessageQueue"].put("stuck")
+    started = time.monotonic()
+    app.scope["finishDiscordMessages"](0.2)
+    assert time.monotonic() - started < 2
+
+
+def test_exit_cleanup_runs_once():
+    ran = []
+    scope = {"_exitHandlers": [lambda: ran.append(1)]}
+    exec(compileFunctions("shutDown"), scope)
+    scope["shutDown"]()
+    scope["shutDown"]()
+    assert ran == [1]
+
+
+@pytest.fixture
+def helperFolder(tmp_path):
+    """The real helper, writing a file where it would make the report."""
+    folder = tmp_path / "modules" / "reports"
+    folder.mkdir(parents=True)
+    source = Path(session_end.__file__).read_text(encoding="utf-8")
+    sent = tmp_path / "sent"
+    (folder / "session_end.py").write_text(
+        source.replace("        _sendAfterAppClosed()", f"        open({str(sent)!r}, 'w').close()"), encoding="utf-8")
+    return tmp_path
+
+
+def startApp(folder, body):
+    code = f"import sys, time\nfrom modules.reports import session_end\nwatch = session_end.SessionWatch()\n{body}"
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    return subprocess.Popen([sys.executable, "-c", code], cwd=folder, env=env, stdout=subprocess.PIPE, text=True)
+
+
+def waitFor(path, seconds):
+    deadline = time.monotonic() + seconds
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return path.exists()
+
+
+def test_a_killed_app_leaves_the_helper_to_send_the_report(helperFolder):
+    app = startApp(helperFolder, "watch.begin()\nprint('ready', flush=True)\ntime.sleep(60)")
+    assert app.stdout.readline().strip() == "ready"
+    time.sleep(0.5)
+    assert not (helperFolder / "sent").exists()
+    app.kill()
+    app.communicate()
+    assert waitFor(helperFolder / "sent", 20)
+
+
+def test_the_helper_sends_nothing_after_a_normal_end(helperFolder):
+    app = startApp(helperFolder, "watch.begin()\nwatch.end()\nwatch.end()")
+    app.communicate(timeout=30)
+    assert app.returncode == 0
+    assert not waitFor(helperFolder / "sent", 2)
+
+
+@pytest.mark.parametrize("status, fallback", [(200, False), (403, True)])
+def test_the_report_goes_to_the_bots_channel_without_the_bot(monkeypatch, tmp_path, status, fallback):
+    image = tmp_path / "report.png"
+    image.write_bytes(b"png")
+    posts, fallbacks = [], []
+    monkeypatch.setattr(webhook.requests, "post", lambda url, **options: posts.append((url, options))
+                        or SimpleNamespace(status_code=status, ok=status == 200))
+    monkeypatch.setattr(webhook, "webhook", lambda url, *args: fallbacks.append(url))
+    webhook.sendAsBot("token", dict(channel_id="12", title="Session Complete", desc="Runtime: 5s", time="00:13:02", color="A020F0",
+                                    imagePath=str(image), ping_user_id="7", time_format=24, fallback_webhook="hook",
+                                    fields=[{"name": "Honey", "value": "5B"}]))
+    (url, options), = posts
+    payload = json.loads(options["data"]["payload_json"])
+    assert url.endswith("/channels/12/messages") and options["headers"] == {"Authorization": "Bot token"}
+    assert payload["content"] == "<@7>" and payload["embeds"][0]["color"] == 0xA020F0
+    assert payload["embeds"][0]["image"]["url"] == "attachment://screenshot.png"
+    assert options["files"]["files[0]"] == ("screenshot.png", b"png")
+    assert bool(fallbacks) == fallback
