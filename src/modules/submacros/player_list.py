@@ -4,6 +4,7 @@ Whether the list is open can't be asked, so the screen is captured, Tab is press
 Tab is pressed back. One capture has the list whichever way it started, and the list ends as it was.
 """
 import queue
+import sys
 import threading
 import time
 
@@ -31,19 +32,40 @@ def takeRequests(requests):
     return channels
 
 
-def _focusRoblox():
+def _inFront():
+    """Whether keys reach Roblox and a capture shows it. The virtual display holds only Roblox, and there the
+    macro's pause and Stop gate the keys. Only the macro process has that gate, so /players must not capture
+    from another process while the display is on."""
     from modules.misc import appManager
     from modules.screen import virtual_display
-    if virtual_display.active() or appManager.isRobloxPlayerFocused():
+    if virtual_display.active():
         return True
-    appManager.openApp("Roblox")
-    time.sleep(0.5)
+    if sys.platform == "darwin":
+        return appManager.isRobloxPlayerFocused(assumeOnFailure=False)
     return appManager.isRobloxPlayerFocused()
 
 
-def _pressTab(kind="key"):
+def _focusRoblox():
+    from modules.misc import appManager
+    if _inFront():
+        return True
+    appManager.openApp("Roblox")
+    time.sleep(0.5)
+    return _inFront()
+
+
+def _capture():
+    """A picture of the game, or None if something else was in front, so it is never sent."""
+    from modules.screen.screenshot import screenshotRobloxWindow
+    if not _inFront():
+        return None
+    image = screenshotRobloxWindow()
+    return image if _inFront() else None
+
+
+def _pressTab(kind="key", allowed=None):
     from modules.controls.keyboard import keyboard
-    if not _focusRoblox() or not keyboard.pagPress("tab", kind=kind):
+    if not _focusRoblox() or not keyboard.pagPress("tab", allowed=allowed, kind=kind):
         return False
     time.sleep(TOGGLE_SECONDS)
     return True
@@ -71,24 +93,25 @@ def _pickListImages(before, after):
     return [before, after]
 
 
-def capturePlayerList(allowed=lambda: True):
+def capturePlayerList(allowed=None):
     """Returns (message, images). No images means the message says why.
     allowed() is asked right before the first key press."""
     from modules.misc import appManager
-    from modules.screen.screenshot import screenshotRobloxWindow
 
     if not appManager.isAppOpen("roblox"):
         return "Roblox isn't open, so there is no player list to show.", []
     with _lock:
         if not _focusRoblox():
             return "Could not bring Roblox to the front, so no keys were pressed.", []
-        before = screenshotRobloxWindow()
-        if not allowed():
-            return "The macro started or stopped something before a key was pressed. Use /players again.", []
-        if not _pressTab():
+        before = _capture()
+        if before is None:
+            return "Roblox was not in front, so no keys were pressed and nothing was sent.", []
+        if not _pressTab(allowed=allowed):
+            if allowed and not allowed():
+                return "The macro started or stopped something before a key was pressed. Use /players again.", []
             return "Could not press Tab in Roblox, so the player list was not changed.", []
         try:
-            after = screenshotRobloxWindow()
+            after = _capture()
         finally:
             try:
                 # "cleanup" also goes through on the virtual display after Stop. A pause still holds it back.
@@ -96,6 +119,11 @@ def capturePlayerList(allowed=lambda: True):
             except Exception:
                 terminal.exception("Could not put the player list back")
                 restored = False
+    if after is None:
+        message = "Roblox left the front while the picture was being taken, so nothing was sent."
+        if not restored:
+            message += " The list could not be put back; press Tab in the game to switch it."
+        return message, []
     images = _pickListImages(before, after)
     message = "Player list" if len(images) == 1 else \
         "Could not tell which picture has the player list, so here are both (before and after pressing Tab)."

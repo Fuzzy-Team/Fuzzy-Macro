@@ -435,7 +435,7 @@ def test_players_requests_wait_for_the_task_and_survive_a_finditem_and_startup(m
     players.put(11)  # asked while the macro was still starting
     events = []
 
-    def capture():
+    def capture(_allowed):
         events.append("captured")
         return "Roblox isn't open", []
 

@@ -20,13 +20,16 @@ def game(monkeypatch):
     """A Roblox whose player list is only the state Tab flips."""
     state = {"open": False, "presses": 0}
 
-    def press(kind="key"):
+    def press(kind="key", allowed=None):
+        if allowed and not allowed():
+            return False
         state["open"] = not state["open"]
         state["presses"] += 1
         return True
 
     monkeypatch.setattr(appManager, "isAppOpen", lambda app: True)
     monkeypatch.setattr(player_list, "_focusRoblox", lambda: True)
+    monkeypatch.setattr(player_list, "_inFront", lambda: True)
     monkeypatch.setattr(player_list, "_pressTab", press)
     monkeypatch.setattr(screenshot, "screenshotRobloxWindow", lambda: SHOWN if state["open"] else HIDDEN)
     monkeypatch.setattr(player_list, "_textAmount", lambda image: 40 if image is SHOWN else 0)
@@ -71,16 +74,82 @@ def test_no_key_is_pressed_once_the_macro_has_moved_on(game):
 def test_a_list_that_cannot_be_put_back_is_reported(game, monkeypatch, failure):
     press = player_list._pressTab
 
-    def blocked(kind="key"):
+    def blocked(kind="key", allowed=None):
         if kind == "cleanup":
             if failure:
                 raise failure
             return False
-        return press()
+        return press(kind, allowed)
 
     monkeypatch.setattr(player_list, "_pressTab", blocked)
     message, images = player_list.capturePlayerList()
     assert images == [SHOWN] and "could not be put back" in message
+
+
+@pytest.mark.parametrize("front, presses", [
+    ([False], 0), ([True, False], 0),  # before and during the first capture
+    ([True, True, False], 2), ([True, True, True, False], 2),  # before and during the second
+])
+def test_a_picture_taken_without_roblox_in_front_is_never_sent(game, monkeypatch, front, presses):
+    answers = iter(front)
+    monkeypatch.setattr(player_list, "_inFront", lambda: next(answers))
+    message, images = player_list.capturePlayerList()
+    assert images == [] and "sent" in message
+    assert game["presses"] == presses and game["open"] is False
+
+
+def test_a_resume_while_roblox_is_being_focused_stops_the_first_press(monkeypatch):
+    """The real _pressTab and pagPress, with only the key backend replaced."""
+    from modules.controls import keyboard
+
+    paused, sent = [True], []
+    monkeypatch.setattr(appManager, "isAppOpen", lambda app: True)
+    monkeypatch.setattr(player_list, "_inFront", lambda: True)
+    monkeypatch.setattr(screenshot, "screenshotRobloxWindow", lambda: calls.append("capture") or HIDDEN)
+    calls = []
+    monkeypatch.setattr(keyboard, "keys", SimpleNamespace(
+        press=lambda *a, **k: sent.append("press"), keyDown=lambda *a, **k: sent.append("down"), keyUp=lambda *a, **k: None))
+
+    def focus():
+        if calls:  # the macro resumes while the first press is focusing Roblox
+            paused[0] = False
+        return True
+
+    monkeypatch.setattr(player_list, "_focusRoblox", focus)
+    message, images = player_list.capturePlayerList(lambda: paused[0])
+    assert images == [] and "again" in message and sent == []
+
+
+@pytest.mark.parametrize("state, word", [(3, "stopped"), (6, "paused")])
+def test_the_virtual_display_is_only_read_by_the_running_macro(game, players_command, monkeypatch, state, word):
+    from modules.screen import virtual_display
+
+    monkeypatch.setattr(virtual_display, "active", lambda: True)
+    sent, queued = players_command(state)
+    assert word in sent[0][0] and "virtual display" in sent[0][0] and sent[0][1] == 0
+    assert queued == [] and game["presses"] == 0
+    assert players_command(2)[1] == [11]
+
+
+@pytest.mark.parametrize("broken", ["copy", "queue"])
+def test_a_reply_that_cannot_be_sent_neither_raises_nor_leaves_a_copy(tmp_path, monkeypatch, broken):
+    from modules.logging import log
+
+    picture = tmp_path / "playerList1.png"
+    picture.write_bytes(b"png")
+    monkeypatch.setattr(log.tempfile, "tempdir", str(tmp_path))
+    messages = queue.Queue()
+    logger = log.log(queue.Queue(), False, None, False, discordMessageQueue=messages)
+
+    def fail(*args, **kwargs):
+        raise OSError("no room")
+
+    if broken == "copy":
+        monkeypatch.setattr(log.tempfile, "mkstemp", fail)
+    else:
+        monkeypatch.setattr(messages, "put", fail)
+    logger.replyToChannel(11, "Player list", "bright green", imagePath=str(picture))
+    assert list(tmp_path.iterdir()) == [picture]
 
 
 def test_each_waiting_channel_is_taken_once():

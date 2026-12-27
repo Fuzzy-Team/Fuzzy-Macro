@@ -272,7 +272,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         macro.setdat["alt_mode_field_pending"] = False
     def postPlayerList(channels):
         try:
-            message, images = capturePlayerList()
+            message, images = capturePlayerList(lambda: run.value == 2)
             replies = []
             for number, image in enumerate(images, 1):
                 path = f"playerList{number}.png"
