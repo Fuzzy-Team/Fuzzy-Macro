@@ -388,6 +388,20 @@ def test_stop_works_while_a_display_error_is_being_checked(runPlan, monkeypatch)
     assert titles == ["Macro Started", "Macro Stopped"]
 
 
+def test_a_start_from_discord_stops_a_running_tool(runPlan, monkeypatch, tmp_path):
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, asked = sys.modules["gui"], []
+    gui.stopAllTools.side_effect = lambda: asked.append((gui.run.value, (tmp_path / "started").exists()))
+
+    def finished(run, left):
+        if run.value == 3 and not asked:
+            run.value = 1  # all that /start does
+        return not left
+
+    runPlan(["play"], finished)
+    assert asked == [(1, False)]  # before the macro process begins
+
+
 def test_resume_waits_for_a_stalled_helper_without_blocking_the_app(runPlan, monkeypatch):
     import modules.screen.virtual_display as virtual_display
     from modules.screen.virtual_display import DisplayStalled
