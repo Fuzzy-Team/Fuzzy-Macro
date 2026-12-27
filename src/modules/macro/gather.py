@@ -1335,13 +1335,13 @@ class GatherMixin:
                     self.location = "spawn"
                     self.collect("wreath")
                     getattr(self, "noteTaskRun", lambda _id: None)("collect_wreath")
-                    return self.reset(convert=True)
+                    return self.reset(convert=True, forced_convert_balloon=balloonSetting == "every_gather")
                 return False
 
             if returnType == "reset":
-                return self.reset()
+                return self.reset(forced_convert_balloon=balloonSetting == "every_gather")
             elif returnType == "rejoin":
-                return self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
+                return self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True, forced_convert_balloon=balloonSetting == "every_gather")
             elif returnType == "whirligig":
                 whirligigUsed = self.useItemInInventory("whirligig")
                 time.sleep(1)

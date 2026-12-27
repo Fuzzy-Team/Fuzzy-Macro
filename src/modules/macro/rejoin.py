@@ -485,17 +485,17 @@ class RejoinMixin:
             self.clear_task_status()
         return result
 
-    def rejoin(self, rejoinMsg = "Rejoining", placeId = MAIN_GAME_PLACE_ID, claimHive = True, usePrivateServer = True, nightOnly = False, allowPublicFallback = True, serverId = None):
+    def rejoin(self, rejoinMsg = "Rejoining", placeId = MAIN_GAME_PLACE_ID, claimHive = True, usePrivateServer = True, nightOnly = False, allowPublicFallback = True, serverId = None, forced_convert_balloon = False):
         """serverId makes one attempt at that public server. lastJoinLoaded tells a daytime server from a failed join,
         and joinWasSaving a failed join that says nothing bad about the server."""
         self.lastJoinLoaded = self.joinWasSaving = False
         try:
-            return self._rejoin(rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, allowPublicFallback, serverId)
+            return self._rejoin(rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, allowPublicFallback, serverId, forced_convert_balloon)
         except BaseException:
             self._finish_rejoin(False)
             raise
 
-    def _rejoin(self, rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, allowPublicFallback, serverId=None):
+    def _rejoin(self, rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, allowPublicFallback, serverId=None, forced_convert_balloon=False):
         if self.skipServer is not None:
             self.skipServer.value = 0
         self.canDetectNight = False
@@ -1032,7 +1032,7 @@ class RejoinMixin:
                 # this, Windows walked to the cannon as if the hive had never been found, and missed it.
                 if sys.platform == "win32":
                     self.cannonFromHive = True
-                self.convert(bypass=True)
+                self.convert(bypass=True, forced_convert_balloon=forced_convert_balloon)
             self.cannonFromHive = True
             return self._finish_rejoin(True)
         # Server Hop picks its next server with this one's pop-up still open, and the app would restart the macro for it.
