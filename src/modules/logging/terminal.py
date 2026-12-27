@@ -34,9 +34,9 @@ TITLE_STYLES = {
 }
 
 SECRETS = (
-    (re.compile(r"(/api/webhooks/\d+/)[\w-]+"), r"\1[hidden]"),
+    (re.compile(r"(/api/(?:v\d+/)?webhooks/\d+/)[\w-]+"), r"\1[hidden]"),
     (re.compile(r"((?:privateServerLinkCode|linkCode|accessCode)=)[\w-]+", re.I), r"\1[hidden]"),
-    (re.compile(r"(roblox\.com/share(?:-links)?\?\S*?\bcode=)[\w-]+", re.I), r"\1[hidden]"),
+    (re.compile(r"((?:roblox\.com/share(?:-links)?|navigation/share_links)\?\S*?\bcode=)[\w-]+", re.I), r"\1[hidden]"),
     (re.compile(r"([?&]k=)[\w-]+"), r"\1[hidden]"),  # opens the stream of the user's screen
     (re.compile(r"\b[\w-]{23,28}\.[\w-]{6}\.[\w-]{27,}"), "[hidden]"),  # Discord bot token
 )

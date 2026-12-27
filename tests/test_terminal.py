@@ -178,10 +178,12 @@ def test_warnings_from_several_threads_are_counted_exactly(capsys, monkeypatch):
 
 @pytest.mark.parametrize("secret, text", [
     ("aBc-123_token", "https://discord.com/api/webhooks/123456/aBc-123_token"),
+    ("aBc-123_token", "https://discord.com/api/v10/webhooks/123456/aBc-123_token"),
     ("Vid-eo_Key123", "Cloudflare URL: https://some-words.trycloudflare.com/?k=Vid-eo_Key123"),
     ("Vid-eo_Key123", "GET /video_feed?t=5&k=Vid-eo_Key123 HTTP/1.1"),
     ("9876543210", "https://www.roblox.com/games/1537690962?privateServerLinkCode=9876543210"),
     ("abcdef012345", "https://www.roblox.com/share?code=abcdef012345&type=Server"),
+    ("abcdef012345", "roblox://navigation/share_links?code=abcdef012345&type=Server"),
     ("a" * 24, "token " + ".".join(("a" * 24, "b" * 6, "c" * 38))),
 ])
 def test_secrets_are_hidden(capsys, secret, text):
