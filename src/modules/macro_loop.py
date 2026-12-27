@@ -667,8 +667,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     questWatchContext = None
                     return None
             # No task has asked for an answer yet, so a Yes/No box here is a stray one.
-            # The empty pass between loops has nothing to clear the way for.
-            if func is not None:
+            # The empty pass between loops has nothing to clear the way for. The hops start by joining
+            # another server, and no game may be open to look at yet.
+            if func is not None and getattr(func, "__name__", "") not in ("viciousHop", "nightHop"):
                 macro.clearBlockingPopups()
             # A task can change quest progress, so no read is reused past it.
             freshQuestReads.clear()
