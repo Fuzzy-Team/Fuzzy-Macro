@@ -1,6 +1,7 @@
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import call
 
 import pytest
 
@@ -70,6 +71,24 @@ def test_a_death_goes_before_other_reasons_to_end_the_gather(monkeypatch, stoppe
     assert host.reset.called is not stopped
 
 
+def test_a_death_at_mondo_is_left_to_mondo(monkeypatch):
+    """Mondo sets died too, and the gather it interrupted then reset a second time, even after a retry that worked."""
+    host = _gatherHost(monkeypatch, [])
+    host.stumpTapDue.return_value = False
+    host.stingerHuntDue.return_value = False
+    host.setdat["mondo_buff"] = host.setdat["mondo_buff_interrupt_gathering"] = True
+    host.hasMondoRespawned.return_value = True
+    host.blueTextImageSearch = lambda name: False
+    host.collectMondoBuff.side_effect = lambda: setattr(host, "died", True)
+    monkeypatch.setattr(gather.GatherSession, "run_cycle", lambda self, *args, **kwargs: "e_lol")
+
+    gather.GatherMixin.gather(host, "pine tree", {"skip_travel": True})
+
+    assert host.collectMondoBuff.called
+    assert host.reset.call_args_list == [call(convert=False)]
+    assert "Player died" not in [entry.args[1] for entry in host.logger.webhook.call_args_list]
+
+
 def test_quests_leave_a_deadly_field_alone_for_a_while(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(gather, "time", type("Time", (), {"time": staticmethod(lambda: now[0])}))
@@ -97,7 +116,7 @@ def test_no_pattern_starts_after_a_death(monkeypatch, seenDuring):
     monkeypatch.setattr(gather.GatherSession, "run_cycle", lambda self, *args, **kwargs: patterns.append(1) or "e_lol")
 
     def die():
-        host.died = True
+        host.died = host.diedGathering = True
 
     if seenDuring == "timers":
         host.useInventoryTimers.side_effect = die

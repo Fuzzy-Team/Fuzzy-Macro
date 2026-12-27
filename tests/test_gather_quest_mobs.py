@@ -18,7 +18,7 @@ def end_of_gather(owner, returnType, walkToHive, readyAt, **gatherLocals):
               and ast.unparse(node.test) == "respawnedQuestMobs and (not self.died)"]
     assert len(checks) == 1
     died = next(index for index, node in enumerate(function.body)
-                if isinstance(node, ast.If) and ast.unparse(node.test) == "self.died")
+                if isinstance(node, ast.If) and ast.unparse(node.test) == "self.diedGathering")
     after = [node for node in function.body[died:]
              if walkToHive is None or not (isinstance(node, ast.FunctionDef) and node.name == "walkToHive")]
     code = "\n".join(["def run():", "    keepGathering, readyQuestMobs = True, []", "    while True:",
@@ -39,7 +39,8 @@ def macro(monkeypatch, **settings):
     monkeypatch.setattr(gather, "is_stopped", lambda: False)
     owner = gather.GatherMixin()
     owner.events = events = []
-    owner.setdat, owner.died, owner.lastConvertTime = settings, False, time.time()
+    owner.setdat, owner.lastConvertTime = settings, time.time()
+    owner.died = owner.diedGathering = False
     owner.finishedPattern = None
     owner.logger = SimpleNamespace(webhook=lambda *args, **kwargs: None)
     owner.questGatherInterruptMobs = {"polar bear": {"ladybug"}}
@@ -153,7 +154,7 @@ def test_a_trip_home_that_rejoined_only_counts_once_the_pollen_is_converted(monk
 
 def test_a_dead_player_resets_instead_of_walking_home_or_fighting(monkeypatch):
     owner, events = macro(monkeypatch)
-    owner.died = True
+    owner.died = owner.diedGathering = True
     end_of_gather(owner, "walk", lambda **kwargs: events.append("walk home"), LADYBUGS)
     assert events == ["stop gather", ("reset", True)]
 

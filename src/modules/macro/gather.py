@@ -651,6 +651,7 @@ class GatherMixin:
         keepGathering = True
         readyQuestMobs = [] #(mob, field) pairs that ended this gather; fought once back at the hive
         self.died = False
+        self.diedGathering = False #set only by the death watch, as fights run from in here set died too
         #time to gather
         gatherNameSpace = {**locals(), **aiPatternVariables, **field_pattern_variables(fieldSetting), **vars(patternEnvironment)}
         if preloadedAIGatherNameSpace is not None:
@@ -798,7 +799,7 @@ class GatherMixin:
                         if gatherStopped or isGatherPaused():
                             continue
                         quickDeath = getGatherTime() <= QUICK_DEATH_SECONDS
-                        self.died = True
+                        self.died = self.diedGathering = True
                         mouse.mouseUp()
                     #recorded here, so nothing that ends the gather afterwards can lose it
                     if quickDeath:
@@ -1030,7 +1031,7 @@ class GatherMixin:
                         continue
 
                 #a death goes before the other reasons to end the gather, and is handled after the loop
-                if self.died:
+                if self.diedGathering:
                     break
 
                 if inactiveHoneyEvent.is_set():
@@ -1203,7 +1204,7 @@ class GatherMixin:
             raise
 
         #however the loop ended, a death comes first. Stop still wins
-        if self.died:
+        if self.diedGathering:
             stopGather()
             if not is_stopped():
                 self.logger.webhook("","Player died", "red","screen", ping_category="ping_character_deaths")
