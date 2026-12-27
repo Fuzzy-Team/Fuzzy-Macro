@@ -25,6 +25,7 @@ Positions are tiles from where the gather started: x to the right, y away from t
 """
 import itertools
 import math
+import statistics
 from collections import deque, namedtuple
 
 import cv2
@@ -348,7 +349,9 @@ class WalkPace:
         self.frames = deque(maxlen=12)  # (time, [(label, x, y)])
 
     def scale(self, speed):
-        return self.scales.get(round(speed), 1.0)
+        """At a movespeed not walked at yet, the usual one: a buff that isn't read at all speeds up every reading alike. It
+        takes two readings to agree, because a misread haste icon is only wrong at its own."""
+        return self.scales.get(round(speed), statistics.median_low([1.0, *self.scales.values()]))
 
     def step(self, when, dx, dy, speed):
         """The keys were held for dx, dy tiles at the movespeed read."""
@@ -393,7 +396,8 @@ class WalkPace:
         if not errors:
             return
         total = self.errors[speed] = self.errors.get(speed, 0) * self.FORGET + np.mean(errors, axis=0)
-        now = int(np.abs(self.CHOICES - self.scales.get(speed, 1.0)).argmin())
+        self.scales[speed] = self.scale(speed)      # one that turns out right counts too
+        now = int(np.abs(self.CHOICES - self.scales[speed]).argmin())
         if total[now] - total.min() >= self.NEEDED:
             self.scales[speed] = float(self.CHOICES[int(total.argmin())])
 
