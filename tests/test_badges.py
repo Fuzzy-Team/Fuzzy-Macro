@@ -44,6 +44,8 @@ class _Menu(_Badge):
 
 def _find(monkeypatch, badge, rows):
     """Run findBadge over OCR boxes laid out like the badge list."""
+    # Vision starts in fast mode on a busy Mac, which enlarges the image these box positions are for
+    monkeypatch.setattr(badges.ocr, "visionLevel", "accurate")
     monkeypatch.setattr(badges.ocr, "ocrRead", lambda image: [
         ([(x, y - image.info["top"]) for x, y in bbox], line) for bbox, line in rows
         if image.info["top"] <= bbox[0][1] < image.info["top"] + image.height])

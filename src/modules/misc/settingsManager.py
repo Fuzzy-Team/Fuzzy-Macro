@@ -20,6 +20,7 @@ from .macro_profile import (
 )
 
 from modules.misc import hive_colors
+from .pattern_names import resolve_pattern_name
 from .settings_defaults import (
     DEFAULT_AFB,
     DEFAULT_AI_PATTERN_PRESETS,
@@ -1060,6 +1061,35 @@ def exportFieldSettings(field_name, entry_index=None):
     else:
         raise ValueError(f"Field '{field_name}' not found in current profile")
 
+def _mergeGatherImport(existing, settings, supplied):
+    shape = settings.get("shape")
+    if "shape" not in supplied:
+        # Normalization filled in the field's default, which the import never asked for.
+        shape = existing.get("shape", shape)
+    presets = _getFieldPatternPresets(settings)
+    supplied_presets = _getFieldPatternPresets(supplied)
+    preset_name = shape
+    old_name = supplied.get("shape")
+    if shape not in supplied_presets and isinstance(old_name, str) and MacroProfileStore.PATTERN_RENAMES.get(old_name) == shape:
+        preset_name = old_name
+    supplied_preset = presets[preset_name] if preset_name in supplied_presets else {}
+
+    remembered = _getFieldPatternPresets(existing).get(shape, presets.get(shape, {}))
+    if existing.get("shape") == shape:
+        remembered = {**remembered, **_fieldSettingsWithoutPatternPresets(existing)}
+
+    # Normalization fills gaps; only keys present in the JSON should override a preset.
+    merged = {
+        **settings,
+        **remembered,
+        **supplied_preset,
+        **{key: value for key, value in settings.items() if key in supplied},
+        "shape": shape,
+        FIELD_PATTERN_PRESETS_KEY: presets,
+    }
+    _saveFieldPatternPreset(presets, shape, merged)
+    return _applyFieldPatternPresets(existing, merged)
+
 def importFieldSettings(field_name, json_settings, entry_index=None):
     """Import field settings (or one gather-list entry's) from JSON string with backward compatibility"""
     try:
@@ -1087,7 +1117,8 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
                 "ignored_tokens": settings.get("fuzzy_ai_ignored_tokens"),
             }
 
-        settings = normalizeFieldSettings(field_name, settings)
+        supplied = settings
+        settings = normalizeFieldSettings(field_name, supplied)
 
         # Check for missing patterns and replace with defaults
         missing_patterns = []
@@ -1099,7 +1130,11 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
             if isinstance(requested_pattern, str):
                 requested_pattern = MacroProfileStore.PATTERN_RENAMES.get(requested_pattern, requested_pattern)
             settings["shape"] = requested_pattern
-            if requested_pattern not in available_patterns:
+            installed_pattern = resolve_pattern_name(requested_pattern, available_patterns)
+            # Gather recognises the AI patterns by their exact ID.
+            if installed_pattern is not None and installed_pattern.lower() in ("fuzzy_ai_gather", "blooms_ai"):
+                settings["shape"] = installed_pattern.lower()
+            if installed_pattern is None:
                 # Replace with first available pattern (default)
                 default_pattern = available_patterns[0] if available_patterns else "cornerxe_lol"
                 settings["shape"] = default_pattern
@@ -1129,7 +1164,11 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
         if entry_index is None:
             saveField(field_name, settings)
         else:
-            saveGatherEntry(entry_index, field_name, settings)
+            loadCurrentProfile()
+            _getMacroProfileStore().update_gather_entry(
+                profileName, entry_index, field_name,
+                lambda existing: _mergeGatherImport(existing, settings, supplied),
+            )
         if imported_token_ranking is not None:
             saveFuzzyAITokenRanking(field_name, imported_token_ranking)
 
