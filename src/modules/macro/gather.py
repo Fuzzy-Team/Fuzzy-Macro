@@ -1035,8 +1035,7 @@ class GatherMixin:
                 #check for gather interrupts
                 elif (
                     self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "boost")
-                    and self.night
-                    and self.setdat["stinger_hunt"]
+                    and self.stingerHuntDue()
                 ):
                     #rely on task function in main to execute the stinger hunt
                     stopGather()

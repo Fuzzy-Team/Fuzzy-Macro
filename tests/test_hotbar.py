@@ -418,19 +418,37 @@ def test_converting_balloon_waits_for_the_balloon(clock, pressed):
     assert pressed == ["1", "1"]
 
 
-@pytest.mark.parametrize("convert_balloon, expected", [("always", [False, False, True]), ("never", [False])])
-def test_a_conversion_marks_only_the_balloon_part(monkeypatch, convert_balloon, expected):
-    from modules.macro import hive
+@pytest.mark.parametrize("hunted", [False, True])
+def test_only_a_night_without_a_hunt_ends_a_gather(monkeypatch, hunted):
+    from modules.macro.gather import GatherMixin
+    from modules.macro.vicious import ViciousMixin
+
+    host = _gatherHost(monkeypatch, [])
+    host.setdat.update(stinger_hunt=True, macro_mode="normal")
+    host.vicFields, host.night, host.huntedThisNight = ["rose"], True, hunted
+    host.stingerHuntDue = lambda: ViciousMixin.stingerHuntDue(host)
+    host.stumpTapDue.return_value = False
+    asked = []
+    GatherMixin.gather(host, "pine tree", {"skip_travel": True}, stopWhen=lambda: asked.append(1) or len(asked) >= 3)
+    interrupted = ("Gathering: interrupted", "Stinger Hunt", "orange") in [call.args for call in host.logger.webhook.call_args_list]
+    assert interrupted is not hunted
+
+
+@pytest.mark.parametrize("convert_balloon, hunted, expected", [
+    ("always", None, [False, False, True]), ("never", None, [False]), ("always", True, [False, False, True]), ("always", False, [False])])
+def test_a_conversion_marks_only_the_balloon_part(monkeypatch, convert_balloon, hunted, expected):
+    """At night (hunted isn't None) only a Stinger Hunt still to come ends the conversion."""
+    from modules.macro import hive, vicious
 
     now = [0.0]
     monkeypatch.setattr(hive, "time", types.SimpleNamespace(
         time=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds)))
-    host = hive.HiveMixin()
+    host = type("Host", (hive.HiveMixin, vicious.ViciousMixin), {})()
     host.setdat = {"convert_balloon": convert_balloon, "convert_wait": 0, "Auto_Field_Boost": False,
-                   "disable_tool_at_hive": True, "stinger_hunt": False}
+                   "disable_tool_at_hive": True, "stinger_hunt": True}
     host.convertingBalloon = True  # left on by a conversion this one interrupted
-    host.startHoneyUnchecked = host.enableNightDetection = host.night = False
-    host.vicFields = []
+    host.startHoneyUnchecked = host.enableNightDetection = False
+    host.night, host.huntedThisNight, host.vicFields = hunted is not None, hunted, ["rose"]
     host.keyboard = types.SimpleNamespace(press=lambda key: None)
     host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
     host.hourlyReport = types.SimpleNamespace(addHourlyStat=lambda *args: None)
@@ -441,9 +459,10 @@ def test_a_conversion_marks_only_the_balloon_part(monkeypatch, convert_balloon, 
     host.isBalloonEveryDue = lambda: False
     host.useQuestItems = host.saveTiming = lambda *args: None
     host.convertSecsToMinsAndSecs = str
+    host.confirmNight = host.stingerHunt = lambda **kwargs: hunts.append(1) or True
     host.getHoney = host.getBackpack = lambda: 0
     host.conversions = 0
-    seen = []
+    seen, hunts = [], []
 
     def use_items():
         seen.append(host.convertingBalloon)
@@ -454,6 +473,7 @@ def test_a_conversion_marks_only_the_balloon_part(monkeypatch, convert_balloon, 
     assert host.convert() is True
     assert seen == expected
     assert host.convertingBalloon is False
+    assert bool(hunts) is (hunted is False)
 
 
 def test_material_request_is_scoped_and_expires(monkeypatch, clock, pressed):

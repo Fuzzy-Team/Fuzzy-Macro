@@ -468,15 +468,15 @@ def test_gather_clears_stale_offset_before_loop():
 def test_whirligig_return(monkeypatch, pattern, used, outcome):
     from itertools import count
     from unittest.mock import Mock
-    from modules.macro import hive
+    from modules.macro import hive, vicious
 
-    class Host(_FakeOwner, hive.HiveMixin):
+    class Host(_FakeOwner, hive.HiveMixin, vicious.ViciousMixin):
         serverGeneration = conversions = 0
 
     host = Host(FakeKeyboard(), [])
     host._blooms_ai_state = {"gather_end_offset": (3.0, 0.0)}
     host.setdat = {"inactive_honey_reset": True, "disable_tool_at_hive": True, "Auto_Field_Boost": False,
-                   "convert_balloon": "every_gather", "convert_wait": 0}
+                   "convert_balloon": "every_gather", "convert_wait": 0, "stinger_hunt": False}
     host.enableNightDetection = False
     host.vicFields = []
     host.hourlyReport = Mock()

@@ -227,10 +227,8 @@ class HiveMixin:
                 self.useInventoryTimers()
 
                 if (
-                    self.vicFields
-                    and self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "boost")
-                    and self.night
-                    and self.setdat["stinger_hunt"]
+                    self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "boost")
+                    and self.stingerHuntDue()
                 ):
                     self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
                     if liveGatherReport:
