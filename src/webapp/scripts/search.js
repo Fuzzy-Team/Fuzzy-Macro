@@ -119,7 +119,7 @@ function showSearchResult({ row, path }) {
   let active = -1;
 
   //Command on macOS, Control everywhere else (the Windows key is Meta there and shouldn't count)
-  input.placeholder = `Search settings… ${isMac ? "⌘K" : "Ctrl+K"}`;
+  input.nextElementSibling.textContent = isMac ? "⌘K" : "Ctrl+K";
   input.setAttribute("aria-keyshortcuts", isMac ? "Meta+K" : "Control+K");
 
   const setActive = (index) => {
@@ -179,12 +179,14 @@ function showSearchResult({ row, path }) {
       fragment.appendChild(item);
     });
     list.replaceChildren(fragment);
-    // the list floats over the page, so it can't be clipped by the sidebar
-    const box = input.getBoundingClientRect();
-    const width = Math.min(Math.max(box.width, 24 * parseFloat(getComputedStyle(document.documentElement).fontSize)), innerWidth - 16);
-    list.style.top = `${box.bottom + 4}px`;
-    list.style.width = `${width}px`;
-    list.style.left = `${Math.max(8, Math.min(box.left, innerWidth - width - 8))}px`;
+    // Top navigation opens a wider menu beside the tabs. Sidebar search uses the field's width.
+    if (topNav) {
+      const box = input.getBoundingClientRect();
+      const width = Math.min(Math.max(box.width, 24 * parseFloat(getComputedStyle(document.documentElement).fontSize)), innerWidth - 16);
+      list.style.top = `${box.bottom + 4}px`;
+      list.style.width = `${width}px`;
+      list.style.left = `${Math.max(8, Math.min(box.left, innerWidth - width - 8))}px`;
+    }
     list.hidden = false;
     input.setAttribute("aria-expanded", "true");
     setActive(results.length ? 0 : -1);

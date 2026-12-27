@@ -98,6 +98,13 @@
   color: transparent;
 }
 
+/* With icon tabs the field expands beyond its wrapper. */
+.icon-tabs .settings-search kbd {
+  right: auto;
+  left: 13rem;
+  transform: translate(-100%, -50%);
+}
+
 /* it takes its own room in the bar instead of covering the first tabs */
 :root:not(.icon-tabs) .settings-search {
   transition: width 0.2s cubic-bezier(0.2, 0, 0, 1);

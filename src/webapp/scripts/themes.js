@@ -6,7 +6,7 @@ const GUI_THEMES = [
   { id: "brown", value: "Brown", label: "Fuzzy Theme" },
   { id: "cream", value: "Cream", label: "Gifted Fuzzy Theme" },
   { id: "red", value: "Red", label: "Precise Theme" },
-  { id: "blue", value: "blue", label: "Bouyant Theme" },
+  { id: "blue", value: "blue", label: "Buoyant Theme" },
   { id: "commander", value: "Commander", label: "Commander Theme", aliases: ["comander"] },
   { id: "purple", value: "Purple", label: "Mythic Theme" },
   { id: "basic-black", value: "Basic Black", label: "Basic Bee Theme" },
@@ -101,7 +101,7 @@ function customThemeTokens(colors) {
     "--text-dim": toHex(mixHex(c.gui_color_text, c.gui_color_background, 0.35)),
     "--border": toHex(mixHex(c.gui_color_section, c.gui_color_text, 0.15)),
     // The sidebar icons are white, so they turn black on a light background.
-    "--icon-filter": luminance(c.gui_color_background) > 0.4 ? "invert(1)" : "none",
+    "--icon-filter": luminance(c.gui_color_section) > 0.4 ? "invert(1)" : "none",
   };
 }
 

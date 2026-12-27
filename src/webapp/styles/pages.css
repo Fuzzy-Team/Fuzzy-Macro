@@ -2,7 +2,7 @@
 .app-bar {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, clamp(14rem, 100vw - 42rem, 36vw)) minmax(max-content, 1fr);
   align-items: center;
   gap: 0.75rem;
   padding: 0 1.25rem;
@@ -41,7 +41,7 @@
   height: 2.25rem;
   min-width: 2.25rem;
   margin: 0;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   flex-shrink: 0;
   white-space: nowrap;
 }
@@ -178,6 +178,21 @@
   color: transparent;
 }
 
+/* Only sidebar navigation puts search in its own centered column. */
+.app-bar > .settings-search {
+  width: 100%;
+  max-width: 32rem;
+  justify-self: center;
+}
+
+.app-bar > .settings-search ul {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  width: 100%;
+}
+
+.app-bar > .settings-search input,
 .settings-search:hover input,
 .settings-search:focus-within input {
   width: 13.75rem;
@@ -187,10 +202,34 @@
   cursor: text;
 }
 
+.app-bar > .settings-search input {
+  width: 100%;
+}
+
+/* The shortcut disappears with the placeholder so queries can use the full field. */
+.settings-search kbd {
+  display: none;
+  position: absolute;
+  z-index: 11;
+  right: 0.75rem;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+.app-bar > .settings-search input:placeholder-shown + kbd,
+.settings-search input:focus:placeholder-shown + kbd {
+  display: block;
+}
+
 .settings-search:focus-within input {
   border-color: var(--primary);
 }
 
+.app-bar > .settings-search input::placeholder,
 .settings-search:hover input::placeholder,
 .settings-search:focus-within input::placeholder {
   color: var(--text-dim);
@@ -275,7 +314,6 @@
   padding: 0.3rem 0.75rem 0.3rem 0.5rem;
   border: 1px solid transparent;
   border-radius: 10px;
-  background-color: var(--surface-hover);
   color: var(--text-main);
   text-align: left;
   cursor: pointer;
@@ -283,12 +321,12 @@
 }
 
 .split-card:hover {
-  border-color: var(--border);
+  background-color: var(--surface-hover);
 }
 
 .split-card.active {
   border-color: var(--primary);
-  background-color: rgba(var(--primary-rgb), 0.16);
+  background-color: var(--selection-bg);
 }
 
 .split-card .item-icon {
@@ -299,7 +337,7 @@
   background: none;
 }
 
-.split-card.off > * {
+.split-card.off .item-icon {
   opacity: 0.5;
 }
 
@@ -615,8 +653,13 @@
   box-sizing: border-box;
   min-height: 3.75rem;
   padding: 0.4rem 0.875rem 0.4rem 0.5rem !important;
-  border-radius: 10px;
-  background-color: var(--surface-hover);
+  border-radius: var(--control-radius);
+  border: 1px solid var(--border);
+}
+
+.split-settings .task-tile:not(.off) {
+  background-color: var(--selection-bg);
+  border-color: rgba(var(--primary-rgb), 0.45);
 }
 
 .task-tile .item-icon,
@@ -1299,7 +1342,7 @@
 
 .quest-objective[aria-pressed="true"] {
   border-color: var(--primary);
-  background-color: rgba(var(--primary-rgb), 0.16);
+  background-color: var(--selection-bg);
 }
 
 .quest-objective:focus-visible {
@@ -1548,7 +1591,7 @@
 .planter-cell.active,
 .planter-tile.active {
   border-color: var(--primary);
-  background-color: rgba(var(--primary-rgb), 0.16);
+  background-color: var(--selection-bg);
 }
 
 /* the planter stands in front of its field's stamp */
@@ -1628,7 +1671,7 @@
 
 .split-settings .planter-tile.active {
   border-color: var(--primary);
-  background-color: rgba(var(--primary-rgb), 0.16);
+  background-color: var(--selection-bg);
 }
 
 .split-settings .planter-tile:not(.active):hover {
@@ -2362,7 +2405,8 @@
 
 .log-filters button[aria-pressed="true"],
 .log-filters button[aria-current="true"] {
-  background-color: var(--surface-hover);
+  background-color: var(--selection-bg);
+  box-shadow: inset 0 0 0 1px rgba(var(--primary-rgb), 0.45);
   color: var(--text-main);
 }
 
@@ -2642,7 +2686,7 @@
 
 .tool-chip input:checked + span {
   border-color: var(--primary);
-  background-color: rgba(var(--primary-rgb), 0.16);
+  background-color: var(--selection-bg);
   color: var(--text-main);
 }
 
@@ -2850,7 +2894,7 @@
 .config-tab-item.split-card {
   min-height: 2.1rem;
   padding: 0.15rem 0.6rem 0.15rem 0.4rem;
-  gap: 0.6rem;
+  gap: 0.75rem;
 }
 
 .config-tab-item .item-icon {

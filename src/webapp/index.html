@@ -42,7 +42,8 @@
         <div class="settings-search">
           <input id="settings-search-input" class="textbox" type="search" role="combobox" aria-label="Search settings"
             aria-controls="settings-search-results" aria-expanded="false" aria-autocomplete="list"
-            aria-keyshortcuts="Meta+K Control+K" placeholder="Search settings… ⌘K" autocomplete="off" spellcheck="false" />
+            aria-keyshortcuts="Meta+K Control+K" placeholder="Search settings…" autocomplete="off" spellcheck="false" />
+          <kbd aria-hidden="true"></kbd>
           <ul id="settings-search-results" role="listbox" aria-label="Matching settings" hidden></ul>
         </div>
       </div>
@@ -102,6 +103,8 @@
       if (topNav) {
         document.querySelector(".run-controls").before(document.getElementById("tabs-placeholder"));
         document.querySelector(".app-sidebar").remove();
+      } else {
+        document.querySelector(".run-controls").before(document.querySelector(".settings-search"));
       }
     </script>
 

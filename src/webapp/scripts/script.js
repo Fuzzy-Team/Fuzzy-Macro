@@ -62,52 +62,21 @@ function showUpdateModal(updateInfo) {
 
   const modal = document.createElement("div");
   modal.id = "update-notification-modal";
-  modal.style.cssText = `
-    display: flex;
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: rgba(0, 0, 0, 0.7);
-    z-index: 1000;
-    justify-content: center;
-    align-items: center;
-  `;
-
+  modal.className = "modal-overlay";
   modal.innerHTML = `
-    <div style="
-      background: #36393f;
-      border-radius: 8px;
-      padding: 2rem;
-      width: 400px;
-      max-width: 90%;
-      border: 1px solid #4f545c;
-    ">
-      <h3 style="color: #dcddde; margin: 0 0 1rem 0; font-size: 1.2rem">
-        Update Available
-      </h3>
-      
-      <p style="color: #b9bbbe; margin-bottom: 1.5rem; font-size: 0.95rem">
-        A new version of Fuzzy Macro is available!<br><br>
-        Current version: <strong style="color: #dcddde">${escapeHtml(updateInfo.current_version)}</strong><br>
-        Latest version: <strong style="color: #7289da">${escapeHtml(updateInfo.latest_version)}</strong>
-      </p>
-      
-      <div style="margin-bottom: 1.5rem">
-        <label style="color: #b9bbbe; display: flex; align-items: center; cursor: pointer; user-select: none;">
-          <input type="checkbox" id="dont-show-update-again" style="margin-right: 0.5rem; cursor: pointer;">
-          <span>Don't show this again</span>
-        </label>
-      </div>
-      
-      <div style="display: flex; gap: 0.75rem; justify-content: flex-end">
-        <button class="profile-btn profile-btn-secondary" onclick="closeUpdateModal()">
-          Close
-        </button>
-        <button class="profile-btn profile-btn-primary" onclick="startUpdate()">
-          Update Now
-        </button>
+    <div class="modal-dialog" role="dialog" aria-labelledby="update-title">
+      <h3 id="update-title">Fuzzy Macro update available</h3>
+      <dl class="update-versions">
+        <dt>Installed version</dt><dd>${escapeHtml(updateInfo.current_version)}</dd>
+        <dt>Latest version</dt><dd>${escapeHtml(updateInfo.latest_version)}</dd>
+      </dl>
+      <label class="update-preference">
+        <input type="checkbox" id="dont-show-update-again">
+        Disable automatic update checks
+      </label>
+      <div class="modal-actions">
+        <button class="bar-button" onclick="closeUpdateModal()">Close</button>
+        <button class="purple-button" onclick="startUpdate()">Update now</button>
       </div>
     </div>
   `;
@@ -119,8 +88,9 @@ async function closeUpdateModal() {
   const modal = document.getElementById("update-notification-modal");
   if (!modal) return;
 
-  const dontShowCheckbox = document.getElementById("dont-show-update-again");
-  if (dontShowCheckbox && dontShowCheckbox.checked) {
+  const disableChecks = modal.querySelector("#dont-show-update-again").checked;
+  modal.remove();
+  if (disableChecks) {
     try {
       await eel.disableAutoUpdateCheck()();
       console.log("Auto-update check disabled");
@@ -128,15 +98,10 @@ async function closeUpdateModal() {
       console.error("Error disabling auto-update check:", error);
     }
   }
-
-  modal.remove();
 }
 
 async function startUpdate() {
-  const modal = document.getElementById("update-notification-modal");
-  if (modal) {
-    modal.remove();
-  }
+  await closeUpdateModal();
 
   const updateBtn = document.getElementById("update-btn");
   if (updateBtn && !updateBtn.classList.contains("active")) {
