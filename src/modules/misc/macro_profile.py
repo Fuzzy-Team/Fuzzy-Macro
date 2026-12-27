@@ -154,9 +154,9 @@ def repair_remembered(remembered):
 
 
 def _entry_values(settings):
-    """A gather-list entry's settings to compare. The Gather page saves dropdown values in lowercase,
+    """A gather-list entry's settings to compare. The Gather page saves pine_dupe_detection in lowercase,
     and pattern_presets change on saves that change nothing else."""
-    return {key: value.lower() if isinstance(value, str) else value
+    return {key: str(value).lower() if key == "pine_dupe_detection" else value
             for key, value in settings.items() if key != "pattern_presets"}
 
 

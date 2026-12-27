@@ -355,14 +355,21 @@ def leaveAndReturn(slot, field):
 
 
 def test_saving_an_unchanged_gather_form_is_not_an_edit(profile):
-    """The page sends dropdown values in lowercase, such as pixel for Pixel."""
+    """The page sends pixel for the default Pixel."""
     settingsManager.setGatherEntryField(0, "clover")
-    form = {key: value.lower() if isinstance(value, str) else value
-            for key, value in settingsManager.loadGatherEntry(0).items()}
-    assert form["pine_dupe_detection"] == "pixel"
+    form = {**settingsManager.loadGatherEntry(0), "pine_dupe_detection": "pixel"}
     settingsManager.saveGatherEntry(0, "clover", form)
     settingsManager.saveField("clover", {**settingsManager.loadFields()["clover"], "mins": 33})
     assert leaveAndReturn(0, "clover") == 33
+
+
+def test_a_pattern_that_differs_only_in_case_is_an_edit(profile):
+    settingsManager.saveField("pine tree", {**settingsManager.loadFields()["pine tree"], "shape": "pineskirt"})
+    settingsManager.setGatherEntryField(0, "rose")
+    settingsManager.setGatherEntryField(0, "pine tree")
+    settingsManager.updateGatherEntrySetting(0, "pine tree", "shape", "PineSkirt")
+    leaveAndReturn(0, "pine tree")
+    assert settingsManager.loadGatherEntry(0)["shape"] == "PineSkirt"
 
 
 def test_an_unchanged_save_keeps_what_the_slot_remembers(profile):

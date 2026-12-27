@@ -584,6 +584,7 @@ async function removeGatherField(number) {
     count = await eel.removeGatherEntry(number - 1, fields[number - 1])();
   } catch (error) {
     await rejectSettingChange("fields", String(error?.errorText || error));
+    await switchGatherTab(document.getElementById(`field-${fieldNo}`));
     return;
   }
   const current = Number(fieldNo);
