@@ -1616,6 +1616,11 @@ class QuestMixin:
             left = itemsLeft(text)
             if left is not None:
                 observedRemaining[row] = left
+                if objectives[row].startswith("feed_"):
+                    _, amount, item = objectives[row].split("_", 2)
+                    # A row below the title's screen would otherwise feed the whole amount in the catalog.
+                    if amount.isdigit() and 0 < left < int(amount):
+                        objectives[row] = f"feed_{left}_{item}"
             if index is not None:
                 # A call carrying the panel's position comes from the title's screen;
                 # rows read below it pass index=None.
