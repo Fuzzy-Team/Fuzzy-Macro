@@ -50,7 +50,7 @@ Fuzzy Macro gathers pollen, does quests, grows planters, fights mobs and collect
 
 ### Windows
 
-1. Right-click the Start button and open **Terminal (Admin)** or **Windows PowerShell (Admin)**.
+1. Right-click the Start button and open **Terminal (Admin)** or **Windows PowerShell (Admin)**. If it opens Command Prompt, type `powershell` and press Enter.
 2. Paste this command and press Enter:
 
    ```ps1
