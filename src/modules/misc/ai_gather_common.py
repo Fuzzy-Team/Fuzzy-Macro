@@ -72,6 +72,10 @@ TARGET_LOCK_SWITCH_SCORE_MULTIPLIER = 2.25
 FRAME_POSE_LAG_S = 0.08
 _WALK_HISTORY_MAX_AGE_S = 10.0
 
+TILES_PER_FLOWER = 3.908 / 4
+FIELD_EDGE_ROOM = 1.5       # tiles short of the last flowers that tokens are still walked to
+MAX_WIDTH = 8               # the widest a gather can be set to
+
 NORMALIZED_CAL_RATIOS = [
     (0.395314, 0.427995),
     (0.597795, 0.430686),
@@ -2372,16 +2376,57 @@ def scan_stopped(stop_event):
     return stop_event is not None and stop_event.is_set()
 
 
-def leash_metrics(width, size, field_drift_compensation, field_dimensions, hard_margin):
-    """Leash limits and scoring penalties shared by both patterns; each pattern adds its own keys."""
+def field_bounds(flowers, center, margin):
+    """The (left, bottom, right, top) of the field in tiles, or None when its size or middle is unknown.
+    flowers: how many the field is (long, wide). center: the field's middle, as tiles from where the gather started."""
+    try:
+        half_h, half_w = (float(value) * TILES_PER_FLOWER / 2 for value in flowers)
+        x, y = (float(value) for value in center)
+    except (TypeError, ValueError):
+        return None
+    if half_w <= 0 or half_h <= 0:
+        return None
+    return x - half_w - margin, y - half_h - margin, x + half_w + margin, y + half_h + margin
+
+
+def token_area(flowers, center):
+    """The (left, bottom, right, top) tokens may be walked to in, or None when the field's size or middle is unknown.
+    It stops short of the edge, because the tracked position is off by a little. The start is always inside."""
+    bounds = field_bounds(flowers, center, -FIELD_EDGE_ROOM)
+    if bounds is None:
+        return None
+    left, bottom, right, top = bounds
+    return min(left, 0.0), min(bottom, 0.0), max(right, 0.0), max(top, 0.0)
+
+
+def in_area(area, x, y):
+    left, bottom, right, top = area
+    return left <= x <= right and bottom <= y <= top
+
+
+def leash_metrics(width, size, field_drift_compensation, field_dimensions, hard_margin, area=None):
+    """Leash limits and scoring penalties shared by both patterns; each pattern adds its own keys.
+
+    area: the field from token_area. With it the leash grows evenly from close to the start at width 1 to the
+    whole field at MAX_WIDTH, and the caller keeps tokens inside the area. Without it the leash is a circle that
+    has to fit the field's narrow side when drift compensation is on, whatever the width."""
     configured_leash = 4.0 + (0.45 * max(width - 1, 0)) + (0.35 * size)
+    if area is not None:
+        left, bottom, right, top = area
+        whole_field = math.hypot(max(-left, right), max(-bottom, top))
+        nearest = min(5.0 + (0.35 * size), whole_field)
+        hard_leash = nearest + (whole_field - nearest) * min(max(width - 1, 0) / (MAX_WIDTH - 1), 1.0)
+        max_leash = 0.8 * hard_leash
+        return {**_leash_scoring(max_leash), "hard_leash": hard_leash, "field_bounded": True, "view": configured_leash}
     field_radius = field_safe_radius(field_dimensions) if field_drift_compensation else None
     max_leash = min(configured_leash, field_radius) if field_radius is not None else configured_leash
     hard_leash = min(configured_leash + hard_margin, field_radius) if field_radius is not None else configured_leash + hard_margin
+    return {**_leash_scoring(max_leash), "hard_leash": hard_leash, "field_bounded": field_radius is not None, "view": max_leash}
+
+
+def _leash_scoring(max_leash):
     return {
         "max_leash": max_leash,
-        "hard_leash": hard_leash,
-        "field_bounded": field_radius is not None,
         "soft_leash": max_leash * 0.625,
         "proximity_exp": 1.25,
         "leash_edge_penalty": 0.45,
@@ -2449,6 +2494,7 @@ def walk_tracked(runtime, keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey
             else:
                 runtime["current_x"] += moved_x
                 runtime["current_y"] += moved_y
+        runtime["tiles_walked"] = runtime.get("tiles_walked", 0.0) + math.hypot(moved_x, moved_y)
         if completed:
             runtime["movement_count"] += 1
     finally:
@@ -2760,8 +2806,12 @@ class AiPattern:
     def log(self, message, min_interval=0.0, key=None):
         debug_log(self.name, message, self.debug, min_interval=min_interval, key=key, log_times=self._log_times)
 
-    def leash_metrics(self, width, size):
-        return leash_metrics(width, size, self.drift_compensation, self.field_dimensions, LEASH_HARD_MARGIN)
+    def token_area(self):
+        """Where tokens may be, when the field's size and the start's place in it are known."""
+        return token_area(self.setting("field_flowers"), self.setting("field_center")) if self.setting("field_axis_aligned") else None
+
+    def leash_metrics(self, width, size, area=None):
+        return leash_metrics(width, size, self.drift_compensation, self.field_dimensions, LEASH_HARD_MARGIN, area)
 
     # --- sprinkler and position ---
 

@@ -4,8 +4,8 @@ Description: Plays Precise Bee's targets for a red or white hive. It fills all t
 far one for Precise Marks the rest of the time, stands in marks and stays put when nothing is worth walking to.
 White AI also stretches Vector Bee's triangles over marks, and leaves out Scorching Star and Flame Heat.
 Best for: Red hives with Precise Bee in Pepper, Rose or Strawberry, and white hives with one in white fields.
-Width and size: How far from the start it goes for tokens. Targets and Precise Marks are followed across the
-whole field.
+Width and size: How far from the start it goes for tokens, up to the whole field at width 8. Targets, Precise
+Marks and, while Precision is needed, Target Practice tokens are followed across the whole field at any width.
 
 Uses the same token and sprinkler models as General AI. The decisions are in modules/misc/red_ai.py.
 """
@@ -46,8 +46,9 @@ ai.ignored_tokens -= {*red_ai.TARGET_KINDS, *red_ai.MARK_REACH}
 BACKPACK_LIMIT = ai.number("backpack_limit", 100.0)
 
 size, width = agc.parse_size_and_width(size, sizeword, width)
-LEASH = ai.leash_metrics(width, size)["hard_leash"]
-FIELD = red_ai.field_bounds(
+TOKEN_AREA = ai.token_area()
+LEASH = ai.leash_metrics(width, size, TOKEN_AREA)["hard_leash"]
+FIELD = agc.field_bounds(
     ai.setting("field_flowers"), ai.setting("field_center"), FIELD_EDGE_MARGIN
 ) if ai.setting("field_axis_aligned") else None
 
@@ -278,7 +279,9 @@ def _recalibrate(runtime):
     x, y = _position(runtime)
     spot = agc.nearest_sprinkler_spot(runtime, -x, -y)
     seen = seen or shift is not None
-    search = watch.looked(now, seen, _view(runtime, x, y)(*spot))
+    # one too far off to be found isn't missing
+    close = red_ai.distance(spot, (x, y)) < 0.9 * ai.max_sprinkler_distance
+    search = watch.looked(now, seen, close and _view(runtime, x, y)(*spot))
     with agc.scan_lock_for(runtime):
         if seen:
             brain.search = None
@@ -360,7 +363,7 @@ def _step(runtime):
 def _prepare(runtime):
     if runtime.get("red_brain") is None:
         runtime["red_brain"] = red_ai.RedBrain(ai.preferred_tokens, ai.ignored_tokens, LEASH, FIELD, triangles=WHITE,
-                                              stand_on_hits=not WHITE and ai.flag("stand_on_targets"))
+                                              stand_on_hits=not WHITE and ai.flag("stand_on_targets"), token_area=TOKEN_AREA)
         ai.log(f"leash={LEASH:.1f} field={FIELD}")
         runtime["red_path"] = deque(maxlen=PATH_POINTS)
         runtime["red_goal"] = None
