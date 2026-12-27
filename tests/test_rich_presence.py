@@ -41,7 +41,8 @@ def presence(monkeypatch):
 
     scope = dict(RichPresenceManager=richPresence.RichPresenceManager, richPresenceManager=None,
                  discord_rp_enabled=True, standby_active=False, statusBeforePause="",
-                 run=run, status=status, presence=override)
+                 run=run, status=status, presence=override,
+                 terminal=SimpleNamespace(info=lambda _: None, warn=lambda _: None))
     updates = []
     rpc = SimpleNamespace(update=lambda **payload: updates.append(payload))
     monkeypatch.setattr(richPresence.RichPresenceManager, "start", lambda self: None)

@@ -1042,7 +1042,7 @@ def runApp(macroTarget):
                     presence.value = ""
                     status.value = ""  # Discord's /status would keep showing the last task
                 except (EOFError, OSError) as error:
-                    print(f"Could not clear stopped macro activity: {error}")
+                    terminal.warn(f"Could not clear stopped macro activity: {error}")
                 run.value = 3
                 showRunState(3)
 
