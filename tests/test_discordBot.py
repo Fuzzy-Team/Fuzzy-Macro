@@ -296,6 +296,58 @@ def test_a_slot_that_was_never_edited_takes_the_fields_new_defaults(profile):
     assert settingsManager.loadGatherEntry(0)["mins"] == 33
 
 
+def switchWithoutChangingAnything(slot, current, field):
+    settingsManager.saveGatherEntry(slot, current, settingsManager.loadGatherEntry(slot))
+    settingsManager.setGatherEntryField(slot, field)
+
+
+@pytest.mark.parametrize("switch", [switchInTheGatherTab, switchWithTheDiscordForm, switchWithoutChangingAnything])
+def test_a_slot_that_was_never_edited_follows_defaults_changed_while_it_is_in_the_field(profile, switch):
+    settingsManager.setGatherEntryField(0, "clover")
+    settingsManager.updateGatherEntries("clover", {"goo": True})
+    settingsManager.saveField("clover", {**settingsManager.loadFields()["clover"], "mins": 33})
+    switch(0, "clover", "rose")
+    switch(0, "rose", "clover")
+    assert settingsManager.loadGatherEntry(0) == settingsManager.loadFields()["clover"]
+    assert settingsManager.loadGatherEntry(0)["mins"] == 33
+
+
+def test_an_edited_slot_keeps_its_settings_when_the_defaults_change(profile):
+    settingsManager.setGatherEntryField(0, "clover")
+    settingsManager.updateGatherEntrySetting(0, "clover", "mins", 12)
+    settingsManager.updateGatherEntries("clover", {"goo": True})
+    settingsManager.saveField("clover", {**settingsManager.loadFields()["clover"], "mins": 33})
+    for field in ("rose", "clover", "rose", "clover"):
+        settingsManager.setGatherEntryField(0, field)
+    entry = settingsManager.loadGatherEntry(0)
+    assert entry["mins"] == 12 and entry["goo"] is True
+    # setting it to the field's settings again undoes the edit
+    settingsManager.saveGatherEntry(0, "clover", settingsManager.loadFields()["clover"])
+    settingsManager.saveField("clover", {**settingsManager.loadFields()["clover"], "mins": 44})
+    for field in ("rose", "clover"):
+        settingsManager.setGatherEntryField(0, field)
+    assert settingsManager.loadGatherEntry(0)["mins"] == 44
+
+
+def test_edits_made_before_they_were_recorded_are_kept(profile, tmp_path):
+    settingsManager.saveProfileSetting("fields", ["rose", "rose"])
+    for slot in (0, 1):
+        settingsManager.resetGatherEntry(slot, "rose", settingsManager.loadFields()["rose"])
+    settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 77})
+    folder = tmp_path / "profiles" / "test"
+    lines = (folder / "settings.txt").read_text(encoding="utf-8").splitlines()
+    (folder / "settings.txt").write_text(
+        "\n".join(line for line in lines if not line.startswith("fields_remembered=")), encoding="utf-8")
+    (folder / ".migration_version").write_text("5", encoding="utf-8")
+    settingsManager._macro_profile_store = None
+    settingsManager.initializeMacroProfile("test")
+    settingsManager.saveField("rose", {**settingsManager.loadFields()["rose"], "mins": 33})
+    for slot, mins in ((0, 77), (1, 33)):
+        for field in ("clover", "rose"):
+            settingsManager.setGatherEntryField(slot, field)
+        assert settingsManager.loadGatherEntry(slot)["mins"] == mins
+
+
 def test_alt_sync_uses_the_fields_settings_and_keeps_the_slots_own(profile):
     settingsManager.saveProfileSetting("fields", ["rose"])
     settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 77})

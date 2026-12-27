@@ -1042,7 +1042,7 @@ def updateGatherEntries(field, changes):
         for index, name in enumerate(settings["fields"]):
             if name == field and index < len(entries) and entries[index]:
                 entries[index] = {**entries[index], **changes}
-        remembered = [{**kept, field: {**kept[field], **changes}} if field in kept else kept
+        remembered = [{**kept, field: {**kept[field], **changes}} if kept.get(field) else kept
                       for kept in settings.get("fields_remembered") or []]
         return {"fields_settings": entries, "fields_remembered": remembered}
 
