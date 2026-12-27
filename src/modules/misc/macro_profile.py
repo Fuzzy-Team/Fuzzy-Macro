@@ -147,6 +147,17 @@ def setting_problem(key, value):
     return None
 
 
+def switch_entry_field(remembered, index, old_field, entry, field, field_settings, restore=True):
+    """The settings a gather-list entry takes when it moves from old_field to field: the ones it last had
+    there, or the field's own. Settings it changed in old_field go into remembered, which is updated in place."""
+    remembered.extend({} for _ in range(index + 1 - len(remembered)))
+    kept = remembered[index]
+    if entry and entry != field_settings.get(old_field):
+        kept[old_field] = copy.deepcopy(entry)
+    own = kept.pop(field, None) if restore else None
+    return copy.deepcopy(own or field_settings[field])
+
+
 def format_settings(data):
     """The key=value lines of a settings file. Every settings writer goes through this."""
     lines = []
@@ -633,7 +644,11 @@ class MacroProfileStore:
             enabled[index] = bool(task_enabled)
             if requested_field != current_field:
                 fields[index] = requested_field
-                entries[index] = copy.deepcopy(fields_data[requested_field])
+                remembered = copy.deepcopy(profile_data.get("fields_remembered") or [])
+                entries[index] = switch_entry_field(remembered, index, current_field, entries[index],
+                                                    requested_field, fields_data)
+                profile_data["fields_remembered"] = remembered
+                changed.append("fields_remembered")
                 if "fields" not in changed:
                     changed.append("fields")
                 changed.append("fields_settings")
@@ -773,6 +788,10 @@ class MacroProfileStore:
         if setting == "fields_settings" and (not isinstance(value, list)
                                              or not all(isinstance(entry, dict) for entry in value)):
             raise MacroProfileValidationError(setting, "expected a list of field settings")
+
+        if setting == "fields_remembered" and (not isinstance(value, list) or not all(
+                isinstance(kept, dict) and all(isinstance(entry, dict) for entry in kept.values()) for kept in value)):
+            raise MacroProfileValidationError(setting, "expected a list of settings by field")
 
         if setting in ("max_cannon_attempts", "cannon_hive_resync_attempts"):
             if not isinstance(value, int) or isinstance(value, bool):

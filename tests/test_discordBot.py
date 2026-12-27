@@ -256,6 +256,67 @@ def test_changing_a_gather_slots_field_takes_the_new_fields_settings(profile):
     assert settingsManager.loadGatherEntry(0) == settingsManager.loadFields()["clover"]
 
 
+def switchInTheGatherTab(slot, current, field):
+    settingsManager.setGatherEntryField(slot, field)
+
+
+def switchWithTheDiscordForm(slot, current, field):
+    settingsManager.saveBasicGatherSlot(slot, current, field, True)
+
+
+@pytest.mark.parametrize("switch", [switchInTheGatherTab, switchWithTheDiscordForm])
+def test_a_slot_gets_its_settings_back_when_it_returns_to_a_field(profile, switch):
+    """Changing the field and back again put the slot on the field's defaults."""
+    settingsManager.saveProfileSetting("fields", ["sunflower", "sunflower"])
+    edited = {**settingsManager.loadGatherEntry(0), "shape": "bowl", "width": 3}
+    settingsManager.saveGatherEntry(0, "sunflower", edited)
+    edited = settingsManager.loadGatherEntry(0)
+    switch(0, "sunflower", "dandelion")
+    # a field the slot has no settings of its own for still starts from the defaults
+    assert settingsManager.loadGatherEntry(0) == settingsManager.loadFields()["dandelion"]
+    settingsManager.saveGatherEntry(0, "dandelion", {**settingsManager.loadGatherEntry(0), "mins": 12})
+    settingsManager._macro_profile_store = None  # as after a restart
+    switch(0, "dandelion", "sunflower")
+    assert settingsManager.loadGatherEntry(0) == edited
+    assert (edited["shape"], edited["width"]) == ("bowl", 3)
+    switch(0, "sunflower", "dandelion")
+    assert settingsManager.loadGatherEntry(0)["mins"] == 12
+    # each slot has its own, and the field's defaults are not touched
+    switch(1, "sunflower", "dandelion")
+    assert settingsManager.loadGatherEntry(1) == settingsManager.loadFields()["dandelion"]
+    switch(1, "dandelion", "sunflower")
+    assert settingsManager.loadGatherEntry(1) == settingsManager.loadFields()["sunflower"]
+
+
+def test_a_slot_that_was_never_edited_takes_the_fields_new_defaults(profile):
+    for field in ("rose", "clover"):
+        settingsManager.setGatherEntryField(0, field)
+    settingsManager.saveField("rose", {**settingsManager.loadFields()["rose"], "mins": 33})
+    settingsManager.setGatherEntryField(0, "rose")
+    assert settingsManager.loadGatherEntry(0)["mins"] == 33
+
+
+def test_alt_sync_uses_the_fields_settings_and_keeps_the_slots_own(profile):
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 77})
+    for field in ("clover", "rose"):
+        settingsManager.setGatherEntryField(0, field, restore=False)
+        assert settingsManager.loadGatherEntry(0) == settingsManager.loadFields()[field]
+    settingsManager.setGatherEntryField(0, "clover")
+    settingsManager.setGatherEntryField(0, "rose")
+    assert settingsManager.loadGatherEntry(0)["mins"] == 77
+
+
+def test_a_change_to_every_slot_in_a_field_reaches_the_remembered_ones(profile):
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 77, "goo": False})
+    settingsManager.setGatherEntryField(0, "clover")
+    settingsManager.updateGatherEntries("rose", {"goo": True})
+    settingsManager.setGatherEntryField(0, "rose")
+    entry = settingsManager.loadGatherEntry(0)
+    assert entry["goo"] is True and entry["mins"] == 77
+
+
 def test_a_gather_slot_past_the_end_of_the_list_can_be_set(profile):
     """The panel always shows three slots, but a profile can have fewer."""
     from modules.discord_bot.discordBot import _set_gather_slot_field

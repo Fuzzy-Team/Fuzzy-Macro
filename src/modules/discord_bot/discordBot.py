@@ -622,7 +622,7 @@ def _recent_log_chunks(entries, limit=5500):
     return chunks
 
 def _set_gather_slot_field(slot_index, field, current=None, allow_extend=False):
-    """Point a gather slot at another field. The slot takes that field's settings, not the old field's."""
+    """Point a gather slot at another field. The slot takes its settings for that field, not the old field's."""
     try:
         if current is None:
             settingsManager.ensureGatherEntry(slot_index)
@@ -982,7 +982,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     return
                 settingsManager.ensureGatherEntry(2)
                 # the entry takes the new field's settings, not the ones it had for the old field
-                settingsManager.setGatherEntryField(0, value)
+                settingsManager.setGatherEntryField(0, value, restore=False)
                 settingsManager.saveProfileSetting("alt_mode_field", value)
                 settingsManager.saveProfileSetting("alt_mode_field_pending", True)
                 clear_settings_cache()

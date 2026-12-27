@@ -16,6 +16,7 @@ from .macro_profile import (
     readFile,
     replaceFile,
     setting_problem,
+    switch_entry_field,
     _parse_setting,
 )
 
@@ -972,8 +973,9 @@ def saveBasicGatherSlot(
         allow_extend=allow_extend,
     )
 
-def setGatherEntryField(index, field, current=None, allow_extend=False):
-    """Point a gather-list entry at another field. It starts from that field's settings.
+def setGatherEntryField(index, field, current=None, allow_extend=False, restore=True):
+    """Point a gather-list entry at another field. It gets back the settings it last had there, or
+    starts from that field's settings if it had none or restore is off.
     Refused if current is given and the entry is no longer in that field."""
     if not isinstance(index, int) or isinstance(index, bool) or index < 0:
         raise MacroProfileValidationError("fields", "invalid gather slot index")
@@ -1001,9 +1003,12 @@ def setGatherEntryField(index, field, current=None, allow_extend=False):
             enabled.extend([False] * (size - len(enabled)))
             result["fields_enabled"] = enabled[:size]
         entries.extend({} for _ in range(size - len(entries)))
+        remembered = list(settings.get("fields_remembered") or [])
+        entries[index] = switch_entry_field(remembered, index, fields[index], entries[index], field,
+                                            profile["fields"], restore)
         fields[index] = field
-        entries[index] = profile["fields"][field]
         result["fields"] = fields
+        result["fields_remembered"] = remembered
         result["fields_settings"] = entries[:size]
         return result
 
@@ -1037,7 +1042,9 @@ def updateGatherEntries(field, changes):
         for index, name in enumerate(settings["fields"]):
             if name == field and index < len(entries) and entries[index]:
                 entries[index] = {**entries[index], **changes}
-        return {"fields_settings": entries}
+        remembered = [{**kept, field: {**kept[field], **changes}} if field in kept else kept
+                      for kept in settings.get("fields_remembered") or []]
+        return {"fields_settings": entries, "fields_remembered": remembered}
 
     _getMacroProfileStore().apply_changes(profileName, "profile", entryChanges)
     saveField(field, {**profile["fields"][field], **changes})
