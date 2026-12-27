@@ -40,11 +40,11 @@ def app():
         stopApp=note("macro stopped"), displaySession=SimpleNamespace(close=lambda: None),
         gui=SimpleNamespace(closeWindow=note("window closed")),
         settingsManager=SimpleNamespace(saveSettingFile=lambda *args: None, getUserDataPath=lambda name: name),
-        logModule=SimpleNamespace(finishMessages=note("webhooks sent")),
+        logModule=SimpleNamespace(finishMessages=lambda timeout: events.append("webhooks sent") or True),
         discordMessageQueue=queue.Queue(), richPresenceManager=None, terminal=SimpleNamespace(warn=note("warning")),
-        sessionWatch=SimpleNamespace(active=True, end=note("helper dismissed")), setdat={}, queue=queue,
+        sessionWatch=SimpleNamespace(active=True, reportQueued=False, end=note("helper dismissed")), setdat={}, queue=queue,
         logger=SimpleNamespace(discordMessageQueue=None),
-        session_end=SimpleNamespace(sendSessionReport=note("report"), sendBotMessages=note("sent without the bot")),
+        session_end=SimpleNamespace(sendSessionReport=note("report"), sendBotMessages=lambda *args: events.append("sent without the bot") or True),
         discordBotProc=SimpleNamespace(is_alive=lambda: "bot stopped" not in events, terminate=note("bot stopped"),
                                        join=lambda timeout=None: None),
     )
@@ -89,7 +89,7 @@ def test_a_session_is_open_until_its_report_is_sent(monkeypatch):
     assert not watch.active
     with pytest.raises(OSError):
         watch.begin()
-    assert watch.active  # closing the app normally still sends the report without the helper
+    assert watch.active and not watch.reportQueued  # closing the app normally still sends the report without the helper
     watch.end()
     assert not watch.active
 
@@ -112,8 +112,28 @@ def test_the_bot_stays_up_until_it_has_sent_its_messages(app):
 def test_a_bot_that_never_sends_cannot_hold_up_closing(app):
     app.scope["discordMessageQueue"].put("stuck")
     started = time.monotonic()
-    app.scope["finishDiscordMessages"](0.2)
+    assert app.scope["finishDiscordMessages"](0.2) is False
     assert time.monotonic() - started < 2
+
+
+@pytest.mark.parametrize("change", [
+    {"finishDiscordMessages": lambda: False},  # still queued when the time ran out
+    {"discordBotProc": None, "session_end": SimpleNamespace(sendSessionReport=lambda *args: None, sendBotMessages=lambda *args: False)},
+])
+def test_a_report_that_did_not_go_out_is_left_to_the_helper(app, change):
+    app.scope.update(change)
+    app.close()
+    assert "helper dismissed" not in app.events
+
+
+@pytest.mark.parametrize("botAlive", [True, False])
+def test_closing_right_after_stop_leaves_a_report_the_bot_lost_to_the_helper(app, botAlive):
+    app.scope["sessionWatch"].active, app.scope["sessionWatch"].reportQueued = False, True
+    if not botAlive:
+        app.scope["discordBotProc"].is_alive = lambda: False
+    app.close()
+    assert "report" not in app.events
+    assert ("helper dismissed" in app.events) == botAlive
 
 
 def test_standby_dismisses_the_helper():
@@ -205,7 +225,7 @@ def test_the_report_goes_to_the_bots_channel_without_the_bot(monkeypatch, tmp_pa
     monkeypatch.setattr(webhook, "webhook", lambda url, *args: fallbacks.append(url))
     webhook.sendAsBot("token", dict(channel_id="12", title="Session Complete", desc="Runtime: 5s", time="00:13:02", color="A020F0",
                                     imagePath=str(image), ping_user_id="7", time_format=24, fallback_webhook="hook",
-                                    fields=[{"name": "Honey", "value": "5B"}]))
+                                    fields=[{"name": "Honey", "value": "5B"}]), time.monotonic() + 5)
     (url, options), = posts
     payload = json.loads(options["data"]["payload_json"])
     assert url.endswith("/channels/12/messages") and options["headers"] == {"Authorization": "Bot token"}
@@ -215,10 +235,12 @@ def test_the_report_goes_to_the_bots_channel_without_the_bot(monkeypatch, tmp_pa
     assert bool(fallbacks) == fallback
 
 
-def test_a_rate_limited_report_is_sent_again(monkeypatch):
-    answers = [SimpleNamespace(status_code=429, ok=False, headers={"Retry-After": "2.5"}), SimpleNamespace(status_code=200, ok=True)]
-    waits = []
+@pytest.mark.parametrize("limit, sent, waits", [(600, True, [65]), (15, False, [])])
+def test_a_rate_limited_report_waits_as_long_as_discord_asks(monkeypatch, limit, sent, waits):
+    answers = [SimpleNamespace(status_code=429, ok=False, headers={"Retry-After": "65"}), SimpleNamespace(status_code=200, ok=True)]
+    waited = []
     monkeypatch.setattr(webhook.requests, "post", lambda url, **options: answers.pop(0))
-    monkeypatch.setattr(webhook.clock, "sleep", waits.append)
-    webhook.sendAsBot("token", dict(channel_id="12", title="Session Complete", desc="", time="00:13:02", color="A020F0", time_format=24))
-    assert not answers and waits == [2.5]
+    monkeypatch.setattr(webhook.clock, "sleep", waited.append)
+    data = dict(channel_id="12", title="Session Complete", desc="", time="00:13:02", color="A020F0", time_format=24)
+    assert webhook.sendAsBot("token", data, time.monotonic() + limit) is sent
+    assert waited == waits

@@ -82,23 +82,31 @@ def sendSessionReport(logger, setdat, stoppedAt):
         app_log.tell("Session report", f"It could not be made. The reason is in {app_log.detailsPlace()}.", "red")
 
 
-def sendBotMessages(logger, setdat, messages):
-    """Send what was queued for the Discord bot when the bot isn't running."""
+def sendBotMessages(logger, setdat, messages, timeout):
+    """Send what was queued for the Discord bot when the bot isn't running. Returns whether none ran out of time."""
+    deadline = time.monotonic() + timeout
+    finished = True
     from modules.logging.webhook import sendAsBot
     while not messages.empty():
         data = messages.get()
         try:
-            sendAsBot(str(setdat.get("discord_bot_token") or "").strip(), data)
+            finished = sendAsBot(str(setdat.get("discord_bot_token") or "").strip(), data, deadline) and finished
         finally:
             logger._cleanup_temp_image(data.get("_temporaryImage"))
+    return finished
 
 
 class SessionWatch:
     """The helper for one session. end() sends it away; without that, it sends the report when the app is gone."""
 
     def __init__(self):
-        self.active = False
+        self.active = False  # a session is open and its report isn't made yet
         self._goodbye = None
+
+    @property
+    def reportQueued(self):
+        """Stop has made the report, but it may not have gone out yet."""
+        return self._goodbye is not None and not self.active
 
     def begin(self):
         self.end()
@@ -136,7 +144,7 @@ def _sendAfterAppClosed():
     applySettings(logger, setdat)
     sendSessionReport(logger, setdat, closedAt)
     logModule.finishMessages(60)
-    sendBotMessages(logger, setdat, botMessages)
+    sendBotMessages(logger, setdat, botMessages, 600)  # Discord can ask for waits of over a minute
 
 
 if __name__ == "__main__":

@@ -254,14 +254,25 @@ def runApp(macroTarget):
             return False
 
     def finishDiscordMessages(timeout=20):
-        """Give Discord messages that are still queued time to go out before the app exits."""
+        """Give Discord messages that are still queued time to go out. Returns whether they all did."""
         deadline = time.monotonic() + timeout
-        logModule.finishMessages(timeout)
-        if discordBotProc and discordBotProc.is_alive():
+        finished = logModule.finishMessages(timeout)
+        if botCanSend():
+            botFinished = []
+
+            def waitForBot():
+                try:
+                    discordMessageQueue.join()
+                    botFinished.append(True)
+                except (EOFError, OSError):
+                    pass  # the queue's process is gone
+
             # The queue's join has no timeout, so it waits on its own thread.
-            waiting = Thread(target=discordMessageQueue.join, daemon=True)
+            waiting = Thread(target=waitForBot, daemon=True)
             waiting.start()
             waiting.join(max(0, deadline - time.monotonic()))
+            finished = finished and bool(botFinished)
+        return finished
 
     def botCanSend():
         """run_macro.command stops the bot and the queue's process together with the app."""
@@ -278,6 +289,7 @@ def runApp(macroTarget):
             if sig is not None:
                 signal.signal(sig, signal.SIG_IGN)  # a second one must not cut the cleanup short
         sessionOpen = sessionWatch.active  # also true while a Stop is still making its report
+        stopReportQueued = sessionWatch.reportQueued
         try:
             # before the children go, so they can hand over their last capture totals
             diagnostics.stop("app closed", wait=True)
@@ -308,17 +320,21 @@ def runApp(macroTarget):
             pass
         # The macro has stopped and released its keys. The Discord bot still runs, as it may carry the report.
         botMessages = None
+        reportSent = False
         if not botCanSend():
             botMessages = logger.discordMessageQueue = queue.Queue()  # sent from here instead
         if sessionOpen:
             session_end.sendSessionReport(logger, setdat, time.time())
         try:
-            finishDiscordMessages()
+            reportSent = finishDiscordMessages()
             if botMessages is not None:
-                session_end.sendBotMessages(logger, setdat, botMessages)
+                reportSent = session_end.sendBotMessages(logger, setdat, botMessages, 15) and reportSent
+                if stopReportQueued and discordBotProc:
+                    reportSent = False  # that report was with the bot, which is gone
         except Exception as error:
             terminal.warn(f"Could not finish sending Discord messages: {error!r}")
-        sessionWatch.end()  # after the report, so being killed while it is sent still leaves the helper to send it
+        if reportSent:
+            sessionWatch.end()  # otherwise the helper sends the report once the app is gone
         try:
             if discordBotProc and discordBotProc.is_alive():
                 discordBotProc.terminate()
@@ -1103,6 +1119,8 @@ def runApp(macroTarget):
 
             # Generate and send final report AFTER stopping inputs
             session_end.sendSessionReport(logger, setdat, time.time())
+            sessionWatch.active = False
+            finishDiscordMessages(10)  # until then the helper can still send it if the app is killed
             sessionWatch.end()
         # a macro that is already stopping itself is left to finish
         elif run_value == 4 or (run_value == 2 and disconnectDetected and not (macroProc and macroProc.pid == stoppingPid.value)): #disconnected

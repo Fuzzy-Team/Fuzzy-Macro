@@ -60,10 +60,11 @@ def webhook(url, title, desc, time, color, imagePath = None, ping_user_id = None
         return None
 
 
-def sendAsBot(token, data):
-    """Post a message queued for the Discord bot when the bot isn't running."""
+def sendAsBot(token, data, deadline):
+    """Post a message queued for the Discord bot when the bot isn't running. Returns False if Discord's rate
+    limit lasts past the deadline (monotonic time)."""
     if not token:
-        return
+        return True
     embedTitle, embedDesc = timestampedEmbedText(data["title"], data["desc"], data["time"], data["time_format"])
     embed = DiscordEmbed(title=embedTitle, description=embedDesc, color=data["color"])
     embed.set_footer(text=response_footer())
@@ -78,18 +79,23 @@ def sendAsBot(token, data):
     if data.get("ping_user_id"):
         payload["content"] = f"<@{data['ping_user_id']}>"
     try:
-        for attempt in range(3):
+        while True:
             response = requests.post(f"https://discord.com/api/v10/channels/{data['channel_id']}/messages",
                                      headers={"Authorization": f"Bot {token}"},
                                      data={"payload_json": json.dumps(payload)}, files=files or None, timeout=20)
-            if response.status_code != 429 or attempt == 2:
+            if response.status_code != 429:
                 break
-            clock.sleep(min(float(response.headers.get("Retry-After", 1)), 5))
+            wait = max(float(response.headers.get("Retry-After", 1)), 0.5)
+            if clock.monotonic() + wait > deadline:
+                terminal.warn(f"Discord bot message error: rate limited for {wait:g} more seconds")
+                return False
+            clock.sleep(wait)
     except requests.RequestException as error:
         terminal.warn(f"Discord bot message error: {type(error).__name__}")
-        return
+        return True
     if response.status_code in (403, 404) and data.get("fallback_webhook"):
         webhook(data["fallback_webhook"], data["title"], data["desc"], data["time"], data["color"], data.get("imagePath"),
                 data.get("ping_user_id"), data["time_format"], data.get("fields"))
     elif not response.ok:
         terminal.warn(f"Discord bot message error: HTTP {response.status_code}")
+    return True
