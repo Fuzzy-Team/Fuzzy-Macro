@@ -587,11 +587,14 @@ class HiveMixin:
                         return _finish_reset(False)
                     if convert:
                         result = bool(self.convert(forced_convert_balloon=forced_convert_balloon))
-                    else:
+                    #one failed image check isn't enough to rejoin
+                    if not convert or (lastChance and self.resetsWithoutHive):
                         for _ in range(3):
                             time.sleep(0.4)
                             if self.isMakeHoneyPrompt():
                                 self.noteHiveSeen()
+                                if convert:
+                                    result = bool(self.convert(bypass=True, forced_convert_balloon=forced_convert_balloon))
                                 break
                     #convert() and the prompt check clear the count when the hive is there
                     if lastChance and self.resetsWithoutHive and not is_stopped():
@@ -1211,6 +1214,7 @@ class HiveMixin:
             self.logger.webhook("", "Could not find Make Honey while rechecking hive slot", "orange", "screen")
             return False
 
+        self.noteHiveSeen()
         self.setdat["hive_number"] = hiveNumber
         settingsManager.saveGeneralSetting("hive_number", hiveNumber)
         self.cannonFromHive = True

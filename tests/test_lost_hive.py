@@ -96,3 +96,22 @@ def test_a_rejoin_says_whether_this_server_should_have_a_hive(monkeypatch, claim
     macro._rejoin = lambda *args: rejoin.RejoinMixin._rejoin(macro, *args)
     assert rejoin.RejoinMixin.rejoin(macro, claimHive=claimHive)
     assert macro.resetsWithoutHive == count
+
+
+def test_the_text_check_stops_a_converting_reset_from_rejoining(macro):
+    """convert() only looks for the Make Honey image, so the text check gets a say before the rejoin."""
+    converted = []
+    macro._tryConvert = lambda bypass=False, forced=None: converted.append(bypass) or (True if bypass else None)
+    macro.isMakeHoneyPrompt.return_value = True
+    results = [macro.reset(convert=True) for _ in range(3)]
+    assert not macro.rejoin.called and macro.resetsWithoutHive == 0
+    assert results == [False, False, True] and converted == [False, False, False, True]
+
+
+def test_a_resync_that_finds_the_hive_starts_the_count_again(macro, monkeypatch):
+    monkeypatch.setattr(hive.settingsManager, "saveGeneralSetting", lambda *args: None)
+    macro.resetsWithoutHive = 2
+    macro.reset = lambda **kwargs: True
+    macro.isMakeHoneyPrompt.return_value = True
+    assert macro.resyncHiveSlotFromHive()
+    assert macro.resetsWithoutHive == 0

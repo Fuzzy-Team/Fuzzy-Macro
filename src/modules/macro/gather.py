@@ -1266,6 +1266,7 @@ class GatherMixin:
                 if is_stopped():
                     return False
                 if not convertAtHive:
+                    self.noteHiveSeen()
                     return True
             elif not convertAtHive:
                 if is_stopped():
