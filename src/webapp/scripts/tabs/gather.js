@@ -616,7 +616,8 @@ async function switchGatherTab(target) {
       x.classList.remove("active")
     );
     target.classList.add("active");
-    document.getElementById("gather-field").innerText = `Gather Field ${fieldNo}`;
+    // Only the text: the heading also holds the Guide button
+    document.getElementById("gather-field").firstChild.nodeValue = `Gather Field ${fieldNo}`;
     document.getElementById("gather").scrollTo(0, 0);
     const fieldDropdown = document.getElementById("field");
     setDropdownValue(fieldDropdown, settings.fields[fieldNo - 1]);
@@ -696,6 +697,8 @@ $("#gather-placeholder")
           setDropdownValue(hiddenDropdown, hidden);
         }
         updateGatherPatternUI();
+        await loadQuests();
+        await loadBoost();
       } catch (err) {
         console.error(err);
         alert('Failed to import patterns.');

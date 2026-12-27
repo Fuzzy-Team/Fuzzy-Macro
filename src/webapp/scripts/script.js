@@ -335,6 +335,7 @@ window.refreshCurrentTabContent = async function (profile) {
       const hiddenTabs = {
         gather: loadActiveGatherTab,
         collect: () => (typeof loadCollect === "function" ? loadCollect() : undefined),
+        boost: () => (typeof loadBoost === "function" ? loadBoost() : undefined),
         quests: () => (typeof loadQuests === "function" ? loadQuests() : undefined),
         planters: () =>
           typeof loadPlanters === "function"
