@@ -457,6 +457,7 @@ async function loadTasks() {
         loadTasksPending = false;
         try {
           const settings = await loadAllSettings();
+          await loadGatherCardData();
           if (!loadTasksPending) await renderTasksOnce(settings);
         } catch (error) {
           // A profile switch can queue a new load while the old one fails.
@@ -499,7 +500,8 @@ async function renderTasksOnce(setdat) {
   function gatherRow(index) {
     if (index === undefined || !setdat.fields_enabled[index]) return "";
     const field = setdat.fields[index];
-    return taskHTML(`Gather ${index + 1}`, escapeHtml(field), `gather_${field.replaceAll(" ", "_")}`, index);
+    const details = gatherCardDetails(index + 1, true, gatherEntryData(setdat, index)).join("");
+    return taskHTML(escapeHtml(details), escapeHtml(field), `gather_${field.replaceAll(" ", "_")}`, index);
   }
 
   if (setdat.macro_mode === "field") {

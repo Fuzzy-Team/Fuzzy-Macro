@@ -559,6 +559,20 @@ const MIN_GATHER_FIELD_COUNT = 3;
 //settings of fields whose gather-list entry has none of its own yet
 let gatherFieldDefaults = {};
 
+//what the field cards here and the rows on Home need; the cards still draw if it can't be read
+async function loadGatherCardData() {
+  try {
+    gatherFieldDefaults = await eel.loadFields()();
+    if (!gatherPatterns.length) gatherPatterns = await eel.getPatterns()();
+  } catch (error) {
+    console.error("Could not load the gather details:", error);
+  }
+}
+
+function gatherEntryData(settings, index) {
+  return { ...gatherFieldDefaults[settings.fields[index]], ...settings.fields_settings?.[index] };
+}
+
 //second line of a field card: the entry's number and pattern, then how long it gathers
 function gatherCardDetails(number, enabled, data) {
   if (!enabled) return [`${number}. Off`, ""];
@@ -600,10 +614,7 @@ function renderGatherTabs(settings) {
       list.appendChild(card);
     }
     const field = settings.fields[i - 1];
-    drawGatherCard(i, field, settings.fields_enabled[i - 1], {
-      ...gatherFieldDefaults[field],
-      ...settings.fields_settings?.[i - 1],
-    });
+    drawGatherCard(i, field, settings.fields_enabled[i - 1], gatherEntryData(settings, i - 1));
   }
   const removeButton = document.getElementById("remove-field-button");
   removeButton.disabled = count <= MIN_GATHER_FIELD_COUNT;

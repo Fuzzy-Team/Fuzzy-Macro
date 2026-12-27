@@ -2245,6 +2245,7 @@
 .home-task-type {
   color: var(--text-dim);
   font-size: 0.75rem;
+  overflow-wrap: break-word; /* long pattern names */
 }
 
 .home-task-grip,
