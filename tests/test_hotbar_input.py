@@ -17,3 +17,11 @@ def test_chat_survives_switching_apps(monkeypatch):
     guard.key("/")
     guard.key("Enter")
     assert not guard.waiting_for()
+
+
+def test_window_query_failure_blocks_with_a_distinct_message(monkeypatch):
+    def unavailable():
+        raise OSError("window list unavailable")
+
+    monkeypatch.setattr(hotbar_input.appManager, "robloxInFront", unavailable)
+    assert "Cannot check" in hotbar_input.HotbarInput().waiting_for()

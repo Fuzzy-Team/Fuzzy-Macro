@@ -445,7 +445,6 @@ class HotbarBuffRunner:
             if self._thread and self._thread.is_alive():
                 return {"ok": False, "message": "The tool is still stopping. Try again in a moment."}
             self._stop_event.clear()
-            self.input = HotbarInput()
             self._started_at = time.time()
             self._paused_at = None
             self._status = self._fresh_status()
@@ -522,6 +521,9 @@ class HotbarBuffRunner:
         except Exception:
             return 0.0
 
+    def _can_press(self):
+        return not self.input.waiting_for() and not self._stop_event.is_set() and self._paused_at is None
+
     def _buff_conditions_met(self, conditions):
         if self._buff_detector is None:
             self._buff_detector = BuffDetector(RobloxWindowBounds())
@@ -538,7 +540,7 @@ class HotbarBuffRunner:
                     continue
                 reason = self.input.waiting_for()
                 if reason:
-                    self._update_status(state="waiting", message=reason)
+                    self._update_status(state="running", message=reason)
                     self._stop_event.wait(0.25)
                     continue
                 settings = settingsManager.loadAllSettings()
@@ -570,9 +572,8 @@ class HotbarBuffRunner:
                     for _ in range(2):
                         if self._stop_event.is_set() or self._paused_at is not None:
                             break
-                        if self.input.waiting_for():
+                        if not keyboardModule.keyboard.pagPress(str(slot), allowed=self._can_press):
                             break
-                        keyboardModule.keyboard.pagPress(str(slot))
                         sent = True
                         if self._stop_event.wait(0.4):
                             break
@@ -630,8 +631,7 @@ _hotbar_buff_runner = HotbarBuffRunner()
 
 
 def hotbarChatKey(name):
-    if _hotbar_buff_runner.is_active():
-        _hotbar_buff_runner.input.key(name)
+    _hotbar_buff_runner.input.key(name)
 
 
 def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None):
