@@ -64,15 +64,15 @@ def test_stockings_steps_back_onto_the_circle_after_passing_behind_it(monkeypatc
     keys = []
     macro.keyboard.walk.side_effect = lambda key, *_a, **_k: keys.append(key)
     # Landed behind the circle: the prompt only shows after stepping back and returning across it.
-    macro.isBesideE.side_effect = lambda *_a, **_k: "check inside stocking" if "s" in keys and keys[-1] == "d" else False
+    macro.isBesideE.side_effect = lambda *_a, **_k: "check inside stocking" if keys.count("s") == 2 and keys[-1] == "d" else False
     collectibles.CollectiblesMixin.collect(macro, "stockings")
-    assert macro.keyboard.walk.call_args_list == [call(key, 0.2) for key in "aaaaaasd"]
+    assert macro.keyboard.walk.call_args_list == [call(key, 0.2) for key in "aaaaaassd"]
     assert [c.args[0] for c in macro.runPath.call_args_list].count("collect/stockings") == 1  # no second trip
     said = " ".join(str(c.args[1]) for c in macro.logger.webhook.call_args_list)
     assert "Failed to reach" not in said
 
 
-@pytest.mark.parametrize("prompt_after, expected", ((0, ""), (2, "aa"), (9, "aaaaaasdd")))
+@pytest.mark.parametrize("prompt_after, expected", ((0, ""), (2, "aa"), (10, "aaaaaassdd")))
 def test_stockings_stops_as_soon_as_the_prompt_shows(prompt_after, expected, monkeypatch):
     monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
     monkeypatch.setattr(collectibles.time, "sleep", lambda seconds: None)

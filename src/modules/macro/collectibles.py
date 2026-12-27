@@ -630,8 +630,8 @@ class CollectiblesMixin:
             reached = self.isBesideE(objectiveData[0])
             steps = [] if objectiveData[1] is None else [objectiveData[1]] * 6
             # A long glide lands between the Stockings circle and the fireplace, and the steps left pass behind
-            # the circle. Step back level with it and return across it.
-            if objective == "stockings": steps += ["s"] + ["d"] * 6
+            # the circle. Step back level with it and return across it. From against the fireplace that takes two steps.
+            if objective == "stockings": steps += ["s", "s"] + ["d"] * 6
             for key in steps:
                 if reached: break
                 if is_stopped():
