@@ -628,14 +628,17 @@ class CollectiblesMixin:
                 updateHourlyTime()
                 return
             reached = self.isBesideE(objectiveData[0])
-            if objectiveData[1] is not None:
-                for _ in range(6):
-                    if reached: break
-                    if is_stopped():
-                        updateHourlyTime()
-                        return
-                    self.keyboard.walk(objectiveData[1], 0.2)
-                    reached = self.isBesideE(objectiveData[0])
+            steps = [] if objectiveData[1] is None else [objectiveData[1]] * 6
+            # A long glide lands between the Stockings circle and the fireplace, and the steps left pass behind
+            # the circle. Step back level with it and return across it. From against the fireplace that takes two steps.
+            if objective == "stockings": steps += ["s", "s"] + ["d"] * 6
+            for key in steps:
+                if reached: break
+                if is_stopped():
+                    updateHourlyTime()
+                    return
+                self.keyboard.walk(key, 0.2)
+                reached = self.isBesideE(objectiveData[0])
             if reached: break
             self.logger.webhook("", f"Failed to reach {displayName}", "orange", "screen")
             if objective == "buy_ant_pass":
