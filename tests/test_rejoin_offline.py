@@ -243,6 +243,81 @@ def test_a_roblox_started_since_the_failed_try_is_left_alone():
     assert quit_roblox("darwin", True, running={(42, 2.0), (43, 2.0)}) == []
 
 
+@pytest.mark.parametrize("leavesPage, signsIn, tries, asked", [
+    (10, 200, 2, 1),  # types a password and a code on the next page
+    (200, 200, 2, 1),
+    (9000, 9000, 10, 10),
+])
+def test_roblox_stays_open_for_the_user_to_sign_in(monkeypatch, leavesPage, signsIn, tries, asked):
+    """The next try closed the Roblox the user was signing in to."""
+    macro, now = rejoining(monkeypatch, online=lambda t: True)
+    macro.adjustImage.side_effect = lambda folder, name: name
+    macro._loadingScreenShowing.side_effect = lambda: now[0] >= signsIn and rejoin.appManager.openDeeplink.call_count > 1 and now[0] % 3 == 0
+    macro._robloxHomeShowing.side_effect = lambda: now[0] >= signsIn and rejoin.appManager.openDeeplink.call_count == 1
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: image == "signup" and now[0] < leavesPage)
+
+    assert rejoin_once(macro) is (tries == 2)
+    assert rejoin.appManager.openDeeplink.call_count == tries
+    assert rejoin.appManager.quitRobloxPlayers.call_count == 0
+    assert sum("Please sign in" in text for text in messages(macro)) == asked
+
+
+def test_find_item_asks_once_and_does_not_wait_for_a_sign_in(monkeypatch):
+    """It has no run state, so nothing could stop the wait."""
+    macro, now = rejoining(monkeypatch, online=lambda t: True)
+    macro.run = None
+    macro.adjustImage.side_effect = lambda folder, name: name
+    macro._loadingScreenShowing.side_effect = lambda: False
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: image == "signup")
+
+    assert not rejoin_once(macro)
+    assert now[0] < 60
+    assert sum("Please sign in" in text for text in messages(macro)) == 1
+    assert rejoin.appManager.quitRobloxPlayers.call_count == 0
+
+
+@pytest.mark.parametrize("display, focusedUntil, paused", [(False, 5, 0), (False, 0, 0), (False, 5, 900), (True, 0, 0)])
+def test_signing_in_can_use_another_app(monkeypatch, display, focusedUntil, paused):
+    macro, now = rejoining(monkeypatch, online=lambda t: True)
+    monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(
+        active=lambda: display, state=lambda: {"window_ready": True}, DisplayError=OSError))
+    monkeypatch.setattr(rejoin, "paused_seconds", lambda: min(max(now[0] - 100, 0), paused))
+    macro.adjustImage.side_effect = lambda folder, name: name
+    macro._loadingScreenShowing.side_effect = lambda: False
+    macro._robloxHomeShowing.side_effect = lambda: False
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: image == "signup")
+    # the second try starts once the first has waited 11 minutes, without the pause
+    monkeypatch.setattr(rejoin, "is_stopped", lambda: rejoin.appManager.openDeeplink.call_count > 1)
+    opened, looked = [], []
+    rejoin.appManager.isAppFocused.side_effect = lambda *_: now[0] < focusedUntil
+    rejoin.appManager.openApp.side_effect = lambda *_: opened.append(now[0])
+    macro._detectJoinError.side_effect = lambda: looked.append(now[0])
+
+    assert not rejoin_once(macro)
+    assert len(opened) == (not display and not focusedUntil)  # Roblox is not pulled back in front of it
+    assert abs(now[0] - 660 - paused) < 5
+    assert bool(looked) == display  # Fuzzy Display goes on reading its own screen
+    sent = macro.logger.webhook.call_args_list
+    assert "not confirmed" in sent[-1].args[1] and "screen" not in sent[-1].args  # it would show the other app
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_messages_after_a_sign_in_wait_have_no_picture(monkeypatch, asked):
+    """The user may still be in another app, which the picture would show."""
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    macro.adjustImage.side_effect = lambda folder, name: name
+    macro._getRejoinServerLinks.return_value = [("private_server_link", "good"), ("backup_server_link", "bad")]
+    macro._privateServerDeeplink.side_effect = lambda place, link: "roblox://good" if link == "good" else ""
+    macro._loadingScreenShowing.side_effect = lambda: False
+    macro._robloxHomeShowing.side_effect = lambda: False
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: asked and image == "signup")
+
+    assert not rejoin_once(macro)
+    for text in ("not confirmed", "Invalid backup server link", "falling back to a public server"):
+        sent = next(call.args for call in macro.logger.webhook.call_args_list if text in call.args[1])
+        assert ("screen" in sent) != asked, text
+
+
 @pytest.mark.parametrize("holds, expected", [([True], []), ([False, True], []), ([False, False, True], [QUIT])])
 def test_stop_leaves_roblox_open(holds, expected):
     assert quit_roblox("darwin", True, holds=holds) == expected

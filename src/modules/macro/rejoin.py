@@ -32,6 +32,7 @@ HIVE_CLAIM_BACKOFF_SECS = 300
 
 INTERNET_CHECK_URLS = ("https://games.roblox.com/", "https://www.roblox.com/")
 OFFLINE_CHECK_SECS = 10
+SIGN_IN_SECS = 10 * 60 #how long one try waits for the user to sign in
 OFFLINE_JOIN_SECS = 300 #try a join this often even so, in case only the check is blocked
 CHECK_DEADLINE_SECS = 15 #a DNS lookup has no timeout of its own
 _check = None #(thread, result) of the latest connection check
@@ -550,6 +551,7 @@ class RejoinMixin:
         privateLinkTried = False
         launchedAttempts = 0
         privateLaunchedAttempts = 0
+        signInAsked = False
         for i, (serverKey, psLink), again in joinTargets(self, attempts):
             if is_stopped():
                 return self._finish_rejoin(False)
@@ -566,7 +568,7 @@ class RejoinMixin:
                 serverName = "primary private server" if serverKey == "private_server_link" else serverKey.replace("_", " ")
                 self.logger.webhook("", f"Rejoin attempt {privateLaunchedAttempts}/{privateAttemptBudget}: {serverName}", "dark brown")
             elif privateServerLinks and i == firstPublicAttempt and not again and (privateLinkTried or not shareLinkSkipped):
-                self.logger.webhook("", "Private-server reconnects failed; falling back to a public server", "red", "screen", ping_category="ping_disconnects")
+                self.logger.webhook("", "Private-server reconnects failed; falling back to a public server", "red", None if signInAsked else "screen", ping_category="ping_disconnects")
             
             # A Roblox deeplink can teleport an already-running client and
             # launches the client itself when Roblox is not open. Keeping
@@ -578,7 +580,7 @@ class RejoinMixin:
                     if self.skipServer is not None:
                         self.skipServer.value = 0
                     invalidServerLinks.add(psLink)
-                    self.logger.webhook("", f"Invalid {serverKey.replace('_', ' ')}; trying the next server.", "red", "screen", ping_category="ping_critical_errors")
+                    self.logger.webhook("", f"Invalid {serverKey.replace('_', ' ')}; trying the next server.", "red", None if signInAsked else "screen", ping_category="ping_critical_errors")
                     continue
                 if placeId != str(MAIN_GAME_PLACE_ID) and deeplink.startswith("roblox://navigation/share_links"):
                     # A share link always opens the main game, so the macro would gather there thinking it was in the Hive Hub.
@@ -639,6 +641,7 @@ class RejoinMixin:
             # Joins from a closed Roblox have taken up to 43 seconds on Windows, and a slow Mac took
             # longer than 36 seconds.
             loadTimeout = 90 if sys.platform == "win32" else 60
+            signInAsked = False
             while not is_stopped() and time.time() - loadStartTime < loadTimeout and not watchedLoad.is_set():
                 if joinPS and self.skipServer is not None and self.skipServer.value == 1:
                     self.skipServer.value = 0
@@ -663,6 +666,11 @@ class RejoinMixin:
                     robloxOpenTime = 0
                 if _noWindowWhileJoining():
                     time.sleep(0.25)
+                    continue
+                if signInAsked and not virtual_display.active() and not appManager.isAppFocused("Roblox"):
+                    pausedBefore = paused_seconds()
+                    time.sleep(1) # the user may be reading a sign-in code in another app
+                    loadStartTime += paused_seconds() - pausedBefore
                     continue
                 if (
                     robloxOpenTime
@@ -713,11 +721,16 @@ class RejoinMixin:
                             break
                     # Check if the user is stuck on the sign-up screen. Rejoining
                     # always uses the Roblox app deeplink, so prompt them to sign in.
-                    if robloxOpenTime and locateImageOnScreen(signUpImage, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/3), self.robloxWindow.mw/2, self.robloxWindow.mh*2/3, 0.7):
+                    signUpShowing = robloxOpenTime and locateImageOnScreen(signUpImage, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/3), self.robloxWindow.mw/2, self.robloxWindow.mh*2/3, 0.7)
+                    if signUpShowing and not signInAsked:
                         self.logger.webhook("", "Not logged into the Roblox app. Please sign in to continue rejoining via deeplink.", "red", "screen", ping_category="ping_disconnects")
-                        rejoinSuccess = False
-                        break
-                    if robloxOpenTime and time.time() - robloxOpenTime > 5:
+                        if self.run is None:
+                            return self._finish_rejoin(False) # nothing could stop the wait, as in waitOutOffline
+                        # Leave time to sign in. Roblox then shows its home page or the game, and must not be closed.
+                        signInAsked = True
+                        loadTimeout += SIGN_IN_SECS
+                        self.joinFailed = False
+                    if robloxOpenTime and not signUpShowing and time.time() - robloxOpenTime > 5:
                         if self._robloxHomeShowing():
                             self.logger.webhook("","Roblox Home Page is open","brown","screen")
                             rejoinSuccess = False
@@ -908,7 +921,7 @@ class RejoinMixin:
                     "",
                     f"Game load was not confirmed within {loadTimeout} seconds; trying the next rejoin target ({launchedAttempts}/{len(attempts)})." + guide("troubleshooting/rejoining"),
                     "red",
-                    "screen",
+                    None if signInAsked else "screen", # another app can be in front
                     ping_category="ping_disconnects",
                 )
                 rejoinSuccess = False
