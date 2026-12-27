@@ -20,7 +20,7 @@ import modules.misc.diagnostics as diagnostics
 import modules.misc.modelManager as modelManager
 import modules.misc.appBrowser as appBrowser
 import modules.screen.mini_window as mini_window
-from modules.controls.hotbar_input import HotbarInput
+from modules.controls.hotbar_input import HotbarInput, press_options
 import modules.controls.mouse as mouseControl
 import subprocess
 import sys
@@ -566,15 +566,16 @@ class HotbarBuffRunner:
                     if self._stop_event.is_set() or self._paused_at is not None:
                         break # stopped or paused while reading the buff bar: press nothing and leave the timer alone
 
+                    count, gap = press_options(settings, slot)
                     sent = False
-                    for _ in range(2):
+                    for index in range(count):
                         if self._stop_event.is_set() or self._paused_at is not None:
                             break
                         if self.input.waiting_for():
                             break
                         keyboardModule.keyboard.pagPress(str(slot))
                         sent = True
-                        if self._stop_event.wait(0.4):
+                        if index + 1 < count and self._stop_event.wait(gap):
                             break
 
                     if not sent:
