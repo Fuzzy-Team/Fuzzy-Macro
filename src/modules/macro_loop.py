@@ -1,5 +1,6 @@
 import ast
 import json
+import sys
 import time
 from collections import Counter
 import modules.controls.mouse as mouse
@@ -177,6 +178,7 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
     except DisplayError as error:
         from modules.controls.keyboard import keyboard
         from modules.logging import log as logModule
+        rejoin = False
         try:
             # A tripped PyAutoGUI fail-safe must not hide the display error below.
             for release in (keyboard.releaseMovement, mouse.mouseUp):
@@ -184,19 +186,31 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
                     release()
                 except Exception as releaseError:
                     print(f"Could not release input after the display error: {releaseError}")
-            settings = settingsManager.loadMacroProfile()["settings"]
-            logger = logModule.log(
-                logQueue, logModule.delivery_uses_webhook(settings),
-                logModule.get_default_delivery_route(settings), False,
-                enableDiscordBot=logModule.delivery_uses_bot_messages(settings),
-                discordMessageQueue=discordMessageQueue,
-                routeSettings=logModule.build_route_settings(settings),
-                webhookTimeFormat=settings.get("webhook_time_format", 24),
-            )
-            logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
-            logModule.finishMessages()
+            if isinstance(error, virtual_display.DisplayWaitStopped):
+                return
+            # Closing Roblox is not a display failure. The app rejoins, as after a disconnect.
+            try:
+                rejoin = virtual_display.roblox_closed()
+            except virtual_display.DisplayWaitStopped:
+                return
+            if not rejoin:
+                settings = settingsManager.loadMacroProfile()["settings"]
+                logger = logModule.log(
+                    logQueue, logModule.delivery_uses_webhook(settings),
+                    logModule.get_default_delivery_route(settings), False,
+                    enableDiscordBot=logModule.delivery_uses_bot_messages(settings),
+                    discordMessageQueue=discordMessageQueue,
+                    routeSettings=logModule.build_route_settings(settings),
+                    webhookTimeFormat=settings.get("webhook_time_format", 24),
+                )
+                logger.webhook("Virtual Display Error", str(error), "red", ping_category="ping_critical_errors")
+                logModule.finishMessages()
         finally:
-            run.value = 0
+            if not rejoin:
+                run.value = 0
+        if rejoin:
+            print(f"Roblox closed, rejoining: {error}")
+            sys.exit(virtual_display.ROBLOX_CLOSED_EXIT)
     finally:
         statistics.flush()
 
@@ -609,8 +623,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     questWatchContext = None
                     return None
             # No task has asked for an answer yet, so a Yes/No box here is a stray one.
-            # The empty pass between loops has nothing to clear the way for.
-            if func is not None:
+            # The empty pass between loops has nothing to clear the way for. The hops start by joining
+            # another server, and no game may be open to look at yet.
+            if func is not None and getattr(func, "__name__", "") not in ("viciousHop", "nightHop"):
                 macro.clearBlockingPopups()
             # A task can change quest progress, so no read is reused past it.
             freshQuestReads.clear()
@@ -1500,7 +1515,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             if mainField:
                                 runTask(macro.gather, args=(mainField,), resetAfter=False)
                                 break
-                            runTask(macro.gather, args=(entryField, entrySettings), resetAfter=False)
+                            runTask(macro.gather, args=(entryField, entrySettings, None, None, None, True), resetAfter=False)
                     executedTasks.add(taskId)
 
             if not executedTasks and not taskCompleted:
@@ -1916,7 +1931,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             if mainField:
                                 runTask(macro.gather, args=(mainField,), resetAfter=False)
                                 break
-                            runTask(macro.gather, args=(entryField, entrySettings), resetAfter=False)
+                            runTask(macro.gather, args=(entryField, entrySettings, None, None, None, True), resetAfter=False)
                     executedTasks.add(taskId)
                     return True
                 
@@ -2081,10 +2096,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 return planterObj
                         return None
 
-                    def estimateNectarGain(planterObj, growTimeSeconds):
-                        growTimeSeconds = max(0, growTimeSeconds)
-                        return min(100.0, round((growTimeSeconds * planterObj["nectar_bonus"] * planterObj["grow_bonus"] / 864), 1))
-
                     def getEffectiveNaturalGrowTimeSeconds(fieldName, planterObj):
                         return max(0.0, (planterObj["grow_time"] + getFieldDegradationHours(fieldName)) * 60 * 60)
 
@@ -2111,7 +2122,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             if normalized["placed_time"] <= 0 and normalized["harvest_time"] > 0:
                                 normalized["placed_time"] = max(0, normalized["harvest_time"] - normalized["grow_duration"])
                             if normalized["nectar_est_percent"] <= 0:
-                                normalized["nectar_est_percent"] = estimateNectarGain(ranking, normalized["grow_duration"])
+                                normalized["nectar_est_percent"] = planterPlan.estimateNectarGain(ranking, normalized["grow_duration"])
 
                         return normalized
 
@@ -2251,7 +2262,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             "grow_duration": finalGrowTime,
                             "harvest_time": planterHarvestTime,
                             "placed_time": now,
-                            "nectar_est_percent": estimateNectarGain(planterObj, finalGrowTime),
+                            "nectar_est_percent": planterPlan.estimateNectarGain(planterObj, finalGrowTime),
                             "natural_grow_duration": naturalGrowTimeSeconds,
                             "aligned_harvest_time": alignedTime
                         }
@@ -2713,7 +2724,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                     harvest_time=scheduled,
                                     scheduled=True,
                                     grow_duration=growSeconds,
-                                    nectar_est_percent=estimateNectarGain(
+                                    nectar_est_percent=planterPlan.estimateNectarGain(
                                         candidate["planter_obj"], min(growSeconds, placementPlan["natural_grow_duration"])),
                                 )
                             savePlacedPlanter(slot, candidate["field"], candidate["planter_obj"], candidate["nectar"], placementPlan)

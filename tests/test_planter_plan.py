@@ -150,6 +150,57 @@ def test_a_set_time_stays_put_when_time_is_held(clock, mode):
     assert saved()[0] == 1234.0
 
 
+@pytest.mark.parametrize("harvest, held, resumed, bonus, placed, saved_gain, expected", [
+    ("12:00", 2, 2, False, True, 12.5, 4.2),  # one of three hours left to grow
+    ("12:00", 4, 4.5, False, True, 12.5, 2.1),  # already due, half an hour of actual growth
+    ("12:00", 4, 7.5, False, True, 12.5, 14.6),  # overdue, past the planned three hours
+    ("12:00", 4, 8, False, True, 12.5, 16.7),  # overdue, at full growth
+    ("12:00", 4, 9, False, True, 12.5, 16.7),  # overdue, cap growth at four hours
+    ("12:00", 4, 4, False, True, 12.5, 0),  # no growth after leaving immediately
+    ("18:00", 2, 2, False, True, 16.7, 16.7),  # still has time to grow fully
+    ("12:00", 2, 2, True, True, 12.5, 12.5),  # bonus planters ignore the set time
+    ("12:00", 2, 2, False, False, 12.5, 12.5),  # older rows lack a placement time
+    ("12:00", 0, 1, False, True, 12.5, 12.5),  # no held time since this placement
+])
+def test_fixed_time_auto_planter_forecast_accounts_for_held_growth(
+        clock, harvest, held, resumed, bonus, placed, saved_gain, expected):
+    setdat = {"planters_mode": 2, "planter_slot1_schedule": "clock", "planter_slot1_times": harvest}
+    start = clock.now
+    due = planter_plan.scheduledHarvest(setdat, 0)
+    slot = {
+        "planter": "candy", "field": "cactus", "scheduled": True, "bonus": bonus,
+        "placed_time": start if placed else 0, "harvest_time": due,
+        "natural_grow_duration": 4 * HOUR, "grow_duration": due - start,
+        "nectar_est_percent": saved_gain,
+    }
+    settingsManager.saveUserJson("auto_planters.json", {"planters": [slot]})
+    clock.now += resumed * HOUR
+    clock.held = held * HOUR
+
+    # The GUI can ask before the macro restores the deadline on disk, or afterward.
+    for restore in (False, True):
+        if restore:
+            planter_plan.keepSetTimes(setdat)
+        _, _, forecast_due, gain = planter_plan.placedPlanters(setdat, projectGrowth=True)[0]
+        assert forecast_due == due - (clock.held if not bonus else 0)
+        assert gain == expected
+        assert planter_plan.placedPlanters(setdat)[0][3] == saved_gain
+
+
+def test_an_interval_forecast_keeps_its_estimate_when_time_is_held(clock):
+    setdat = {"planters_mode": 2, "planter_slot1_schedule": "timer", "planter_slot1_hours": 3}
+    start = clock.now
+    due = planter_plan.scheduledHarvest(setdat, 0)
+    settingsManager.saveUserJson("auto_planters.json", {"planters": [{
+        "planter": "candy", "field": "cactus", "scheduled": True, "placed_time": start,
+        "harvest_time": due, "grow_duration": 3 * HOUR, "natural_grow_duration": 4 * HOUR,
+        "nectar_est_percent": 12.5,
+    }]})
+    clock.now += 2 * HOUR
+    clock.held = 2 * HOUR
+    assert planter_plan.placedPlanters(setdat, projectGrowth=True) == [("candy", "cactus", due, 12.5)]
+
+
 @pytest.mark.parametrize("text, expected", [
     ("8:00 PM", [(20, 0)]),
     ("8:30pm, 9 am", [(9, 0), (20, 30)]),
