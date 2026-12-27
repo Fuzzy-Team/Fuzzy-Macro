@@ -20,10 +20,11 @@ class FakeKeyboard:
         self.events.append(("down", key))
         self.held.append(key)
 
-    def tileWait(self, tiles):
+    def tileWait(self, tiles, on_progress=None):
         self.events.append(("wait", tiles))
         if self._on_wait is not None:
             self._on_wait(tiles)
+        return True
 
     def keyUp(self, key, log=False):
         self.events.append(("up", key))
