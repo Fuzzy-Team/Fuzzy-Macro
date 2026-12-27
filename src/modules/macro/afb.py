@@ -173,7 +173,7 @@ class AFBMixin:
             time.sleep(0.5)
             if is_stopped():
                 return False
-            self.keyboard.press(str(glitterslot))
+            self.pressHotbarSlot(glitterslot)
 
         if is_stopped():
             return False
@@ -452,7 +452,7 @@ class AFBMixin:
                                 if is_stopped():
                                     return failedExit()
                         else:
-                            self.keyboard.press(str(diceslot))
+                            self.pressHotbarSlot(diceslot)
 
                         deadline = time.monotonic() + 15
                         while True:

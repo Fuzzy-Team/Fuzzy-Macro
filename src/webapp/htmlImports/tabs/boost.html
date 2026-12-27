@@ -161,10 +161,10 @@
         settingTextbox("AFB_rebuff", "Re-Buff", "Re-Buff every X mins <br> DO NOT set to 0", "float", 4),
         settingDropdown("AFB_field", "Field", "Activate AFB for the following field", fields, saveProfileTriggerFunction, 13),
         settingDropdown("AFB_dice", "Field Dice", "Type of Field Dice to use", diceIconsArray),
-        settingDropdown("AFB_slotD", "Dice Slot", "Hotbar of dice <br> Set to 0 to find via inventory", [0, 1, 2, 3, 4, 5, 6, 7]),
+        settingDropdown("AFB_slotD", "Dice Slot", "Hotbar of dice <br> Set to 0 to use the Hotbar slot with this dice as its Item, or else the inventory", [0, 1, 2, 3, 4, 5, 6, 7]),
         settingTextbox("AFB_attempts", "Dice Attempts", "Maximum number of times to roll the field dice", "int", 3),
         settingCheckbox("AFB_glitter", "Glitter", "Allow Glitter to maintain buff"),
-        settingDropdown("AFB_slotG", "Glitter Slot", "Hotbar of Glitter <br> Set to 0 to find via inventory", [0, 1, 2, 3, 4, 5, 6, 7]),
+        settingDropdown("AFB_slotG", "Glitter Slot", "Hotbar of Glitter <br> Set to 0 to use the Hotbar slot with Glitter as its Item, or else the inventory", [0, 1, 2, 3, 4, 5, 6, 7]),
         settingCheckbox("AFB_limit_on", "Enable Time Limit", "Enable to stop using AFB after a set amount of hours"),
         settingTextbox("AFB_limit", "Time Limit Length", "Deactivate AFB after X hours", "float", 4),
       ]);
@@ -252,7 +252,7 @@
         settingTextbox("tad_alt_restart_delay", "Restart Delay", "Seconds to wait after stopping the alt macro before changing its field.", "float", 4),
         settingTextbox("tad_alt_boost_duration", "Boost Duration", "Seconds before returning the alts to their default field (900 = 15 minutes).", "float", 5),
         settingCheckbox("tad_alt_glitter_extend_enabled", "Glitter Extending", "Have the host use Glitter shortly before the alt boost expires, then return alts after a second boost duration (30 minutes total when Boost Duration is 900)."),
-        settingDropdown("tad_alt_glitter_slot", "Glitter Hotbar Slot", "The hotbar slot of the Glitter used for alt extending. Set to 0 to find Glitter in the inventory.", [0, 1, 2, 3, 4, 5, 6, 7]),
+        settingDropdown("tad_alt_glitter_slot", "Glitter Hotbar Slot", "The hotbar slot of the Glitter used for alt extending. Set to 0 to use the Hotbar slot with Glitter as its Item, or else the inventory.", [0, 1, 2, 3, 4, 5, 6, 7]),
         settingTextbox("tad_alt_glitter_lead_seconds", "Glitter Lead Time", "Seconds before the alt boost ends that the host uses Glitter. Leave room for the host to find Glitter in the inventory.", "float", 4),
         {
           id: "tad_alt_glitter_fields",

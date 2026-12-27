@@ -214,6 +214,13 @@ class QuestMixin:
         observations = make_quest_objectives(giver, title, actions, statuses, remaining)
         if petalQuest and identified:
             observations = [observations[row] for row in identified]
+        # A hotbar press can't show that the slot is empty, but a count that didn't move does
+        before = {row["id"]: row["remaining"] for row in self.questObservations.get(giver) or []}
+        for row in observations:
+            if (row["kind"] == "use" and row["status"] == "incomplete" and self.questItemUses.get(row["id"])
+                    and row["remaining"] is not None and row["remaining"] == before.get(row["id"])
+                    and hotbar_slot_for(self.setdat, QUEST_ITEMS[quest_item(row)][0])):
+                self.questItemShort[row["id"]] = time.time()
         self.questObservations[giver] = observations
         # A fresh read replaces what we counted ourselves.
         for key in [key for key in self.questItemUses if key[0] == giver]:

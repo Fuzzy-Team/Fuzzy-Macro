@@ -323,7 +323,7 @@ class CollectiblesMixin:
             if not self.useItemInInventory("glitter"):
                 raise RuntimeError("Glitter could not be used from the inventory")
         else:
-            self.keyboard.press(str(slot))
+            self.pressHotbarSlot(slot)
 
 
     def antChallenge(self):

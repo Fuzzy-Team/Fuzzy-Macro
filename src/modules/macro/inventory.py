@@ -511,6 +511,15 @@ class InventoryMixin:
         # The words alone could be anything in the world behind, so there has to be a box too
         return names[-1] if self.clickYes(detectOnly=True) else None
 
+    def pressHotbarSlot(self, slot):
+        """Press a slot because the macro needs its item. The slot's own timer counts this use too, and the
+        lock keeps the background thread from pressing it on an old time."""
+        with self.hotbarLock:
+            self.keyboard.press(str(slot))
+            timings = self._loadHotbarTimings()
+            timings[int(slot)] = time.time()
+            settingsManager.saveUserLiteral("hotbar_timings.txt", timings)
+
     def useItem(self, itemName):
         """Use an item from the hotbar slot the user set it in, else find it in the inventory.
         A slot press can't be checked, so it counts as used."""
@@ -520,12 +529,7 @@ class InventoryMixin:
         if self.checkPauseAndWait():
             return False
         terminal.info(f"Using {itemName} from hotbar slot {slot}")
-        self.keyboard.press(str(slot))
-        # The slot's own timer counts this use too
-        with self.hotbarLock:
-            timings = self._loadHotbarTimings()
-            timings[slot] = time.time()
-            settingsManager.saveUserLiteral("hotbar_timings.txt", timings)
+        self.pressHotbarSlot(slot)
         time.sleep(0.5)
         return True
 

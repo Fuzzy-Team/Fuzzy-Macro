@@ -1,4 +1,5 @@
 import types
+from pathlib import Path
 
 import pytest
 
@@ -572,3 +573,45 @@ def test_a_stop_presses_no_hotbar_slot(itemHost, pressed):
 ])
 def test_glitter_set_to_the_inventory_still_uses_its_hotbar_slot(settings, slot):
     assert glitter_slot(settings) == slot
+
+
+def test_a_needed_press_and_the_slot_timer_do_not_overlap(itemHost, pressed):
+    """The press waits for the background thread, and saves its time before that thread can look again."""
+    host = itemHost(hotbar5_item="whirligig")
+    locked = []
+    host.keyboard.press = lambda key: locked.append(host.hotbarLock.locked())
+    host.pressHotbarSlot("5")
+    assert locked == [True] and not host.hotbarLock.locked()
+    assert host._loadHotbarTimings()[5] == 5.0
+
+
+@pytest.mark.parametrize("settings, remaining, short", [
+    ({"hotbar4_item": "red extract"}, 10, True),   # nothing left in the slot
+    ({"hotbar4_item": "red extract"}, 7, False),
+    ({}, 10, False),
+])
+def test_a_quest_backs_off_when_its_hotbar_slot_did_nothing(itemHost, settings, remaining, short):
+    host = itemHost(**settings)
+    host.questItemUses, host.questItemShort = {}, {}
+    quest = ("red bear", "title", ["use_redextract"], ["incomplete"])
+    host.recordQuestObjectives(*quest, [10])
+    [row] = host.questObservations["red bear"]
+    host.questItemUses[row["id"]] = 10
+    host.recordQuestObjectives(*quest, [remaining])
+    assert (row["id"] in host.questItemShort) is short
+
+
+@pytest.mark.parametrize("settings, slot", [
+    ({"hotbar5_item": "gumdrops"}, "5"),
+    ({"glue_dispenser_use_gumdrop_slot": True, "goo_slot": 3, "hotbar5_item": "gumdrops"}, "3"),
+    ({}, None),
+])
+def test_the_glue_dispenser_uses_the_gumdrops_hotbar_slot(itemHost, pressed, settings, slot):
+    host = itemHost(**settings)
+    host.keyboard = types.SimpleNamespace(press=pressed.append, **{name: lambda *args: None for name in
+                                          ("slowPress", "keyDown", "keyUp", "walk")})
+    host.findItemInInventory = lambda name: host.searched.append(name)
+    path = Path(__file__).parents[1] / "paths/collect/glue_dispenser.py"
+    exec(path.read_text(encoding="utf-8"), {"self": host, "sleep": lambda secs: None, "time": inventory.time})
+    assert pressed == ([slot] if slot else [])
+    assert host.searched == ([] if slot else ["gumdrops"])
