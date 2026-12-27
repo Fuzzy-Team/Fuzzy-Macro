@@ -43,6 +43,10 @@ else:
 #keys currently held down through keyboard.keyDown, so a pause can let go of them and press them again
 _held = []
 
+#keys the display kept from the move that asked for them: refused before they went down, or dropped
+#at a pause point. The wait that follows must not spend the move's time or distance on them
+_withheld = []
+
 #Shift presses that reached the game, so a cleanup after Stop knows whether there is one to undo
 _shiftPresses = 0
 
@@ -59,6 +63,18 @@ WALK_TICK = 0.01
 #the movespeed thread stops once no walk has asked for the speed for this long
 SPEED_IDLE_SECONDS = 1
 SPEED_POLL_SECONDS = 0.1
+#what a move that lost a key to the display waits, so a caller that repeats the move cannot turn the
+#refusal into a spin on the display's checks
+REFUSED_SETTLE_SECONDS = 0.25
+
+
+def _refused():
+    """True when the display kept a key of the current move from the game, so the move that asked
+    for it must not be charged any more time or distance."""
+    if not _withheld:
+        return False
+    time.sleep(REFUSED_SETTLE_SECONDS)
+    return True
 
 
 def _noteKeyChange(key):
@@ -72,6 +88,7 @@ def _pausePoint(beforeResume=None):
     Returns the seconds spent paused so the caller can push its deadline back by that much."""
     start = time.perf_counter()
     held = list(_held)
+    pressedAgain = False
     with walk_on_hold():
         for k in held:
             keys.keyUp(k, _pause=False)
@@ -81,11 +98,20 @@ def _pausePoint(beforeResume=None):
             if virtual_display.input_allowed("key") and not is_stopped():
                 for k in list(_held): # as it is now, not as it was before the wait
                     _sendDown(k, False)
+                pressedAgain = True
+    if not pressedAgain:
+        #the keys went up above and stay up, so the move that holds them ends here and its own keyUp
+        #is what clears them
+        for k in list(_held): # as it is now, not as it was before the wait
+            _held.remove(k)
+            if k not in _withheld:
+                _withheld.append(k)
     return time.perf_counter() - start
 
 
 def _holdFor(duration, until=None, walkStep=True):
-    """Sleep while the keys stay held, pausing and stopping promptly. Time spent paused doesn't count.
+    """Sleep while the keys stay held, pausing and stopping promptly. Time spent paused doesn't count,
+    nor does a move that lost a key to the display, which ends early.
     until() is checked every 10 ms and ends the wait early when it returns True.
     walkStep=False is for a key press, which can happen in the middle of a walk without being a step of it."""
     end = time.perf_counter() + duration
@@ -94,6 +120,8 @@ def _holdFor(duration, until=None, walkStep=True):
     while True:
         stopped, paused = check_run_state()
         if stopped:
+            return
+        if _refused():
             return
         if paused or virtual_display.stalled():
             end += _pausePoint()
@@ -147,7 +175,8 @@ class keyboard:
         the rest takes. A global Stop ends the walk and returns False.
         until() is checked on every tick and ends the walk early when it returns True.
         on_progress() gets the fraction walked so far after every tick and every pause.
-        Returns False if until() ended it."""
+        Returns False if until() ended it, or if the display kept a key of the walk from the game,
+        which leaves walkLeft at the distance it still had to go."""
         self.walkLeft = distance
         last = time.perf_counter()
         speed = self.currentSpeed()
@@ -156,6 +185,8 @@ class keyboard:
         while distance > 0:
             stopped, paused = check_run_state()
             if stopped:
+                return False
+            if _refused():
                 return False
             if paused or virtual_display.stalled():
                 #a long pause ends the movespeed thread, so the next read waits on the screen: do that with the keys up
@@ -230,9 +261,14 @@ class keyboard:
     @staticmethod
     def keyDown(k, pause = True, kind = "key"):
         if not virtual_display.input_allowed(kind):
-            if is_paused() and k not in _held:
+            stopped, paused = check_run_state()
+            if paused and k not in _held:
                 _held.append(k) #resume presses it with the other held keys
+            elif not stopped and not paused and k not in _withheld:
+                _withheld.append(k) #nothing went down, so the wait that follows must not charge for it
             return
+        if k in _withheld:
+            _withheld.remove(k)
         #for some reason, the function key is sometimes held down, causing it to open the dock or enable dictation
         if sys.platform == "darwin":
             keyboard.keyUp('fn', False)
@@ -246,6 +282,8 @@ class keyboard:
         if k in _held:
             _held.remove(k)
             _noteKeyChange(k)
+        if k in _withheld:
+            _withheld.remove(k)
         keys.keyUp(k, _pause = pause)
 
     def press(self,key, delay = 0.02, cleanup = False, walkStep = False):
@@ -283,6 +321,8 @@ class keyboard:
         while traveledDistance < target_distance and prevTime-st < maxTime:
             stopped, paused = check_run_state()
             if stopped:
+                break
+            if _refused():
                 break
             if paused or virtual_display.stalled():
                 elapsed = _pausePoint()

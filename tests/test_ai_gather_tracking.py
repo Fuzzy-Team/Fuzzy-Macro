@@ -92,12 +92,15 @@ def _walk_loop_keyboard(clock, speed_at, run_state, *, tick=0.01, oversleep=0.0,
     cls = next(n for n in module if isinstance(n, ast.ClassDef) and n.name == "keyboard")
     methods = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("tileWait", "_walkDistance")]
     pause = [n for n in module if isinstance(n, ast.FunctionDef) and n.name == "_pausePoint"]
+    # a walk ends on keys the display held back, so it reads the module's own check and settle time
+    refused = [n for n in module if isinstance(n, ast.FunctionDef) and n.name == "_refused"]
+    settle = [n for n in module if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) == "REFUSED_SETTLE_SECONDS"]
     ns = dict(time=SimpleNamespace(perf_counter=clock, sleep=lambda s: clock.advance(max(s, 1e-6) + oversleep)),
               WALK_TICK=tick, check_run_state=run_state, wait_while_paused=wait_while_paused, is_stopped=is_stopped,
               begin_walk_step=lambda _amount: None, raise_if_walk_blocked=lambda: None, walk_on_hold=contextlib.nullcontext,
-              keys=keys, _held=keys.held, virtual_display=SimpleNamespace(
+              keys=keys, _held=keys.held, _withheld=[], virtual_display=SimpleNamespace(
                   active=lambda: False, stalled=lambda: False, input_allowed=lambda kind: True))
-    exec(compile(ast.Module(body=pause + methods, type_ignores=[]), str(path), "exec"), ns)
+    exec(compile(ast.Module(body=pause + refused + settle + methods, type_ignores=[]), str(path), "exec"), ns)
     for method in methods:
         setattr(keys, method.name, ns[method.name].__get__(keys))
     keys.currentSpeed = current_speed
