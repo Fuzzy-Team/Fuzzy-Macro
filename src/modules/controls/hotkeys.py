@@ -5,6 +5,7 @@ from collections import defaultdict
 from pynput import keyboard
 import modules.controls.mouse as mouse
 from modules.controls.keyboard import keyboard as keyboardModule
+from modules.logging import terminal
 import modules.misc.settingsManager as settingsManager
 from modules.misc import messageBox
 
@@ -112,7 +113,7 @@ def release_inputs():
         try:
             release()
         except Exception as e:
-            print(f"Could not release inputs ({release.__name__}): {e}")
+            terminal.warn(f"Could not release inputs ({release.__name__}): {e}")
 
 
 def watch_for_hotkeys(run):
@@ -233,7 +234,7 @@ def watch_for_hotkeys(run):
                     elif run_value == 3:
                         gui_call("toggleHotbarBuffPause")
             except Exception as e:
-                print(f"Error in on_press: {e}")
+                terminal.warn(f"Error in on_press: {e}")
 
     def on_release(key):
         with key_lock:
@@ -242,21 +243,21 @@ def watch_for_hotkeys(run):
     def start_keyboard_listener():
         # pynput must start on the main thread on macOS
         if threading.current_thread() is not threading.main_thread():
-            print("Warning: Keyboard listener should be started on main thread on macOS")
+            terminal.warn("Keyboard listener should be started on main thread on macOS")
         try:
             listener = keyboard.Listener(on_press=on_press, on_release=on_release)
             listener.start()
             return listener
         except Exception as e:
-            print(f"Failed to start keyboard listener: {e}")
+            terminal.error(f"Failed to start keyboard listener: {e}")
 
         def retry():
             time.sleep(1)
             try:
                 keyboard.Listener(on_press=on_press, on_release=on_release).start()
-                print("Keyboard listener restarted successfully")
+                terminal.info("Keyboard listener restarted successfully")
             except Exception as e:
-                print(f"Failed to restart keyboard listener: {e}")
+                terminal.error(f"Failed to restart keyboard listener: {e}")
 
         threading.Thread(target=retry, daemon=True).start()
 

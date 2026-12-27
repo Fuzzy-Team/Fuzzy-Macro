@@ -15,6 +15,9 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'fields': ['pine tree', 'sunflower', 'dandelion', 'pine tree', 'sunflower'],
  # each gather-list entry's own field settings, by index. Filled from the field settings when an entry is added
  'fields_settings': [],
+ # the settings each entry had in the other fields it was set to, by index and then field name.
+ # {} marks a field whose settings were edited and are still in fields_settings
+ 'fields_remembered': [],
  'wealth_clock': False,
  'honey_dispenser': False,
  'blueberry_dispenser': False,

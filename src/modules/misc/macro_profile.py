@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager
+from modules.logging import terminal
 
 try:
     import fcntl
@@ -147,6 +148,55 @@ def setting_problem(key, value):
     return None
 
 
+def repair_remembered(remembered):
+    """Remembered gather-list settings with anything unreadable dropped, such as an edited settings file or import."""
+    return [{field: entry for field, entry in kept.items() if isinstance(entry, dict)} if isinstance(kept, dict) else {}
+            for kept in remembered] if isinstance(remembered, list) else []
+
+
+def _entry_values(settings):
+    """A gather-list entry's settings to compare. The Gather page saves pine_dupe_detection in lowercase,
+    and pattern_presets change on saves that change nothing else."""
+    return {key: str(value).lower() if key == "pine_dupe_detection" else value
+            for key, value in settings.items() if key != "pattern_presets"}
+
+
+def _same_entry_values(entry, other):
+    """Whether every setting in entry has the same value in other. Keys only other has are leftovers
+    the Gather page doesn't send, so losing them isn't a change."""
+    other = _entry_values(other)
+    return all(key in other and other[key] == value for key, value in _entry_values(entry).items())
+
+
+def _kept_fields(remembered, index):
+    remembered.extend({} for _ in range(index + 1 - len(remembered)))
+    return remembered[index]
+
+
+def mark_entry_edited(remembered, index, field, before, entry, field_settings):
+    """Record in remembered that a gather-list entry was edited in field: {} until it leaves the field.
+    A save that changes nothing isn't an edit, and one that goes back to the field's settings undoes it."""
+    kept = _kept_fields(remembered, index)
+    if _same_entry_values(entry, before):
+        return
+    if _same_entry_values(entry, field_settings):
+        kept.pop(field, None)
+    else:
+        kept[field] = {}
+
+
+def switch_entry_field(remembered, index, old_field, entry, field, field_settings, restore=True):
+    """The settings a gather-list entry takes when it moves from old_field to field: the ones it last had
+    there, or the field's own. An entry edited in old_field is kept in remembered, which is updated in place."""
+    kept = _kept_fields(remembered, index)
+    if kept.get(old_field) == {}:
+        kept[old_field] = copy.deepcopy(entry)
+    own = kept.get(field) if restore else None
+    if own:
+        kept[field] = {}
+    return copy.deepcopy(own or field_settings[field])
+
+
 def format_settings(data):
     """The key=value lines of a settings file. Every settings writer goes through this."""
     lines = []
@@ -176,7 +226,7 @@ class MacroProfileStore:
     # them: each profile stores how many have run, so the version bumps by itself.
     # The priority step runs a second time to add the quest giver tasks introduced after it first ran.
     MIGRATIONS = ("_migrate_legacy_settings", "_migrate_priority_tasks", "_migrate_priority_tasks",
-                  "_migrate_gather_entry_settings", "_migrate_hive_skin_toggle")
+                  "_migrate_gather_entry_settings", "_migrate_hive_skin_toggle", "_migrate_edited_gather_entries")
     # Gather patterns that lost their version suffix. Saved and imported `shape` values are mapped on load.
     PATTERN_RENAMES = {"bamb_dupe_v11": "bamb_dupe", "pine_dupe_v12": "pine_dupe", "octo_v4": "octo"}
 
@@ -198,7 +248,7 @@ class MacroProfileStore:
             profile_dir = self._profile_dir(profile)
             os.makedirs(profile_dir, exist_ok=True)
             for warning in warnings:
-                print(f"Warning: Macro Profile '{profile}': {warning}")
+                terminal.warn(f"Macro Profile '{profile}': {warning}")
 
             # Migrations wait until every file reads, so a half-read profile is never migrated.
             pending = () if errors else self.MIGRATIONS[self._migrated_version(profile):]
@@ -433,6 +483,8 @@ class MacroProfileStore:
             for key in missing:
                 data[key] = copy.deepcopy(defaults[key])
             changed.append(bool(missing))
+        if "fields_remembered" in profile_data:
+            profile_data["fields_remembered"] = repair_remembered(profile_data["fields_remembered"])
         return profile_data, general_data, tuple(changed)
 
     def _migrate_legacy_settings(self, profile_data, general_data, fields_data):
@@ -541,23 +593,44 @@ class MacroProfileStore:
             profile_data["sticker_stack_keep"] = [name for name in kept if not name.lower().endswith(" hive skin")]
         return True, False
 
+    @staticmethod
+    def _migrate_edited_gather_entries(profile_data, general_data, fields_data):
+        """Edits to gather-list entries weren't recorded before, so an entry that differs from its field counts as edited."""
+        remembered = profile_data.get("fields_remembered") or []
+        entries = list(zip(profile_data.get("fields") or [], profile_data.get("fields_settings") or []))
+        added = [{field: {}} if entry and not _same_entry_values(entry, fields_data.get(field, {})) else {}
+                 for field, entry in entries[len(remembered):]]
+        profile_data["fields_remembered"] = remembered + added
+        return bool(added), False
+
+    def _set_gather_entry(self, profile_data, fields_data, index, field, settings):
+        """Set an entry's settings, recording the edit. Returns the settings to write."""
+        entries = list(profile_data.get("fields_settings") or [])
+        entries.extend({} for _ in range(len(profile_data["fields"]) - len(entries)))
+        remembered = copy.deepcopy(profile_data.get("fields_remembered") or [])
+        field_settings = fields_data.get(field, {})
+        own = entries[index] if isinstance(entries[index], dict) else {}
+        before = self._normalize_field(field, copy.deepcopy({**field_settings, **own}))
+        entries[index] = self._normalize_field(field, settings)
+        mark_entry_edited(remembered, index, field, before, entries[index], field_settings)
+        profile_data["fields_settings"] = entries[:len(profile_data["fields"])]
+        profile_data["fields_remembered"] = remembered
+        return ["fields_settings", "fields_remembered"]
+
     def save_gather_entry(self, profile, index, field, settings):
         """Save one gather-list entry's settings. Refused if the entry is no longer in that field,
         so a stale page can't write over an entry that was moved or removed."""
         if not isinstance(settings, dict):
             raise MacroProfileValidationError("fields_settings", "entry settings must be an object")
         with self._lock, self._file_lock(profile):
-            profile_data, _, errors, _, _ = self._read_settings(profile)
+            profile_data, _, fields_data, errors, _, _ = self._read_and_normalize(profile)
             self._refuse_overwrite(errors, self.PROFILE_FILE)
             fields = profile_data.get("fields", [])
             if not isinstance(index, int) or not 0 <= index < len(fields) or fields[index] != field:
                 raise MacroProfileError(f"Gather field {index + 1 if isinstance(index, int) else index} is no longer {field}")
-            entries = list(profile_data.get("fields_settings") or [])
-            entries.extend({} for _ in range(len(fields) - len(entries)))
-            entries[index] = self._normalize_field(field, settings)
-            profile_data["fields_settings"] = entries[:len(fields)]
+            changed = self._set_gather_entry(profile_data, fields_data, index, field, settings)
             self._write_file(os.path.join(self._profile_dir(profile), self.PROFILE_FILE), profile_data,
-                             changed=("fields_settings",))
+                             changed=changed)
 
     def update_gather_entry(self, profile, index, field, updater, extend=False):
         """Read, transform, and save one gather-list entry under lock so concurrent edits are kept.
@@ -569,7 +642,7 @@ class MacroProfileStore:
             profile_data, _, fields_data, errors, _, _ = self._read_and_normalize(profile)
             self._refuse_overwrite(errors, self.PROFILE_FILE, self.FIELDS_FILE)
             fields = profile_data.get("fields", [])
-            changed = ["fields_settings"]
+            changed = []
             if extend and index >= len(fields) and field == "sunflower":
                 size = index + 1
                 enabled = list(profile_data.get("fields_enabled") or [])
@@ -577,18 +650,16 @@ class MacroProfileStore:
                 if len(enabled) < size:
                     profile_data["fields_enabled"] = enabled + [False] * (size - len(enabled))
                     changed.append("fields_enabled")
-                changed.insert(0, "fields")
+                changed.append("fields")
             if index >= len(fields) or fields[index] != field:
                 raise MacroProfileError(f"Gather field {index + 1} is no longer {field}")
             entries = list(profile_data.get("fields_settings") or [])
-            entries.extend({} for _ in range(len(fields) - len(entries)))
-            own = entries[index] if isinstance(entries[index], dict) else {}
+            own = entries[index] if index < len(entries) and isinstance(entries[index], dict) else {}
             existing = {**fields_data.get(field, {}), **own}
             updated = updater(copy.deepcopy(existing))
             if not isinstance(updated, dict):
                 raise MacroProfileValidationError("fields_settings", "entry settings must be an object")
-            entries[index] = self._normalize_field(field, updated)
-            profile_data["fields_settings"] = entries[:len(fields)]
+            changed += self._set_gather_entry(profile_data, fields_data, index, field, updated)
             self._write_file(os.path.join(self._profile_dir(profile), self.PROFILE_FILE), profile_data,
                              changed=tuple(changed))
 
@@ -633,11 +704,18 @@ class MacroProfileStore:
             enabled[index] = bool(task_enabled)
             if requested_field != current_field:
                 fields[index] = requested_field
-                entries[index] = copy.deepcopy(fields_data[requested_field])
+                remembered = copy.deepcopy(profile_data.get("fields_remembered") or [])
+                entries[index] = switch_entry_field(remembered, index, current_field, entries[index],
+                                                    requested_field, fields_data)
+                profile_data["fields_remembered"] = remembered
+                changed.append("fields_remembered")
                 if "fields" not in changed:
                     changed.append("fields")
                 changed.append("fields_settings")
 
+            profile_data["fields"] = fields
+            profile_data["fields_enabled"] = enabled[:len(fields)]
+            profile_data["fields_settings"] = entries[:len(fields)]
             if shift_lock is not None or field_drift_compensation is not None:
                 own = entries[index] if isinstance(entries[index], dict) else {}
                 updated = {**copy.deepcopy(fields_data[requested_field]), **copy.deepcopy(own)}
@@ -645,13 +723,7 @@ class MacroProfileStore:
                     updated["shift_lock"] = bool(shift_lock)
                 if field_drift_compensation is not None:
                     updated["field_drift_compensation"] = bool(field_drift_compensation)
-                entries[index] = self._normalize_field(requested_field, updated)
-                if "fields_settings" not in changed:
-                    changed.append("fields_settings")
-
-            profile_data["fields"] = fields
-            profile_data["fields_enabled"] = enabled[:len(fields)]
-            profile_data["fields_settings"] = entries[:len(fields)]
+                changed += self._set_gather_entry(profile_data, fields_data, index, requested_field, updated)
             self._write_file(
                 os.path.join(self._profile_dir(profile), self.PROFILE_FILE),
                 profile_data,
@@ -773,6 +845,10 @@ class MacroProfileStore:
         if setting == "fields_settings" and (not isinstance(value, list)
                                              or not all(isinstance(entry, dict) for entry in value)):
             raise MacroProfileValidationError(setting, "expected a list of field settings")
+
+        if setting == "fields_remembered" and (not isinstance(value, list) or not all(
+                isinstance(kept, dict) and all(isinstance(entry, dict) for entry in kept.values()) for kept in value)):
+            raise MacroProfileValidationError(setting, "expected a list of settings by field")
 
         if setting in ("max_cannon_attempts", "cannon_hive_resync_attempts"):
             if not isinstance(value, int) or isinstance(value, bool):

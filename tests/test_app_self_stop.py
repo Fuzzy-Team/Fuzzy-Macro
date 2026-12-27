@@ -113,6 +113,7 @@ def runPlan(monkeypatch, tmp_path):
         monkeypatch.setattr(__import__(package, fromlist=["_"]), attribute, fake, raising=False)
     monkeypatch.setattr(keyboard, "keyboard", MagicMock())
     monkeypatch.setattr(logModule, "installCrashLog", lambda: None)
+    monkeypatch.setattr(app.terminal_log, "start", MagicMock(side_effect=FileExistsError))  # the app opens without a log
     monkeypatch.setattr(logModule, "log", lambda *a, **k: logger)
     monkeypatch.setattr(virtual_display, "DisplaySession", MagicMock())
     monkeypatch.setattr(screenData, "setScreenData", lambda: None)
