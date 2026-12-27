@@ -329,3 +329,161 @@ def test_imported_field_settings_can_still_be_saved(profiles, sections):
 def test_import_keeps_superscript_digits(profiles):
     message, loaded = import_profile(settings={"note": "²"}, fields={"sunflower": {"note": "².1"}})
     assert loaded["settings"]["note"] == "²" and "Left out" not in message
+
+
+@pytest.fixture
+def gather_profile(profiles, monkeypatch):
+    bundled_patterns = f"{settingsManager.getSettingsDir()}/defaults/patterns"
+    monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: bundled_patterns)
+    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
+    monkeypatch.setattr(settingsManager, "profileName", "default")
+    settingsManager.initializeMacroProfile()
+
+
+def test_gather_json_import_uses_exported_width_instead_of_slot_preset(gather_profile, monkeypatch):
+    source, target = settingsManager.loadSettings()["fields"][:2]
+    raw = settingsManager.exportFieldSettings(source, 0)
+    exported = json.loads(raw)["settings"]
+    assert "pattern_presets" not in exported
+
+    original = settingsManager.loadGatherEntry(1)
+    settingsManager.saveGatherEntry(1, target, {**original, "width": 5})
+    settingsManager.saveGatherEntry(1, target, {**settingsManager.loadGatherEntry(1), "shape": exported["shape"]})
+    settingsManager.saveGatherEntry(1, target, {**settingsManager.loadGatherEntry(1), "width": 6})
+    settingsManager.saveGatherEntry(1, target, {**settingsManager.loadGatherEntry(1), "shape": original["shape"]})
+    assert settingsManager.loadGatherEntry(1)["width"] == 5
+
+    result = settingsManager.importFieldSettings(target, raw, 1)
+    assert result["success"] and not result["missing_patterns"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    imported = settingsManager.loadGatherEntry(1)
+    assert imported["shape"] == exported["shape"]
+    assert imported["width"] == exported["width"]
+    assert imported["pattern_presets"][imported["shape"]]["width"] == exported["width"]
+    assert imported["pattern_presets"][original["shape"]]["width"] == 5
+    assert settingsManager.loadGatherEntry(0)["width"] == exported["width"]
+
+
+def test_gather_json_import_uses_exported_shift_lock_instead_of_nested_preset(gather_profile, monkeypatch):
+    source, target = settingsManager.loadSettings()["fields"][:2]
+    original = settingsManager.loadGatherEntry(0)
+    settingsManager.saveGatherEntry(0, source, original)
+    settingsManager.saveBasicGatherSlot(0, source, source, True, shift_lock=False)
+    raw = settingsManager.exportFieldSettings(source, 0)
+    exported = json.loads(raw)["settings"]
+    assert exported["shift_lock"] is False
+    assert exported["pattern_presets"][exported["shape"]]["shift_lock"] is True
+
+    result = settingsManager.importFieldSettings(target, raw, 1)
+    assert result["success"] and not result["missing_patterns"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    imported = settingsManager.loadGatherEntry(1)
+    assert imported["shape"] == exported["shape"]
+    assert imported["shift_lock"] is False
+    assert imported["pattern_presets"][imported["shape"]]["shift_lock"] is False
+
+
+def _save_gather_shape(field, shape, **changes):
+    current = settingsManager.loadGatherEntry(1)
+    preset = current.get("pattern_presets", {}).get(shape, {})
+    settingsManager.saveGatherEntry(1, field, {**current, **preset, "shape": shape, **changes})
+
+
+# Unedited Stump export from the bundled profile at 44e516cd25b5c4d6dd4910b9bbbeb28f87f5947a.
+LEGACY_STUMP_EXPORT = '''{
+  "shift_lock": false,
+  "field_drift_compensation": false,
+  "shape": "squares",
+  "size": "s",
+  "width": 2,
+  "invert_lr": false,
+  "invert_fb": false,
+  "turn": "right",
+  "turn_times": 2,
+  "mins": 8,
+  "backpack": 95,
+  "return": "walk",
+  "start_location": "lower right",
+  "distance": 3,
+  "goo": false,
+  "goo_interval": 3
+}'''
+
+
+def test_gather_json_import_keeps_infinite_gathering_omitted_from_legacy_export(gather_profile, monkeypatch):
+    target = settingsManager.loadSettings()["fields"][1]
+    outgoing = settingsManager.loadGatherEntry(1)["shape"]
+    _save_gather_shape(target, "squares")
+    _save_gather_shape(target, "squares", infinite_gather=True, width=6)
+    _save_gather_shape(target, outgoing)
+
+    result = settingsManager.importFieldSettings(target, LEGACY_STUMP_EXPORT, 1)
+    assert result["success"] and not result["missing_patterns"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    saved = settingsManager.loadGatherEntry(1)
+    assert (saved["shape"], saved["width"], saved["infinite_gather"]) == ("squares", 2, True)
+
+    _save_gather_shape(target, outgoing)
+    _save_gather_shape(target, "squares")
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    restored = settingsManager.loadGatherEntry(1)
+    assert (restored["width"], restored["infinite_gather"]) == (2, True)
+
+
+def test_gather_json_import_only_overrides_options_present_in_partial_presets(gather_profile, monkeypatch):
+    target = settingsManager.loadSettings()["fields"][1]
+    outgoing = settingsManager.loadGatherEntry(1)["shape"]
+    _save_gather_shape(target, "lines")
+    _save_gather_shape(target, "lines", width=6, mins=16, infinite_gather=True)
+    _save_gather_shape(target, outgoing)
+
+    raw = json.dumps({"metadata": {}, "settings": {
+        "shape": "lines", "width": "5", "pattern_presets": {"lines": {"width": "7", "mins": "12"}},
+    }})
+    result = settingsManager.importFieldSettings(target, raw, 1)
+    assert result["success"] and not result["missing_patterns"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    saved = settingsManager.loadGatherEntry(1)
+    for actual in (saved, saved["pattern_presets"]["lines"]):
+        assert (actual["width"], actual["mins"], actual["infinite_gather"]) == (5, 12, True)
+
+
+def test_gather_json_import_preserves_omitted_active_setting_on_same_shape(gather_profile, monkeypatch):
+    target = settingsManager.loadSettings()["fields"][1]
+    shape = settingsManager.loadGatherEntry(1)["shape"]
+    _save_gather_shape(target, shape, shift_lock=False)
+    settingsManager.saveBasicGatherSlot(1, target, target, True, shift_lock=True)
+
+    result = settingsManager.importFieldSettings(target, json.dumps({"shape": shape, "width": 6}), 1)
+    assert result["success"] and not result["missing_patterns"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    saved = settingsManager.loadGatherEntry(1)
+    assert saved["width"] == 6
+    assert saved["shift_lock"] is True
+    assert saved["pattern_presets"][shape]["shift_lock"] is True
+
+
+def test_gather_json_import_matches_nested_preset_for_renamed_shape(gather_profile, monkeypatch):
+    target = settingsManager.loadSettings()["fields"][1]
+    raw = json.dumps({"shape": "octo_v4", "pattern_presets": {"octo_v4": {"width": "7"}}})
+    result = settingsManager.importFieldSettings(target, raw, 1)
+    assert result["success"] and not result["missing_patterns"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    saved = settingsManager.loadGatherEntry(1)
+    assert (saved["shape"], saved["width"]) == ("octo", 7)
+    assert saved["pattern_presets"]["octo"]["width"] == 7
+
+
+def test_gather_json_import_without_a_shape_keeps_the_slot_shape(gather_profile, monkeypatch):
+    target = settingsManager.loadSettings()["fields"][1]
+    default_shape = settingsManager.loadGatherEntry(1)["shape"]
+    _save_gather_shape(target, "lines", mins=16)
+
+    result = settingsManager.importFieldSettings(target, json.dumps({"width": 6}), 1)
+
+    assert result["success"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    saved = settingsManager.loadGatherEntry(1)
+    assert default_shape != "lines"
+    assert (saved["shape"], saved["width"], saved["mins"]) == ("lines", 6, 16)
+    assert saved["pattern_presets"]["lines"]["width"] == 6
