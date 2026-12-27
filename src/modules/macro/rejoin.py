@@ -502,6 +502,8 @@ class RejoinMixin:
         self.questMenuOpen = False
         self.location = "spawn"
         self.cannonFromHive = False
+        # Until a hive is claimed, resets only count as missing one when this join is meant to claim it.
+        self.resetsWithoutHive = 0 if claimHive and not nightOnly else None
         placeId = str(placeId or MAIN_GAME_PLACE_ID)
         privateServerLinks = self._getRejoinServerLinks(usePrivateServer)
         self.logger.webhook("",rejoinMsg, "dark brown")
@@ -1009,6 +1011,7 @@ class RejoinMixin:
                 continue
 
             self.hiveClaimMisses = 0
+            self.resetsWithoutHive = 0
             self.logger.webhook("", f"Claimed hive {newHiveNumber}", "bright green", "screen", ping_category="ping_critical_errors")
             self.setdat["hive_number"] = newHiveNumber
             settingsManager.saveGeneralSetting("hive_number", newHiveNumber)
