@@ -14,7 +14,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from modules.controls.sleep import is_stopped
+from modules.controls.sleep import is_paused, is_stopped
 from modules.logging import app_log, terminal
 from modules.misc.modelManager import CoreMLModel, import_coreml
 
@@ -1886,6 +1886,7 @@ def parse_size_and_width(size, sizeword, width):
 def shutdown_runtime(runtime, debug_log_fn):
     workers = (runtime.get("scanner_thread"), runtime.get("sprinkler_scanner_thread"), runtime.get("capture_thread"))
     stop_all_scanner_threads(runtime)
+    stop_live_overlay()
     # Either scanner can anchor, and a late capture can feed an old frame to a new scan.
     if any(worker is not None and worker.is_alive() for worker in workers):
         runtime["_retired"] = True
@@ -2318,9 +2319,22 @@ def publish_live_overlay(runtime, enabled, detections, target, labels, ignored_t
         if sprinkler:
             name = str(seen.get("label") or "Sprinkler")
             boxes.append((*sprinkler[:4], name if name == "Sprinkler" else f"{name} Sprinkler", sprinkler[5]))
-        overlay.publish(capture_origin(capture), (width, height), boxes)
+        stop_event = runtime.get("scanner_stop_event")
+        # The scanner carries on through a pause, so the boxes are held back here and time out.
+        overlay.publish(capture_origin(capture), (width, height), boxes,
+                        wanted=lambda: not (scan_stopped(stop_event) or is_stopped() or is_paused()))
     except Exception:
         # The overlay is cosmetic; a display or capture hiccup must not stop gathering.
+        pass
+
+
+def stop_live_overlay():
+    """End the overlay's helper process, if this gather started one."""
+    try:
+        from modules.screen import overlay
+        overlay.stop()
+    except Exception:
+        # The overlay is cosmetic; failing to close it must not break the gather's cleanup.
         pass
 
 

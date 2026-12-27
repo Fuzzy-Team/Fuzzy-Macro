@@ -438,6 +438,33 @@ def _load_ignore_rules(extracted, destination=None):
         return None
 
 
+_PROFILE_EXPORT_READ_LIMIT = 1024 * 1024
+
+
+def _profile_export_status(path):
+    """Return whether this is a profile export, or None if classification ran out of budget."""
+    # The updater can be refreshed ahead of the installed settings code.
+    with open(path, "rb") as fh:
+        content = fh.read(_PROFILE_EXPORT_READ_LIMIT + 1)
+    if len(content) > _PROFILE_EXPORT_READ_LIMIT:
+        return None
+    try:
+        # Some editors add a byte order mark, and the profile import still accepts such a file.
+        data = json.loads(content.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    except (ValueError, RecursionError):
+        return None
+    return (
+        isinstance(data, dict)
+        and all(isinstance(data.get(key), str) and data[key] for key in ("profile_name", "export_date", "version"))
+        and all(isinstance(data.get(key), dict) for key in ("settings", "fields"))
+        # The first exporter used the literal version "1.0" and omitted generalsettings.
+        and (isinstance(data.get("generalsettings"), dict)
+             or (data["version"] == "1.0" and "generalsettings" not in data))
+    )
+
+
 def _remove_obsolete_files(
     extracted, destination, protected_folders, old_manifest, new_manifest,
     ignore_rule_sets, progress_callback=None,
@@ -474,6 +501,12 @@ def _remove_obsolete_files(
         if current_path is None:
             continue
         try:
+            if "/" not in relative_path and relative_path.lower().endswith(".json"):
+                profile_export = _profile_export_status(current_path)
+                if profile_export is not False:
+                    kind = "exported profile" if profile_export else "unclassified JSON"
+                    terminal.info(f"Kept {kind} {relative_path}", "updater")
+                    continue
             # A file may have changed since the pre-copy scan. Leave it alone.
             if _git_blob_sha(current_path) != old_manifest[relative_path]:
                 terminal.info(f"Kept file changed during update {relative_path}", "updater")

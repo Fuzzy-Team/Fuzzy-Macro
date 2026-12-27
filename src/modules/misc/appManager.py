@@ -1,6 +1,7 @@
 import ctypes
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -312,6 +313,93 @@ def closeApp(app):
             if time.monotonic() >= deadline:
                 raise RuntimeError("{} did not exit. Close it before restarting the macro.".format(app))
             time.sleep(0.1)
+
+def _sessionIdWin(pid):
+    session = ctypes.c_ulong()
+    return session.value if ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(session)) else None
+
+def robloxPlayers():
+    """This user's Roblox players as (pid, start time), so a later close can't reach anything started since."""
+    import psutil
+    if sys.platform == "darwin":
+        names = {"robloxplayer"}
+        mine = lambda process: process.uids().real == os.getuid()
+    elif sys.platform == "win32":
+        names = {exe.lower() for exe in ROBLOX_EXES}
+        session = _sessionIdWin(os.getpid())
+        if session is None:
+            return set() # unknown would match every process whose session can't be read either
+        mine = lambda process: _sessionIdWin(process.pid) == session
+    else:
+        return set()
+    players = set()
+    for pid in psutil.pids():
+        try:
+            #a new object each time: process_iter can keep the name and start time of a reused pid
+            process = psutil.Process(pid)
+            if process.name().lower() in names and mine(process):
+                players.add((pid, process.create_time()))
+        except psutil.Error:
+            pass # it closed, or belongs to someone else
+    return players
+
+def quitRobloxPlayers(players, hold, stopped):
+    """Close these robloxPlayers(): ask them to quit, wait briefly, then force them.
+    hold() waits out a pause and returns True on Stop, which leaves them open; stopped() cuts a wait short."""
+    if sys.platform == "darwin":
+        def ask(pid):
+            #by pid: "quit application" would also reach a Roblox the user has opened since
+            from AppKit import NSRunningApplication
+            app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+            if app is not None:
+                app.terminate()
+        #a background copy stuck on its settings ignores the quit request but ends on SIGTERM
+        forces = [lambda pid, number=number: os.kill(pid, number) for number in (signal.SIGTERM, signal.SIGKILL)]
+    elif sys.platform == "win32":
+        def taskkill(*args):
+            subprocess.run(["taskkill", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+        def ask(pid):
+            taskkill("/PID", str(pid))
+        forces = [lambda pid: taskkill("/F", "/PID", str(pid))]
+    else:
+        return
+
+    def left():
+        return [pid for pid, _ in players & robloxPlayers()]
+
+    def exited():
+        deadline = time.monotonic() + 5
+        while left():
+            if stopped() or time.monotonic() >= deadline:
+                return False
+            time.sleep(0.25)
+        return True
+
+    try:
+        if hold() or not left():
+            return
+        if sys.platform == "win32":
+            noteOpenRoblox()
+        for step in (ask, *forces):
+            for pid in left():
+                if hold():
+                    return
+                if pid not in left(): # it closed during a pause
+                    continue
+                #one process refusing, such as a reused pid, must not leave the others open
+                try:
+                    step(pid)
+                except ProcessLookupError:
+                    pass
+                except (OSError, subprocess.SubprocessError) as error:
+                    terminal.warn(f"Could not close Roblox: {error}")
+            if exited() or hold():
+                return
+        if not stopped():
+            terminal.warn("Roblox did not exit")
+    except (OSError, subprocess.SubprocessError) as error:
+        terminal.warn(f"Could not close Roblox: {error}")
 
 def getWindowSize(windowName):
     if virtual_display.active() and "roblox" in windowName.lower():

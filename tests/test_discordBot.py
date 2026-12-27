@@ -1,4 +1,8 @@
+import asyncio
 import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 from hypothesis import given, example, strategies as st
 
@@ -139,6 +143,95 @@ def test_help_alt_sync_field_fits_a_discord_embed_field():
     from modules.discord_bot.discordBot import TAD_ALT_SYNC_HELP_SUMMARY
 
     assert 0 < len(TAD_ALT_SYNC_HELP_SUMMARY) <= 1024
+
+
+@pytest.fixture(name="tasklist_reply")
+def capture_tasklist_reply(monkeypatch):
+    from modules.discord_bot import discordBot
+
+    # Register the real commands without opening a connection or patching Discord's response classes.
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    bots = []
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    status = SimpleNamespace(value="")
+    discordBot.discordBot("offline", run=None, status=status, skipTask=None)
+    command = bots[0].tree.get_command("tasklist")
+
+    def reply(settings, current=""):
+        monkeypatch.setattr(discordBot, "get_cached_settings", lambda: settings)
+        status.value = current
+        send = AsyncMock()
+        asyncio.run(command.callback(SimpleNamespace(response=SimpleNamespace(send_message=send))))
+        send.assert_awaited_once()
+        assert "embed" in send.await_args.kwargs, send.await_args
+        return send.await_args.kwargs["embed"]
+
+    return reply
+
+
+@pytest.mark.parametrize("enabled", [[False, True], [True, False], [True, True]],
+                         ids=["later-enabled", "first-enabled", "both-enabled"])
+def test_tasklist_shows_a_repeated_field_once_if_any_slot_is_enabled(tasklist_reply, enabled):
+    embed = tasklist_reply({
+        "task_priority_order": ["gather_rose"],
+        "fields": ["rose", "rose"],
+        "fields_enabled": enabled,
+    })
+
+    assert embed.description == "⏭️ 1. Gather: Rose"
+    assert {field.name: field.value for field in embed.fields} == {
+        "Macro Mode": "Normal", "Enabled Tasks": "1", "Current": "None", "Next": "Gather: Rose",
+    }
+
+
+@pytest.mark.parametrize("enabled", [[False, False], [False], [False, False, True]],
+                         ids=["both-disabled", "flag-missing", "extra-flag"])
+def test_tasklist_omits_a_repeated_field_with_no_enabled_slot(tasklist_reply, enabled):
+    embed = tasklist_reply({
+        "task_list": ["gather_rose"], "fields": ["rose", "rose"], "fields_enabled": enabled,
+    })
+
+    assert embed.description == "No enabled tasks found for the current configuration."
+
+
+def test_tasklist_keeps_priority_order_and_current_next_markers(tasklist_reply):
+    settings = {
+        "task_list": ["gather_pine_tree", "collect_wealth_clock", "gather_rose", "gather_clover"],
+        "task_queue": ["gather_clover"],
+        "task_priority_order": ["gather_clover"],
+        "fields": ["rose", "clover", "rose", "pine tree"],
+        "fields_enabled": [False, True, True, True],
+        "wealth_clock": True,
+    }
+    embed = tasklist_reply(settings, current="collect_wealth_clock")
+
+    assert embed.description.splitlines() == [
+        "• 1. Gather: Pine Tree", "🟢 2. Collect: Wealth Clock", "⏭️ 3. Gather: Rose", "• 4. Gather: Clover",
+    ]
+
+
+@pytest.mark.parametrize(("mode", "order", "expected"), [
+    ("quest", ["gather_rose", "quest_science_bear", "quest_brown_bear"], "Quest: Science Bear"),
+    ("quest", ["gather_rose"], "Quest: Science Bear"),
+    ("field", ["collect_wealth_clock"], "Gather: Rose"),
+    ("boost", ["collect_wealth_clock", "gather_rose"], "Gather: Rose"),
+    ("bug", ["gather_rose"], "Kill: Ladybug"),
+    ("resources", ["gather_rose", "collect_wealth_clock"], "Collect: Wealth Clock"),
+    ("alt", ["gather_rose"], "Gather: Pine Tree"),
+    ("vic", ["gather_rose"], "Vic Hop"),
+])
+def test_tasklist_keeps_other_modes_selection(tasklist_reply, mode, order, expected):
+    embed = tasklist_reply({
+        "macro_mode": mode,
+        "task_queue": order,
+        "fields": ["rose"],
+        "fields_enabled": [True],
+        "science_bear_quest": True,
+        "ladybug": True,
+        "wealth_clock": True,
+    })
+
+    assert embed.description == f"⏭️ 1. {expected}"
 
 
 @pytest.fixture

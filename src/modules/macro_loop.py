@@ -1568,7 +1568,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             if mainField:
                                 runTask(macro.gather, args=(mainField,), resetAfter=False)
                                 break
-                            runTask(macro.gather, args=(entryField, entrySettings), resetAfter=False)
+                            runTask(macro.gather, args=(entryField, entrySettings, None, None, None, True), resetAfter=False)
                     executedTasks.add(taskId)
 
             if not executedTasks and not taskCompleted:
@@ -1984,7 +1984,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             if mainField:
                                 runTask(macro.gather, args=(mainField,), resetAfter=False)
                                 break
-                            runTask(macro.gather, args=(entryField, entrySettings), resetAfter=False)
+                            runTask(macro.gather, args=(entryField, entrySettings, None, None, None, True), resetAfter=False)
                     executedTasks.add(taskId)
                     return True
                 
@@ -2149,10 +2149,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 return planterObj
                         return None
 
-                    def estimateNectarGain(planterObj, growTimeSeconds):
-                        growTimeSeconds = max(0, growTimeSeconds)
-                        return min(100.0, round((growTimeSeconds * planterObj["nectar_bonus"] * planterObj["grow_bonus"] / 864), 1))
-
                     def getEffectiveNaturalGrowTimeSeconds(fieldName, planterObj):
                         return max(0.0, (planterObj["grow_time"] + getFieldDegradationHours(fieldName)) * 60 * 60)
 
@@ -2179,7 +2175,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             if normalized["placed_time"] <= 0 and normalized["harvest_time"] > 0:
                                 normalized["placed_time"] = max(0, normalized["harvest_time"] - normalized["grow_duration"])
                             if normalized["nectar_est_percent"] <= 0:
-                                normalized["nectar_est_percent"] = estimateNectarGain(ranking, normalized["grow_duration"])
+                                normalized["nectar_est_percent"] = planterPlan.estimateNectarGain(ranking, normalized["grow_duration"])
 
                         return normalized
 
@@ -2319,7 +2315,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             "grow_duration": finalGrowTime,
                             "harvest_time": planterHarvestTime,
                             "placed_time": now,
-                            "nectar_est_percent": estimateNectarGain(planterObj, finalGrowTime),
+                            "nectar_est_percent": planterPlan.estimateNectarGain(planterObj, finalGrowTime),
                             "natural_grow_duration": naturalGrowTimeSeconds,
                             "aligned_harvest_time": alignedTime
                         }
@@ -2781,7 +2777,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                     harvest_time=scheduled,
                                     scheduled=True,
                                     grow_duration=growSeconds,
-                                    nectar_est_percent=estimateNectarGain(
+                                    nectar_est_percent=planterPlan.estimateNectarGain(
                                         candidate["planter_obj"], min(growSeconds, placementPlan["natural_grow_duration"])),
                                 )
                             savePlacedPlanter(slot, candidate["field"], candidate["planter_obj"], candidate["nectar"], placementPlan)
