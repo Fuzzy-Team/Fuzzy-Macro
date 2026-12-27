@@ -758,7 +758,7 @@ class CollectiblesMixin:
                 bluetexts = ""
                 #get the blue texts 4 times to avoid missing the field
                 for _ in range(4):
-                    bluetexts += ocr.readBlueText().lower() + "\n"
+                    bluetexts += ocr.readBlueText(self.robloxWindow).lower() + "\n"
                 # Reuse AFB parsing logic to robustly detect boosted field names, but only let it
                 # match fields this booster can boost so another field name in the feed can't win.
                 candidateFields = fieldBoosterCandidateFields.get(objective, list(startLocationDimensions.keys()))
