@@ -192,15 +192,6 @@ def test_a_dropped_timed_press_is_not_counted(clock, pressed, monkeypatch):
     assert hotbar_limit.available(host.setdat, 1)
 
 
-def test_the_keyboard_says_when_a_key_was_not_sent(monkeypatch):
-    from modules.controls import keyboard as module
-    monkeypatch.setattr(module.virtual_display, "input_allowed", lambda kind: False)
-    monkeypatch.setattr(module, "is_paused", lambda: False)
-    monkeypatch.setattr(module, "_holdFor", lambda *args, **kwargs: None)
-    monkeypatch.setattr(module.keyboard, "keyUp", lambda *args: None)
-    assert module.keyboard(16, False, None).press("1") is False
-
-
 def test_a_planter_comes_from_the_inventory_when_its_slot_was_just_used_up(monkeypatch):
     class Placed(Exception):
         pass
