@@ -49,9 +49,13 @@ class HasteCompensationRevamped():
         self._lastSteadyHaste = 0
         self._lastSteadyIcons = 0
         self._lastSteadyTime = 0.0
+        # elsewhere the white line is searched for, and the figure confirms what was found
+        self.runnerFigure = None
         if sys.platform == "win32" and not self.robloxWindow.isRetina:
             self.hasteFigure = self._loadHasteFigure()
             self.windowsDigitTemplates = self._loadWindowsDigitTemplates()
+        else:
+            self.runnerFigure = self._loadHasteFigure()
 
     def _loadWindowsDigitTemplates(self):
         kernel = np.ones((3, 3), np.uint8)
@@ -132,6 +136,56 @@ class HasteCompensationRevamped():
                 icons.append(int(xs[i]))
         return sorted(icons)
 
+    def findRunner(self, screen, lineX):
+        """Left edge of the haste icon whose white line was found at lineX, or None without its running figure.
+        Plain scenery has the line too."""
+        scale = int(self.robloxWindow.multi)
+        line = lineX // scale
+        # nearly always the line is at the icon's left edge and the figure is clear, which is quick to confirm
+        lefts = np.arange(max(0, line - 6), line + 7)
+        fit, clear = self._scoreRunner(screen, lefts)
+        # a best fit at the end of this short range is only the side of one further along
+        if clear[fit.argmax()] >= 0.6 and abs(int(lefts[fit.argmax()]) - line) <= 4:
+            return lineX
+        # the line can be found anywhere along the icon
+        lefts = np.arange(max(0, line - 36), line + 8)
+        fit, clear = self._scoreRunner(screen, lefts)
+        # real icons score 0.29 or more, even popping in, and scenery 0.14 at most
+        if clear.max() < 0.2:
+            return None
+        left = int(lefts[fit.argmax()]) * scale
+        # the figure is only placed to the nearest point or so, and a line that close marks the icon's edge exactly
+        return lineX if abs(lineX - left) <= 4 * scale else left
+
+    def _scoreRunner(self, screen, lefts):
+        """How much of the running figure fits an icon at each of the left edges, in points,
+        and the same counting only the fits where something stands out around the figure."""
+        scale = int(self.robloxWindow.multi)
+        bodyY, bodyX, shade, (surroundY, surroundX) = self.runnerFigure
+        area = screen.crop((int(lefts[0]) * scale, 0, (int(lefts[-1]) + 38) * scale, 45 * scale))
+        strip = np.asarray(area, dtype=np.int16)[::scale, ::scale, :3]
+
+        tops = np.arange(2, 7)[:, None, None]
+        columns = (lefts - lefts[0])[None, :, None]
+        pixels = strip[tops + bodyY, columns + bodyX]
+        grey = pixels.mean(axis=3)
+        difference = grey - shade
+        # the icon dims from the top as haste runs out, so each row of the figure has its own brightness
+        rows, firsts = np.unique(bodyY, return_index=True)
+        dim = np.empty_like(difference)
+        level = np.empty(difference.shape[:2] + (len(rows),))
+        for i, (start, end) in enumerate(zip(firsts, [*firsts[1:], len(bodyY)])):
+            dim[:, :, start:end] = np.median(difference[:, :, start:end], axis=2, keepdims=True)
+            level[:, :, i] = np.median(grey[:, :, start:end], axis=2)
+        body = ((np.ptp(pixels, axis=3) <= 14) & (np.abs(difference - np.clip(dim, -60, 20)) <= 12)).mean(axis=2)
+        nearestRow = np.abs(surroundY[:, None] - rows[None, :]).argmin(axis=1)
+        around = strip[tops + surroundY, columns + surroundX]
+        outline = (np.abs(around - level[:, :, nearestRow, None]).max(axis=3) > 18).mean(axis=2)
+
+        # a shifted flat area can fit much of the figure with a sharper outline, so the outline only has to be there
+        # and the body alone places the icon
+        return body.max(axis=0), np.where(outline >= 0.5, body, 0).max(axis=0)
+
     def _loadNatroBuffBitmap(self, encoded):
         bitmap = bitmap_matcher.create_bitmap_from_base64(encoded)
         if self.robloxWindow.isRetina:
@@ -195,22 +249,23 @@ class HasteCompensationRevamped():
         tile = np.asarray(screen)[25:42, hasteX:hasteX + 38, :3]
         white = (tile.min(axis=2) >= 190).astype(np.uint8)
         #the x in front of the number is 9 tall
-        return self._countFromDigits(self._findDigits(white, (11, 13), 10, 20), self.digitMasks, 4)
+        return self._countFromDigits(self._findDigits(white, (11, 13), 10, 20, 12), self.digitMasks, 4)
 
     def readRetinaCount(self, screen, hasteX):
         """The number is drawn in #f3f3f3, a shade the icon itself doesn't use."""
         tile = np.asarray(screen, dtype=np.int16)[:, hasteX:hasteX + 76, :3]
         white = (np.abs(tile - 243).max(axis=2) <= 1).astype(np.uint8)
         #the x in front of the number is lower
-        return self._countFromDigits(self._findDigits(white, (20, 27), 22, 60), self.countBitmaps, 8)
+        return self._countFromDigits(self._findDigits(white, (20, 27), 22, 60, 24), self.countBitmaps, 8)
 
-    def _findDigits(self, white, heights, maxWidth, minArea):
-        """Masks of the digits in white, left to right."""
+    def _findDigits(self, white, heights, maxWidth, minArea, minLeft):
+        """Masks of the digits in white, left to right. The icon's own number is on its right,
+        so anything left of minLeft belongs to a neighbour drawn over it."""
         count, labels, stats, _ = cv2.connectedComponentsWithStats(white, connectivity=8)
         digits = []
         for i in range(1, count):
             x, y, w, h, area = stats[i]
-            if heights[0] <= h <= heights[1] and w <= maxWidth and area >= minArea:
+            if x >= minLeft and heights[0] <= h <= heights[1] and w <= maxWidth and area >= minArea:
                 digits.append((x, labels[y:y+h, x:x+w] == i))
         return [digit for _, digit in sorted(digits, key=lambda found: found[0])]
 
@@ -304,7 +359,10 @@ class HasteCompensationRevamped():
             #can't find melody, so its haste
             if not (bitmap_matcher.find_bitmap_cython(screen, self.melodyBitmap, x=x+2, w=16*self.robloxWindow.multi, variance=2)
                     or self.isFadedMelody(screen, x)):
-                icons.append(res[0])
+                left = self.findRunner(screen, x)
+                # two lines can lead to the same icon, which must not count as Coconut Haste too
+                if left is not None and all(abs(left - other) >= 20 * self.robloxWindow.multi for other in icons):
+                    icons.append(left)
             #skip this buff, whether it is melody or haste
             x+= 40*self.robloxWindow.multi
 

@@ -216,11 +216,53 @@ def test_white_scenery_around_the_icons_is_not_haste(haste, standard_haste, row,
     reader.screenshotBuff = lambda: Image.fromarray(bar).convert("RGBA")
     assert reader.getHaste() == pytest.approx(29)
     # the time-left bar still counts on the icon's first and last row
+    icon = standard_tile(2)
+    icon[18:] = 240                                # no number
+    icon = icon.repeat(scale, axis=0).repeat(scale, axis=1)
+    icon[(icon == 240).all(axis=2)] = 238          # the only exact white left is the row painted below
     for iconRow in (4, 41):
         real = bar.copy()
+        real[4 * scale:42 * scale, 76 * scale:114 * scale] = icon
         real[iconRow * scale:(iconRow + 1) * scale, 76 * scale:114 * scale] = 240
         reader.screenshotBuff = lambda: Image.fromarray(real).convert("RGBA")
         assert reader.getHaste() == pytest.approx(31.9)
+
+
+def real_crop(name):
+    """Part of a 1920x1080 Mac buff bar."""
+    return np.asarray(Image.open(os.path.join(os.path.dirname(TILE), name)).convert("RGB"))
+
+
+def haste_on(reader, bar):
+    reader.screenshotBuff = lambda: Image.fromarray(bar).convert("RGBA")
+    return reader.getHaste()
+
+
+@pytest.mark.parametrize("top", (0, 48, 96))
+def test_real_white_scenery_is_not_haste(standard_haste, top):
+    """A pillar, a red and white sign and a white wall, each with the exact white of the time-left bar."""
+    scenery = real_crop("haste-scenery.png")[top:top + 48]
+    assert haste_on(standard_haste, scenery) == pytest.approx(29)
+    # nor is it a second haste icon, which would count as Coconut Haste
+    bar = np.hstack([scenery, np.zeros((48, 80, 3), np.uint8)])
+    bar[4:42, 140:178] = standard_tile(2)
+    assert haste_on(standard_haste, bar) == pytest.approx(29 * 1.2)
+
+
+def test_a_number_on_the_icon_drawn_over_haste_is_not_its_count(standard_haste):
+    """The x2 buff to the left covers part of the haste icon, which has no number itself."""
+    assert haste_on(standard_haste, real_crop("haste-covered.png")) == pytest.approx(31.9)
+
+
+# the first has a bear morph beside it, and its number is too small to read while it pops in
+@pytest.mark.parametrize("top, speed", ((0, (29 + 4) * 1.1), (48, 31.9)))
+def test_haste_is_found_while_small_or_over_scenery(standard_haste, top, speed):
+    """An icon that is popping in, and one with the scenery showing through."""
+    assert haste_on(standard_haste, real_crop("haste-popping-in.png")[top:top + 48]) == pytest.approx(speed)
+
+
+def test_haste_and_coconut_haste_side_by_side_are_both_found(standard_haste):
+    assert haste_on(standard_haste, real_crop("haste-coconut.png")) == pytest.approx((29 + 10) * 1.1)
 
 
 def report_haste(bar, multi):
