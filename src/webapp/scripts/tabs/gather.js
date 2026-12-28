@@ -243,6 +243,14 @@ function getFuzzyAITokenState(ranking) {
   }));
 }
 
+function getFuzzyAILootState(fieldName) {
+  const loot = lootTokens(fieldName);
+  return getFuzzyAITokenState({
+    preferred_tokens: loot.join(","),
+    ignored_tokens: fuzzyAITokenNames.filter((token) => !loot.includes(token)).join(","),
+  });
+}
+
 // each hive colour has its own order; edits are kept here until Save or Cancel
 let fuzzyAITokenDrafts = {};
 let fuzzyAITokenOwner = null;
@@ -255,13 +263,13 @@ function setFuzzyAITokenPending(pending) {
   const dialog = list?.closest(".token-dialog");
   if (dialog) dialog.inert = pending === "saving";
   if (list) list.inert = Boolean(pending);
-  for (const action of ["save", "select-all", "select-none"]) {
+  for (const action of ["save", "loot-only", "select-all", "select-none"]) {
     const button = document.getElementById(`${action}-fuzzy-ai-tokens-button`);
     if (button) button.disabled = Boolean(pending);
   }
 }
 
-async function showFuzzyAITokenColor(color) {
+async function showFuzzyAITokenColor(color, lootOnly = false) {
   if (fuzzyAITokenPending === "saving") return;
   const seq = ++fuzzyAITokenRenderSeq;
   const opening = color === undefined;
@@ -276,18 +284,20 @@ async function showFuzzyAITokenColor(color) {
       color = settings.ai_token_hive_color;
     }
     if (!fuzzyAITokenOwner) return;
-    return await renderFuzzyAITokenColor(color, seq);
+    return await renderFuzzyAITokenColor(color, seq, lootOnly);
   } catch (error) {
     if (seq !== fuzzyAITokenRenderSeq) return;
     if (opening) fuzzyAITokenOwner = null;
     console.error("Failed to load token settings:", error);
-    if (opening) alert("Could not load the saved token settings. Please try opening the token list again.");
+    alert(opening
+      ? "Could not load the saved token settings. Please try opening the token list again."
+      : "Could not update the token list, so it was not changed. Please try again.");
   } finally {
     if (seq === fuzzyAITokenRenderSeq) setFuzzyAITokenPending(null);
   }
 }
 
-async function renderFuzzyAITokenColor(color, seq) {
+async function renderFuzzyAITokenColor(color, seq, lootOnly) {
   const list = document.getElementById("fuzzy-ai-token-list");
   if (!list) return;
   const hive = HIVE_NAMES[color] ? color : "all";
@@ -295,7 +305,7 @@ async function renderFuzzyAITokenColor(color, seq) {
   if (shown) shown.tokens = readTokenRows(list);
 
   // clicking the colour that is already picked goes back to its preset
-  const reset = hive !== "all" && hive === list.dataset.hive;
+  const reset = !lootOnly && hive !== "all" && hive === list.dataset.hive;
   const draft = fuzzyAITokenDrafts[hive];
   const { fieldName } = fuzzyAITokenOwner;
   const preset = reset ? await eel.getFuzzyAITokenPreset(hive)() : null;
@@ -306,7 +316,10 @@ async function renderFuzzyAITokenColor(color, seq) {
   const rendered = await renderTokenRows(
     list,
     "fuzzy",
-    reset ? getFuzzyAITokenState(preset) : draft ? draft.tokens : getFuzzyAITokenState(ranking),
+    lootOnly ? getFuzzyAILootState(fieldName)
+      : reset ? getFuzzyAITokenState(preset)
+      : draft ? draft.tokens
+      : getFuzzyAITokenState(ranking),
     { ...TOKEN_GROUPS, ...LOOT_GROUP },
     hive,
     () => seq !== fuzzyAITokenRenderSeq
@@ -315,7 +328,7 @@ async function renderFuzzyAITokenColor(color, seq) {
   const tokens = readTokenRows(list);
   if (!draft) {
     fuzzyAITokenDrafts[hive] = { tokens, saved: JSON.stringify(tokens) };
-  } else if (reset) {
+  } else if (reset || lootOnly) {
     draft.tokens = tokens;
   }
   return seq;
@@ -871,6 +884,10 @@ $("#gather-placeholder")
   .on("click", "#save-fuzzy-ai-tokens-button", async (event) => {
     event.preventDefault();
     await saveFuzzyAITokenPopup();
+  })
+  .on("click", "#loot-only-fuzzy-ai-tokens-button", (event) => {
+    event.preventDefault();
+    showFuzzyAITokenColor(document.getElementById("fuzzy-ai-token-list").dataset.hive, true);
   })
   .on("click", "#select-all-fuzzy-ai-tokens-button, #select-none-fuzzy-ai-tokens-button", function(event) {
     event.preventDefault();

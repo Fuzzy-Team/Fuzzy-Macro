@@ -1,6 +1,7 @@
 """Task rules in the real task queue, against a stubbed macro."""
 from contextlib import nullcontext
 from copy import deepcopy
+from types import SimpleNamespace
 
 import pytest
 
@@ -337,9 +338,66 @@ def test_a_sprout_run_is_saved_before_the_task_ends(monkeypatch, tmp_path):
         return True
 
     settings = _settings(["collect_sprouts"], {"collect_sprouts": {"per_hour": 5}}, sprouts_enable=True)
-    _run(monkeypatch, tmp_path, settings, stubs={"collectSprouts": collectSprouts}, saved=saved)
+    _run(monkeypatch, tmp_path, settings, stubs={"collectSprouts": collectSprouts, "sproutBeansReady": lambda self: 1}, saved=saved)
     assert list(on_disk_mid_run) == ["collect_sprouts"]
     assert len(saved["collect_sprouts"]) == 1
+
+
+@pytest.mark.parametrize("used, night, moon, planted, waited", [
+    (0, False, True, 0, True), (0, True, True, 1, False), (2, True, True, 0, True),
+    (3, True, True, 0, True), (5, True, True, 0, True), (5, False, False, 0, True), (2, False, False, 1, False),
+], ids=["day", "night", "night's amount used", "night's amount lowered", "limit", "limit without moon sprouts", "beans left without moon sprouts"])
+def test_the_cooldown_field_runs_when_there_is_no_sprout_to_plant(monkeypatch, tmp_path, used, night, moon, planted, waited):
+    """Moon Sprouts by day, and Sprouts with every bean used, ran as an empty task that counted as work."""
+    from modules.macro import sprouts
+
+    gathered = []
+
+    def reload(self):
+        self.night = night
+        return False
+
+    def gather(self, field, skip_task, clock, calls):
+        gathered.append(field)
+
+    real = {name: method for name, method in vars(sprouts.SproutMixin).items() if not name.startswith("__")}
+    settings = _settings(["collect_sprouts"], cooldown_field="rose", sprouts_enable=True, sprouts_max_beans=5,
+                         moon_sprouts_enable=moon, moon_sprouts_count=2, sprouts_field="clover")
+    _run(monkeypatch, tmp_path, settings, hooks={"gather": gather},
+         stubs={**real, "sproutBeansUsed": used, "moonSproutsStart": 0, "sproutLimitLoggedAt": 0, "checkAndReloadSettings": reload})
+    assert gathered.count("clover") == planted
+    assert ("rose" in gathered) == waited
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_a_moon_sprout_ends_the_cooldown_gather_at_night(monkeypatch, tmp_path, enabled):
+    from modules.macro import sprouts
+
+    ready = []
+    profile = {"profile": "p", "settings": {}, "fields": {}}
+
+    def gather(self, field, settingsOverride, questObjective, stopWhen):
+        self._loadedProfile = profile
+        for self.night in (False, True):
+            ready.append(stopWhen())
+        self.sproutBeansUsed = 1
+        ready.append(stopWhen())
+        self.sproutBeansUsed = 5
+        for now[0] in range(1000, 5000, 100):
+            assert not stopWhen()
+
+    now = [0]
+    monkeypatch.setattr(sprouts, "time", SimpleNamespace(time=lambda: now[0]))
+    monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: profile)
+    monkeypatch.setattr(macro_loop, "quest_giver_order", lambda _settings: [])
+    real = {name: method for name, method in vars(sprouts.SproutMixin).items() if not name.startswith("__")}
+    settings = _settings(["collect_sprouts"], cooldown_field="rose", sprouts_enable=enabled, sprouts_max_beans=5,
+                         moon_sprouts_enable=True, moon_sprouts_count=1)
+    _, _, webhooks = _run(monkeypatch, tmp_path, settings,
+        stubs={**real, "gather": gather, "timingSnapshot": lambda self: nullcontext(), "sproutBeansUsed": 0,
+               "moonSproutsStart": 0, "sproutLimitLoggedAt": 0})
+    assert ready == [False, enabled, False]
+    assert webhooks.count(("Sprouts", "Sprout bean limit reached")) == enabled  # said once, not every minute
 
 
 @pytest.mark.parametrize("action", [INTERRUPT_SKIP, INTERRUPT_RESET])

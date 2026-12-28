@@ -57,7 +57,7 @@ class MobMixin:
             if now.minute + now.second/60 >= MONDO_HOP_UNTIL:
                 return False    #too late; the main loop takes us back to the private server
             servers += 1
-            if self.rejoin(rejoinMsg=f"Mondo hop: joining a new public server ({servers})", usePrivateServer=False):
+            if self.rejoin(rejoinMsg=f"Mondo hop: joining a new public server ({servers})", usePrivateServer=False, returnOnSaving=True):
                 #the rejoin can wait out an outage, and mondo despawns at minute 15
                 return datetime.now(timezone.utc).minute < 15
         return False
