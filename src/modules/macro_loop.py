@@ -1032,8 +1032,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 continue
 
             if taskName == "sprouts":
-                if runTask(macro.collectSprouts, resetAfter=False):
-                    taskCompleted = True
+                # With nothing to plant yet, leave the loop free to wait or gather.
+                if macro.sproutBeansReady():
+                    runTask(macro.collectSprouts, resetAfter=False)
                 continue
 
             if taskName == "jelly_beans":
@@ -2916,6 +2917,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     # Harvesting leaves the player in the planter's field.
                     if taskId == "planters" and not is_stopped() and macro.location != "spawn":
                         runTask(macro.reset, resetAfter=False, allowAFB=False)
+            if run.value != 0 and macro.questTaskWatchers.get("mondo_buff"):
+                # The check at the start of the pass came before the quests were read.
+                runTask(resetAfter=False, allowAFB=False)
             if run.value != 0:
                 runQuestGathers()
                 waitForReadyTask()

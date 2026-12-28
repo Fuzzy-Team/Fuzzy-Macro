@@ -457,5 +457,19 @@ def test_quest_mode_visits_mondo_for_micro_converters(monkeypatch, tmp_path, loo
     visits = []
     _run_brown_bear_row(monkeypatch, tmp_path, "loot_5_micro-converter", "quest", {
         "task_priority_order": [], "mondo_buff": True, "mondo_buff_loot": loot,
-    }, hasMondoRespawned=lambda self: not visits, collectMondoBuff=lambda self: visits.append(1))
+    }, hasMondoRespawned=lambda self: not visits, collectMondoBuff=lambda self: visits.append(1),
+        location=property(lambda self: "spawn", lambda self, _value: None))  # at the hive there is no reset to check after
     assert len(visits) == trips
+
+
+@pytest.mark.parametrize("beans", [0, 1])
+def test_quest_mode_gathers_while_there_is_no_sprout_to_plant(monkeypatch, tmp_path, beans):
+    profile = {"profile": "p", "settings": {}, "fields": {}}
+    monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: profile)
+    ran = []
+    _run_brown_bear_row(monkeypatch, tmp_path, "collect_sprouts", "quest", {
+        "task_priority_order": [], "sprouts_enable": True, "cooldown_field": "rose",
+    }, sproutBeansReady=lambda self: beans, collectSprouts=lambda self: ran.append("sprouts"),
+        gather=lambda self, *_args: ran.append("gather"),
+        captureQuestScreenshots=lambda self, **_kwargs: self.fieldSettings.update(rose={}) or [])
+    assert set(ran) == ({"sprouts"} if beans else {"gather"})
