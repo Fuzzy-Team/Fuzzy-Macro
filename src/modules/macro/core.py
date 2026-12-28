@@ -104,13 +104,15 @@ class macro(
     BadgeMixin,
     AFBMixin,
 ):
-    def __init__(self, status, logQueue, updateGUI, run=None, skipTask=None, presence=None, discordMessageQueue=None, skipServer=None):
+    def __init__(self, status, logQueue, updateGUI, run=None, skipTask=None, presence=None, discordMessageQueue=None, skipServer=None, signInPending=None):
         self.status = status
         self.presence = presence
         self.updateGUI = updateGUI
         self.run = run
         self.skipTask = skipTask
         self.skipServer = skipServer
+        if signInPending is not None:
+            self.signInPending = signInPending
         
         # Set the run state for pause-aware sleep functions
         if run is not None:
@@ -158,6 +160,8 @@ class macro(
         self.mainBoost = None #(field, time) the main last sent the field alts to
         self.mainBoostEndSent = None
         self.fieldBoost = None #(field, time) of the last field boost from a booster or Auto Field Boost
+        self.fieldBoostExtendedAt = None #when Glitter extended that boost
+        self.fieldBoostExtending = None #the boost Glitter is being used on, until the result is in
         self.hotbarBoostFired = {} #hotbar slot -> the fieldBoost time it already fired for
         self.patternSyncHold = None #the Pattern Sync wait this main is holding its Boost Start slots for
         self._fieldBoosterGlitterGeneration = 0
@@ -180,6 +184,8 @@ class macro(
         self.moonSproutsStart = 0 #sproutBeansUsed when the current night was detected
         self.location = "spawn"
 
+        self.questCards = {} # {giver: {is the Beesmas quest: rows left, or None when the giver has none}}
+        self.questSetAside = {} # {(giver, is the Beesmas quest): when a finished quest may be handed in again}
         self.questItemUses = {}
         self.questHotbarUses = {} # {objective id: count before its item was used from the hotbar}
         self.questItemShort = {}
@@ -326,6 +332,10 @@ class macro(
         self.robloxWindow.setRobloxWindowBounds(setYOffset=setYOffset, cancelled=cancelled)
 
     def _redetect_y_offset_after_resume(self):
+        # Fullscreen can activate Roblox and send F11 while the user is reading a code.
+        # A successful rejoin restores fullscreen before any gameplay input.
+        if self.signInPending.value and not virtual_display.active() and not appManager.isRobloxPlayerFocused():
+            return
         # First, so a Pause during a stalled helper leaves all of this for the next resume.
         self.setRobloxWindowInfo(setYOffset=True, cancelled=is_paused)
         with self._gatherInputLock:

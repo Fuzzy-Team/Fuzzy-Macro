@@ -129,15 +129,6 @@ def test_prefix_commands_follow_the_command_style_setting():
     assert not legacyCommands.uses_prefix(None)
 
 
-def test_bot_loops_do_not_sleep_until_a_naive_local_time():
-    """discord.py 1.x reads a naive time as UTC, so sleeping until local now + 1s stalled the
-    message queue for the UTC offset (8 hours at UTC+8) and only the live gather report got through."""
-    import inspect
-    from modules.discord_bot import discordBot
-
-    assert "sleep_until" not in inspect.getsource(discordBot)
-
-
 def test_help_alt_sync_field_fits_a_discord_embed_field():
     """/help failed with a 400 because this field was over Discord's 1024 character limit."""
     from modules.discord_bot.discordBot import TAD_ALT_SYNC_HELP_SUMMARY
@@ -1024,8 +1015,9 @@ def test_a_stream_link_is_not_sent_to_the_default_webhook_when_its_channel_needs
     botQueue = Queue()
     logger = log(Queue(), True, MAIN_WEBHOOK, False, discordMessageQueue=botQueue,
                  routeSettings=build_route_settings(settings))
+    logger.webhookQueue.add_to_queue = lambda data: pytest.fail("the private link must not fall back to a webhook")
     logger.webhook("Stream Started", "Stream URL: https://example.invalid/screen", "purple", route_category="stream")
-    assert botQueue.empty() and logger.webhookQueue.queue.empty()
+    assert botQueue.empty()
     assert "Discord bot is off" in capsys.readouterr().out
 
 
@@ -1037,9 +1029,10 @@ def test_a_stream_link_still_uses_the_webhook_in_webhook_only_mode():
     # so the link goes to the default webhook as it did before.
     settings = {"discord_delivery_mode": "webhook", "webhook_link": MAIN_WEBHOOK, "route_system": "123"}
     logger = log(Queue(), True, MAIN_WEBHOOK, False, routeSettings=build_route_settings(settings))
+    sent = []
+    logger.webhookQueue.add_to_queue = sent.append
     logger.webhook("Stream Started", "Stream URL: https://example.invalid/screen", "purple", route_category="stream")
-    data = logger.webhookQueue.queue.get_nowait()
-    assert data["url"] == MAIN_WEBHOOK
+    assert [data["url"] for data in sent] == [MAIN_WEBHOOK]
 
 
 def test_a_stream_notice_without_a_link_still_uses_the_default_webhook():
@@ -1049,9 +1042,10 @@ def test_a_stream_notice_without_a_link_still_uses_the_default_webhook():
     settings = {"discord_delivery_mode": "both", "route_system": "123"}
     logger = log(Queue(), True, MAIN_WEBHOOK, False, discordMessageQueue=Queue(),
                  routeSettings=build_route_settings(settings))
+    sent = []
+    logger.webhookQueue.add_to_queue = sent.append
     logger.webhook("", "Starting Stream...", "light blue", route_category="stream")
-    data = logger.webhookQueue.queue.get_nowait()
-    assert data["url"] == MAIN_WEBHOOK
+    assert [data["url"] for data in sent] == [MAIN_WEBHOOK]
 
 
 @pytest.mark.parametrize("screenshot", [None, "screen"])

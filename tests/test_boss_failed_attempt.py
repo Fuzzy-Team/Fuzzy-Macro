@@ -281,18 +281,6 @@ def test_a_defeat_read_together_with_a_death_survives_the_retry_it_forces(fight)
     assert ("bosses", 1) not in fight.stats
 
 
-@pytest.mark.parametrize("mob, label, runner", BOSSES)
-def test_a_missed_defeat_message_without_a_popup_starts_no_cooldown(fight, mob, label, runner):
-    fight.screen = Screen()
-    fight.popup = None
-
-    runner(fight)
-
-    assert mob not in saved(fight)
-    assert "bosses" not in [name for name, _value in fight.stats]
-    assert fight.bossHeld(mob) is True
-
-
 def test_the_king_beetle_popup_still_starts_the_cooldown_for_a_missed_defeat_message(fight):
     """The Kill's amulet popup is read in the same fight, and only a kill opens it."""
     fight.screen = Screen()

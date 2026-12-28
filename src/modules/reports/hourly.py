@@ -6,6 +6,7 @@ import pickle
 import tempfile
 import threading
 import time
+from datetime import datetime
 from modules.logging import terminal
 from modules.misc import settingsManager
 from modules.reports import statistics
@@ -141,6 +142,7 @@ class HourlyReport():
 
     def _resetStats(self):
         self.hourlyReportStats = {**self._defaultSessionReportStats(), "start_time": 0, "start_honey": 0}
+        self.sampleRanges = {}
         self.sessionReportStats = self._defaultSessionReportStats()
         self.vicLastSession = {}
         self.vicCompletedTotals = {}
@@ -408,6 +410,7 @@ class HourlyReport():
 
         time_format = setdat.get("hourly_report_time_format", self.hourlyReportDrawer.time_format) if isinstance(setdat, dict) else self.hourlyReportDrawer.time_format
         card_layout = setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True
+        hourStart = hourStart or self.reportHour or None
         # the Custom theme keeps its name while its colours change, so compare the colours too
         if theme != self._theme or THEMES.get(theme) != self._palette or time_format != self.hourlyReportDrawer.time_format or card_layout != self.hourlyReportDrawer.cardLayout:
             self.hourlyReportDrawer.releaseCanvas()
@@ -416,6 +419,7 @@ class HourlyReport():
             self._palette = THEMES.get(theme)
         self.hourlyReportDrawer.hourStart = hourStart
 
+        self.hourlyReportDrawer.sampleRanges = self.sampleRanges
         canvas = self.hourlyReportDrawer.drawHourlyReport(hourlyReportStats, sessionTime, honeyPerMin,
                                                           sessionHoney, honeyThisHour, onlyValidHourlyHoney,
                                                           displayBuffQuantity, nectarQuantity, planterData,
@@ -441,7 +445,18 @@ class HourlyReport():
 
         return hourlyReportStats
 
+    def recordHourSlot(self, hour, count, index):
+        # Minute readings and six-second buff samples need not start or stop together. Vic Hop can take its first
+        # reading an hour before its first night server, and that reading must not widen this hour's range.
+        # When reportHour is still the old hour, its report hasn't been sent yet and needs its ranges.
+        if not self.sampleRanges or (self.sampleRanges.setdefault("hour", self.reportHour) != hour and hour == self.reportHour):
+            self.sampleRanges = {"hour": hour}
+            self.reportHour = hour
+        first, end = self.sampleRanges.get(count, (index, index + 1))
+        self.sampleRanges[count] = min(first, index), max(end, index + 1)
+
     def resetHourlyStats(self):
+        self.sampleRanges = {}
         self.hourlyReportStats.update(self._defaultSessionReportStats())
 
         self.uptimeBuffsValues = self._defaultHourlyUptimeBuffs()
@@ -567,6 +582,7 @@ class HourlyReport():
             "sessionBuffGatherIntervals": self.sessionBuffGatherIntervals,
             "sessionUptimeStride": self.sessionUptimeStride,
             "sessionUptimeSampleCount": self.sessionUptimeSampleCount,
+            "sampleRanges": self.sampleRanges,
             "latestBuffQuantity": self.latestBuffQuantity,
             "latestBuffKeys": self.latestBuffKeys,
             "latestNectarQuantity": self.latestNectarQuantity,
@@ -641,6 +657,18 @@ class HourlyReport():
             for series in (self.uptimeBuffsValues, self.sessionUptimeBuffsValues):
                 for key, values in series.items():
                     series[key] = [capUptimeStacks(key, value) for value in values]
+            self.sampleRanges = data.get("sampleRanges", {})
+            if "sampleRanges" not in data and (self.hourlyReportStats["honey_per_min"] or self.hourlyReportStats["backpack_per_min"]):
+                # Older snapshots have only the file time as an estimate. Keep it across later saves.
+                if not self.reportHour and savedAt:
+                    self.reportHour = datetime.fromtimestamp(savedAt).replace(minute=0, second=0, microsecond=0).timestamp()
+                if self.reportHour:
+                    start = self.hourlyReportStats.get("start_time")
+                    end = savedAt if savedAt >= self.reportHour else self.reportHour + 3600
+                    for count in (60, 600):
+                        self.sampleRanges[count] = HourlyReportDrawer.estimateHourSlots(self.reportHour, start, end, count)
+                else:
+                    self.sampleRanges = {60: (0, 60), 600: (0, 600)}
             self.snapshotSavedAt = savedAt
         except Exception as exc:
             terminal.warn(f"Could not load hourly report data: {exc}")
