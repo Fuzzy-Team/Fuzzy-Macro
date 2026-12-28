@@ -672,54 +672,54 @@
         [
           "discord_permission_public_info_ids",
           "Public Info",
-          "Commands: /help, /ping. Leave blank to let anyone use these commands.",
+          "Commands: /help, /ping. Blank lets everyone who can message the bot use these commands.",
         ],
         [
           "discord_permission_observation_ids",
           "Observation",
-          "Commands: /battery, /logs, /nectar, /screenshot, /status, /tasklist, /plantertimers, /cooldowns, /players.",
+          "Commands: /battery, /logs, /nectar, /screenshot, /status, /tasklist, /plantertimers, /cooldowns, /players. Blank lets everyone who can message the bot use these commands.",
         ],
         [
           "discord_permission_macro_control_ids",
           "Macro Control",
-          "Commands: /start, /stop, /pause, /resume, /rejoin, /skipserver.",
+          "Commands: /start, /stop, /pause, /resume, /rejoin, /skipserver. Blank lets everyone who can message the bot use these commands.",
         ],
         [
           "discord_permission_task_interrupt_ids",
           "Task Interrupts",
-          "Commands: /amulet, /collectplanter, /planterreset, /reroll, /reset, /skip, /usehotbar.",
+          "Commands: /amulet, /collectplanter, /planterreset, /reroll, /reset, /skip, /usehotbar. Blank lets everyone who can message the bot use these commands.",
         ],
         [
           "discord_permission_configuration_ids",
           "Configuration",
-          "Commands that view or change macro configuration, fields, quests, collectibles, mobs, hive slot, shift lock, and macro mode.",
+          "Commands that view or change macro configuration, fields, quests, collectibles, mobs, hive slot, shift lock, and macro mode. Blank lets everyone who can message the bot use these commands.",
         ],
         [
           "discord_permission_system_action_ids",
           "System Actions",
-          "Commands: /close, /mute, /unmute.",
+          "Commands: /close, /mute, /unmute. Blank lets everyone who can message the bot use these commands.",
         ],
         [
           "discord_permission_profile_access_ids",
           "Profile Access",
-          "Commands: /privateserver, /swapprofile.",
+          "Commands: /privateserver, /swapprofile. Blank lets everyone who can message the bot use these commands.",
         ],
         [
           "discord_permission_streaming_ids",
           "Streaming",
-          "Commands: /stream, /streamurl.",
+          "Commands: /stream, /streamurl. Blank lets everyone who can message the bot use these commands.",
         ],
         [
           "discord_permission_reports_ids",
           "Reports",
-          "Commands: /hourlyreport, /session, /interactivereport, /vicstats.",
+          "Commands: /hourlyreport, /session, /interactivereport, /vicstats. Blank lets everyone who can message the bot use these commands.",
         ],
       ];
 
       buildStandardContainer(
         advancedDiscord,
         "Bot Command Permissions",
-        "Enter Discord user IDs allowed to use each category. Separate multiple IDs with commas. Leave a category blank to allow everyone.",
+        "Enter Discord user IDs allowed to use each category. Separate multiple IDs with commas. Leave a category blank to allow everyone who can message the bot, including on a shared server.",
         discordPermissionCategories.map(([id, title, desc]) => ({
           id,
           title,
