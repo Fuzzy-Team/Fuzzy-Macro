@@ -318,3 +318,12 @@ def test_continuous_surge_icon_does_not_start_an_extra_hold_at_expiry(monkeypatc
     assert read(100.0, "both") == pytest.approx(38 * 2.0)
     assert read(102.0, "both") == pytest.approx(38 * 2.0)
     assert read(102.1, "haste") == pytest.approx(28 * 2.0)
+
+
+def test_surge_after_a_break_in_readings_gets_its_own_hold(monkeypatch):
+    read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], haste=[(38, 10)])
+    assert read(100.0, "both") == pytest.approx(38 * 2.0)
+    # Speed isn't read while standing still, so the end of the first surge was never seen.
+    assert read(160.0, "both") == pytest.approx(38 * 2.0)
+    assert read(160.1, "haste") == pytest.approx(38 * 2.0)
+    assert read(162.1, "haste") == pytest.approx(28 * 2.0)

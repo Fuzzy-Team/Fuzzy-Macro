@@ -24,7 +24,7 @@ def test_settings_reload_preserves_active_buff_timers(monkeypatch, profile_chang
         updated["profile"] = "new"
     monkeypatch.setattr(core.settingsManager, "loadMacroProfile", lambda: updated)
     monkeypatch.delenv("FUZZY_NIGHT_HOP", raising=False)
-    compensation = types.SimpleNamespace(baseMoveSpeed=28, _coconutHasteUntil=102.0, _coconutHasteSeen=False)
+    compensation = types.SimpleNamespace(baseMoveSpeed=28, _coconutHasteUntil=102.0, _coconutHasteSeenAt=float("-inf"))
     monkeypatch.setattr(core, "HasteCompensationRevamped", lambda window, speed:
                         types.SimpleNamespace(baseMoveSpeed=speed, _coconutHasteUntil=0.0))
     host = types.SimpleNamespace(
