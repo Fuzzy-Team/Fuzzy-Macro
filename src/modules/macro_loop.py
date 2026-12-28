@@ -21,7 +21,7 @@ from modules.submacros.tadAltSync import PREP, PREP_BOOSTERS, broadcast_to_field
 from modules.quest_planning import (quest_giver_order, bee_locked_quest_givers, choose_quest_gather, is_gather_objective, allowed_fields,
                                     quest_uses_ant_challenge, kill_objective_mob, manual_objective_name, objective_allowed,
                                     FIXED_LINE_GIVERS, QUEST_BLENDER_SETTING, QUEST_VICIOUS_SETTING,
-                                    BEESMAS_QUESTS, blocked_beesmas_row, empty_hand_in_switch_off)
+                                    BEESMAS_QUESTS, blocked_beesmas_row, empty_hand_in_switch_off, loot_tasks)
 from modules.controls.sleep import (
     InterruptRequested,
     INTERRUPT_NONE,
@@ -738,7 +738,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.reset(convert=convertAfter)
             
             #do priority tasks
-            # Quest and Alt modes stay isolated from priority tasks.
+            # Quest and Alt modes stay isolated from priority tasks, except a Mondo a quest needs.
             if not is_stopped() and (
                 macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
                 and modeRuns("stinger_hunt")
@@ -748,7 +748,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.stingerHunt()
                 taskCompleted = True
             if not is_stopped() and (
-                macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
+                (macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
+                 or macro.questTaskWatchers.get("mondo_buff"))
                 and modeRuns("mondo_buff")
                 and macro.setdat["mondo_buff"]
                 and macro.hasMondoRespawned()
@@ -835,6 +836,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         return profile["settings"] if isinstance(profile, dict) else macro.setdat
 
     def leftToPlayer(row):
+        if row["kind"] in ("loot", "nectar"):
+            return not loot_tasks(row, savedSettings())
         return blocked_beesmas_row(row, savedSettings(), getattr(macro, "fieldSettings", {}))
 
     def noticeManualObjectives(questGiver):
@@ -938,6 +941,14 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 continue
             kind, _, target = objective.partition("_")
             tasks = []
+            if kind in ("loot", "nectar"):
+                # In quest mode these run from the task queue, which needs the user's own server.
+                for task in loot_tasks(row, savedSettings()) if row and not macro.questVicHopped else ():
+                    if task == "blender_quest_craft":
+                        requiredTasks.append(task)
+                    else:
+                        macro.questTaskWatchers.setdefault(task, []).append((questGiver, objective))
+                continue
             if kind == "kill":
                 mob = kill_objective_mob(objective)
                 mob = {"kingbeetle": "king_beetle", "tunnelbear": "tunnel_bear"}.get(mob, mob)
@@ -994,6 +1005,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     macro.questTaskWatchers.setdefault(task, []).append((questGiver, objective))
         return list(dict.fromkeys(requiredTasks)), feeds
 
+    def questCraftRows():
+        return macro.pendingQuestObjectives("craft") + [
+            row for row in macro.pendingQuestObjectives("loot") if "blender_quest_craft" in loot_tasks(row, savedSettings())]
+
     def runQuestSupportTasks(requiredTasks):
         """
         Run non-gather quest requirements directly. Quest-only mode bypasses the
@@ -1048,7 +1063,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 continue
 
             if taskName == "blender_quest_craft":
-                rows = macro.pendingQuestObjectives("craft")
+                rows = questCraftRows()
                 blenderData = loadBlenderData()
                 if rows and time.time() >= blenderData["collectTime"]:
                     craft = (macro.setdat[QUEST_BLENDER_SETTING], macro.questItemsLeft(rows[0]))
@@ -1366,7 +1381,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if macro.hasScheduledRejoinArrived():
                 return True
             mode = macro.setdat.get("macro_mode", "normal")
-            if mode not in ("quest", "alt") and modeRuns("mondo_buff") and macro.setdat.get("mondo_buff", False) and macro.hasMondoRespawned():
+            if (mode not in ("quest", "alt") or macro.questTaskWatchers.get("mondo_buff")) and modeRuns("mondo_buff") and macro.setdat.get("mondo_buff", False) and macro.hasMondoRespawned():
                 return True
             # A Stump gather taps its star in place, so the star doesn't end it
             if macro.stumpTapDue() and macro.status.value != "gather_stump":
@@ -1377,7 +1392,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             ):
                 return True
             if (mode == "quest" and macro.setdat.get(QUEST_BLENDER_SETTING, "none") != "none"
-                    and macro.pendingQuestObjectives("craft")):
+                    and questCraftRows()):
                 blender = loadBlenderData()
                 if time.time() >= blender["collectTime"]:
                     return True
@@ -1412,7 +1427,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     blender = loadBlenderData()
                     if blender["collectTime"] > -1 and time.time() > blender["collectTime"]:
                         return True
-                elif planters and task == "planters" and mode == "normal" and macro.setdat.get("planters_mode", 0):
+                elif planters and task == "planters" and mode in ("normal", "quest") and macro.setdat.get("planters_mode", 0):
                     # Only skip the capped planter; other due planters may still cut the gather short
                     planterPlan.keepSetTimes(macro.setdat)
                     if macro.setdat["planters_mode"] == 1:
@@ -1641,7 +1656,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 idle_wait(1.0, run)
             continue
 
-        if macro.setdat.get("macro_mode", "normal") == "quest":
+        if currentMode == "quest":
             # Hand in every finished quest before starting work on any quest, new or old.
             # While hopping for Vicious Bees there is no hive to hand in at, so only read the quest log.
             hopping = macro.questVicHopped
@@ -1665,9 +1680,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     runTask(macro.collect, args=(name,))
                     macro.backOffFailedQuestCollect(name)
                     taskCompleted = True
-            runQuestGathers()
-            waitForReadyTask()
-            continue
 
         if macro.setdat.get("macro_mode", "normal") == "bug":
             # Bug-only mode: skip all tasks except kill tasks (including bosses)
@@ -1746,7 +1758,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         taskTypeMode = macro.setdat.get("macro_mode", "normal") in ("boost", "resources")
 
         # Discover support tasks without claiming quests out of priority order.
-        if not taskTypeMode:
+        if not taskTypeMode and currentMode != "quest":
             for giver in questGivers():
                 if canClaimTimedBearQuest(giver):
                     requiredTasks, _ = handleQuest(giver, executeQuest=False)
@@ -1807,7 +1819,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         and macro.hasRespawned(booster, macro.collectCooldowns[booster])
                         and macro.hasRespawned("last_booster", macro.setdat["boost_seperate"]*60))
 
-        for booster, colour in PREP_BOOSTERS:
+        for booster, colour in PREP_BOOSTERS if currentMode != "quest" else ():
             if not taskHeld("collect_" + booster) and boosterDue(booster):
                 broadcast_to_field_alts(macro.setdat, PREP.format(colour))
                 break
@@ -2744,6 +2756,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         if not scoredCandidates:
                             return 0.0, []
 
+                        # One planter grows the nectar a quest asks for
+                        if any(action == "nectar_satisfying" for _, action in macro.questTaskWatchers.get("planters", ())) and not any(
+                                fieldToNectar.get(field) == "satisfying" for field in occupiedFields):
+                            scoredCandidates = [entry for entry in scoredCandidates if entry[1]["nectar"] == "satisfying"] or scoredCandidates
                         scoredCandidates.sort(key=lambda item: item[0], reverse=True)
                         scoredCandidates = scoredCandidates[:36]
 
@@ -2883,7 +2899,22 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             
             # Special priority tasks (stinger_hunt, mondo_buff, auto_field_boost) are handled after each task, in runTask's #do priority tasks section
             return False
-        
+
+        if currentMode == "quest":
+            # Drops and nectar come from the user's own tasks, with their rules and cooldowns
+            runBeforeGather = lambda: None
+            for taskId in priorityOrder:
+                if run.value != 0 and not ruleBlocked(taskId) and any(
+                        action.startswith(("loot_", "nectar_")) for _, action in macro.questTaskWatchers.get(taskId, ())):
+                    runRuledTask(taskId)
+                    # Harvesting leaves the player in the planter's field.
+                    if taskId == "planters" and not is_stopped() and macro.location != "spawn":
+                        runTask(macro.reset, resetAfter=False, allowAFB=False)
+            if run.value != 0:
+                runQuestGathers()
+                waitForReadyTask()
+            continue
+
         # A stop requested earlier in this pass must not begin a pass of tasks.
         if run.value == 0:
             break

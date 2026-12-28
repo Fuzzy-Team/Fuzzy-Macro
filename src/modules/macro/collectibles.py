@@ -193,7 +193,7 @@ class CollectiblesMixin:
             item = questDonation["action"].partition("_")[2].partition("_")[2]
             itemAliases = getShrineItemAliases(item)
             # A long row is donated over several visits; the quest log is read again before the next one.
-            quantity = min(self.questItemsLeft(questDonation), int(questDonation["action"].split("_")[1]), 500)
+            quantity = min(self.questItemsLeft(questDonation), 500)
         time.sleep(2)
 
         # Open the shrine item selector from the initial dialog.
@@ -351,6 +351,9 @@ class CollectiblesMixin:
         # If the red box (where E would be) says 'need', fetch a free ant pass
         beside_text = self.getTextBesideE() or ""
         if "need" in beside_text.lower():
+            if not self.setdat.get("ant_pass_dispenser"):
+                self.logger.webhook("", "No Ant Pass and the free dispenser is off", "orange", "screen")
+                return False
             self.logger.webhook("", "No ant passes detected — fetching free ant pass","dark brown")
             try:
                 self.reset(convert=False)

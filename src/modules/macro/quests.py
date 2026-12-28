@@ -282,6 +282,7 @@ class QuestMixin:
         """How many more of a row's item the quest asks for, counting what we used since the last read."""
         # An unread count could be anything, so spend one and look again rather than the whole amount.
         left = objective["remaining"] if objective["remaining"] is not None else 1
+        left = min(left, int(objective["action"].split("_")[1]))  # a misread can't ask for more than the row does
         return max(0, left - self.questItemUses.get(objective["id"], 0))
 
     def questItemIsShort(self, objectiveId):
@@ -319,7 +320,8 @@ class QuestMixin:
         matches as many as it can.
         """
         disabled = list(self.setdat.get("memory_match_disabled_rewards", [])) + list(self.setdat.get(f"memory_match_disabled_rewards_{mmType}", []))
-        priority = [] if self.pendingQuestObjectives("pairs") else self.setdat.get("memory_match_rewards", [])
+        drops = [row["action"].split("_")[2] for row in self.pendingQuestObjectives("loot")]
+        priority = [] if self.pendingQuestObjectives("pairs") else drops + list(self.setdat.get("memory_match_rewards", []))
         return priority, disabled
 
     def useQuestItems(self, moment):

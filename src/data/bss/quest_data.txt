@@ -2,7 +2,7 @@
 
 -polar bear's beesmas feast
 gather_pumpkin
-manual_collect 2 hours of satisfying nectar
+nectar_satisfying
 manual_pop 10 puffshrooms in the pumpkin patch
 manual_pop 10 puffshrooms in the strawberry field
 manual_pop 1 rare puffshroom
@@ -202,7 +202,7 @@ kill_3_mantis
 
 -riley bee's honeyday candles
 gather_rose
-manual_collect 100 soft waxes
+loot_100_soft wax
 manual_collect 1 hour of flame heat
 kill_10_fireant
 manual_defeat 500 brambles
@@ -306,9 +306,9 @@ manual_give honey bee a honey bee bear sticker
 gather_clover
 token_ability
 collect_sprouts
-manual_collect 25 bitterberries
-manual_collect 5 field dice
-manual_collect 5 micro-converters
+loot_25_bitterberries
+loot_5_field dice
+loot_5_micro-converter
 
 ==black bear==
 
@@ -743,7 +743,7 @@ vicious_5
 collect_gingerbread
 token_snowflake
 manual_earn 1 battle badge
-manual_obtain 6 blueberries
+fieldtoken_blueberry
 
 -lesson on ladybugs
 kill_1_ladybug
@@ -1168,7 +1168,7 @@ gather_sunflower
 token_treat
 fieldtoken_strawberry
 fieldtoken_blueberry
-manual_collect 100 gumdrops
+loot_100_gumdrops
 collect_moon-sprouts
 
 -treat tutorial

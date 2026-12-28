@@ -7,7 +7,7 @@ from PIL import Image
 from modules.macro import quests
 from modules.macro.game_data import quest_data
 from modules.quest_planning import (BEESMAS_QUESTS, FIXED_LINE_GIVERS, empty_hand_in_switch_off,
-                                    objective_matches_text)
+                                    loot_tasks, objective_matches_text)
 
 # Each card's rows, worded as the game shows them
 CARDS = {
@@ -450,3 +450,20 @@ def test_only_honey_bees_wreath_matches(monkeypatch, title, match):
     assert titleRead(macro, "honey bee", screens, beesmas=True) == ("honey bee's honey wreath" if match else None)
     if match:
         assert titleRead(macro, "black bear", screens, beesmas=True) is None
+
+
+@pytest.mark.parametrize("action, settings, tasks", [
+    ("loot_25_bitterberries", {"spider": True}, ["kill_spider"]),
+    ("loot_25_bitterberries", {"spider": True, "spider_loot": False}, []),
+    ("loot_5_micro-converter", {"coconut_crab": True}, ["kill_coconut_crab"]),
+    ("loot_5_micro-converter", {"mondo_buff": True, "mondo_buff_loot": True}, ["mondo_buff"]),
+    ("loot_5_micro-converter", {"mondo_buff": True}, []),
+    ("loot_100_soft wax", {"quest_blender_item": "soft wax", "winter_memory_match": True},
+     ["blender_quest_craft", "collect_winter_memory_match"]),
+    ("loot_100_gumdrops", {"quest_blender_item": "field dice", "memory_match": True,
+                           "memory_match_disabled_rewards": ["gumdrops"]}, []),
+    ("nectar_satisfying", {"planters_mode": 2, "auto_priority_1_nectar": "satisfying"}, ["planters"]),
+    ("nectar_satisfying", {"planters_mode": 2, "auto_priority_1_nectar": "satisfying", "auto_upkeep_nectars": 1}, []),
+])
+def test_a_drop_only_uses_sources_the_player_enabled(action, settings, tasks):
+    assert loot_tasks({"action": action}, settings) == tasks

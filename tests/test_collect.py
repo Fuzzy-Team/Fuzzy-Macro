@@ -12,6 +12,17 @@ from modules.screen.imageSearch import locateTransparentImage
 SRC = Path(__file__).parents[1] / "src"
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_ant_challenge_respects_free_dispenser_setting(monkeypatch, enabled):
+    monkeypatch.setattr(collectibles.time, "sleep", lambda _: None)
+    macro = MagicMock(setdat={"ant_pass_dispenser": enabled})
+    macro.getTextBesideE.return_value = "Need 1 Ant Pass"
+    macro.isBesideE.return_value = False
+    collectibles.CollectiblesMixin.antChallenge(macro)
+    assert macro.collect.call_args_list == ([call("ant_pass_dispenser")] if enabled else [])
+    macro.keyboard.press.assert_not_called()
+
+
 @pytest.mark.parametrize("objective, prompt, maxed", [
     ("ant_pass_dispenser", "you already have 10 or moreant passes", True),
     ("robo_pass_dispenser", "you already have 10 or more robo passes", True),
