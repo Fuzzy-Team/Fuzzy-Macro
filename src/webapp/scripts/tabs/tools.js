@@ -133,7 +133,7 @@ function buildBondBreakdownRows(startLevel, endLevel, bonusPercent, beeCount) {
   return rows;
 }
 
-function updateBondTreatCalculator() {
+function updateBondTreatCalculator(event) {
   const el = getBondCalcElements();
   if (!el.start || !el.end || !el.bonus || !el.beeCount || !el.breakdown) return;
 
@@ -144,11 +144,14 @@ function updateBondTreatCalculator() {
 
   if (Number.isNaN(bonusPercent) || bonusPercent < 0) bonusPercent = 0;
   if (bonusPercent > 300) bonusPercent = 300;
-  el.bonus.value = bonusPercent;
 
   if (Number.isNaN(beeCount) || beeCount < 1) beeCount = 1;
   if (beeCount > 50) beeCount = 50;
-  el.beeCount.value = beeCount;
+  // Not while typing: an empty box would get its minimum back before the first digit.
+  if (event?.type !== "input") {
+    el.bonus.value = bonusPercent;
+    el.beeCount.value = beeCount;
+  }
 
   if (el.totalTreatsLabel) {
     el.totalTreatsLabel.textContent = `Treats Needed (${beeCount} Bee${beeCount === 1 ? "" : "s"})`;
@@ -291,7 +294,7 @@ function calculateTicketPurchase(nextPrice, maxTickets, budget = Infinity) {
   return { tickets, totalCost };
 }
 
-function updateTicketPriceCalculator() {
+function updateTicketPriceCalculator(event) {
   const el = getTicketCalcElements();
   if (!el.nextPrice || !el.nextPriceUnit || !el.customAmount || !el.budget || !el.budgetUnit || !el.presetBreakdown) return;
 
@@ -302,7 +305,7 @@ function updateTicketPriceCalculator() {
 
   if (customAmount < 1) customAmount = 1;
   if (customAmount > TICKET_CALC_MAX_TICKETS) customAmount = TICKET_CALC_MAX_TICKETS;
-  el.customAmount.value = customAmount;
+  if (event?.type !== "input") el.customAmount.value = customAmount;
 
   if (el.warning) {
     const rawWholePrice = rawNextPrice * (Number(el.nextPriceUnit.value) || 1);
@@ -377,7 +380,7 @@ function getAutoClickerStartDelay() {
 async function refreshToolStopHotkey() {
   try {
     const settings = await loadAllSettings();
-    const stopKey = settings.stop_keybind || "F3";
+    const stopKey = (settings.stop_keybind ?? "F3") || "Not set";
     const autoClickerStartKey = settings.autoclicker_keybind || "Not set";
     const autoGiftedBasicBeeStartKey = settings.auto_gifted_basic_bee_start_keybind || "Not set";
 
@@ -390,8 +393,8 @@ async function refreshToolStopHotkey() {
     setText("auto-gifted-basic-bee-stop-hotkey", stopKey);
     setText("ssa-roller-stop-hotkey", stopKey);
     setText("auto-gifted-basic-bee-start-hotkey", autoGiftedBasicBeeStartKey);
-    setText("hotbar-buff-start-hotkey", settings.hotbar_buff_start_keybind || "F4");
-    setText("hotbar-buff-pause-hotkey", settings.pause_keybind || "F2");
+    setText("hotbar-buff-start-hotkey", (settings.hotbar_buff_start_keybind ?? "F4") || "Not set");
+    setText("hotbar-buff-pause-hotkey", (settings.pause_keybind ?? "F2") || "Not set");
     setText("hotbar-buff-stop-hotkey", stopKey);
   } catch (error) {
     console.error("Failed to load tool stop hotkey:", error);

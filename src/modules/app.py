@@ -143,7 +143,9 @@ def runApp(macroTarget):
     screenInfo = screenData.getScreenData()
     terminal.info(f"Screen: {screenInfo['display_type']}, {screenInfo['screen_width']}x{screenInfo['screen_height']}")
     from modules.controls.interrupt_slot import register_interrupt_slot
+    from modules.logging.stream_pin import register_stream_pin
     register_interrupt_slot()
+    register_stream_pin()
     manager = multiprocessing.Manager()
     diagnostics.labelProcess(getattr(getattr(manager, "_process", None), "pid", None), "shared state")
     #value to control if macro main loop is running
@@ -157,6 +159,8 @@ def runApp(macroTarget):
     run = multiprocessing.Value('i', 3, lock=False)
     # The macro process that is about to stop itself. It sets this before it waits for its last messages to be sent.
     stoppingPid = multiprocessing.Value('i', 0, lock=False)
+    # 1 while a rejoin waits for the user to sign in to Roblox, maybe with a code from another app
+    signInPending = multiprocessing.Value('i', 0, lock=False)
     gui.setRunState(3)
     logRepeats = app_log.Repeats()
     recentLogs = manager.list()  # Shared list to store recent log entries for discord bot
@@ -179,7 +183,7 @@ def runApp(macroTarget):
     standbyState = manager.Namespace()
     standbyState.active = False
     standbyState.deadline = 0.0
-    pin_requests = manager.Queue()
+    pin_requests = manager.StreamPin()
     start_keyboard_listener_fn = watch_for_hotkeys(run)
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
     gui.configureToolRuntime(logger=logger, status=status, presence=presence, ssa_command=ssaCommand)
@@ -252,6 +256,13 @@ def runApp(macroTarget):
             terminal.warn(f"Failed to start Macro Standby keep-awake process: {e}")
             standbyCaffeinateProc = None
             return False
+
+    def resetStreamPin():
+        try:
+            return pin_requests.reset()
+        except (EOFError, OSError):
+            # The manager can be gone on shutdown. Don't interrupt input release.
+            return None
 
     def finishDiscordMessages(timeout=20):
         """Give Discord messages that are still queued time to go out. Returns whether they all did."""
@@ -352,7 +363,11 @@ def runApp(macroTarget):
             pass
         
     def stopApp(keepReport=False):
-        nonlocal macroProc
+        nonlocal macroProc, startCancelled
+        # Remote Stop and standby bypass gui.stop(). Retire the request before publishing 3:
+        # a new hop can arrive as soon as Start is accepted again.
+        startCancelled = True
+        gui.cancelHopRequests()
         release_inputs()
         release_inputs()
         if macroProc:
@@ -377,6 +392,7 @@ def runApp(macroTarget):
             stream.stopVideo()
         else:
             stream.stop()
+        resetStreamPin()
         release_inputs()
         release_inputs()
     
@@ -398,6 +414,7 @@ def runApp(macroTarget):
         # path tears the stream down in stopApp(), so a public tunnel
         # must not outlive a session that gave up on restarting.
         stream.stop()
+        resetStreamPin()
         # No restart owns the virtual display now, so release it.
         displaySession.close()
 
@@ -418,9 +435,9 @@ def runApp(macroTarget):
         # "rejoining", which would hide this one's disconnects
         disconnectDetected = robloxConfirmedClosed = False
         robloxPlayingChecks = 0
-        stoppingPid.value = 0
+        stoppingPid.value = signInPending.value = 0
         status.value = ""
-        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), kwargs={"stoppingPid": stoppingPid}, daemon=True)
+        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, signInPending), kwargs={"stoppingPid": stoppingPid}, daemon=True)
         proc.start()
         diagnostics.labelProcess(proc.pid, "macro")
         if sys.platform == "darwin":
@@ -534,20 +551,9 @@ def runApp(macroTarget):
         def postStreamStarted(url):
             # The announced link must open the screen, which publicURL alone does not.
             url = stream.streamURL or url
-            logger.webhook("Stream Started", f'Stream URL: {url}', "purple", route_category="stream")
-
-            # If bot is enabled, request pinning of the stream message
-            if logModule.delivery_uses_bot_commands(settings) and settings.get("pin_stream_url", False):
-                import modules.logging.webhook as webhookModule
-                if webhookModule.last_channel_id:
-                    try:
-                        pin_requests.put({
-                            'channel_id': webhookModule.last_channel_id,
-                            'search_text': 'Stream URL'
-                        })
-                        terminal.debug("Pin request queued for stream URL message")
-                    except Exception as e:
-                        terminal.warn(f"Error queueing pin request: {e}")
+            pin = logModule.delivery_uses_bot_commands(settings) and settings.get("pin_stream_url", False)
+            logger.webhook("Stream Started", f'Stream URL: {url}', "purple", route_category="stream",
+                           streamPin=(pin_requests, generation) if pin and generation is not None else None)
 
         def postStreamFailed():
             logger.webhook("", 'Stream could not start. Check terminal for more info', "red", ping_category="ping_critical_errors", route_category="stream",
@@ -601,6 +607,7 @@ def runApp(macroTarget):
                 postStreamFailed()
 
         if stream.isCloudflaredInstalled():
+            generation = resetStreamPin()
             logger.webhook("", "Starting Stream...", "light blue", route_category="stream")
             launch = stream.start(settings.get("stream_resolution", 0.75))
             Thread(target=waitForStreamURL, args=(launch,), daemon=True).start()
@@ -643,11 +650,13 @@ def runApp(macroTarget):
             elif action == "rotate":
                 # A new quick tunnel gets a new address, which retires the old viewing link.
                 if stream.videoActive:
+                    resetStreamPin()
                     stream.stopVideo()
                     if run.value in (2, 4, 6):
                         startStreamIfNeeded(settings)
             elif action == "disable":
                 if stream.videoActive:
+                    resetStreamPin()
                     stream.stopVideo()
                     logger.webhook("Stream Stopped", "Stream disabled from Discord.", "orange", route_category="stream")
                 elif not stream.streaming:
@@ -712,9 +721,11 @@ def runApp(macroTarget):
                 stopApp()
                 run.value = 3
                 gui.setRunState(3)
-            elif stream.streaming and not stream.videoEnabled:
-                # Standby is a stopped state; close a report-only tunnel so it does not stay public.
-                stream.stop()
+            else:
+                gui.cancelHopRequests()  # a start that timed out leaves its hop for a retry
+                if stream.streaming and not stream.videoEnabled:
+                    # Standby is a stopped state; close a report-only tunnel so it does not stay public.
+                    stream.stop()
             # Standby is a stopped state: remove any virtual display the macro
             # was using, just as the normal stop path does.
             displaySession.close()
@@ -742,12 +753,28 @@ def runApp(macroTarget):
         dialog.get()
         processStandbyCommands()
 
+    def serviceWhileWaiting():
+        if quitRequested:
+            sys.exit(0)  # a quit must not wait behind a tool's step, as in showMessageBox
+        processStandbyCommands()
+        # Standby can acknowledge Stop and accept a new Start in the same poll.
+        return not startCancelled and not standbyState.active and run.value == 1
+
+    def showMessageBoxLater(title, text):
+        """Show a native dialog without holding the app loop, so a refused start can be retried
+        while the message is still on screen."""
+        Thread(target=messageBox.msgBox, args=(title, text), daemon=True).start()
+
     # The launcher sets this when it restarts the macro after a crash or starts it on a schedule, so the
     # macro starts the way /start does instead of waiting for someone to press Start.
     if os.environ.get("FUZZY_AUTOSTART") == "1" and run.value == 3:
         run.value = 1
+    claimedToolStarts = False  # set while a start pass holds the tools' input
 
     while True:
+        if claimedToolStarts:
+            gui.releaseToolStarts()
+            claimedToolStarts = False
         # Keep Eel responsive so GUI controls and hotkey recording checks can
         # complete. Standby still skips settings refresh and macro supervision.
         eel.sleep(1 if standbyState.active else 0.5)
@@ -761,6 +788,7 @@ def runApp(macroTarget):
         # Standby has already stopped the macro. A stop hotkey can still assign
         # 0; acknowledge it here so subsequent start requests are accepted.
         if standby_active and run.value == 0:
+            gui.cancelHopRequests()
             run.value = 3
             showRunState(3)
 
@@ -882,7 +910,8 @@ def runApp(macroTarget):
             # Check for resume (transition from paused to running)
             if prevRunState == 6 and run_value == 2:
                 try:
-                    appManager.openApp("Roblox")
+                    if virtual_display.active() or not signInPending.value:
+                        appManager.openApp("Roblox")
                 except Exception:
                     pass
                 if virtual_display.active():
@@ -930,7 +959,28 @@ def runApp(macroTarget):
                 run_value = 0
 
         if run_value == 1:
-            # Taken first so a start that fails below can't leave the request for the next start.
+            # Take the tools' input before asking them to stop: a tool start that already passed
+            # its own check must finish first, and none may start while the macro is about to own
+            # Roblox. It is given back at the top of the next pass.
+            startCancelled = False
+            claimedToolStarts = gui.claimToolStarts(service=serviceWhileWaiting)
+            toolsStopped = False
+            if claimedToolStarts:
+                # Discord and Alt Sync can request a start beside a tool. A stop only asks its
+                # worker to finish; it can still send input until the current step ends.
+                gui.stopAllTools()
+                toolsStopped = gui.waitForToolsToStop(service=serviceWhileWaiting)
+            # A shutdown queued on the last poll wins even if the claim or worker wait timed out.
+            if not serviceWhileWaiting():
+                continue
+            if not toolsStopped:
+                run.value = 3
+                showRunState(3)
+                text = "A tool is still finishing its current step and has not stopped yet.\n\nThe macro was not started, so it cannot fight the tool over Roblox. Start it again once the tool has stopped."
+                logger.webhook("Tool Still Running", text, "red", route_category="system")
+                showMessageBoxLater(title="Tool Still Running", text=text)
+                continue
+            # Taken only now, so a start the wait refused leaves a requested hop for the next one.
             # Server Hop runs as a night hop with options, so it shares that mode's behaviour.
             serverHopRun = gui.takeServerHopRequest()
             nightHopRun = gui.takeNightHopRequest() or bool(serverHopRun)
@@ -998,7 +1048,7 @@ def runApp(macroTarget):
                 showMessageBox(title="Blender", text="You have blender enabled, \
                                     but there are no more items left to craft.\n\
 				                    Check the 'repeat' setting on your blender items and reset blender data.")
-            if run.value != 1 or standbyState.active:
+            if run.value != 1 or standbyState.active or startCancelled:
                 # Stop or Standby arrived while a warning was open. Standby closed the display and stream,
                 # so a /start that followed starts over at the top of the loop, which wakes standby first.
                 continue

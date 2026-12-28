@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextvars import ContextVar
 import pyautogui as pag
 from modules.screen import virtual_display
 import sys
@@ -181,6 +182,22 @@ def _holdFor(duration, until=None, walkStep=True, key=None):
         time.sleep(min(WALK_TICK, remaining))
 
 
+_dispatch = ContextVar("key_dispatch", default=None)
+
+class HotbarDispatch:
+    """Observe the first slot down on this thread, not a background press or a repeat on resume."""
+    def __init__(self, key):
+        self.key = key
+        self.wallTime = self.activeTime = None
+
+    def __enter__(self):
+        self.token = _dispatch.set(self)
+        return self
+
+    def __exit__(self, *exc):
+        _dispatch.reset(self.token)
+
+
 class keyboard:
     def __init__(self, walkspeed, enableHasteCompensation, hasteCompensation: HasteCompensationRevamped):
         self.ws = walkspeed
@@ -312,6 +329,12 @@ class keyboard:
                     _withheld.keys.add(k) #nothing went down, so the wait that follows must not charge for it
             return
         _withheld.keys.discard(k)
+        with _heldLock:
+            keyboard._trackDown(k)
+            _sendDown(k, pause)
+
+    @staticmethod
+    def _trackDown(k):
         #for some reason, the function key is sometimes held down, causing it to open the dock or enable dictation
         if sys.platform == "darwin":
             keyboard.keyUp('fn', False)
@@ -321,7 +344,6 @@ class keyboard:
             else:
                 _noteKeyChange(k)
             _held.append(_Hold(k))
-            _sendDown(k, pause)
 
     @staticmethod
     def keyUp(k, pause = True):
@@ -333,8 +355,31 @@ class keyboard:
             keys.keyUp(k, _pause = pause)
 
     def press(self,key, delay = 0.02, cleanup = False, walkStep = False):
+        observer = _dispatch.get()
+        kind = "cleanup" if cleanup else "key"
         try:
-            keyboard.keyDown(key, False, "cleanup" if cleanup else "key")
+            if observer is not None and observer.key == key and observer.wallTime is None:
+                # Revalidate after a pause rather than letting resume send an unobserved first down.
+                while True:
+                    allowed = virtual_display.input_allowed(kind)
+                    if not is_paused():
+                        break
+                    if wait_while_paused():
+                        return False
+                if not allowed or is_stopped():
+                    return False
+                keyboard._trackDown(key)
+                if is_stopped() or is_paused():
+                    return False
+                # PyAutoGUI returns None and can sleep after posting. Windows can decline explicitly.
+                paused = sleepModule.paused_seconds()
+                clock = sleepModule.pause_aware_time
+                wall, active = clock.time(), clock.monotonic() - paused
+                if keys.keyDown(key, _pause=False) is False:
+                    return False
+                observer.wallTime, observer.activeTime = wall, active
+            else:
+                keyboard.keyDown(key, False, kind)
             return _holdFor(delay, walkStep=walkStep, key=key)
         finally:
             keyboard.keyUp(key, False)

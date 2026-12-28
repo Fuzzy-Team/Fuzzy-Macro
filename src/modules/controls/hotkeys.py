@@ -14,6 +14,10 @@ STUCK_KEY_RESET_SECONDS = 5.0
 # A held key repeats at least this often, so a longer silence means its release was missed
 KEY_REPEAT_SECONDS = 3.0
 SETTINGS_CACHE_SECONDS = 1.0
+# Longer than the widest gap between two key-downs of a held key (the delay before the OS starts
+# repeating it), so a held key never expires, and short enough that a lost key-up cannot leave a
+# key held for the rest of the session.
+HELD_KEY_EXPIRY_SECONDS = 5.0
 
 # (setting, default keybind, gui function, display name) for tools startable from a hotkey
 TOOL_KEYBINDS = (
@@ -122,8 +126,12 @@ def watch_for_hotkeys(run):
     """Return a function that starts the hotkey listener. Call it on the main thread."""
     material_key_seen = 0  # when the held material keybind was last seen, 0 once it is released
     pressed_keys = set()
+    # Keys whose key-down was seen and whose key-up was not. Kept apart from pressed_keys, which the
+    # stuck-key reset clears while a key can still be down.
+    held_keys = set()
     key_lock = threading.Lock()
     last_trigger_time = defaultdict(float)
+    last_key_down = defaultdict(float)
     last_stuck_key_reset = 0
     settings_cache = {}
     last_settings_load = 0
@@ -176,17 +184,29 @@ def watch_for_hotkeys(run):
         nonlocal last_stuck_key_reset, material_key_seen
         with key_lock:
             try:
-                if time.time() - last_stuck_key_reset > STUCK_KEY_RESET_SECONDS:
+                now = time.time()
+                key_name = listener_key_name(key)
+                if now - last_stuck_key_reset > STUCK_KEY_RESET_SECONDS:
                     pressed_keys.clear()
-                    last_stuck_key_reset = time.time()
+                    last_stuck_key_reset = now
+
+                # A key-up can be lost (the window loses focus while the key is down), so a key that
+                # has sent no key-down for a while counts as released again.
+                for held in tuple(held_keys):
+                    if now - last_key_down[held] > HELD_KEY_EXPIRY_SECONDS:
+                        held_keys.discard(held)
 
                 settings = get_settings()
-                name = listener_key_name(key)
-                pressed_keys.add(name)
-                if sys.platform == "darwin" and name == "\x03":
-                    name = "Enter"
-                if name in ("/", "Enter", "Escape"):
-                    gui_call("hotbarChatKey", name)
+                # The OS repeats a key-down for as long as the key stays down and the listener reports
+                # every repeat here, so a pause keybind that was already held is not a new press.
+                pause_keys = set(parse_keybind(settings.get("pause_keybind", "F2")))
+                pause_was_held = bool(pause_keys) and pause_keys <= held_keys
+                held_keys.add(key_name)
+                last_key_down[key_name] = now
+                pressed_keys.add(key_name)
+                chat_key = "Enter" if sys.platform == "darwin" and key_name == "\x03" else key_name
+                if chat_key in ("/", "Enter", "Escape"):
+                    gui_call("hotbarChatKey", chat_key)
 
                 if gui_call("isKeybindRecording"):
                     return
@@ -237,7 +257,7 @@ def watch_for_hotkeys(run):
                         return
 
                 if keys_match_keybind(settings.get("pause_keybind", "F2")):
-                    if debounced("pause") or run_value == 0:
+                    if pause_was_held or debounced("pause") or run_value == 0:
                         return
                     # A concurrent stop must not be overwritten by a stale pause or resume.
                     if run.value != run_value:
@@ -256,9 +276,10 @@ def watch_for_hotkeys(run):
     def on_release(key):
         nonlocal material_key_seen
         with key_lock:
-            name = listener_key_name(key)
-            pressed_keys.discard(name)
-            if material_key_seen and name in parse_keybind(get_settings().get("alt_material_keybind")):
+            key_name = listener_key_name(key)
+            pressed_keys.discard(key_name)
+            held_keys.discard(key_name)
+            if material_key_seen and key_name in parse_keybind(get_settings().get("alt_material_keybind")):
                 material_key_seen = 0
 
     def start_keyboard_listener():

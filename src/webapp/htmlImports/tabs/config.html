@@ -222,7 +222,7 @@
         },
       ]);
       buildStandardContainer(parentOther, "Beesmas", BEESMAS_STATUS, [
-        settingCheckbox("beesmas_override", "Force Beesmas On", "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on when it starts and every 30 minutes, and skips Beesmas collect tasks while it is off. You can turn this on while the macro is running. After turning it off, restart the macro.", saveGeneralTriggerFunction),
+        settingCheckbox("beesmas_override", "Force Beesmas On", "Treat Beesmas as running. Normally each version of the macro knows whether Beesmas is on, and skips Beesmas collect tasks while it is off. You can change this while the macro is running.", saveGeneralTriggerFunction),
       ]);
       buildStandardContainer(parentOther, "Appearance", "", [
         {
@@ -627,7 +627,7 @@
 
       buildStandardContainer(parentDiscord, "Stream", "Stream your screen in real-time through a web link. The guide explains how to set it up", [
         settingCheckbox("enable_stream", "Enable Stream", "Automatically start streaming", saveGeneralTriggerFunction),
-        settingCheckbox("pin_stream_url", "Pin Stream URL in Discord", "Automatically pin the stream URL message in Discord when streaming starts.<br>Requires both Discord Bot and Webhook to be enabled", saveGeneralTriggerFunction),
+        settingCheckbox("pin_stream_url", "Pin Stream URL in Discord", "Pin the stream link after it is posted.<br>Use Discord Bot or Both. The bot must be able to read messages and pin them in the destination channel.", saveGeneralTriggerFunction),
       ]);
 
       parentDiscord.insertAdjacentHTML("beforeend", `
