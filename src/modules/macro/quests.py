@@ -180,11 +180,15 @@ BEESMAS_HAND_IN_TRIES, BEESMAS_HAND_IN_WAIT = 3, 60 * 60
 
 
 def isCutSeasonalTitle(giver, line):
-    """A Beesmas title starts with the giver's name, which only a normal title like "Mother Bear's Midterm" does too."""
+    """A Beesmas title starts with the giver's name, which only a normal title like "Mother Bear's Midterm" does too.
+    Cut off, a line is the Beesmas one unless it is closer to the start of a normal title."""
     if not re.match(re.escape(giver) + r"['\u2019]?s\b", line):
         return False
-    return not any(title.startswith(giver + "'s") and SequenceMatcher(None, line, title).ratio() >= 0.8
-                   for title in quest_data[giver] if title not in BEESMAS_QUESTS)
+
+    def closest(beesmas):
+        return max((SequenceMatcher(None, line, title[:len(line)]).ratio() for title in quest_data[giver]
+                    if (title in BEESMAS_QUESTS) == beesmas), default=0)
+    return closest(True) >= closest(False)
 
 
 def matchQuestTitle(giver, text, seasonal=BEESMAS_QUESTS):
@@ -424,11 +428,7 @@ class QuestMixin:
 
     def noteBeesmasHandIn(self, giver):
         """Count the visit that just ended against a finished Beesmas quest that is still there."""
-        beesmas = self.questCards.get(giver, (None, None))[1]
-        if beesmas != []:
-            if beesmas is not None:
-                self.beesmasHandInFails.pop(giver, None)
-        elif self.beesmasHandInDue(giver):
+        if self.questCards.get(giver, (None, None))[1] == [] and self.beesmasHandInDue(giver):
             self.beesmasHandInFails[giver] = (self.beesmasHandInFails.get(giver, (0, 0))[0] + 1, time.time())
 
     def setAsideDeclinedQuest(self, giver):
@@ -510,7 +510,8 @@ class QuestMixin:
         self.questCardsKnown[questGiver] = tuple(card is not None for card in found)
         rows = [row for row in rows if (questGiver, row["title"] in BEESMAS_QUESTS) not in self.declinedQuests]
         self.questObservations[questGiver] = rows or None if found != [None, None] else previous
-        if found[1] is not None and found[1] != []:
+        # A row the read missed says nothing about whether the last hand-in worked
+        if any(row["title"] in BEESMAS_QUESTS and row["status"] == "incomplete" for row in rows):
             self.beesmasHandInFails.pop(questGiver, None)
         pending = self.pendingQuestRows(questGiver)
 
@@ -1334,6 +1335,8 @@ class QuestMixin:
                     score = 0.0
                     accepted = False
                     for title in quest_data[questGiver]:
+                        if beesmas is None and title in BEESMAS_QUESTS and title not in seasonal:
+                            continue  # not read out of season, so it must not pick the line either
                         ratio = SequenceMatcher(None, line, title).ratio()
                         score = max(score, ratio)
                         if ratio >= min(0.9, (len(title) - 1) / len(title)):

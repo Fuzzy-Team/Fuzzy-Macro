@@ -858,7 +858,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
     def handleQuest(questGiver, executeQuest=True, keepMenuOpen=False):
         nonlocal questScanScreens, questScanOcrCache, taskCompleted
-        cached = questGiver in questCache and questCache[questGiver] is not None and not taskCompleted
+        # A finished Beesmas quest is a known answer while its hand-in waits, even None.
+        # Once the hand-in is due, only an answer that already leads to the giver is kept.
+        finished = getattr(macro, "questCards", {}).get(questGiver, (None, None))[1] == []
+        due = finished and macro.beesmasHandInDue(questGiver)
+        answer = questCache.get(questGiver)
+        cached = questGiver in questCache and not taskCompleted \
+            and (answer == [] if due else answer is not None or finished)
         if cached:
             objectives = questCache[questGiver]
         elif not executeQuest:
@@ -889,6 +895,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if not rows:
                 return [], []
             objectives = (cards[1] if cards else None) or []
+            if cards and cards[1] == [] and not macro.beesmasHandInDue(questGiver):
+                objectives = None  # finished, but not to be taken back yet
             normalMissing = False
         else:
             # A Beesmas quest with no normal one beside it: ask the giver for one, once per run.

@@ -6,6 +6,7 @@ import pytest
 
 import modules.macro_loop as macro_loop
 from modules.quest_planning import blocked_beesmas_row, make_quest_objectives
+from types import SimpleNamespace
 from modules.controls.sleep import INTERRUPT_RESET, INTERRUPT_SKIP, InterruptRequested
 from test_macro_loop_skip import _make_stub_macro, _StopAfterPasses
 
@@ -501,6 +502,72 @@ def test_a_giver_holding_only_a_beesmas_quest_is_asked_for_a_normal_one_once(mon
     stubs.update(questVicHopped=False, returnFromQuestVicHop=lambda self: None)
     _run(monkeypatch, tmp_path, settings, passes=3, stubs=stubs, hooks={})
     assert visited == [False] * visits
+
+
+def _beesmas_loop(monkeypatch, tmp_path, giver, findQuest, passes=3, settings=None, **extra):
+    """Run quest passes for one giver and return the visits made to it."""
+    monkeypatch.setattr(macro_loop, "quest_giver_order", lambda _settings: [giver])
+    visited = []
+    stubs = {
+        "findQuest": findQuest,
+        "getNewQuest": lambda self, giver, submitting: visited.append(submitting) or ["manual_b row"],
+        "captureQuestScreenshots": lambda self, **kwargs: None,
+        "questVicHopped": False,
+        "returnFromQuestVicHop": lambda self: None,
+        "hourlyReport": SimpleNamespace(addHourlyStat=lambda *args: None),
+        "beesmasHandInDue": lambda self, giver: False,
+        "beesmasHandInWaiting": lambda self, giver: True,
+        "checkAndReloadSettings": lambda self: False,  # a change would drop every cached read
+        "location": property(lambda self: "spawn", lambda self, value: None),  # idle: no reset makes a read stale
+        **extra,
+    }
+    settings = {**_settings(["collect_wealth_clock"], {}), "macro_mode": "quest", "cooldown_field": "none", **(settings or {})}
+    _run(monkeypatch, tmp_path, settings, passes=passes, stubs=stubs, hooks={})
+    return visited
+
+
+def test_a_waiting_hand_in_beside_an_ignored_petal_quest_is_not_taken_back(monkeypatch, tmp_path):
+    petal = sorted(macro_loop.HARDCODED_PETAL_IGNORE_TITLES)[0]
+
+    def findQuest(self, giver, *args, **kwargs):
+        self.questCards = {giver: (["manual_a row"], [])}
+        self._last_quest_title = {giver: petal}
+        self.questObservations[giver] = make_quest_objectives(
+            giver, "riley bee's honeyday candles", ["kill_10_fireant"], ["complete"])
+        return ["manual_a row"]
+
+    visits = _beesmas_loop(monkeypatch, tmp_path, "riley bee", findQuest, settings={"ignore_petal_quests": True})
+    assert visits == []
+
+
+def test_a_waiting_lone_beesmas_card_is_not_searched_for_on_every_pass(monkeypatch, tmp_path):
+    reads = []
+
+    def findQuest(self, giver, *args, **kwargs):
+        reads.append(giver)
+        self.questCards = {giver: (None, [])}
+        return None
+
+    # Brown Bear's hour for asking again is still running
+    assert _beesmas_loop(monkeypatch, tmp_path, "brown bear", findQuest, passes=4,
+                         getTiming=lambda self, name: 1e12) == []
+    assert len(reads) == 1
+
+
+def test_a_hand_in_that_comes_due_is_tried_behind_a_cached_manual_quest(monkeypatch, tmp_path):
+    asked = []
+
+    def beesmasHandInDue(self, giver):
+        asked.append(giver)
+        return len(asked) > 2
+
+    def findQuest(self, giver, *args, **kwargs):
+        self.questCards = {giver: (["manual_a row"], [])}
+        return [] if len(asked) > 2 else ["manual_a row"]
+
+    visits = _beesmas_loop(monkeypatch, tmp_path, "science bear", findQuest, passes=6,
+                           beesmasHandInDue=beesmasHandInDue, beesmasHandInWaiting=lambda self, giver: False)
+    assert True in visits
 
 
 def test_a_badge_scan_that_finds_it_done_does_not_count_a_run(monkeypatch, tmp_path):

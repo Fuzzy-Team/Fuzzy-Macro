@@ -402,7 +402,7 @@ def test_a_beesmas_title_bar_is_cut_off_before_its_rows_are_read(monkeypatch):
 @pytest.mark.parametrize("title", sorted(BEESMAS_QUESTS))
 def test_a_cut_off_beesmas_title_is_never_read_as_a_normal_quest(monkeypatch, title):
     giver = next(giver for giver in quest_data if title in quest_data[giver])
-    for cut in (title.rsplit(" ", 1)[0], title[:len(giver) + 3], title.rsplit(" ", 1)[0] + " " + title.split()[-1][:3]):
+    for cut in [title.rsplit(" ", 1)[0]] + [title[:length].rstrip() for length in range(len(giver) + 3, len(title))]:
         screens = [logScreen(cut)]
         macro = questReader(monkeypatch, screens)
         # Read as the Beesmas quest or not at all
@@ -456,6 +456,33 @@ def test_a_declined_hand_in_leaves_only_the_quest_that_asked(normal, beesmas, le
     # The same quest asks again on every talk, which no longer ends the visit
     macro.giveHandIn, macro.declineHandIn = lambda giver: False, lambda giver: True
     assert not macro.handInDeclined("polar bear")
+
+
+@pytest.mark.parametrize("status, tried_again", [("unknown", False), ("incomplete", True)])
+def test_only_a_row_read_as_unfinished_clears_the_hand_in_tries(status, tried_again):
+    macro, _ = twoCards(None, [])
+
+    def readQuestCard(giver, beesmas=False, **kwargs):
+        if not beesmas:
+            return None
+        title = "polar bear's beesmas feast"
+        macro._last_quest_title = {giver: title}
+        return macro.recordQuestObjectives(giver, title, ["gather_pumpkin", "kill_2_ant"], [status, "complete"])
+
+    macro.readQuestCard = readQuestCard
+    tries = (quests.BEESMAS_HAND_IN_TRIES, quests.time.time())
+    macro.prepareQuestCards()
+    macro.beesmasHandInFails["polar bear"] = tries
+    macro.findQuest("polar bear", questScreens=[object()])
+    macro.noteBeesmasHandIn("polar bear")
+    assert macro.beesmasHandInFails.get("polar bear") == (None if tried_again else tries)
+
+
+def test_out_of_season_a_misread_giver_does_not_turn_a_beesmas_title_into_a_normal_one(monkeypatch):
+    monkeypatch.setattr(quests.game_data, "BEESMAS_ON", False)
+    screens = [logScreen("Mother Beor's Gingerbread House")]
+    macro = questReader(monkeypatch, screens)
+    assert titleRead(macro, "mother bear", screens) is None
 
 
 def test_known_cards_are_read_without_another_walk_down_the_list():
