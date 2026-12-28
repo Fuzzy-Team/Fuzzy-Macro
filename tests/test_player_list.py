@@ -18,7 +18,7 @@ SHOWN = Image.new("RGB", (100, 100), "white")
 
 @pytest.fixture
 def game(monkeypatch):
-    """A Roblox whose player list is only the state Tab flips."""
+    """A Roblox whose menu is only the state Esc flips."""
     state = {"open": False, "presses": 0}
 
     def press(kind="key", allowed=None):
@@ -32,23 +32,38 @@ def game(monkeypatch):
     monkeypatch.setattr(player_list, "_focusRoblox", lambda: True)
     monkeypatch.setattr(player_list, "_inFront", lambda: True)
     monkeypatch.setattr(player_list, "_windowVisible", lambda: True)
-    monkeypatch.setattr(player_list, "_pressTab", press)
+    monkeypatch.setattr(player_list, "_pressEsc", press)
     monkeypatch.setattr(screenshot, "screenshotRobloxWindow", lambda: SHOWN if state["open"] else HIDDEN)
-    monkeypatch.setattr(player_list, "_textAmount", lambda image: 40 if image is SHOWN else 0)
+    monkeypatch.setattr(player_list, "_menuOpen", lambda image: image is SHOWN)
+    monkeypatch.setattr(player_list, "_showsPlayers", lambda image: image is SHOWN)
     return state
 
 
-@pytest.mark.parametrize("wasOpen", [False, True])
-def test_the_picture_has_the_list_and_the_list_ends_as_it_was(game, wasOpen):
-    game["open"] = wasOpen
+def test_the_menu_is_opened_for_the_picture_and_closed_again(game):
     assert player_list.capturePlayerList() == ("Player list", [SHOWN])
-    assert game["open"] is wasOpen and game["presses"] == 2
+    assert game["open"] is False and game["presses"] == 2
 
 
-def test_both_pictures_are_sent_when_the_text_does_not_tell_them_apart(game, monkeypatch):
-    monkeypatch.setattr(player_list, "_textAmount", lambda image: 3)
+@pytest.mark.parametrize("players, images", [(True, [SHOWN]), (False, [])])
+def test_a_menu_that_was_already_open_is_left_alone(game, monkeypatch, players, images):
+    game["open"] = True
+    monkeypatch.setattr(player_list, "_menuOpen", lambda image: True)
+    monkeypatch.setattr(player_list, "_showsPlayers", lambda image: players)
+    message, sent = player_list.capturePlayerList()
+    assert sent == images and message and game["open"] and game["presses"] == 0
+
+
+def test_an_esc_that_was_swallowed_does_not_leave_the_menu_open(game, monkeypatch):
+    press, calls = player_list._pressEsc, []
+
+    def swallowFirst(kind="key", allowed=None):
+        calls.append(kind)
+        return True if len(calls) == 1 else press(kind, allowed)
+
+    monkeypatch.setattr(player_list, "_pressEsc", swallowFirst)
     message, images = player_list.capturePlayerList()
-    assert images == [HIDDEN, SHOWN] and "both" in message
+    assert game["open"] is False and calls == ["key", "cleanup", "cleanup"]
+    assert images == [HIDDEN] and message.startswith("Could not confirm")
 
 
 def test_the_list_is_put_back_when_the_second_capture_fails(game, monkeypatch):
@@ -74,7 +89,7 @@ def test_no_key_is_pressed_once_the_macro_has_moved_on(game):
 
 @pytest.mark.parametrize("failure", [False, OSError("display gone")])
 def test_a_list_that_cannot_be_put_back_is_reported(game, monkeypatch, failure):
-    press = player_list._pressTab
+    press = player_list._pressEsc
 
     def blocked(kind="key", allowed=None):
         if kind == "cleanup":
@@ -83,14 +98,14 @@ def test_a_list_that_cannot_be_put_back_is_reported(game, monkeypatch, failure):
             return False
         return press(kind, allowed)
 
-    monkeypatch.setattr(player_list, "_pressTab", blocked)
+    monkeypatch.setattr(player_list, "_pressEsc", blocked)
     message, images = player_list.capturePlayerList()
-    assert images == [SHOWN] and "could not be put back" in message
+    assert images == [SHOWN] and "menu closed" in message
 
 
 @pytest.mark.parametrize("front, presses", [
     ([False], 0), ([True, False], 0),  # before and during the first capture
-    ([True, True, False], 2), ([True, True, True, False], 2),  # before and during the second
+    ([True, True, False, True, True], 2), ([True, True, True, False, True, True], 2),  # before and during the second
 ])
 def test_a_picture_taken_without_roblox_in_front_is_never_sent(game, monkeypatch, front, presses):
     answers = iter(front)
@@ -102,7 +117,7 @@ def test_a_picture_taken_without_roblox_in_front_is_never_sent(game, monkeypatch
 
 @pytest.mark.parametrize("visible, presses", [
     ([False], 0), ([True, False], 0), ([True, True, False], 0),
-    ([True, True, True, False], 2), ([True, True, True, True, False], 2),
+    ([True, True, True, False, True, True], 2), ([True, True, True, True, False, True, True], 2),
 ])
 def test_the_desktop_is_never_sent_when_the_window_is_hidden(game, monkeypatch, visible, presses):
     answers = iter(visible)
@@ -163,7 +178,7 @@ def test_a_picture_that_could_not_be_copied_is_not_sent_by_its_shared_name(tmp_p
 
 
 def test_a_resume_while_roblox_is_being_focused_stops_the_first_press(monkeypatch):
-    """The real _pressTab and pagPress, with only the key backend replaced."""
+    """The real _pressEsc and pagPress, with only the key backend replaced."""
     from modules.controls import keyboard
 
     paused, sent = [True], []

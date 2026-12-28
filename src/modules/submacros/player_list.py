@@ -1,7 +1,7 @@
-"""/players: a picture of Roblox's player list, which Tab shows and hides.
+"""/players: a picture of the People page in Roblox's menu, which Esc opens and closes.
 
-Whether the list is open can't be asked, so the screen is captured, Tab is pressed, it is captured again and
-Tab is pressed back. One capture has the list whichever way it started, and the list ends as it was.
+Bee Swarm Simulator hides Roblox's own player list, so Tab shows nothing there. The menu opens on People,
+which lists everyone in the server. It is captured and closed again, and the close is checked.
 """
 import queue
 import sys
@@ -10,11 +10,8 @@ import time
 
 from modules.logging import terminal
 
-#seconds for the list to finish opening or closing
-TOGGLE_SECONDS = 0.6
-#the capture with the list has a name and a score per player more than the other one, at the least.
-#Anything closer than this is scenery read differently twice.
-MIN_EXTRA_CHARACTERS = 6
+#seconds for the menu to finish opening or closing
+TOGGLE_SECONDS = 1.0
 
 _lock = threading.Lock()
 
@@ -70,34 +67,51 @@ def _capture():
     return image if _inFront() and _windowVisible() else None
 
 
-def _pressTab(kind="key", allowed=None):
+def _pressEsc(kind="key", allowed=None):
     from modules.controls.keyboard import keyboard
-    if not _focusRoblox() or not keyboard.pagPress("tab", allowed=allowed, kind=kind):
+    if not _focusRoblox() or not keyboard.pagPress("esc", allowed=allowed, kind=kind):
         return False
     time.sleep(TOGGLE_SECONDS)
     return True
 
 
-def _textAmount(image):
-    """Letters and digits readable where the player list sits, at the top right."""
+def _readText(image, left, top, right, bottom):
+    """The letters and digits in a part of a capture, given in fractions of it. Reading all of it can take
+    20 seconds, which the menu must not stay open for."""
     from modules.screen.ocr import ocrRead
     width, height = image.size
-    rows = ocrRead(image.crop((int(width * 0.65), 0, width, int(height * 0.55))))
-    return sum(character.isalnum() for row in rows for character in row[1][0])
+    rows = ocrRead(image.crop((int(width * left), int(height * top), int(width * right), int(height * bottom))))
+    return "".join(character for row in rows for character in row[1][0].lower() if character.isalnum())
 
 
-def _pickListImages(before, after):
-    """The capture showing the list, or both when the text doesn't say which."""
+def _menuOpen(image):
+    """Whether Roblox's menu is open, on any page: it has Leave and Respawn at the bottom left."""
+    text = _readText(image, 0, 0.8, 0.35, 1)
+    return "respawn" in text and "leave" in text
+
+
+def _showsPlayers(image):
+    """Whether the menu in a capture is on the People page."""
     try:
-        extra = _textAmount(after) - _textAmount(before)
+        return "inthisserver" in _readText(image, 0.2, 0.1, 0.85, 0.7)
     except Exception:
-        terminal.exception("Could not read the player list captures")
-        extra = 0
-    if extra >= MIN_EXTRA_CHARACTERS:
-        return [after]
-    if extra <= -MIN_EXTRA_CHARACTERS:
-        return [before]
-    return [before, after]
+        terminal.exception("Could not read the player list capture")
+        return False
+
+
+def _closeMenu():
+    """Press Esc, and again if the menu is still there, such as after an Esc that only left a text box.
+    False if it could not be confirmed closed."""
+    # "cleanup" also goes through on the virtual display after Stop. A pause still holds it back.
+    for _ in range(2):
+        if not _pressEsc("cleanup"):
+            return False
+        image = _capture()
+        if image is None:
+            return False
+        if not _menuOpen(image):
+            return True
+    return False
 
 
 def capturePlayerList(allowed=None):
@@ -115,27 +129,24 @@ def capturePlayerList(allowed=None):
         before = _capture()
         if before is None:
             return "Roblox was not in front, so no keys were pressed and nothing was sent.", []
-        if not _pressTab(allowed=allowed):
+        if _menuOpen(before): # someone opened it: leave it as it is
+            if _showsPlayers(before):
+                return "Player list", [before]
+            return "Roblox's menu is already open on another page, so no keys were pressed.", []
+        if not _pressEsc(allowed=allowed):
             if allowed and not allowed():
                 return "The macro started or stopped something before a key was pressed. Use /players again.", []
-            return "Could not press Tab in Roblox, so the player list was not changed.", []
+            return "Could not press Esc in Roblox, so nothing was changed.", []
         try:
             after = _capture()
         finally:
             try:
-                # "cleanup" also goes through on the virtual display after Stop. A pause still holds it back.
-                restored = _pressTab("cleanup")
+                restored = _closeMenu()
             except Exception:
-                terminal.exception("Could not put the player list back")
+                terminal.exception("Could not close the Roblox menu")
                 restored = False
+    stuck = "" if restored else " Could not confirm that Roblox's menu closed; press Esc in the game if it is open."
     if after is None:
-        message = "Roblox left the front or its window was hidden while the picture was being taken, so nothing was sent."
-        if not restored:
-            message += " The list could not be put back; press Tab in the game to switch it."
-        return message, []
-    images = _pickListImages(before, after)
-    message = "Player list" if len(images) == 1 else \
-        "Could not tell which picture has the player list, so here are both (before and after pressing Tab)."
-    if not restored:
-        message += " The list could not be put back; press Tab in the game to switch it."
-    return message, images
+        return "Roblox left the front or its window was hidden while the picture was being taken, so nothing was sent." + stuck, []
+    message = "Player list" if _showsPlayers(after) else "Could not confirm that this picture has the player list."
+    return message + stuck, [after]
