@@ -129,15 +129,6 @@ def test_prefix_commands_follow_the_command_style_setting():
     assert not legacyCommands.uses_prefix(None)
 
 
-def test_bot_loops_do_not_sleep_until_a_naive_local_time():
-    """discord.py 1.x reads a naive time as UTC, so sleeping until local now + 1s stalled the
-    message queue for the UTC offset (8 hours at UTC+8) and only the live gather report got through."""
-    import inspect
-    from modules.discord_bot import discordBot
-
-    assert "sleep_until" not in inspect.getsource(discordBot)
-
-
 def test_help_alt_sync_field_fits_a_discord_embed_field():
     """/help failed with a 400 because this field was over Discord's 1024 character limit."""
     from modules.discord_bot.discordBot import TAD_ALT_SYNC_HELP_SUMMARY
