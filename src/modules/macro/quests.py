@@ -172,6 +172,29 @@ def formatQuestReport(completed, incomplete, unread):
     return "\n\n".join(body)
 
 
+def misreadPattern(word):
+    """A pattern for the word with up to one letter wrong, missing or extra."""
+    wrongOrMissing = [f"{word[:i]}.?{word[i + 1:]}" for i in range(len(word))]
+    extra = [f"{word[:i]}.{word[i:]}" for i in range(1, len(word))]
+    return "|".join(wrongOrMissing + extra)
+
+
+def readsAs(text, phrase):
+    """Whether OCR text holds the phrase, allowing lost spaces and one letter that is wrong, missing or extra."""
+    text, phrase = (re.sub(r"[^a-z0-9]", "", part.lower()) for part in (text, phrase))
+    return bool(re.search(misreadPattern(phrase), text))
+
+
+# "Complete 1 Polar Bear Quest" is the one objective worded with "complete". The OCR can read its 1 as l, i, | or !.
+COMPLETE_OBJECTIVE = re.compile(
+    rf"(?:{misreadPattern('complete')})[0-9li|!]*(?=(?:{misreadPattern('polarbearquest')}))")
+
+
+def saysComplete(text):
+    """Whether a row's text has the "Complete!" label, and not only an objective to complete something."""
+    return readsAs(COMPLETE_OBJECTIVE.sub("", re.sub(r"[^a-z0-9|!]", "", text.lower())), "complete")
+
+
 def matchQuestTitle(giver, text):
     """The giver's quest title closest to the OCR text; a lone misread character at the end is read as its digit first."""
     titles = quest_data[giver]
@@ -222,6 +245,9 @@ class QuestMixin:
             if hotbarUses.pop(row["id"]) == row["remaining"] and row["status"] == "incomplete":
                 self.questItemShort[row["id"]] = time.time()
         self.questObservations[giver] = observations
+        if giver in ("brown bear", "black bear"):
+            # Brown Bear's titles are only read as text, so their objectives tell the quests apart
+            self.noteTimedBearQuest(giver, ",".join(actions) if giver == "brown bear" else title)
         # A fresh read replaces what we counted ourselves.
         for key in [key for key in self.questItemUses if key[0] == giver]:
             del self.questItemUses[key]
@@ -230,6 +256,21 @@ class QuestMixin:
         # treats an empty list as "every objective complete".
         return pending + [action for action, status in zip(actions, statuses)
                           if status == "unknown" and action not in pending]
+
+    def noteTimedBearQuest(self, giver, quest):
+        """Start the bear's hour for a quest the macro didn't take itself, from when it is first seen."""
+        key = giver.replace(" ", "_")
+        seen = self.getTiming(f"{key}_quest_seen")
+        if seen == quest:
+            return
+        if giver == "brown bear":
+            old, new = (set(str(objectives).split(",")) for objectives in (seen, quest))
+            if old <= new or new <= old:  # the same title, with an objective lost to a misread
+                return
+        taken = self.getTiming(f"{key}_quest_cd")
+        if not isinstance(taken, (int, float)) or time.time() - taken >= 60 * 60:
+            self.saveTiming(f"{key}_quest_cd")
+        settingsManager.saveSettingFile(f"{key}_quest_seen", quest, settingsManager.getUserDataPath("timings.txt"))
 
     def questItemsLeft(self, objective):
         """How many more of a row's item the quest asks for, counting what we used since the last read."""
@@ -1054,6 +1095,9 @@ class QuestMixin:
 
         hasBeesmasQuest = any(title in BEESMAS_LINE_QUESTS for title in quest_data.get(questGiver, {}))
 
+        def isEventTitle(line):
+            return any(readsAs(line, phrase) for phrase in questTitleBlacklistedPhrases.get(questGiver, []))
+
         def isBeesmasTitle(line):
             title = line.split(":", 1)[1].strip() if ":" in line else line
             return hasBeesmasQuest and matchQuestTitle(questGiver, title) in BEESMAS_LINE_QUESTS
@@ -1102,7 +1146,7 @@ class QuestMixin:
                 mergedBbox = [point for _x, bbox, _line in row["boxes"] for point in bbox]
                 mergedLine = " ".join(line for _x, _bbox, line in row["boxes"])
                 lines.append((mergedBbox, mergedLine))
-                if isBeesmasTitle(mergedLine) or any(phrase in mergedLine for phrase in questTitleBlacklistedPhrases.get(questGiver, [])):
+                if isBeesmasTitle(mergedLine) or isEventTitle(mergedLine):
                     # "Black Bear's" is no quest of the giver's own when "Honey Wreath" is next to it
                     halves = [(bbox, line) for _x, bbox, line in row["boxes"]]
                     observations = [observation for observation in observations if observation not in halves]
@@ -1122,7 +1166,7 @@ class QuestMixin:
                     if accepted:
                         keepMatch(score, line, bbox)
                         continue
-                if any(phrase in line for phrase in questTitleBlacklistedPhrases.get(questGiver, [])):
+                if isEventTitle(line):
                     continue
                 hasColon = ":" in line
                 # The end of a wrapped row, e.g. "science bear. 0/1" from "...to give to Science Bear. 0/1", is not a title
@@ -1257,10 +1301,7 @@ class QuestMixin:
                 
                 ocrRes = ocr.ocrRead(img)
                 text = self.convertCyrillic(''.join([x[1][0].strip().lower() for x in ocrRes]))
-                for word in questTitleBlacklistedPhrases.get(questGiver, []):
-                    if word in text:
-                        break
-                else:
+                if not isEventTitle(text):
                     if questGiver != "brown bear" and isBeesmasTitle(text):
                         if beesmasFound is None and beesmasCounts:
                             beesmasFound = (i, screen, text, ry, self.questMenuStep if manageQuestUi else None)
@@ -1386,12 +1427,15 @@ class QuestMixin:
                 be used to shift later panels onto earlier title objectives.
                 """
                 normalized = self.convertCyrillic(textChunk.lower())
-                words = set(re.sub(r"[^a-z]+", " ", normalized).split())
+                plain = re.sub(r"[^a-z]+", " ", normalized)
+                words = set(plain.split())
+                # "Blue Flower Field" names a field, not blue pollen
+                colorWords = set(plain.replace("blue flower", "").split())
                 matches = []
                 for objective in titleObjectives:
                     kind, target = objective.split("_", 1)
                     if kind == "pollen":
-                        if target in words and "pollen" in words:
+                        if target in colorWords and "pollen" in words:
                             matches.append(objective)
                     elif kind == "gather" and all(word in words for word in target.replace("_", " ").split()):
                         matches.append(objective)
@@ -1413,7 +1457,7 @@ class QuestMixin:
                     if greenScore > 0.25:
                         return "complete"
 
-                if re.search(r"\bcomplete(?:d)?\b", textChunk, re.IGNORECASE):
+                if saysComplete(textChunk):
                     return "complete"
                 return panel["status"]
 
@@ -1474,7 +1518,9 @@ class QuestMixin:
                         if objective in titleObjectives
                     ]
 
-                if len(mappedObjectives) == 1 and y + h < parseScreen.shape[0]:
+                # The log can end right under its last row, so a finished one is trusted when its text says so
+                saidComplete = isComplete and saysComplete(textChunk)
+                if len(mappedObjectives) == 1 and (saidComplete or y + h < parseScreen.shape[0]):
                     observedStatuses[mappedObjectives[0]] = item["status"]
                 if not isComplete:
                     for objective in mappedObjectives:
@@ -1728,8 +1774,8 @@ class QuestMixin:
                 for panel in detectObjectivePanels(below):
                     x, y, w, h = panel["bbox"]
                     # Rows cut off by the screen's edge are read whole on a neighbouring screen.
-                    cutOff = y == 0 or (y + h >= below.shape[0] if end is None else y >= end)
-                    if cutOff or y < rowsTop - 2*self.robloxWindow.multi:
+                    atBottom = end is None and y + h >= below.shape[0]
+                    if y == 0 or (end is not None and y >= end) or y < rowsTop - 2*self.robloxWindow.multi:
                         continue
                     if not cardRows and y - rowsTop > 60*self.robloxWindow.multi:
                         break  # the first row sits right under the title, so this is another quest
@@ -1740,14 +1786,18 @@ class QuestMixin:
                     rowKey = panelPixels.tobytes()
                     if rowKey in seen:
                         continue
-                    seen.add(rowKey)
                     lines = [self.convertCyrillic(line[1][0].strip().lower()) for line in ocr.ocrRead(Image.fromarray(panelPixels), bgr=True)]
                     text = ' '.join(lines)
                     status = panel["status"]
-                    if re.search(r"\bcomplete(?:d)?\b", text, re.IGNORECASE):
+                    if saysComplete(text):
                         status = "complete"
                     if objectiveTextShowsIncompleteProgress(''.join(lines)):
                         status = "incomplete"
+                    # The list may end right under this row, so it is only read here if it says it is complete
+                    if atBottom and not (status == "complete" and saysComplete(text)):
+                        continue
+                    # Only now: a row skipped above must still be read when the next screen shows it whole
+                    seen.add(rowKey)
                     row = observeRow(None, text, status)
                     if addCardRow(y - rowsTop, h, row, status, text, panelPixels):
                         addedRow = True
@@ -1806,14 +1856,20 @@ class QuestMixin:
                         objectiveData[1] = str(min(int(amount), 50))
                         objectives[panelRow] = "_".join(objectiveData)
 
-                if re.search(r"\bcomplete(?:d)?\b", completionText, re.IGNORECASE):
+                saidComplete = saysComplete(completionText)
+                if saidComplete:
                     panel["status"] = "complete"
                 if objectiveTextShowsIncompleteProgress(textChunk):
                     panel["status"] = "incomplete"
+                    saidComplete = False
 
-                if cutOffTop is not None and y >= cutOffTop:
+                # A row at the bottom edge may be cut off, but not one that already says it is complete
+                if cutOffTop is not None and y >= cutOffTop and not saidComplete:
                     continue
-                observedRow = observeRow(i, completionText, panel["status"], bottomIsQuestEnd or y + h < screen.shape[0])
+                observedRow = observeRow(i, completionText, panel["status"],
+                                         saidComplete or bottomIsQuestEnd or y + h < screen.shape[0])
+                if cutOffTop is not None and y >= cutOffTop:
+                    cutOffTop = y + h  # the quest picture must not crop this row off
                 addCardRow(y, h, observedRow, panel["status"], completionText, None)
                 if observedRow is None:
                     unidentifiedPanels += 1
@@ -1896,8 +1952,8 @@ class QuestMixin:
                         objectiveData[1] = str(min(int(amount), 50))
                         objectives[panelRow] = "_".join(objectiveData)
 
-                if not objectiveTextShowsIncompleteProgress(textChunk) and re.search(r"\bcomplete(?:d)?\b", completionText, re.IGNORECASE):
-                    observeRow(i, completionText, "complete", bottomIsQuestEnd or y + h < screen.shape[0])
+                if not objectiveTextShowsIncompleteProgress(textChunk) and saysComplete(completionText):
+                    observeRow(i, completionText, "complete")
                     color = (0, 255, 0)  #green
                 elif objectiveTextShowsIncompleteProgress(textChunk):
                     observeRow(i, completionText, "incomplete")
@@ -2179,6 +2235,7 @@ class QuestMixin:
         # False: never reached the giver. None: reached, but no quest came out of it.
         if not self.goToQuestGiver(questGiver, "Submit Quest" if submitQuest else "Get New Quest"):
             return False
+        talkedAt = time.time()
         if is_stopped():
             return False
         if not self.giveHandIn(questGiver) and self.declineHandIn(questGiver):
@@ -2211,6 +2268,9 @@ class QuestMixin:
             resetAfterTalking()
             return HAND_IN_DECLINED
         resetAfterTalking()
+        seen_key = f"{questGiver.replace(' ', '_')}_quest_seen"
+        # Read before the log is, which remembers whatever quest it finds
+        seenBefore = self.getTiming(seen_key) if questGiver in ["brown bear", "black bear"] else None
         questObjective = self.findQuest(questGiver)
         if is_stopped(): return
         # Timed bear quests: when the bear has no quest to give after talking to it
@@ -2225,10 +2285,19 @@ class QuestMixin:
             state_key = f"{questGiver.replace(' ', '_')}_quest_state"
             timing_key = f"{questGiver.replace(' ', '_')}_quest_cd"
             try:
+                # The hour runs from when the quest was taken, so its time is saved then
                 if questObjective is None:
-                    self.saveTiming(timing_key)
+                    taken = self.getTiming(timing_key)
+                    # With no recent quest to count from, wait an hour from this visit
+                    if not isinstance(taken, (int, float)) or talkedAt - taken >= 60 * 60:
+                        self.saveTiming(timing_key)
                     settingsManager.saveSettingFile(state_key, 1, settingsManager.getUserDataPath("timings.txt"))
+                    if submitQuest:  # handed in, so the next quest is new even with the same title
+                        settingsManager.saveSettingFile(seen_key, "", settingsManager.getUserDataPath("timings.txt"))
                 else:
+                    # Without a hand-in, the quest already in the log was not taken on this visit
+                    if questObjective and (submitQuest or self.getTiming(seen_key) != seenBefore):
+                        self.saveTiming(timing_key)
                     settingsManager.saveSettingFile(state_key, 0, settingsManager.getUserDataPath("timings.txt"))
             except Exception:
                 pass
