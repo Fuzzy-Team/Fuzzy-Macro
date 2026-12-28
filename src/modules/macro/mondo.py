@@ -92,6 +92,8 @@ class MondoMixin:
             else:
                 keyboard.keyDown(major, False)
                 keyboard.tileWait(long - short)
+                if is_stopped():    # a Stop ends the wait early, so don't press the second key
+                    return
                 keyboard.keyDown(minor, False)
                 keyboard.tileWait(short * 1.414)
         finally:
@@ -152,7 +154,8 @@ class MondoMixin:
                 else:
                     self.keyboard.multiTileWalk(*SEARCH_LEGS[leg])
                     leg = (leg + 1) % len(SEARCH_LEGS)
-                    if leg == 0 and anchored and not is_stopped():   # nothing around here, so search from the sprinkler
+                    # nothing around here, so search from the sprinkler, unless the minute ran out on that leg
+                    if leg == 0 and anchored and not is_stopped() and time.monotonic() - lastSeen <= LOST_AFTER:
                         sprinkler = self.mondoSprinkler()
                         if sprinkler and not is_stopped():
                             self.mondoGoTo(*sprinkler)

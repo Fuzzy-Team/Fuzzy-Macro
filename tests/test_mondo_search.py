@@ -14,7 +14,7 @@ def walked(tiles):
     return keyboard.tileWait(SimpleNamespace(_walkDistance=lambda studs, *args: studs), tiles) / 4
 
 
-def search(monkeypatch, sprinkler=None, pauses=(), minute=5, stopAfter=None, seen=None):
+def search(monkeypatch, sprinkler=None, pauses=(), minute=5, stopAfter=None, seen=None, stall=None):
     """The real mondoFight() with the health bar never on screen. Returns the result and what was walked.
     pauses are (leg number, seconds) pairs."""
     clock = SimpleNamespace(now=0.0, paused=0.0)
@@ -27,6 +27,8 @@ def search(monkeypatch, sprinkler=None, pauses=(), minute=5, stopAfter=None, see
         position[1] += y / length * walked(tiles)
         reached.append(math.hypot(*position))
         clock.now += tiles / 7
+        if stall and stall[0] == len(reached):
+            clock.now += stall[1]
         paused = dict(pauses).get(len(reached), 0)
         clock.now += paused
         clock.paused += paused
@@ -76,3 +78,21 @@ def test_a_stop_on_the_last_leg_does_not_go_to_the_sprinkler(monkeypatch):
     result, _, reached, returns = search(monkeypatch, sprinkler=(100, 100), stopAfter=5, seen=seen)
     assert result == "stopped" and len(reached) == 5
     assert not seen and not returns
+
+
+def test_no_sprinkler_walk_once_the_minute_is_up(monkeypatch):
+    seen = []
+    result, _, reached, returns = search(monkeypatch, sprinkler=(100, 100), seen=seen, stall=(5, 100))
+    assert result == "lost" and len(reached) == 5
+    assert not seen and not returns
+
+
+def test_a_stop_partway_to_the_sprinkler_does_not_press_the_second_key(monkeypatch):
+    pressed, stopped = [], []
+    monkeypatch.setattr(mondo, "is_stopped", lambda: bool(stopped))
+    host = mondo.MondoMixin()
+    host.robloxWindow = SimpleNamespace(mw=1440, mh=900)
+    host.keyboard = SimpleNamespace(keyDown=lambda key, *args: pressed.append(key), keyUp=lambda key, *args: None,
+                                    tileWait=lambda tiles: stopped.append(True))
+    host.mondoGoTo(1300, 500)  # far right and a little down: the straight part comes first
+    assert pressed == ["d"]
