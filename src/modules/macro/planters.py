@@ -325,7 +325,7 @@ class PlanterMixin:
             if placedPlanter: 
                 self.logger.webhook("",f"Placed {planter.title()} Planter", "light green", "screen")
                 if glitter and not is_stopped():
-                    self.glitterUsedOnPlanter = self.useItemInInventory("glitter")
+                    self.glitterUsedOnPlanter = self.useItem("glitter")
                 updateHourlyTime()
                 return True
             if placementError == "maxplanters" and recoverAlreadyPlacedPlanterState():

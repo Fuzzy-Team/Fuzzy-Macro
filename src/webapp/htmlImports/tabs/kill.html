@@ -16,7 +16,7 @@
         ["respawn", "wealth_clock", "Respawn Time", { text: "Mob respawn bonuses" }],
       ]);
 
-      const regularMobsParent = splitPanel("kill-regular", { docs: "using-the-macro/mobs-and-bosses", sections: ["Ladybugs", ["Rhino Beetles", "Rhinos"], "Scorpions", ["Mantises", "Mantis"], "Spider", "Werewolf"] });
+      const regularMobsParent = splitPanel("kill-regular", { docs: "using-the-macro/mobs-and-bosses", sections: ["Ladybugs", ["Rhino Beetles", "Rhinos"], "Scorpions", ["Mantises", "Mantis"], "Spider", "Werewolf", "Loot"] });
       // Enable, fields (bugs found in more than one field), loot and minimum time between kills for each bug.
       const buildRegularMob = (id, title, desc, fields) => buildTaskSection(regularMobsParent, title, settingSwitch(id, title, desc), [
         ...(fields
@@ -36,6 +36,9 @@
       buildRegularMob("mantis", "Mantises", "Kill and loot mantises", ["Pineapple", "Pine Tree"]);
       buildRegularMob("spider", "Spider", "Kill and loot the spider");
       buildRegularMob("werewolf", "Werewolf", "Kill and loot the werewolf");
+      buildStandardContainer(regularMobsParent, "Loot", "", [
+        settingSwitch("bug_run_ai_loot", "Collect Loot With AI Gathering", "After a kill, walk to drops AI Gathering sees. Off uses the fixed loot walk. Falls back to that walk if AI Gathering isn't available or sees nothing"),
+      ]);
 
       const killStingerHuntParent = splitPanel("kill-stinger_hunt", { docs: "using-the-macro/mobs-and-bosses" });
       buildTaskPage(killStingerHuntParent, "", settingSwitch("stinger_hunt", "Stinger Hunt", "Hunt and kill Vicious Bee at night, in the fields that are on"), [

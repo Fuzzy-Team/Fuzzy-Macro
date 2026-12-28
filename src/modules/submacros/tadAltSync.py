@@ -51,6 +51,30 @@ def record_alt_buff_state(state, active):
     settingsManager.saveUserLiteral(ALT_BUFF_STATES_FILE, {name: states for name, states in seen.items() if states})
 
 
+def record_material_request(settings, webhook_id, created):
+    if not webhook_id or str(webhook_id) != str(settings.get("alt_material_webhook_id", "")).strip():
+        return
+    if settings.get("macro_mode") != "alt" and not is_field_alt(settings):
+        return
+    now = time.time()
+    if not -30 <= now - created < 30:
+        terminal.warn(f"Ignored a material request that looks {now - created:.0f}s old. If it was just sent, check this computer's clock.")
+        return
+    created = min(now, created)  # Discord's time is in the future when this computer's clock runs behind
+    settingsManager.loadCurrentProfile()
+    seen = _load_alt_buff_states()
+    profile = settingsManager.getCurrentProfile()
+    mine = seen.get(profile)
+    if not isinstance(mine, dict):
+        mine = {}
+    previous = mine.get("materials")
+    if isinstance(previous, (int, float)) and previous >= created:
+        return
+    mine["materials"] = created
+    seen[profile] = mine
+    settingsManager.saveUserLiteral(ALT_BUFF_STATES_FILE, seen)
+
+
 def active_alt_buff_states():
     """Alt side: the host buff states the current profile heard about within the TTL. Another profile's states are never included."""
     settingsManager.loadCurrentProfile()
@@ -58,7 +82,7 @@ def active_alt_buff_states():
     if not isinstance(states, dict):
         return set()
     now = time.time()
-    return {state for state, at in states.items() if _fresh(at, now)}
+    return {state for state, at in states.items() if _fresh(at, now) and (state != "materials" or now - at < 30)}
 
 ALT_NUMBERS = (1, 2, 3)
 # The fixed hold a command block leaves between ?set and ?start, and the part of a restart after a cancelled
@@ -230,6 +254,15 @@ class TadAltSync:
         if self.settings.get("account_role") == "main" and url and url not in [u for _, u in webhooks]:
             webhooks.append(("field alts", url))
         return webhooks
+
+    def request_materials(self):
+        targets = self._buff_state_webhooks()
+        if not targets:
+            terminal.warn("No enabled Alt Sync or field alt webhooks for material requests.")
+            return
+        failures = self._send_all(targets, "?materials")
+        if failures:
+            terminal.warn(f"Could not request materials from alts: {failures}")
 
     def buff_states_enabled(self):
         return bool(self.settings.get("tad_alt_buff_state_sync", False)) and bool(self._buff_state_webhooks())
@@ -556,7 +589,7 @@ class TadAltSync:
         else:
             self._log("Alt Sync", f"Alt {number} sent to {field.title()}", "bright green")
 
-    def sync_to_boost(self, field, extend_with_glitter=None, extension_duration=0):
+    def sync_to_boost(self, field, extend_with_glitter=None, extension_duration=0, claimed_at=None):
         webhooks = self._enabled_webhooks()
         field = str(field or "").strip().lower()
         if not webhooks or not field:
@@ -586,28 +619,30 @@ class TadAltSync:
         lead = max(0.0, float(self.settings.get("tad_alt_glitter_lead_seconds", 5) or 0))
         thread = threading.Thread(
             target=self._restore_after_boost,
-            args=(generation, duration, extend_with_glitter, slot, extension_duration, lead, boost_at),
+            args=(generation, duration, extend_with_glitter, slot, extension_duration, lead, boost_at, claimed_at),
             name="tad-alt-sync-restore",
             daemon=True,
         )
         thread.start()
         return True
 
-    def _restore_after_boost(self, generation, duration, extend_with_glitter=False, glitter_slot=1, extension_duration=0, lead=5, boost_at=0):
+    def _restore_after_boost(self, generation, duration, extend_with_glitter=False, glitter_slot=1, extension_duration=0, lead=5, boost_at=0, claimed_at=None):
         glitter_used = False
         if extend_with_glitter and self.use_glitter is not None:
             # Glitter goes on `lead` seconds before the boost ends and restarts the boost, so the alts stay for a second duration.
+            # Moving the alts took over 10 seconds of the boost, so count from the claim.
             lead = min(lead, duration)
-            if not self._wait_for_command_delay(duration - lead, generation):
+            left = (claimed_at or boost_at) + duration - lead - time.time()
+            if not self._wait_for_command_delay(left, generation):
                 return
             # an alt boost nobody is on is not worth a Glitter, so skip it when every alt was moved by hand
             if self._unheld(self._enabled_webhooks(), boost_at):
                 try:
-                    self.use_glitter(glitter_slot)
+                    used_slot = self.use_glitter(glitter_slot)
                     glitter_used = True
                     self._log(
                         "Alt Sync",
-                        f"Used Glitter from {glitter_slot_label(glitter_slot)}; extending the alt boost assignment",
+                        f"Used Glitter from {glitter_slot_label(used_slot)}; extending the alt boost assignment",
                         "bright green",
                     )
                 except Exception:

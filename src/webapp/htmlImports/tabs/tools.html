@@ -94,7 +94,7 @@
         hotbarBuffStrip.insertAdjacentHTML("beforeend", gameSlotHTML(`hotbar-buff-tool-slot-${slot}`, "hotbar-buff-tool-slot", slot, `switchHotbarBuffToolSlot(${slot})`));
         hotbarBuffPanels.insertAdjacentHTML("beforeend", `
           <div id="hotbar-buff-tool-slot-${slot}-panel" class="standard-container game-hotbar-panel hotbar-buff-tool-panel">
-            <p>Presses hotbar slots on timers while you play. The pictures come from the hotbar in Boost.</p>
+            <p>Presses hotbar slots on timers while you play, only while Roblox is in front. Opening chat with / holds presses until Enter or Escape. If you open chat with the mouse, pause the tool first.</p>
             <p class="sprinkler-note">Your sprinkler is in this slot. Gathering places it, so this tool never presses it.</p>
             <form class="boost-hotbar-form-row" onsubmit="return false">
               <div class="boost-hotbar-form-copy">
@@ -102,6 +102,20 @@
                 <p>Allow the tool to press this hotbar slot</p>
               </div>
               ${switchHTML(`hotbar_buff_tool_slot${slot}_enabled`, `Use Slot ${slot}`, saveHotbarBuffSlot)}
+            </form>
+            <form class="boost-hotbar-form-row" onsubmit="return false">
+              <div class="boost-hotbar-form-copy">
+                <label>Item Preset</label>
+                <p>Pick the item in this slot, then apply its timer and one press, or keep your own settings. None shows the item from the hotbar in Boost</p>
+              </div>
+              <div class="boost-hotbar-frequency buff-preset">
+                ${buildInput(`hotbar_buff_tool_slot${slot}_item`, {
+                  name: "dropdown",
+                  data: boostHotbarItemOptions.filter((option) => option.value === "none" || boostHotbarItems.some((item) => item.value === option.value && item.every)),
+                  triggerFunction: "pickBuffItem(this)",
+                })}
+                <button type="button" class="bar-button" id="apply-buff-${slot}" onclick="applyBuffPreset(${slot})" disabled>Apply</button>
+              </div>
             </form>
             <form class="boost-hotbar-form-row" onsubmit="return false">
               <div class="boost-hotbar-form-copy">
@@ -129,6 +143,30 @@
               ${buildInput(`hotbar_buff_tool_slot${slot}_delay`, {
                 name: "textbox",
                 inputType: "float",
+                triggerFunction: saveProfileTriggerFunction,
+              })}
+            </form>
+            <form class="boost-hotbar-form-row" onsubmit="return false">
+              <div class="boost-hotbar-form-copy">
+                <label for="hotbar_buff_tool_slot${slot}_presses">Presses per Use</label>
+                <p>How many times to press the slot each time it is due, from 1 to 10</p>
+              </div>
+              ${buildInput(`hotbar_buff_tool_slot${slot}_presses`, {
+                name: "textbox",
+                inputType: "int",
+                inputLimit: 2,
+                triggerFunction: saveProfileTriggerFunction,
+              })}
+            </form>
+            <form class="boost-hotbar-form-row" onsubmit="return false">
+              <div class="boost-hotbar-form-copy">
+                <label for="hotbar_buff_tool_slot${slot}_gap_ms">Between Presses</label>
+                <p>Milliseconds between presses of this slot, from 50 to 5000</p>
+              </div>
+              ${buildInput(`hotbar_buff_tool_slot${slot}_gap_ms`, {
+                name: "textbox",
+                inputType: "int",
+                inputLimit: 4,
                 triggerFunction: saveProfileTriggerFunction,
               })}
             </form>

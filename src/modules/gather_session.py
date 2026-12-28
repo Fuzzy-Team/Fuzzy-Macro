@@ -257,11 +257,14 @@ class GatherPatternRunner:
             self._run(FALLBACK_PATTERN, namespace)
         return self.active_pattern
 
-    def warmup(self, namespace):
+    def warmup(self, namespace, owner=None):
         """Run an AI pattern's existing warmup without changing its implementation.
         Returns the pattern the gather should use."""
         try:
             self._run(self.active_pattern, namespace)
+            error = self._ai_runtime_error(namespace, owner)
+            if error:
+                raise RuntimeError(error)
         except self._fatal_exceptions:
             raise
         except Exception as exc:

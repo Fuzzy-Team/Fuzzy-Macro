@@ -52,7 +52,7 @@ function hotbarItemSettings() {
     ]),
     settingDropdown("sprinkler_slot", "Sprinkler Slot", "Hotbar slot of your sprinkler. Gathering places it, so the hotbar timers never press this slot", slotArray, saveGeneralTriggerFunction),
     settingDropdown("goo_slot", "Gumdrop Slot", "Hotbar slot of your gumdrops, used for goo in fields, goo quests and the glue dispenser", slotArray, saveGeneralTriggerFunction),
-    settingDropdown("glitter_slot", "Glitter Slot", "Hotbar slot of your Glitter, used by field booster extending, Auto Field Boost and Alt Sync. 0 finds it in the inventory", [0, ...slotArray], saveGeneralTriggerFunction),
+    settingDropdown("glitter_slot", "Glitter Slot", "Hotbar slot of your Glitter, used by field booster extending, Auto Field Boost and Alt Sync. 0 uses the hotbar slot Glitter is in, or else the inventory", [0, ...slotArray], saveGeneralTriggerFunction),
   ];
 }
 
@@ -674,6 +674,7 @@ async function refreshAllSettings(profile) {
     // Update all input elements with new settings
     loadInputs(settings);
     updateDiscordUniversalRouteText();
+    if (typeof refreshToolStopHotkey === "function") await refreshToolStopHotkey();
 
     // Reload gather tab (field settings)
     const currentGatherTab = document.querySelector(".gather-tab-item.active");

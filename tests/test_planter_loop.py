@@ -1,4 +1,5 @@
 '''Runs the real auto planter pass over simulated hours, with a fake game'''
+import ast
 import datetime
 import json
 import time as real_time
@@ -32,7 +33,9 @@ def test_a_bonus_planter_in_a_set_time_slot_grows_in_full(monkeypatch, tmp_path,
         "fields": ["sunflower"], "fields_enabled": [False], "planters_mode": 2,
         "auto_max_planters": 1, "auto_planter_candy": True, "auto_planter_paper": True,
         "auto_field_stump": True, "auto_field_sunflower": True, "auto_field_dandelion": True,
-        "auto_priority_0_nectar": "motivating", "auto_priority_0_min": 90,
+        # the first planter goes in another field, so the bonus one isn't slowed by a used field
+        "auto_priority_0_nectar": "satisfying", "auto_priority_0_min": 90,
+        "auto_priority_2_nectar": "motivating",
         "auto_planters_collect_auto": False, "auto_planters_collect_full": True,
         "planter_slot1_schedule": schedule, "planter_slot1_times": "12:00",
         "planter_bonus_loot": False,
@@ -114,6 +117,41 @@ def _run_passes(monkeypatch, tmp_path, settings, count, detector, now=None, **me
 
     with pytest.raises(_StopAfterPasses):
         macro_loop._run_macro(status, None, update_gui, run, skip_task)
+
+
+@pytest.mark.parametrize("due", [False, True], ids=["empty", "harvest-and-replace"])
+def test_ready_sprouts_leave_spare_time_for_planters(monkeypatch, tmp_path, due):
+    from modules.macro import macro, planters, sprouts
+
+    now = [real_time.time()]
+    settings = {
+        **settingsManager.getDefaultProfileSettings(),
+        "task_list": ["planters", "collect_sprouts"], "planters_mode": 1,
+        "planter_slot1_rule": "leftover", "cycle1_1_planter": "paper", "cycle1_1_field": "clover",
+        "manual_planters_collect_full": False, "manual_planters_collect_every": 1,
+    }
+    actions = []
+    monkeypatch.setattr(planters, "is_stopped", lambda: False)
+    methods = {name: method for name, method in vars(sprouts.SproutMixin).items() if not name.startswith("__")}
+
+    def run():
+        _run_passes(monkeypatch, tmp_path, settings, 1, {"getNectars": lambda: [0.0] * 5}, now=now,
+                    timingSnapshot=macro.timingSnapshot, questWantsCollect=lambda self, item: False,
+                    placePlanterInCycle=macro.placePlanterInCycle, directPath=lambda self, field: False,
+                    sproutBeansUsed=0,
+                    placePlanter=lambda self, planter, field, glitter: actions.append(("place", field)) or True,
+                    collectPlanter=lambda self, planter, field: actions.append(("harvest", field)) or True,
+                    gather=lambda self, field, override: actions.append(("gather", field)), **methods)
+
+    if due:
+        run()
+        now[0] = settingsManager.loadUserLiteral("manualplanters.txt")["harvestTimes"][0] + 1
+        actions.clear()
+    settings["sprouts_enable"] = True
+    run()
+    expected = [("harvest", "clover")] if due else []
+    assert actions == expected + [("place", "clover"), ("gather", "sunflower")]
+    assert settingsManager.loadUserLiteral("manualplanters.txt")["harvestTimes"][0] == now[0] + HOUR
 
 
 def test_a_short_planter_file_does_not_stop_a_protect_nectar_slot(monkeypatch, tmp_path):
@@ -279,3 +317,66 @@ def test_an_error_while_gathering_in_a_planter_field_is_not_hidden(monkeypatch, 
     with pytest.raises(OSError, match="the display is gone"):
         macro_loop._run_macro(status, None, update_gui, run, skip_task)
     assert ("gather", "dandelion") in calls
+
+
+def _manual_settings(*planters):
+    """Manual planters with one cycle, where slot i takes planters[i] in its own field."""
+    settings = {
+        **settingsManager.getDefaultProfileSettings(),
+        "macro_mode": "normal", "task_list": ["planters"], "task_priority_order": ["planters"],
+        "fields_enabled": [False], "planters_mode": 1,
+    }
+    for slot, field in enumerate(("dandelion", "sunflower", "clover"), start=1):
+        settings[f"cycle1_{slot}_planter"] = planters[slot - 1]
+        settings[f"cycle1_{slot}_field"] = field
+    return settings
+
+
+@pytest.mark.parametrize("file", ["", None])
+def test_the_same_planter_is_not_placed_in_two_slots(monkeypatch, tmp_path, file):
+    """A planter can only be in one field at a time. The first pass after Clear Planter Timers checked the fields only."""
+    if file is not None:
+        (tmp_path / "manualplanters.txt").write_text(file)
+    placed = []
+
+    def place(self, slot, cycle, nextField):
+        placed.append(slot)
+        settings = self.setdat
+        return settings[f"cycle{cycle}_{slot + 1}_planter"], settings[f"cycle{cycle}_{slot + 1}_field"], 10 ** 12, False
+
+    _run_passes(monkeypatch, tmp_path, _manual_settings("paper", "paper", "tacky"), 3, {}, placePlanterInCycle=place)
+    assert placed == [0, 2]
+
+
+@pytest.mark.parametrize("trip", ["harvest", "place"])
+@pytest.mark.parametrize("cleared", [True, False])
+def test_planter_timers_cleared_during_a_trip_stay_cleared(monkeypatch, tmp_path, trip, cleared):
+    file = tmp_path / "manualplanters.txt"
+    due = 0 if trip == "harvest" else 10 ** 12
+    out = {"cycles": [1, 1, 1], "planters": ["paper", "tacky", "candy"], "fields": ["dandelion", "sunflower", "clover"],
+           "gatherFields": ["", "", ""], "harvestTimes": [due, 10 ** 12, 10 ** 12], "nectarEst": [0, 0, 0]}
+    if trip == "place":
+        out["planters"][0] = out["fields"][0] = ""
+    file.write_text(str(out))
+    onDisk = []  # what each trip saved
+
+    def clear():
+        if cleared:
+            file.write_text("")  # what the button does
+
+    def harvest(self, *_args):
+        clear()
+        return True
+
+    def place(self, slot, cycle, nextField):
+        if trip == "place" and slot == 0:
+            clear()
+        else:
+            onDisk.append(ast.literal_eval(file.read_text())["planters"])
+        return out["planters"][slot] or "paper", ("dandelion", "sunflower", "clover")[slot], 10 ** 12, False
+
+    _run_passes(monkeypatch, tmp_path, _manual_settings("paper", "tacky", "candy"), 1, {},
+                collectPlanter=harvest, placePlanterInCycle=place)
+    onDisk.append(ast.literal_eval(file.read_text())["planters"])
+    others = ["", ""] if cleared else ["tacky", "candy"]
+    assert onDisk[0] == [("paper" if trip == "place" else ""), *others]

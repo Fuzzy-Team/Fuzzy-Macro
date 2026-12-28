@@ -19,7 +19,7 @@
 
       const hotbarParent = splitPanel("boost-hotbar", { docs: "using-the-macro/boosts-and-hotbar", hotbar: true });
       const hotbarStrip = document.querySelector("#boost-hotbar-tab .game-hotbar");
-      const useWhenOptions = ["Never", "Always", "Gathering", "Converting", { label: "Converting Balloon", value: "converting_balloon" }, "Attacking", "Tap", { label: "Tap + Gather", value: "tap_gather" }, { label: "In Field", value: "field" }, { label: "Boost Start", value: "boost" }, { label: "Main: Gummyball", value: "main_gummyball" }, { label: "Main: Field Boost", value: "main_boost" }];
+      const useWhenOptions = ["Never", "Always", "Gathering", "Converting", { label: "Converting Balloon", value: "converting_balloon" }, "Attacking", "Tap", { label: "Tap + Gather", value: "tap_gather" }, { label: "In Field", value: "field" }, { label: "Boost Start", value: "boost" }, { label: "Main: Gummyball", value: "main_gummyball" }, { label: "Main: Field Boost", value: "main_boost" }, { label: "Main: Materials", value: "main_materials" }];
       // field names the way profiles store them ("pine tree"), not the icon keys ("pine_tree")
       const hotbarFields = fields.filter((field) => field !== "none").map((field) => ({ label: fieldLabel(field), value: field.replaceAll("_", " ") }));
       const useEveryOptions = ["Secs", "Mins"];
@@ -31,7 +31,7 @@
             <form class="boost-hotbar-form-row">
               <div class="boost-hotbar-form-copy">
                 <label>Item</label>
-                <p>Choose what is in this slot. Picking one sets Use Every to its usual interval. Slot settings on other pages follow. To move Sprinkler Builder or Gumdrops, pick it in another slot</p>
+                <p>Choose what is in this slot. When the macro needs this item, such as a Whirligig to get home, it presses this slot instead of searching the inventory, even with Use When on Never. Picking one sets Use Every to its usual interval. Slot settings on other pages follow. To move Sprinkler Builder or Gumdrops, pick it in another slot</p>
                 <p class="sprinkler-note">Gathering places the sprinkler, so timers never use this slot.</p>
               </div>
               ${buildInput(`hotbar${slot}_item`, {
@@ -114,7 +114,7 @@
         settingSwitch("gather_boosted", "Gather in Boosted Fields", "Gather in the fields the field boosters boost"),
         settingTextbox("boost_seperate", "Separate Boosts By", "Minutes to leave between collecting field boosters", "int", 4),
         withSubSettings(settingSwitch("field_booster_glitter_extend_enabled", "Glitter Extending", "Use Glitter at 14:30 to extend each detected field booster"), true, [
-          sharedDropdown("glitter_slot", "booster_glitter_slot", "Glitter Slot", "Hotbar slot of your Glitter, shared with every other page. 0 finds it in the inventory", [0, ...slotArray], saveGeneralTriggerFunction),
+          sharedDropdown("glitter_slot", "booster_glitter_slot", "Glitter Slot", "Hotbar slot of your Glitter, shared with every other page. 0 uses the hotbar slot Glitter is in, or else the inventory", [0, ...slotArray], saveGeneralTriggerFunction),
         ]),
       ], "names-only");
 
@@ -132,11 +132,11 @@
         settingTextbox("AFB_wait", "Wait", "Seconds to wait before boosting after a gather is interrupted", "int", 3),
         settingTextbox("AFB_rebuff", "Re-Buff Every", "Minutes between boosts. Must be above 0", "float", 4),
         withSubSettings(settingDropdown("AFB_dice", "Field Dice", "Type of field dice to use", diceIconsArray), {}, [
-          settingDropdown("AFB_slotD", "Dice Slot", "Hotbar slot of the dice. 0 finds the dice in the inventory", [0, ...slotArray]),
+          settingDropdown("AFB_slotD", "Dice Slot", "Hotbar slot of the dice. 0 uses the hotbar slot these dice are in, or else the inventory", [0, ...slotArray]),
           settingTextbox("AFB_attempts", "Dice Attempts", "Most times to roll the dice", "int", 3),
         ]),
         withSubSettings(settingSwitch("AFB_glitter", "Glitter", "Use Glitter to keep the boost going"), true, [
-          settingDropdown("AFB_slotG", "Glitter Slot", "Hotbar slot of the Glitter. 0 finds Glitter in the inventory", [0, ...slotArray]),
+          settingDropdown("AFB_slotG", "Glitter Slot", "Hotbar slot of the Glitter. 0 uses the hotbar slot Glitter is in, or else the inventory", [0, ...slotArray]),
         ]),
         withSubSettings(settingSwitch("AFB_limit_on", "Time Limit", "Turn Auto Field Boost off after a set time"), true, [
           settingTextbox("AFB_limit", "Hours", "How long to keep boosting", "float", 4),
@@ -219,11 +219,12 @@
       ]);
       buildStandardContainer(tadAltSyncParent, "Timing & Glitter Extending", "Control alt restarts, boost duration, and optional host-side Glitter use.", [
         settingDropdown("tad_alt_buff_bar_boost", "Follow Buff Bar Boosts", "Move the alts to a field boost shown on the host's buff bar, including boosts the macro did not use itself. Pick the boost color to follow. Alts return after the Boost Duration, counted from when the boost is first seen. Spider and Pineapple boosts are not detected", ["Off", "Blue", "White", "Red"]),
+        settingTextbox("alt_material_webhook_id", "Material Webhook ID", "On the alt, enter the digits after /webhooks/ in the host's webhook URL. Leave blank to ignore requests. Set Use When to Main: Materials for each slot to use for 30 seconds after the host presses Request Alt Materials", "string", 20),
         settingSwitch("tad_alt_buff_state_sync", "Send Buff States", "Tell Fuzzy alts in Alt Mode, and the field alts when Role is Main, when the host has a Gummyball buff or a field boost, so their hotbar slots can use Main: Gummyball or Main: Field Boost. Other alt sync receivers ignore this, so leave it off for them"),
         settingTextbox("tad_alt_restart_delay", "Restart Delay", "Seconds to wait after stopping the alt macro before changing its field", "float", 4),
         settingTextbox("tad_alt_boost_duration", "Boost Duration", "Seconds before the alts go back to their default field. 900 is 15 minutes", "float", 5),
         withSubSettings(settingSwitch("tad_alt_glitter_extend_enabled", "Glitter Extending", "Have the host use Glitter shortly before the alt boost expires, then return alts after a second boost duration (30 minutes total when Boost Duration is 900)"), true, [
-          settingDropdown("tad_alt_glitter_slot", "Glitter Slot", "Hotbar slot of your Glitter. 0 finds it in the inventory", [0, 1, 2, 3, 4, 5, 6, 7]),
+          settingDropdown("tad_alt_glitter_slot", "Glitter Slot", "Hotbar slot of your Glitter. 0 uses the hotbar slot Glitter is in, or else the inventory", [0, 1, 2, 3, 4, 5, 6, 7]),
           settingTextbox("tad_alt_glitter_lead_seconds", "Glitter Lead Time", "Seconds before the boost ends to use Glitter. Leave enough time to find it in the inventory", "float", 4),
           {
             id: "tad_alt_glitter_fields",

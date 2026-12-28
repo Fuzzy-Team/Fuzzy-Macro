@@ -255,7 +255,7 @@ def test_a_displayed_zero_is_read(monkeypatch, texts, honey):
     from PIL import Image
     from modules.macro import reports
     monkeypatch.setattr(reports, "mssScreenshot", lambda *args: Image.new("RGB", (245, 36)))
-    monkeypatch.setattr(reports.ocr, "ocrFunc", lambda image: [[None, (texts[image.height > 36], 1)]])
+    monkeypatch.setattr(reports.ocr, "ocrFunc", lambda image: [[((0, 0), (80, 0), (80, 20), (0, 20)), (texts[image.height > 36], 1)]])
     host = reports.ReportMixin()
     host.robloxWindow = types.SimpleNamespace(mx=0, my=0, mw=1920, yOffset=21)
     assert host.readHoney() == honey
@@ -272,7 +272,7 @@ def test_only_a_gather_that_ran_to_its_own_limit_counts(monkeypatch, ending, cou
     tree = ast.parse(Path(gather.__file__).read_text(encoding="utf-8"))
     function = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "gather")
     ifs = [node for node in ast.walk(function) if isinstance(node, ast.If)]
-    checks = next(node for node in ifs if ast.unparse(node.test) == "self.died")
+    checks = next(node for node in ifs if "isBalloonEveryDue" in ast.unparse(node.test))
     ended = next(node for node in ifs if ast.unparse(node.test) == "keepGathering")
     function.args = ast.parse("def f(self): pass").body[0].args
     function.body = [ast.parse(f"{name} = False").body[0] for name in ("endedForBalloon", "honeyWreathPending", "honeyWreathWaitLogged", "readyQuestMobs")]

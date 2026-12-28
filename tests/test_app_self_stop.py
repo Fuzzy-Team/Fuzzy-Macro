@@ -280,6 +280,17 @@ def test_a_macro_that_lost_roblox_is_replaced_like_a_disconnect(runPlan):
     assert closed == 0  # there is no Roblox to close
 
 
+def test_tool_messages_use_the_chosen_time_format(monkeypatch):
+    pytest.importorskip("eel")
+    pytest.importorskip("pyautogui")
+    import gui
+    logger = MagicMock(webhookTimeFormat=24)
+    monkeypatch.setattr(gui, "_tool_logger", logger)
+    monkeypatch.setattr(gui.settingsManager, "loadAllSettings", lambda: {"webhook_time_format": 12})
+    gui._refresh_tool_logger_settings()
+    assert logger.webhookTimeFormat == 12
+
+
 def onTheFuzzyDisplay(monkeypatch, failures, closed=False):
     """The app's display check raises each failure in turn, then finds the display healthy."""
     import modules.screen.virtual_display as virtual_display
@@ -386,6 +397,20 @@ def test_stop_works_while_a_display_error_is_being_checked(runPlan, monkeypatch)
         release.set()
     assert time.monotonic() - started < 15
     assert titles == ["Macro Started", "Macro Stopped"]
+
+
+def test_a_start_from_discord_stops_a_running_tool(runPlan, monkeypatch, tmp_path):
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, asked = sys.modules["gui"], []
+    gui.stopAllTools.side_effect = lambda: asked.append((gui.run.value, (tmp_path / "started").exists()))
+
+    def finished(run, left):
+        if run.value == 3 and not asked:
+            run.value = 1  # all that /start does
+        return not left
+
+    runPlan(["play"], finished)
+    assert asked == [(1, False)]  # before the macro process begins
 
 
 def test_resume_waits_for_a_stalled_helper_without_blocking_the_app(runPlan, monkeypatch):

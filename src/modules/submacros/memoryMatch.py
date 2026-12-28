@@ -359,7 +359,7 @@ class MemoryMatch:
 
     def _winnings_visible(self) -> bool:
         try:
-            txt = readBlueText().lower()
+            txt = readBlueText(self.robloxWindow).lower()
             if "winner" in txt or "better luck" in txt or "next time" in txt:
                 return True
         except Exception:

@@ -1,6 +1,7 @@
 """Read buff stacks and nectar levels from the screen, plus the buff lists reports track."""
 import ast
 import hashlib
+import re
 from collections import OrderedDict
 from threading import Lock
 import sys
@@ -158,6 +159,10 @@ COLOUR_MATCHED_BUFFS = ("tabby_love", "blessing")
 
 # Buff tiles are 38px wide at 1x and sit side by side from the left edge of the buff bar.
 BUFF_TILE_WIDTH = 38
+
+# Buffs with a low cap, whose counts are read by matching the digits. The text reader takes a 9 for a 6, a 2 for
+# a 7 and often finds nothing at all, which counts as one stack.
+DIGIT_MATCHED_BUFFS = ("focus", "bomb_combo", "balloon_aura")
 
 # Buffs found by the colour along the bottom of their tile, which is the last part to drain: key -> RGB.
 # Bomb Combo's dark colour is also in Melody's note and in the scenery, so only the bottom of a tile counts.
@@ -339,6 +344,7 @@ class BuffDetector():
         # Text already read from an image, by the image's hash. The same few stack counts keep coming back.
         self._readTexts = OrderedDict()
         self._readTextsMax = 512
+        self._digitReader = None
 
     def _tileCacheKey(self, kind, bgrImg, *params):
         return (kind, params, bgrImg.shape, bgrImg.dtype.str, bgrImg.tobytes())
@@ -379,6 +385,20 @@ class BuffDetector():
         elif blankReads is not None:
             blankReads.add(key)
         return text
+
+    def _readDigits(self, screen, tileLeft):
+        """A DIGIT_MATCHED_BUFFS count, or None to leave it to the text reader."""
+        if self._digitReader is None:
+            # imported here because it imports from this module
+            from modules.submacros.hasteCompensation import HasteCompensationRevamped
+            self._digitReader = HasteCompensationRevamped(self.robloxWindow, 0)
+        return self._digitReader.readStackCount(screen, tileLeft)
+
+    def _readEnlargedCount(self, tile):
+        """The "x1000" style count read from the tile's bottom half at twice the size, or "0" without one."""
+        bottom = cv2.resize(tile[tile.shape[0] // 2:], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        count = re.search(r"[xX×](\d+)$", self._readText(Image.fromarray(bottom)).strip())
+        return count[1] if count else "0"
 
     def screenshotBuffArea(self):
         return mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+self.robloxWindow.yOffset+33, self.robloxWindow.mw, 45)
@@ -639,6 +659,10 @@ class BuffDetector():
         # The colour can start at the tile's own edge, and the number to its left would then be read
         iconX = x + buffRect[2] // 2
         tileLeft = iconX // (BUFF_TILE_WIDTH * scale) * BUFF_TILE_WIDTH * scale
+        if buff in DIGIT_MATCHED_BUFFS:
+            count = self._readDigits(bgrScreen, tileLeft)
+            if count:
+                return str(count)
         cropX = int(np.clip(max(x + xOffset, tileLeft), 0, max(0, width - self.buffSize - 5)))
         # Tiles sit on the bottom row of the strip, so the stack count is drawn in its last rows
         cropY = max(0, height - self.buffSize - 2)
@@ -811,6 +835,13 @@ class BuffDetector():
                     cv2.imwrite(f"{buff}-{time.time()}.png", self._ensureBgrBuffScreen(tileRaw))
 
                 buffVal = self.getBuffQuantityFromImgOcrRobust(fullBuffImgBGR, transform, buff=buff)
+                # Apple Vision often misses Tabby Love's small "x1000" or reads only part of it. The Windows
+                # reader takes its digits for letters at any size, so it isn't asked again.
+                maxValue = HOURLY_BUFF_OCR_MAX_VALUES.get(buff)
+                if buff == "tabby_love" and float(buffVal) < maxValue and ocr.ocrLib == "ocrmac":
+                    enlarged = self._readEnlargedCount(fullBuffImgBGR)
+                    if float(buffVal) < float(enlarged) <= maxValue:
+                        buffVal = enlarged
                 finalBuffValues.append(buffVal)
                 if buffVal != "1" or not ownScreen:
                     break

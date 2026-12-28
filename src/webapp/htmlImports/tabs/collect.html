@@ -33,7 +33,7 @@
       ]);
 
       buildTaskSection(parentCollectDispensers, "Glue Dispenser", settingSwitch("glue_dispenser", "Glue Dispenser", "Collect the glue dispenser in gummy bear's lair"), [
-        withSubSettings(settingSwitch("glue_dispenser_use_gumdrop_slot", "Use Gumdrops From Hotbar", "Off finds gumdrops in the inventory instead"), true, [
+        withSubSettings(settingSwitch("glue_dispenser_use_gumdrop_slot", "Use Gumdrops From Hotbar", "Off uses the hotbar slot Gumdrops are in, or else the inventory"), true, [
           sharedDropdown("goo_slot", "glue_goo_slot", "Gumdrop Slot", "Hotbar slot of your gumdrops, shared with every other page", slotArray, saveGeneralTriggerFunction),
         ]),
       ]);

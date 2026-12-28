@@ -36,6 +36,7 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
             self.collectCooldowns = {"blue_booster": 0, "red_booster": 0, "mountain_booster": 0}
             self.location = "field"
             self.night = False
+            self.vicFields = ["rose"]
             self.mondoHopped = False
             self.questObservations = {}
             self.questGatherInterruptMobs = {}
@@ -77,6 +78,9 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
                 return task_hooks["gather"](self, field, skip_task, clock, calls)
             clock[0] += 600.0
             return True
+
+        def stingerHuntDue(self):
+            return self.setdat["stinger_hunt"] and self.night
 
         def stingerHunt(self):
             calls.append(("stingerHunt",))

@@ -23,12 +23,13 @@ function renderRunButtons(runState, settings) {
   stopBtn.classList.toggle("d-none", !active);
   // Stopping: keep the button disabled until backend cleanup finishes
   stopBtn.disabled = runState === 0;
-  setRunButton(startBtn, "Start", settings.start_keybind || "F1");
+  setRunButton(startBtn, "Start", settings.start_keybind ?? "F1");
   if (runState === 0) setRunButton(stopBtn, "", "", "Stopping...");
-  else setRunButton(stopBtn, "Stop", settings.stop_keybind || "F3", { 1: "Starting...", 4: "Reconnecting..." }[runState]);
+  else setRunButton(stopBtn, "Stop", settings.stop_keybind ?? "F3", { 1: "Starting...", 4: "Reconnecting..." }[runState]);
 
   const paused = runState === 6;
-  const pauseName = `${paused ? "Unpause" : "Pause"} [${settings.pause_keybind || "F2"}]`;
+  const pauseKey = settings.pause_keybind ?? "F2";
+  const pauseName = `${paused ? "Unpause" : "Pause"}${pauseKey && ` [${pauseKey}]`}`;
   pauseBtn.disabled = runState !== 2 && !paused;
   pauseBtn.classList.toggle("paused", paused);
   pauseBtn.title = pauseName;

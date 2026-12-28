@@ -52,7 +52,7 @@ from modules.macro.collectibles import CollectiblesMixin
 from modules.macro.inventory import InventoryMixin
 from modules.macro.hive import HiveMixin
 from modules.macro.rejoin import RejoinMixin
-from modules.macro.reports import ReportMixin
+from modules.macro.reports import ReportMixin, hourStart
 from modules.macro.gather import GatherMixin
 from modules.macro.mobs import MobMixin
 from modules.macro.mondo import MondoMixin
@@ -173,16 +173,14 @@ class macro(
         self._applySettingsState()
         self.canDetectNight = True
         self.night = False
+        self.huntedThisNight = False # one Stinger Hunt per night
         self.nightEndsAt = 0 #time the detected night is assumed to end, 0 when not in one
-        self.beesmas = False   # set by checkBeesmas() when the macro starts
-        self.beesmasKnownOff = False # the online check answered that it is off
-        self.beesmasCheckFailed = False
         self.beesmasSkipNoted = False
-        self.beesmasCheckedAt = 0
         self.moonSproutsStart = 0 #sproutBeansUsed when the current night was detected
         self.location = "spawn"
 
         self.questItemUses = {}
+        self.questHotbarUses = {} # {objective id: count before its item was used from the hotbar}
         self.questItemShort = {}
         self.questCollectBackoff = {}
         # Away from the user's own server hunting vicious bees for a quest.
@@ -199,6 +197,7 @@ class macro(
         self.tappedAt = {}
         self.tapTriedAt = {}
         self.hotbarLock = threading.Lock()
+        self.hotbarPressWaiting = False # pressHotbarSlot() is waiting for the lock
         self.atMondo = False
         self.inventoryTimersCheckedAt = 0
         self.inventoryRetryAt = {} #item -> when to search the inventory for it again
@@ -212,7 +211,7 @@ class macro(
         self.stickerSproutLastAnnounced = 0
         self.stickerSproutInterruptRequested = False
         self.sproutBeansUsed = 0
-        self.lastSproutBeanLimitLog = 0
+        self.sproutLimitLoggedAt = 0 #sproutBeansUsed when the limit was last announced
 
         self.isGathering = False
         self.hiveClaimMisses = 0
@@ -592,6 +591,8 @@ class macro(
             return False
         elif slotUseWhen == "attacking" and not self.status.value == "attacking":
             return False
+        elif slotUseWhen == "main_materials" and "materials" not in mainBuffs:
+            return False
         elif slotUseWhen in ALT_BUFF_STATE_USE_WHEN and ALT_BUFF_STATE_USE_WHEN[slotUseWhen] not in mainBuffs:
             return False
         # If 'always', or matches any of the above, allow
@@ -625,6 +626,8 @@ class macro(
         hotbarSlotTimings = self._loadHotbarTimings()
         mainBuffs = self._altBuffStates()
         for i in range(1,8):
+            if self.hotbarPressWaiting and not tapping:
+                return
             # Inventory items are used by useInventoryTimers on the main thread
             if self.hotbarInventoryItem(i) or not self._hotbarSlotDue(i, hotbarSlotTimings, mainBuffs, tapping):
                 continue
@@ -634,15 +637,23 @@ class macro(
             sproutHotbarSlot = self._sproutHotbarSlot(i)
             if is_stopped() or is_paused():
                 return
-            terminal.info(f"Pressed hotbar slot {i}")
+            pressed = False
             for _ in range(2):
+                # Earlier slots or a pause can outlast the main's request, so check it again before each press
+                if self.setdat[f"hotbar{i}_use_when"] == "main_materials" and "materials" not in self._altBuffStates():
+                    break
+                if not pressed:
+                    terminal.info(f"Pressed hotbar slot {i}")
                 keyboard.pagPress(str(i))
+                pressed = True
                 # One bean is used per press that actually went out, so count it now.
                 if sproutHotbarSlot:
                     self.markSproutBeanUsed()
                 time.sleep(0.4)
                 if is_stopped() or is_paused():
                     break
+            if not pressed:
+                continue
             if self.setdat[f"hotbar{i}_use_when"] == "boost":
                 self.hotbarBoostFired[i] = self.fieldBoost[1]
             hotbarSlotTimings[i] = time.time()
@@ -816,7 +827,6 @@ class macro(
     def start(self):
         terminal.debug("macro object started")
         self.resetAFBSessionTimings()
-        self.checkBeesmas()
 
         if self.setdat.get("macro_mode", "normal") != "alt":
             self.tadAltSync.initialize_alts()
@@ -831,6 +841,9 @@ class macro(
         self.prevItemMonitorSec = -1
         self.multi = self.robloxWindow.multi
         self.lastHourlyReport = 0
+        # after a crash the loaded stats can be from an hour before this one; stats without an hour are from an older version
+        if not self.hourlyReport.reportHour:
+            self.hourlyReport.reportHour = hourStart(self.hourlyReport.snapshotSavedAt or time.time())
 
         backgroundThread = threading.Thread(target=self.background, daemon=True)
         backgroundThread.start()
