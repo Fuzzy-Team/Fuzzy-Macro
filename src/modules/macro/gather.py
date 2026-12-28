@@ -958,6 +958,8 @@ class GatherMixin:
                     stopGather()
                     return
                 try:
+                    # between patterns nothing is walking, and holding the lock keeps the inventory shut
+                    getattr(self, "servePlayerList", lambda: None)()
                     held = self.died or self.holdGatherClick()
                 finally:
                     self._inventoryInteractionLock.release()

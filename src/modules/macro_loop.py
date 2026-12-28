@@ -17,6 +17,7 @@ from modules.gather_session import gather_entries
 from modules.task_rules import TaskRuleTracker, effective_rules
 from modules.reports import statistics
 from modules.misc.badgeData import badge_id_from_task, gather_overrides, get_badge, resolve_gather_field, setting_key
+from modules.submacros.player_list import capturePlayerList, takeRequests as takePlayerListRequests
 from modules.submacros.tadAltSync import PREP, PREP_BOOSTERS, broadcast_to_field_alts, is_field_alt, main_field_for_alt
 from modules.quest_planning import (quest_giver_order, bee_locked_quest_givers, choose_quest_gather, is_gather_objective, allowed_fields,
                                     quest_uses_ant_challenge, kill_objective_mob, manual_objective_name, objective_allowed,
@@ -36,6 +37,7 @@ from modules.controls.sleep import (
     HANG_FILE,
     arm_interrupts,
     disarm_interrupts,
+    interrupts_armed,
     wait_while_paused,
     is_stopped,
     paused_seconds,
@@ -206,11 +208,11 @@ def idle_wait(seconds, run_state):
             return
         time.sleep(min(0.05, remaining))
     
-def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None, signInPending=None):
+def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None, signInPending=None, playerListQueue=None):
     from modules.screen.virtual_display import DisplayError
     app_log.setQueue(logQueue)
     try:
-        _run_macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, signInPending)
+        _run_macro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, signInPending, playerListQueue)
     except DisplayError as error:
         from modules.controls.keyboard import keyboard
         from modules.logging import log as logModule
@@ -251,7 +253,7 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
         statistics.flush()
 
 
-def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None, signInPending=None):
+def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None, signInPending=None, playerListQueue=None):
     start_hang_watchdog(settingsManager.getUserDataPath(HANG_FILE))
     # An interrupt belongs to the task that was running when it was requested.
     # This is a fresh process, so any value left by a previous one is stale.
@@ -269,6 +271,33 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     if macro.setdat.get("macro_mode", "normal") == "alt" and altHostAuthorized:
         settingsManager.saveProfileSetting("alt_mode_field_pending", False)
         macro.setdat["alt_mode_field_pending"] = False
+    def postPlayerList(channels):
+        try:
+            message, images = capturePlayerList(lambda: run.value == 2)
+            replies = []
+            for number, image in enumerate(images, 1):
+                path = f"playerList{number}.png"
+                image.save(path, compress_level=1)
+                replies.append((message if number == 1 else "", "bright green", path))
+            replies = replies or [(message, "red", None)]
+        except InterruptRequested:
+            raise
+        except Exception as error:
+            terminal.exception("Could not capture the player list")
+            replies = [(f"Could not capture the player list: {error}", "red", None)]
+        for channel in channels:
+            for message, color, path in replies:
+                macro.logger.replyToChannel(channel, message, color, imagePath=path)
+
+    def servePlayerList():
+        """Answer waiting /players requests. Only call where the macro has no key sequence or dialog in progress."""
+        if run.value == 2:
+            channels = takePlayerListRequests(playerListQueue)
+            if channels:
+                postPlayerList(channels)
+
+    macro.servePlayerList = servePlayerList
+
     #invert the regularMobTypesInFields dict
     #instead of storing mobs in field, store the fields associated with each mob
     regularMobData = {}
@@ -546,6 +575,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         failureKey = (getattr(func, "__name__", ""), args[:2]) if capFailures else None
         if failureKey and taskFailures.get(failureKey, 0) >= MAX_TASK_FAILURES:
             return None
+
+        # between tasks only: a runTask from inside an armed task could be mid-walk or in a dialog
+        if not interrupts_armed():
+            servePlayerList()
 
         def watchedTaskKey():
             if func is None:
@@ -1557,6 +1590,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         wait_while_paused()
         if run.value == 0:
             break
+        servePlayerList()
 
         skippedCalls.clear()
         # Set by each normal pass; the modes without a task queue have nothing to run first.
