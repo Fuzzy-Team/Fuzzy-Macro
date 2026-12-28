@@ -331,6 +331,79 @@ def test_a_travel_failure_starts_no_cooldown_and_no_hold(fight, mob, label, runn
     assert fight.resets == []
 
 
+def tripBackFails(fight):
+    """A trip that reaches the boss and a trip back that fails."""
+    trips = {"count": 0}
+
+    def travelToField(field, context):
+        trips["count"] += 1
+        return trips["count"] == 1
+
+    fight.travelToField = travelToField
+    return trips
+
+
+@pytest.mark.parametrize("mob, label, runner", BOSSES)
+def test_a_failed_trip_back_after_a_death_still_holds_the_boss(fight, mob, label, runner):
+    """The first attempt already fought, so it counts as a failed attempt whether or not the retry is reached."""
+    fight.screen = Screen(deaths=1)
+    trips = tripBackFails(fight)
+
+    runner(fight)
+
+    assert trips["count"] == 2
+    assert messages(fight).count(f"Travelling: {label}") == 1
+    assert messages(fight).count(f"Died to {label}") == 1
+    assert mob not in saved(fight)
+    assert fight.bossRetryState[mob][0] == 1
+    assert fight.bossHeld(mob) is True
+    assert queue_ready(fight, mob) is False
+    assert fight.resets == [{"convert": False}, {}]
+
+
+def test_a_defeat_read_together_with_a_death_survives_a_failed_trip_back(fight):
+    """The kill the first attempt confirmed is saved even when the trip back to the boss fails."""
+    fight.screen = Screen(defeated=True, deaths=1)
+    # the fight must not look at its own ending until the worker has read both messages
+    fight.clock.settle = lambda: fight.bossStatus is not None and fight.died
+    trips = tripBackFails(fight)
+
+    fight.coconutCrab()
+
+    assert trips["count"] == 2
+    assert messages(fight).count("Travelling: Coconut Crab") == 1
+    assert messages(fight).count("Died to Coconut Crab") == 1
+    assert saved(fight)["coconut_crab"] == pytest.approx(fight.clock.now, abs=2)
+    assert not getattr(fight, "bossRetryState", {})
+    assert fight.bossHeld("coconut_crab") is False
+    assert fight.hasRespawned("coconut_crab", BOSS_COOLDOWNS["coconut_crab"], applyMobRespawnBonus=True) is False
+
+
+def test_a_stop_on_the_trip_back_announces_and_loots_nothing(fight):
+    """The first attempt confirmed a defeat, and a Stop on the trip back must not turn it into a loot run."""
+    trips = {"count": 0}
+
+    def travelToField(field, context):
+        trips["count"] += 1
+        if trips["count"] == 2:
+            fight.stopped = True
+            return False
+        return True
+
+    fight.screen = Screen(defeated=True, deaths=1)
+    fight.clock.settle = lambda: fight.bossStatus is not None and fight.died
+    fight.travelToField = travelToField
+
+    fight.coconutCrab()
+
+    assert trips["count"] == 2
+    assert messages(fight) == ["Travelling: Coconut Crab", "Died to Coconut Crab"]
+    assert ("a", 2) not in fight.walks
+    assert ("bosses", 1) not in fight.stats
+    assert "coconut_crab" not in saved(fight)
+    assert not getattr(fight, "bossRetryState", {})
+
+
 def test_a_stop_during_the_fight_writes_no_cooldown_and_no_hold(fight):
     fight.screen = Screen(onRead=lambda reads: setattr(fight, "stopped", reads >= 3))
 

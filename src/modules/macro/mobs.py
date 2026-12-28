@@ -965,6 +965,12 @@ class MobMixin:
         try:
             for attempt in range(2):
                 if not self.travelToField("coconut", "Coconut Crab"):
+                    # An attempt that already fought still has to record its outcome when the trip back
+                    # fails, or the boss is fought again on the next pass and a confirmed defeat is lost.
+                    # A Stop still returns: what follows the loop announces a defeat and walks the loot
+                    # path, and a stopped macro must do neither.
+                    if attempt > 0 and not is_stopped():
+                        break
                     return
                 self.logger.webhook("","Travelling: Coconut Crab","light blue")
                 self.goToField("coconut")
@@ -1055,6 +1061,10 @@ class MobMixin:
         st = time.time()
         for attempt in range(2):
             if not self.travelToField(field, label):
+                # An attempt that already fought still has to record its outcome when the trip back fails,
+                # or the boss is fought again on the next pass.
+                if attempt > 0:
+                    break
                 return
             self.logger.webhook("", f"Travelling: {label}", "light blue")
             self.goToField(field_key)
