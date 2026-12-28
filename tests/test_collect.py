@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
 import cv2
@@ -219,3 +220,32 @@ def test_a_failed_wreath_does_not_give_the_dispenser_three_tries_again(monkeypat
     visit("wreath")
     assert macro.collectBackedOff == "wreath"
     assert visit() == (1, 0)
+
+
+@pytest.mark.parametrize("quest, stopAfter, waits", [(False, None, True), (True, None, False), (False, 3, False)],
+                         ids=["used-up", "quest-item", "stopped"])
+def test_a_missing_wind_shrine_offering_waits_before_the_next_trip(monkeypatch, quest, stopAfter, waits):
+    """It saved no time, so every pass went back to the shrine for an item that had run out."""
+    macro = MagicMock(collectBackedOff=None, questItemShort={}, collectCooldowns={"wind_shrine": 3600})
+    macro.getTiming.return_value = 0
+    macro.setdat = {"wind_shrine_item": "field_dice", "wind_shrine_quantity": 1}
+    macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, mh=1080, multi=1, yOffset=0)
+    macro.pendingQuestObjectives.return_value = [{"id": "row", "action": "donate_5_treat"}] if quest else []
+    macro.questItemsLeft.return_value = 5
+    macro.convertCyrillic = lambda text: text
+    macro.adjustImage.side_effect = FileNotFoundError
+    seen = []  # one entry for each item looked at in the list
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: stopAfter is not None and len(seen) >= stopAfter)
+    monkeypatch.setattr(collectibles.sys, "platform", "darwin")
+    monkeypatch.setattr(collectibles, "mouse", MagicMock())
+    monkeypatch.setattr(collectibles, "time", SimpleNamespace(time=lambda: 100_000.0, sleep=lambda seconds: None))
+    monkeypatch.setattr(collectibles, "mssScreenshot", MagicMock())
+    monkeypatch.setattr(collectibles, "locateImageOnScreen", lambda *a, **k: None)
+    monkeypatch.setattr(collectibles, "locateTransparentImageOnScreen", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(collectibles.ocr, "ocrRead", lambda *a, **k: seen.append(1) or [(None, ("Royal Jelly", 0.99))])
+
+    assert collectibles.CollectiblesMixin.collectWindShrine(macro, "inspect the wind shrine") is None
+    assert macro.saveTiming.call_args_list == ([call("wind_shrine", remaining=30 * 60)] if waits else [])
+    assert macro.collectBackedOff == ("wind_shrine" if waits else None)
+    assert list(macro.questItemShort) == (["row"] if quest else [])
+    assert stopAfter is None or (len(seen) == stopAfter and not macro.logger.webhook.called)

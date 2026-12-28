@@ -90,7 +90,7 @@ def test_a_stop_on_the_way_home_skips_the_fight(monkeypatch):
 def test_a_failed_trip_home_leaves_the_fight_for_the_next_pass(monkeypatch, returnType):
     owner, events = macro(monkeypatch)
     owner.reset = owner.rejoin = lambda *args, **kwargs: False
-    owner.useItemInInventory = lambda item: True
+    owner.useItem = lambda item: True
     owner._tryConvert = lambda **kwargs: False  # a conversion that timed out and could not rejoin
     end_of_gather(owner, returnType, lambda **kwargs: False, LADYBUGS)
     assert events == ["stop gather"]
@@ -113,7 +113,7 @@ def walk_that_misses_the_hive(monkeypatch, owner, events, whirligig):
     owner.runPath = lambda name: events.append("walk home")
     owner.checkPauseAndWait = lambda: False
     owner.isBesideEImage = lambda name: False
-    owner.useItemInInventory = lambda item: events.append(item) or True
+    owner.useItem = lambda item: events.append(item) or True
     return {"pattern": "e_lol", "aiPatternLabels": set(), "patternYawTurn": 0, "field": "pine tree",
             "fieldSetting": {"turn": "none", "turn_times": 0, "use_whirlwig_fallback": whirligig}}
 
@@ -145,7 +145,7 @@ def test_a_trip_home_that_rejoined_only_counts_once_the_pollen_is_converted(monk
         owner.conversions += converted
         return True
     owner.killReadyQuestMobs = lambda mobs: events.append("fight")
-    owner.useItemInInventory = lambda item: True
+    owner.useItem = lambda item: True
     owner.rejoin = owner._tryConvert = trip
     if returnType == "reset":
         owner.reset = trip

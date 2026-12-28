@@ -31,6 +31,12 @@
         },
       ];
       buildStandardContainer(regularMobsParent, "Regular Mobs 🐞", "", [
+        settingCheckbox(
+          "bug_run_ai_loot",
+          "Collect Loot With AI Gathering",
+          "After a kill, walk to drops AI Gathering sees. Off uses the fixed loot walk. Falls back to that walk if AI Gathering isn't available or sees nothing.",
+          saveProfileTriggerFunction,
+        ),
         ...regularMobSettings("ladybug", "Ladybugs", "Kill and loot ladybugs", ["Strawberry", "Mushroom", "Clover"]),
         ...regularMobSettings("rhinobeetle", "Rhino Beetles", "Kill and loot rhino beetles", ["Clover", "Blue Flower", "Bamboo", "Pineapple"]),
         ...regularMobSettings("scorpion", "Scorpions", "Kill and loot scorpions", null),
