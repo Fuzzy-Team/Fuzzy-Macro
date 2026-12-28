@@ -43,6 +43,7 @@ from modules.submacros.memoryMatch import MemoryMatch
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import ALT_BUFF_STATE_USE_WHEN, TadAltSync, active_alt_buff_states, is_field_alt
 from modules.macro.shift_lock import ShiftLockMixin
+from modules.misc import hotbar_limit
 from modules.macro.events import EventDetectionMixin
 from modules.macro.sprouts import SproutMixin
 from modules.macro.hotbar import INVENTORY_MIN_SECS, INVENTORY_RETRY_SECS, activitySeconds, inventoryItemName
@@ -608,6 +609,8 @@ class macro(
             slotTiming = 0
         if time.time() - slotTiming < cdSecs:
             return False
+        if not hotbar_limit.available(self.setdat, i):
+            return False
         # Optional buffs this slot waits for. Read last because it takes a screenshot.
         buffConditions = normalizeHotbarBuffConditions(self.setdat.get(f"hotbar{i}_buff_conditions"))
         if buffConditions and (not self.buffDetector.buffConditionsMet(buffConditions) or self.status.value == "rejoining"):
@@ -639,6 +642,9 @@ class macro(
             for _ in range(2):
                 # Earlier slots or a pause can outlast the main's request, so check it again before each press
                 if self.setdat[f"hotbar{i}_use_when"] == "main_materials" and "materials" not in self._altBuffStates():
+                    break
+                # One use left today means one press
+                if not hotbar_limit.take(self.setdat, i):
                     break
                 if not pressed:
                     terminal.info(f"Pressed hotbar slot {i}")
@@ -708,6 +714,7 @@ class macro(
                     if j in dueSlots and self.setdat[f"hotbar{j}_use_when"] == "boost" and self.fieldBoost:
                         self.hotbarBoostFired[j] = self.fieldBoost[1]
                     timings[j] = usedAt
+                    hotbar_limit.take(self.setdat, j) #slots sharing an item each count its use
                 settingsManager.saveUserLiteral("hotbar_timings.txt", timings)
 
     def background(self):

@@ -8,6 +8,7 @@ from datetime import timedelta
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.gather_session import gather_entries
+from modules.misc import hotbar_limit
 from modules.misc.settings_defaults import glitter_slot, glitter_slot_label, hotbar_slot_for
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import GO_TO, GO_TO_END, REVERT_DISLIKED, REVERT_UNSEEN, STAY_IN, STAY_IN_END, broadcast_to_field_alts
@@ -331,6 +332,8 @@ class CollectiblesMixin:
             if not self.useItemInInventory("glitter"):
                 raise RuntimeError("Glitter could not be used from the inventory")
         elif not self.pressHotbarSlot(slot):
+            if not hotbar_limit.available(self.setdat, slot):
+                raise RuntimeError(f"hotbar slot {slot} is at its daily limit")
             raise RuntimeError("the macro was stopped")
         return slot
 
@@ -535,6 +538,14 @@ class CollectiblesMixin:
         self.toggleInventory("close")
 
     def collect(self, objective):
+        if objective == "glue_dispenser":
+            # the same slot paths/collect/glue_dispenser.py presses
+            slot = (self.setdat.get("goo_slot", 2) if self.setdat.get("glue_dispenser_use_gumdrop_slot")
+                    else hotbar_slot_for(self.setdat, "gumdrops"))
+            if slot and not hotbar_limit.available(self.setdat, slot):
+                self.logger.webhook("", f"Skipping Glue Dispenser: hotbar slot {slot} is at its daily limit", "orange")
+                self.saveTiming(objective) #try again after its usual cooldown
+                return
         self.set_task_status(objective, activity=objective)
         reached = None
         objectiveData = mergedCollectData[objective]

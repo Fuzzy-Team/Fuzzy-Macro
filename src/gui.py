@@ -21,6 +21,7 @@ import modules.misc.modelManager as modelManager
 import modules.misc.appBrowser as appBrowser
 import modules.screen.mini_window as mini_window
 from modules.controls.hotbar_input import HotbarInput, press_options
+from modules.misc import hotbar_limit
 import modules.controls.mouse as mouseControl
 import subprocess
 import sys
@@ -584,6 +585,7 @@ class HotbarBuffRunner:
                 used_slot = None
                 enabled_count = 0
                 waiting_for_buffs = []
+                limited = []
 
                 for slot in range(1, 8):
                     if self._stop_event.is_set() or self._paused_at is not None:
@@ -593,6 +595,9 @@ class HotbarBuffRunner:
                     enabled_count += 1
 
                     if time.time() - self._started_at < self._slot_delay_seconds(settings, slot):
+                        continue
+                    if not hotbar_limit.available(settings, slot):
+                        limited.append(slot)
                         continue
                     interval_seconds = self._slot_interval_seconds(settings, slot)
                     if time.time() - float(timings.get(slot, 0) or 0) < interval_seconds:
@@ -613,7 +618,10 @@ class HotbarBuffRunner:
                     for index in range(count):
                         if self._stop_event.is_set() or self._paused_at is not None:
                             break
+                        if not hotbar_limit.take(settings, slot):
+                            break
                         if not keyboardModule.keyboard.pagPress(str(slot), allowed=self._can_press):
+                            hotbar_limit.give_back(settings, slot)
                             break
                         with self._lock:
                             self._presses[slot] = self._presses.get(slot, 0) + 1
@@ -649,6 +657,8 @@ class HotbarBuffRunner:
                         message=(
                             f"Hotbar buff tool running. Waiting for the buffs on slot {', '.join(map(str, waiting_for_buffs))} (Roblox must be in front)."
                             if waiting_for_buffs
+                            else f"Hotbar buff tool running. Daily Limit reached on slot {', '.join(map(str, limited))}."
+                            if len(limited) == enabled_count
                             else "Hotbar buff tool running. Waiting for the next configured slot timer."
                         ),
                     )

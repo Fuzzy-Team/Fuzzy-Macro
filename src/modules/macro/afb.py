@@ -5,6 +5,7 @@ import modules.screen.ocr as ocr
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time
 from modules.logging import terminal
 from modules.macro.game_data import startLocationDimensions
+from modules.misc import hotbar_limit
 from modules.misc.settings_defaults import hotbar_slot_for
 
 
@@ -173,7 +174,9 @@ class AFBMixin:
             time.sleep(0.5)
             if is_stopped():
                 return False
-            self.pressHotbarSlot(glitterslot)
+            if not self.pressHotbarSlot(glitterslot):
+                self.AFBglitter = self.cAFBglitter = False
+                return False
 
         if is_stopped():
             return False
@@ -366,10 +369,12 @@ class AFBMixin:
         glitter = self.setdat["AFB_glitter"]
         diceslot = self.setdat["AFB_slotD"] or hotbar_slot_for(self.setdat, dice)
         glitterslot = self.setdat["AFB_slotG"] or hotbar_slot_for(self.setdat, "glitter")
+        # A slot at its daily limit is not due, and Glitter at its limit goes back to dice
+        glitter = glitter and hotbar_limit.available(self.setdat, glitterslot)
         if not glitter:
             self.AFBglitter = False
             self.cAFBglitter = False
-        diceReady = self.hasAFBRespawned("AFB_dice_cd", rebuff * 60)
+        diceReady = self.hasAFBRespawned("AFB_dice_cd", rebuff * 60) and hotbar_limit.available(self.setdat, diceslot)
         glitterReady = glitter and self.hasAFBRespawned("AFB_glitter_cd", rebuff * 60)
 
         # A failed roll armed the cooldowns above; clear the latch once a boost is
@@ -451,8 +456,10 @@ class AFBMixin:
                                 self.useItemInInventory(x=diceCoords[0], y=diceCoords[1], closeInventoryAfter=False)
                                 if is_stopped():
                                     return failedExit()
-                        else:
-                            self.pressHotbarSlot(diceslot)
+                        elif not self.pressHotbarSlot(diceslot):
+                            if is_stopped():
+                                return failedExit()
+                            break
 
                         deadline = time.monotonic() + 15
                         while True:

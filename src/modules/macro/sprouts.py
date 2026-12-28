@@ -1,6 +1,7 @@
 import re
 from datetime import datetime
 import modules.misc.settingsManager as settingsManager
+from modules.misc import hotbar_limit
 from modules.controls.sleep import INTERRUPT_STICKER_SPROUT, is_stopped, pause_aware_time as time
 from modules.macro.game_data import (
     SPROUT_BASE_TOKEN_PRIORITY,
@@ -203,6 +204,8 @@ class SproutMixin:
             return 0
         if self.sproutBeansUsed >= self._sproutBeanLimit():
             self.logSproutBeanLimitReached("Sprout bean limit reached", "orange")
+            return 0
+        if not hotbar_limit.available(self.setdat, _clampedInt(self.setdat, "sprouts_magic_bean_slot", 1, 1, 7)):
             return 0
 
         gatherLimit = self._sproutGatherBeanLimit()

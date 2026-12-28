@@ -2,6 +2,7 @@ import contextlib
 import os
 import threading
 import modules.controls.mouse as mouse
+from modules.misc import hotbar_limit
 from modules.logging import terminal
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
@@ -571,7 +572,7 @@ class GatherMixin:
             sproutSlot = str(fieldSetting.get("sprout_magic_bean_slot", self.setdat.get("sprouts_magic_bean_slot", 1)))
             if sproutBeansUsedThisGather >= sproutGatherBeanLimit:
                 return "gather_limit"
-            if not self.canUseSproutBeanSlot(sproutSlot):
+            if not self.canUseSproutBeanSlot(sproutSlot) or not hotbar_limit.take(self.setdat, sproutSlot):
                 return "limit"
             lastSproutPlantAttempt = time.time()
             previousSproutRarity = currentSproutRarity
@@ -589,6 +590,7 @@ class GatherMixin:
                     currentSproutRarity = sproutInfo["rarity"]
                 if sproutInfo and "already" in sproutInfo.get("text", "") and "field" in sproutInfo.get("text", ""):
                     self.unmarkSproutBeanUsed()
+                    hotbar_limit.give_back(self.setdat, sproutSlot)
                     sproutBeansUsedThisGather = max(0, sproutBeansUsedThisGather - 1)
                     currentSproutRarity = previousSproutRarity
                     self.logger.webhook("Sprouts", "A sprout is already in this field; Magic Bean use was not counted. Continuing to collect.", "orange", "screen", route_category="activities")
@@ -761,7 +763,8 @@ class GatherMixin:
             gooInterval = int(fieldSetting.get("goo_interval", 3))
             while gooTimerActive:
                 currentTime = time.time()
-                if not is_stopped() and not isGatherPaused() and (currentTime - lastGooTime) >= gooInterval:
+                if not is_stopped() and not isGatherPaused() and (currentTime - lastGooTime) >= gooInterval \
+                        and hotbar_limit.take(self.setdat, self.setdat["goo_slot"]):
                     self.keyboard.press(str(self.setdat["goo_slot"]))
                     time.sleep(0.05)
                     lastGooTime = currentTime

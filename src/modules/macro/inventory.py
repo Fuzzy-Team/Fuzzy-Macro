@@ -15,6 +15,7 @@ import modules.screen.ocr as ocr
 from modules.logging import terminal
 from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time, sleep
 from modules.macro.planters import compactText
+from modules.misc import hotbar_limit
 from modules.misc.settings_defaults import hotbar_slot_for
 from modules.screen.imageSearch import locateImageInScreen, locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
@@ -514,7 +515,7 @@ class InventoryMixin:
         return names[-1] if self.clickYes(detectOnly=True) else None
 
     def pressHotbarSlot(self, slot):
-        """Press a slot because the macro needs its item. False if the macro was stopped first.
+        """Press a slot because the macro needs its item. False if the macro was stopped first, or the slot's daily limit is used up.
         The slot's own timer counts this use too, and the lock keeps the background thread from
         pressing it on an old time."""
         while not self.checkPauseAndWait():
@@ -525,6 +526,9 @@ class InventoryMixin:
                 self.raiseIfInterrupted()
                 if is_stopped() or is_paused():
                     continue
+                if not hotbar_limit.take(self.setdat, slot):
+                    terminal.info(f"Hotbar slot {slot} is at its daily limit, not pressing it")
+                    return False
                 self.keyboard.press(str(slot))
                 timings = self._loadHotbarTimings()
                 timings[int(slot)] = time.time()
