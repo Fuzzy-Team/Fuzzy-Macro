@@ -699,6 +699,12 @@ def runApp(macroTarget):
                 logger.webhook("Macro Standby Disabled", "The macro remains stopped.", "orange", route_category="macro_status")
                 continue
 
+            if action == "cancel_hops":
+                # /stop on a stopped macro. A start asked for since that stop keeps its own request.
+                if run.value == 3:
+                    gui.cancelHopRequests()
+                continue
+
             if action != "enable":
                 continue
 
