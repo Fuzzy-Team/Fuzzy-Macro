@@ -5,28 +5,35 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from modules.controls.keyboard import keyboard
 from modules.macro import mondo
 
 
-def search(monkeypatch, sprinkler=None, paused=0, minute=5):
-    """The real mondoFight() with the health bar never on screen. Returns the result and what was walked."""
+def walked(tiles):
+    """The tiles the real tileWait() covers when asked for this many."""
+    return keyboard.tileWait(SimpleNamespace(_walkDistance=lambda studs, *args: studs), tiles) / 4
+
+
+def search(monkeypatch, sprinkler=None, pauses=(), minute=5, stopAfter=None, seen=None):
+    """The real mondoFight() with the health bar never on screen. Returns the result and what was walked.
+    pauses are (leg number, seconds) pairs."""
     clock = SimpleNamespace(now=0.0, paused=0.0)
     position, reached, returns = [0.0, 0.0], [], []
 
     def walk(keys, tiles):
         x, y = ("d" in keys) - ("a" in keys), ("w" in keys) - ("s" in keys)
         length = math.hypot(x, y)
-        position[0] += x / length * tiles
-        position[1] += y / length * tiles
+        position[0] += x / length * walked(tiles)
+        position[1] += y / length * walked(tiles)
         reached.append(math.hypot(*position))
         clock.now += tiles / 7
-        if paused and len(reached) == 3:
-            clock.now += paused
-            clock.paused += paused
+        paused = dict(pauses).get(len(reached), 0)
+        clock.now += paused
+        clock.paused += paused
 
     monkeypatch.setattr(mondo, "time", SimpleNamespace(monotonic=lambda: clock.now))
     monkeypatch.setattr(mondo, "paused_seconds", lambda: clock.paused)
-    monkeypatch.setattr(mondo, "is_stopped", lambda: False)
+    monkeypatch.setattr(mondo, "is_stopped", lambda: stopAfter is not None and len(reached) >= stopAfter)
     monkeypatch.setattr(mondo, "mouse", MagicMock())
     monkeypatch.setattr(mondo, "datetime",
                         SimpleNamespace(now=lambda zone: datetime(2026, 1, 1, 12, minute, tzinfo=timezone.utc)))
@@ -40,7 +47,7 @@ def search(monkeypatch, sprinkler=None, paused=0, minute=5):
         blueTextImageSearch = lambda self, name, screen=None: False
         mondoFrame = lambda self: None
         mondoHealthBar = lambda self, frame, withGreen: None
-        mondoSprinkler = lambda self: sprinkler
+        mondoSprinkler = lambda self: seen.append(len(reached)) or sprinkler if seen is not None else sprinkler
         mondoGoTo = lambda self, *point: returns.append(len(reached))
 
     return Host().mondoFight(), clock.now - clock.paused, reached, returns
@@ -53,10 +60,19 @@ def test_the_search_stays_close_and_lasts_a_minute(monkeypatch, sprinkler):
 
     assert result == "lost" and 60 < seconds < 65
     assert max(reached) < 5.7
-    assert all(distance < 0.01 for distance in reached[4::5])  # each search ends where it began
+    assert all(distance < 0.001 for distance in reached[4::5])  # each search ends where it began
     assert returns == (list(range(5, len(reached) + 1, 5)) if sprinkler else [])
 
 
-def test_a_pause_does_not_count_as_time_without_the_bar(monkeypatch):
-    result, seconds, _, _ = search(monkeypatch, paused=600)
+@pytest.mark.parametrize("pauses", [[(3, 600)], [(leg, 30) for leg in range(3, 40, 3)]], ids=["one-long", "repeated"])
+def test_only_paused_time_is_left_out_of_the_minute(monkeypatch, pauses):
+    """Each resume started the minute again, so pausing often enough kept the search going."""
+    result, seconds, _, _ = search(monkeypatch, pauses=pauses)
     assert result == "lost" and 60 < seconds < 65
+
+
+def test_a_stop_on_the_last_leg_does_not_go_to_the_sprinkler(monkeypatch):
+    seen = []
+    result, _, reached, returns = search(monkeypatch, sprinkler=(100, 100), stopAfter=5, seen=seen)
+    assert result == "stopped" and len(reached) == 5
+    assert not seen and not returns
