@@ -146,3 +146,68 @@ def test_half_a_beesmas_card_title_does_not_name_a_normal_quest(monkeypatch, mac
     monkeypatch.setattr(quests.ocr, "ocrRead", splitTitle(left, right))
     macro.findQuest(giver, questScreens=[screenAt(100)], logDetection=False)
     assert macro._last_quest_title[giver] == title
+
+
+BELOW = (20, 74, 128, 142)  # the feed rows start under the bottom edge
+
+
+@pytest.mark.parametrize("offsets, read, feeds", [
+    ((0, 40, 74), ("4,990/5,000", "195/200"), ["feed_10_treat", "feed_5_strawberry"]),
+    ((0, 40, 74), ("1,000/5,000", "0/200"), ["feed_50_treat", "feed_200_strawberry"]),
+    ((0,), ("4,990/5,000", "195/200"), ["feed_10_treat", "feed_5_strawberry"]),
+    ((0,), ("1,000/5,000", "0/200"), ["feed_50_treat", "feed_50_strawberry"]),
+    ((0,), ("Complete!", "Complete!"), []),
+    (BELOW, ("4,990/5,000", "195/200"), ["feed_10_treat", "feed_5_strawberry"]),
+    (BELOW, ("1,000/5,000", "0/200"), ["feed_4000_treat", "feed_200_strawberry"]),
+    (BELOW, ("4,990/50,000", "0/200"), ["feed_5000_treat", "feed_200_strawberry"]),
+    (BELOW, ("Complete!", "Complete!"), []),
+])
+def test_a_feed_row_asks_for_what_is_left(monkeypatch, macro, offsets, read, feeds):
+    """Rows below the title's screen fed the whole amount in the catalog, up to 10,000 treats."""
+    rows = {160: ["Raise 3 Bees to Level 9.", "Complete!"],
+            210: ["Feed 5,000 Treats to your Bees.", read[0]],
+            260: ["Feed 200 Strawberries to your Bees.", read[1]]}
+    monkeypatch.setitem(globals(), "ROWS", rows)
+    # with three screens, the treats show whole on the first two
+    view = {1: len(LOG), 3: 262}.get(len(offsets), VIEW)
+    real = fakeOcr(offsets, view)
+
+    def renamed(image, **kwargs):
+        return [(at, (text.replace("Polar Bear: Petal Tabbouleh", "Mother Bear: Sights On The Stars"), score))
+                for at, (text, score) in real(image, **kwargs)]
+
+    monkeypatch.setattr(quests.ocr, "ocrRead", renamed)
+    found = macro.findQuest("mother bear", questScreens=[screenAt(offset, view) for offset in offsets])
+    assert [row for row in found if row.startswith("feed_")] == feeds
+
+
+def test_a_low_feed_row_keeps_an_item_of_two_words(monkeypatch, macro):
+    monkeypatch.setitem(quests.quest_data["polar bear"], "petal tabbouleh",
+                        ["kill_4_rhinobeetle", "feed_*_blueberry", "feed_1000_sunflower seed"])
+    monkeypatch.setitem(ROWS, 160, ["Defeat 4 Rhino Beetles.", "3/4"])
+    monkeypatch.setitem(ROWS, 210, ["Feed 25 Blueberries to your Bees.", "20/25"])
+    monkeypatch.setitem(ROWS, 260, ["Feed 1,000 Sunflower Seeds to your Bees.", "400/1,000"])
+    monkeypatch.setattr(quests.ocr, "ocrRead", fakeOcr(BELOW))
+    found = macro.findQuest("polar bear", questScreens=[screenAt(offset) for offset in BELOW])
+    assert found == ["kill_4_rhinobeetle", "feed_*_blueberry", "feed_600_sunflower seed"]
+
+
+@pytest.mark.parametrize("offsets", [(0,), BELOW])
+def test_a_running_petal_total_is_read(monkeypatch, macro, offsets):
+    """The total's row is named "petaltotal", without the underscores of the other rows."""
+    rows = {160: ["Catch 50 Bloom Petals from the Pine Tree Field.", "10/50"],
+            210: ["Catch 470 Bloom Petals.", "30/470"],
+            260: ["Catch 50 Bloom Petals from the Clover Field.", "0/50"]}
+    monkeypatch.setitem(globals(), "ROWS", rows)
+    view = len(LOG) if offsets == (0,) else VIEW
+    real = fakeOcr(offsets, view)
+
+    def renamed(image, **kwargs):
+        return [(at, (text.replace("Polar Bear: Petal Tabbouleh", "Bucko Bee: Petals"), score))
+                for at, (text, score) in real(image, **kwargs)]
+
+    monkeypatch.setattr(quests.ocr, "ocrRead", renamed)
+    found = macro.findQuest("bucko bee", questScreens=[screenAt(offset, view) for offset in offsets], logDetection=False)
+    assert found == ["gatherpetal_pine tree", "gatherpetal_clover", "petaltotal"]
+    assert [(row["action"], row["remaining"]) for row in macro.questObservations["bucko bee"]] == [
+        ("gatherpetal_pine tree", 40), ("gatherpetal_clover", 50), ("petaltotal", 440)]

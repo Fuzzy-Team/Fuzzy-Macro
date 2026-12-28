@@ -74,6 +74,7 @@ def test_colour_crop_starts_inside_its_own_tile(monkeypatch, image, scale, buff,
                                            variation=buffs.UPTIME_BUFF_COLOR_VARIATIONS[buff], searchDirection=7)
     assert rect and slot * tile <= rect[0] + rect[2] // 2 < (slot + 1) * tile
     crops = []
+    monkeypatch.setattr(detector, "_readDigits", lambda *args: None)  # this is about the text reader's crop
     monkeypatch.setattr(detector, "getBuffQuantityFromImgOcrRobust", lambda img, *args, **kwargs: crops.append(img) or "1")
     # Room to the right, so the crop isn't pushed left by the end of the strip.
     screen = np.pad(screen, ((0, 0), (0, 100 * scale), (0, 0)))

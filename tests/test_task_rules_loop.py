@@ -66,6 +66,7 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
         "beesmasSkips": lambda self, name: False,
         "backOffFailedQuestCollect": lambda self, name: None,
         "questItemIsShort": lambda self, objective: False,
+        "questFieldSettings": lambda self: self.fieldSettings,
         "fireflyField": lambda self, field: None,
         **(stubs or {}),
     }.items():
@@ -81,7 +82,7 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
 
     def start(self):
         original_start(self)
-        self.fieldSettings = {"rose": {}}
+        self.fieldSettings = {"rose": {"shape": "e_lol"}}
         self.collectCooldowns = {"honey_dispenser": 3600, "wealth_clock": 3600, "red_booster": 3600}
 
     monkeypatch.setattr(fake, "start", start)
@@ -219,6 +220,43 @@ def test_a_rule_lifting_ends_a_cooldown_gather_for_a_held_gather(monkeypatch, tm
     _run(monkeypatch, tmp_path, settings,
          stubs={"gather": gather, "timingSnapshot": lambda self: nullcontext()})
     assert ready == [False, True]
+
+
+@pytest.mark.parametrize("cooldownField", ["none", "rose"])
+def test_a_skipped_quest_field_leaves_quest_mode_idle(monkeypatch, tmp_path, cooldownField):
+    """Every pass rescanned the quests, which counts as a task, so nothing waited or cooldown gathered."""
+    profile = {"profile": "p", "settings": {}, "fields": {}}
+    monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: profile)
+    monkeypatch.setattr(macro_loop, "quest_giver_order", lambda _settings: ["black bear"])
+    monkeypatch.setattr(macro_loop, "canClaimTimedBearQuest", lambda *args: True)
+    row = {"id": ("black bear", 0), "giver": "black bear", "row": 0, "action": "gather_rose", "kind": "gather",
+           "field": "rose", "color": "any", "status": "incomplete"}
+    skipped, scans, ended = [True], [], []
+
+    def findQuest(self, giver, *args, **kwargs):
+        scans.append(giver)
+        self.location = "spawn"  # at the hive, so an idle pass has no reset to do
+        self.questObservations[giver] = [row]
+        return [row["action"]]
+
+    def gather(self, field, settingsOverride, questObjective, stopWhen=None):
+        self._loadedProfile = profile
+        if stopWhen is None:
+            return  # the quest gather itself, once the field is allowed again
+        ended.append(stopWhen())
+        skipped[0] = False  # the 30 minutes are up
+        ended.append(stopWhen())
+
+    _, sleeps, _ = _run(
+        monkeypatch, tmp_path, _settings([], macro_mode="quest", black_bear_quest=True, cooldown_field=cooldownField), passes=4,
+        stubs={"findQuest": findQuest, "gather": gather, "timingSnapshot": lambda self: nullcontext(),
+               "captureQuestScreenshots": lambda self, **kwargs: None,
+               "questFieldSettings": lambda self: {} if skipped[0] else self.fieldSettings,
+               "questVicHopped": False, "questWantsVicHop": lambda self: False, "questMenuOpen": False})
+    if cooldownField == "none":
+        assert len(sleeps) == 4 and len(scans) == 1  # each pass waits, on the one read of the quest
+    else:
+        assert ended[:2] == [False, True]
 
 
 def test_retry_cap_stops_a_collect_that_keeps_failing(monkeypatch, tmp_path):

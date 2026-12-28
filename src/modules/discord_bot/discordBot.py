@@ -1002,8 +1002,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if field not in valid_fields or not gather_settings:
                     return
                 field_settings = dict(valid_fields[field])
-                field_settings.update(gather_settings)
-                field_settings["infinite_gather"] = True
+                # saveField brings back what the alt last used with this pattern, so the host's choices go in there too.
+                shape = gather_settings.get("shape", field_settings.get("shape"))
+                presets = field_settings.pop("pattern_presets", None) or {}
+                field_settings.update({**presets.get(shape, {}), **gather_settings, "infinite_gather": True})
+                field_settings["pattern_presets"] = {**presets, shape: dict(field_settings)}
                 settingsManager.saveField(field, field_settings)
                 return
 
@@ -1575,6 +1578,25 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             clear_settings_cache()
             return False, f"Failed to update field setting: {str(e)}"
 
+    def _stale_slot_field_message(slot_index: int, field_name: str, slot_exists: bool) -> Optional[str]:
+        """A refusal message when the slot no longer holds the field its form was opened for, else None.
+
+        The bot's settings cache can be older than an edit made on the desktop, so the slot is read as it
+        is saved right now and the cache is dropped first so nothing later in the submit sees the old list.
+        An unsaved slot is shown as its sunflower placeholder and may still be created."""
+        clear_settings_cache()
+        try:
+            stored_fields = list(settingsManager.loadSettings().get("fields") or [])
+        except (OSError, ValueError, settingsManager.MacroProfileError):
+            return "Failed to load current field settings."
+        if slot_index < len(stored_fields):
+            if stored_fields[slot_index] == field_name:
+                return None
+            return f"Gather {slot_index + 1} is no longer {field_name.title()}. Please reopen the form."
+        if slot_exists or field_name != "sunflower":
+            return f"Gather {slot_index + 1} no longer exists. Please reopen the form."
+        return None
+
     def _parse_required_bool(value: str, field_label: str) -> Tuple[Optional[bool], Optional[str]]:
         normalized = str(value).strip().lower()
         if normalized in {"1", "true", "yes", "y", "on", "enabled"}:
@@ -1754,8 +1776,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if not settingsManager.modeRunsTask(macro_mode, task_id):
             return False
 
-        if macro_mode == "normal" and task_id.startswith("gather_"):
+        if macro_mode in ("normal", "boost", "field") and task_id.startswith("gather_"):
             # One priority task represents all slots for that field, unlike a slot toggle.
+            # Boost and Field mode pick their gathers from the same task list, so they need the same rule.
             field_name = task_id[7:].replace("_", " ")
             return any(
                 enabled and configured_field == field_name
@@ -2110,10 +2133,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             )
 
     class PatternFlagsModal(discord.ui.Modal, title="Edit Pattern Flags"):
-        def __init__(self, slot_index: int, section_key: str, field_data: Dict, source_channel_id: Optional[int] = None, source_message_id: Optional[int] = None):
+        def __init__(self, slot_index: int, section_key: str, field_data: Dict, field_name: str, slot_exists: bool, source_channel_id: Optional[int] = None, source_message_id: Optional[int] = None):
             super().__init__()
             self.slot_index = slot_index
             self.section_key = section_key
+            self.field_name = field_name
+            self.slot_exists = slot_exists
             self.source_channel_id = source_channel_id
             self.source_message_id = source_message_id
             self.invert_lr_input = discord.ui.TextInput(label="Invert L/R (true/false)", default=str(bool(field_data.get("invert_lr", False))), required=True, max_length=8)
@@ -2129,9 +2154,14 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message("\n".join(validation_errors), ephemeral=True)
                 return
 
+            stale_message = _stale_slot_field_message(self.slot_index, self.field_name, self.slot_exists)
+            if stale_message:
+                await interaction.response.send_message(stale_message, ephemeral=True)
+                return
+
             results = [
-                _save_slot_field_setting(self.slot_index, "invert_lr", bool(invert_lr_value)),
-                _save_slot_field_setting(self.slot_index, "invert_fb", bool(invert_fb_value)),
+                _save_slot_field_setting(self.slot_index, "invert_lr", bool(invert_lr_value), expected_field=self.field_name),
+                _save_slot_field_setting(self.slot_index, "invert_fb", bool(invert_fb_value), expected_field=self.field_name),
             ]
             status_message = "Updated pattern flags." if all(success for success, _ in results) else "Some pattern flags failed to update."
             await _update_fields_message(
@@ -2145,10 +2175,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             )
 
     class UntilFieldModal(discord.ui.Modal, title="Edit Gather Until Settings"):
-        def __init__(self, slot_index: int, section_key: str, field_data: Dict, source_channel_id: Optional[int] = None, source_message_id: Optional[int] = None):
+        def __init__(self, slot_index: int, section_key: str, field_data: Dict, field_name: str, slot_exists: bool, source_channel_id: Optional[int] = None, source_message_id: Optional[int] = None):
             super().__init__()
             self.slot_index = slot_index
             self.section_key = section_key
+            self.field_name = field_name
+            self.slot_exists = slot_exists
             self.source_channel_id = source_channel_id
             self.source_message_id = source_message_id
             self.mins_input = discord.ui.TextInput(label="Mins", default=str(field_data.get("mins", 8)), required=True, max_length=4)
@@ -2169,10 +2201,15 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
             # The GUI stores mins as a float; keep fractional values instead of truncating them.
             mins_setting = int(mins_value) if mins_value.is_integer() else mins_value
+            stale_message = _stale_slot_field_message(self.slot_index, self.field_name, self.slot_exists)
+            if stale_message:
+                await interaction.response.send_message(stale_message, ephemeral=True)
+                return
+
             results = [
-                _save_slot_field_setting(self.slot_index, "mins", mins_setting),
-                _save_slot_field_setting(self.slot_index, "backpack", int(backpack_value)),
-                _save_slot_field_setting(self.slot_index, "use_whirlwig_fallback", bool(whirl_fallback_value)),
+                _save_slot_field_setting(self.slot_index, "mins", mins_setting, expected_field=self.field_name),
+                _save_slot_field_setting(self.slot_index, "backpack", int(backpack_value), expected_field=self.field_name),
+                _save_slot_field_setting(self.slot_index, "use_whirlwig_fallback", bool(whirl_fallback_value), expected_field=self.field_name),
             ]
             status_message = "Updated gather-until settings." if all(success for success, _ in results) else "Some gather-until settings failed to update."
             await _update_fields_message(
@@ -2185,10 +2222,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             )
 
     class GooFieldModal(discord.ui.Modal, title="Edit Goo Settings"):
-        def __init__(self, slot_index: int, section_key: str, field_data: Dict, source_channel_id: Optional[int] = None, source_message_id: Optional[int] = None):
+        def __init__(self, slot_index: int, section_key: str, field_data: Dict, field_name: str, slot_exists: bool, source_channel_id: Optional[int] = None, source_message_id: Optional[int] = None):
             super().__init__()
             self.slot_index = slot_index
             self.section_key = section_key
+            self.field_name = field_name
+            self.slot_exists = slot_exists
             self.source_channel_id = source_channel_id
             self.source_message_id = source_message_id
             self.goo_input = discord.ui.TextInput(label="Use Goo (true/false)", default=str(bool(field_data.get("goo", False))), required=True, max_length=8)
@@ -2205,9 +2244,14 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message("\n".join(validation_errors), ephemeral=True)
                 return
 
+            stale_message = _stale_slot_field_message(self.slot_index, self.field_name, self.slot_exists)
+            if stale_message:
+                await interaction.response.send_message(stale_message, ephemeral=True)
+                return
+
             results = [
-                _save_slot_field_setting(self.slot_index, "goo", bool(goo_value)),
-                _save_slot_field_setting(self.slot_index, "goo_interval", int(interval_value)),
+                _save_slot_field_setting(self.slot_index, "goo", bool(goo_value), expected_field=self.field_name),
+                _save_slot_field_setting(self.slot_index, "goo_interval", int(interval_value), expected_field=self.field_name),
             ]
             status_message = "Updated goo settings." if all(success for success, _ in results) else "Some goo settings failed to update."
             await _update_fields_message(
@@ -2328,11 +2372,14 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             fields, _ = _get_field_slots(settings)
             field_name = fields[self.slot_index]
             field_data = _load_slot_field_data(self.slot_index, field_name)
+            slot_exists = self.slot_index < len(settings.get("fields") or [])
             await interaction.response.send_modal(
                 self.modal_class(
                     self.slot_index,
                     self.section_key,
                     field_data,
+                    field_name,
+                    slot_exists,
                     source_channel_id=interaction.channel_id,
                     source_message_id=(interaction.message.id if interaction.message else None),
                 )
@@ -3407,7 +3454,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             settings = get_cached_settings()
 
             field_list = settings.get("fields", [])
-            fields_enabled = settings.get("fields_enabled", [])
+            fields_enabled = list(settings.get("fields_enabled", []))
             normalized_fields = [f.lower().replace(" ", "_") for f in field_list]
 
             if field not in normalized_fields:
@@ -3420,15 +3467,17 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
             if field_index < len(fields_enabled):
                 fields_enabled[field_index] = enabled
-                if update_setting("fields_enabled", fields_enabled)[0]:
-                    _refresh_app()
+                if not update_setting("fields_enabled", fields_enabled)[0]:
+                    await interaction.response.send_message("❌ Could not save the field setting.")
+                    return
+                _refresh_app()
                 state = "Enabled" if enabled else "Disabled"
                 await interaction.response.send_message(f"✅ {state} field: {field_list[field_index].title()}")
             else:
                 await interaction.response.send_message("❌ Field index out of range")
 
-        except Exception as e:
-            await interaction.response.send_message(f"❌ Error updating field: {str(e)}")
+        except Exception:
+            await interaction.response.send_message("❌ Could not complete the field update.")
 
     @bot.tree.command(name="swapfield", description="Swap one field for another")
     @requires_discord_permission("configuration")
@@ -3899,13 +3948,14 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         """Set macro mode"""
         try:
             success, message = update_setting("macro_mode", mode)
+            if not success:
+                await interaction.response.send_message("❌ Could not save the macro mode.")
+                return
 
-            if success and updateGUI is not None:
-                updateGUI.value = 1
-
+            _refresh_app()
             await interaction.response.send_message(f"🔄 Macro mode set to {dict(MACRO_MODE_OPTIONS)[mode]}!\n{message}")
-        except Exception as e:
-            await interaction.response.send_message(f"❌ Error setting macro mode: {str(e)}")
+        except Exception:
+            await interaction.response.send_message("❌ Could not complete the macro mode update.")
 
     @bot.tree.command(name="help", description="Show available commands")
     @requires_discord_permission("public_info")

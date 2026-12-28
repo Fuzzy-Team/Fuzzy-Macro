@@ -102,7 +102,7 @@ def test_a_dice_timeout_waits_for_the_rebuff_time(monkeypatch, glitter, saved):
         setdat = {"Auto_Field_Boost": True, "AFB_rebuff": 15, "AFB_glitter": glitter, "AFB_dice": "Field Dice",
                   "AFB_field": "rose", "AFB_slotD": 1, "AFB_slotG": 2, "AFB_attempts": 1, "AFB_limit_on": False,
                   "AFB_limit": 0, "AFB_wait": 0}
-        keyboard = mock.Mock()
+        keyboard = pressHotbarSlot = mock.Mock()
         logger = mock.Mock()
         clear_task_status = lambda self: None
 
