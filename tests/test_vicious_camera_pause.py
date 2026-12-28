@@ -124,7 +124,7 @@ def replay(changes=(), *, windows=True, virtual=False, stalled=False):
         display.POINTER = str(session / 'no-adopted-session')
         display.time = clock
         mouse = functions(FILES[2], ('moveTo', 'reportMove', 'rightDragBy'),
-                          virtual_display=display, IS_WINDOWS=windows, time=clock, pag=pag,
+                          virtual_display=display, IS_WINDOWS=windows, IS_LINUX=False, time=clock, pag=pag,
                           ctypes=SimpleNamespace(windll=SimpleNamespace(user32=SimpleNamespace(mouse_event=win_event))),
                           MOUSEEVENTF_MOVE=1, Quartz=quartz, Button=SimpleNamespace(right='right'),
                           pynputMouse=SimpleNamespace(press=down, release=up))
