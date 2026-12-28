@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 import modules.macro_loop as macro_loop
+from modules.quest_planning import blocked_beesmas_row, make_quest_objectives
 from modules.controls.sleep import INTERRUPT_RESET, INTERRUPT_SKIP, InterruptRequested
 from test_macro_loop_skip import _make_stub_macro, _StopAfterPasses
 
@@ -230,7 +231,7 @@ def test_a_skipped_quest_field_leaves_quest_mode_idle(monkeypatch, tmp_path, coo
     monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: profile)
     monkeypatch.setattr(macro_loop, "quest_giver_order", lambda _settings: ["black bear"])
     monkeypatch.setattr(macro_loop, "canClaimTimedBearQuest", lambda *args: True)
-    row = {"id": ("black bear", 0), "giver": "black bear", "row": 0, "action": "gather_rose", "kind": "gather",
+    row = {"id": ("black bear", 0), "giver": "black bear", "title": "rose cutting", "row": 0, "action": "gather_rose", "kind": "gather",
            "field": "rose", "color": "any", "status": "incomplete"}
     skipped, scans, ended = [True], [], []
 
@@ -251,7 +252,7 @@ def test_a_skipped_quest_field_leaves_quest_mode_idle(monkeypatch, tmp_path, coo
     _, sleeps, _ = _run(
         monkeypatch, tmp_path, _settings([], macro_mode="quest", black_bear_quest=True, cooldown_field=cooldownField), passes=4,
         stubs={"findQuest": findQuest, "gather": gather, "timingSnapshot": lambda self: nullcontext(),
-               "captureQuestScreenshots": lambda self, **kwargs: None,
+               "captureQuestScreenshots": lambda self, **kwargs: None, "pendingQuestRows": lambda self, giver: [row["action"]],
                "questFieldSettings": lambda self: {} if skipped[0] else self.fieldSettings,
                "questVicHopped": False, "questWantsVicHop": lambda self: False, "questMenuOpen": False})
     if cooldownField == "none":
@@ -515,6 +516,45 @@ def test_a_task_inserted_by_a_quest_ignores_its_rule_in_normal_mode(monkeypatch,
     settings = _settings(["collect_wealth_clock"], {"collect_wealth_clock": {"when": "night"}})
     calls, _, _ = _run(monkeypatch, tmp_path, settings, stubs=stubs)
     assert calls == ([CLOCK] if quest_tasks else [])
+
+
+@pytest.mark.parametrize("title, enabled, run", [
+    ("riley bee's honeyday candles", False, False),
+    ("riley bee's honeyday candles", True, True),
+    ("rampage", False, True),
+])
+def test_a_beesmas_ant_row_runs_the_challenge_only_when_it_is_on(monkeypatch, tmp_path, title, enabled, run):
+    monkeypatch.setattr(macro_loop, "quest_giver_order", lambda _settings: ["riley bee"])
+    fought = []
+
+    def findQuest(self, giver, *args, **kwargs):
+        self.questObservations[giver] = make_quest_objectives(giver, title, ["kill_10_fireant"], ["incomplete"])
+        self.questObservations[giver] += make_quest_objectives(giver, "rampage", ["kill_10_fireant"], ["complete"])
+        return ["kill_10_fireant"]
+
+    stubs = {
+        "findQuest": findQuest,
+        "antChallenge": lambda self: fought.append(1),
+        "questCollectBackoff": {},
+        "captureQuestScreenshots": lambda self, **kwargs: None,
+        "questVicHopped": False,
+        "returnFromQuestVicHop": lambda self: None,
+    }
+    settings = {**_settings(["collect_wealth_clock"], {}), "macro_mode": "quest", "ant_challenge": enabled,
+                "ant_pass_dispenser": False}
+    _run(monkeypatch, tmp_path, settings, stubs=stubs, hooks={})
+    assert bool(fought) is run
+
+
+@pytest.mark.parametrize("field, quest, blocked", [
+    ({}, "auto", True), ({"goo": True}, "auto", False), ({}, "on", False), ({"goo": True}, "off", True),
+])
+def test_a_beesmas_goo_row_uses_gumdrops_only_when_goo_is_on(field, quest, blocked):
+    row = make_quest_objectives("spirit bear", "spirit bear's galentine's shrine", ["gathergoo_rose"], ["incomplete"])[0]
+    settings = {"quest_objective_gathergoo_rose_goo": quest}
+    assert blocked_beesmas_row(row, settings, {"rose": field}) is blocked
+    normal = {**row, "title": "clean-up"}
+    assert not blocked_beesmas_row(normal, settings, {"rose": field})
 
 
 def test_a_badge_scan_that_finds_it_done_does_not_count_a_run(monkeypatch, tmp_path):

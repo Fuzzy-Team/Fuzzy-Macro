@@ -112,7 +112,7 @@
         settingCheckbox("quest_give_items", "Give Items to Bears", "Press Yes when a bear asks to take your stickers or items to complete a quest. This gives them away for good. Some quests take items without asking, even with this off"),
         settingCheckbox("quest_play_memory_match", "Memory Match", "Play Memory Match for quest pairs, even if the Memory Matches are off"),
         settingCheckbox("quest_hunt_vicious", "Vicious Bees", "Vic hop public servers when a quest asks for vicious bee kills, checking every field they spawn in, then rejoin your server"),
-        settingDropdown("quest_blender_item", "Blender Crafts", "Item to craft when a quest asks for blender crafts. None leaves those to you", toImgArray(blenderIcons), saveProfileTriggerFunction, 16),
+        settingDropdown("quest_blender_item", "Blender Crafts", "Item to craft when a quest asks for blender crafts, or when a Beesmas quest asks you to collect this item. Uses your ingredients. None leaves those to you", toImgArray(blenderIcons), saveProfileTriggerFunction, 16),
       ]);
 
       buildStandardContainer(questsSettingsParent, "Petal Gather", "Petal objectives use BloomsAI by default. Individual objective settings take priority.", [

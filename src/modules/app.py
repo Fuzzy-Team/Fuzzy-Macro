@@ -158,7 +158,9 @@ def runApp(macroTarget):
     screenInfo = screenData.getScreenData()
     terminal.info(f"Screen: {screenInfo['display_type']}, {screenInfo['screen_width']}x{screenInfo['screen_height']}")
     from modules.controls.interrupt_slot import register_interrupt_slot
+    from modules.logging.stream_pin import register_stream_pin
     register_interrupt_slot()
+    register_stream_pin()
     manager = multiprocessing.Manager()
     diagnostics.labelProcess(getattr(getattr(manager, "_process", None), "pid", None), "shared state")
     #value to control if macro main loop is running
@@ -194,7 +196,7 @@ def runApp(macroTarget):
     standbyState = manager.Namespace()
     standbyState.active = False
     standbyState.deadline = 0.0
-    pin_requests = manager.Queue()
+    pin_requests = manager.StreamPin()
     start_keyboard_listener_fn = watch_for_hotkeys(run)
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
     gui.configureToolRuntime(logger=logger, status=status, presence=presence, ssa_command=ssaCommand)
@@ -267,6 +269,13 @@ def runApp(macroTarget):
             terminal.warn(f"Failed to start Macro Standby keep-awake process: {e}")
             standbyCaffeinateProc = None
             return False
+
+    def resetStreamPin():
+        try:
+            return pin_requests.reset()
+        except (EOFError, OSError):
+            # The manager can be gone on shutdown. Don't interrupt input release.
+            return None
 
     def finishDiscordMessages(timeout=20):
         """Give Discord messages that are still queued time to go out. Returns whether they all did."""
@@ -392,6 +401,7 @@ def runApp(macroTarget):
             stream.stopVideo()
         else:
             stream.stop()
+        resetStreamPin()
         release_inputs()
         release_inputs()
     
@@ -413,6 +423,7 @@ def runApp(macroTarget):
         # path tears the stream down in stopApp(), so a public tunnel
         # must not outlive a session that gave up on restarting.
         stream.stop()
+        resetStreamPin()
         # No restart owns the virtual display now, so release it.
         displaySession.close()
 
@@ -549,20 +560,9 @@ def runApp(macroTarget):
         def postStreamStarted(url):
             # The announced link must open the screen, which publicURL alone does not.
             url = stream.streamURL or url
-            logger.webhook("Stream Started", f'Stream URL: {url}', "purple", route_category="stream")
-
-            # If bot is enabled, request pinning of the stream message
-            if logModule.delivery_uses_bot_commands(settings) and settings.get("pin_stream_url", False):
-                import modules.logging.webhook as webhookModule
-                if webhookModule.last_channel_id:
-                    try:
-                        pin_requests.put({
-                            'channel_id': webhookModule.last_channel_id,
-                            'search_text': 'Stream URL'
-                        })
-                        terminal.debug("Pin request queued for stream URL message")
-                    except Exception as e:
-                        terminal.warn(f"Error queueing pin request: {e}")
+            pin = logModule.delivery_uses_bot_commands(settings) and settings.get("pin_stream_url", False)
+            logger.webhook("Stream Started", f'Stream URL: {url}', "purple", route_category="stream",
+                           streamPin=(pin_requests, generation) if pin and generation is not None else None)
 
         def postStreamFailed():
             logger.webhook("", 'Stream could not start. Check terminal for more info', "red", ping_category="ping_critical_errors", route_category="stream",
@@ -616,6 +616,7 @@ def runApp(macroTarget):
                 postStreamFailed()
 
         if stream.isCloudflaredInstalled():
+            generation = resetStreamPin()
             logger.webhook("", "Starting Stream...", "light blue", route_category="stream")
             launch = stream.start(settings.get("stream_resolution", 0.75))
             Thread(target=waitForStreamURL, args=(launch,), daemon=True).start()
@@ -658,11 +659,13 @@ def runApp(macroTarget):
             elif action == "rotate":
                 # A new quick tunnel gets a new address, which retires the old viewing link.
                 if stream.videoActive:
+                    resetStreamPin()
                     stream.stopVideo()
                     if run.value in (2, 4, 6):
                         startStreamIfNeeded(settings)
             elif action == "disable":
                 if stream.videoActive:
+                    resetStreamPin()
                     stream.stopVideo()
                     logger.webhook("Stream Stopped", "Stream disabled from Discord.", "orange", route_category="stream")
                 elif not stream.streaming:

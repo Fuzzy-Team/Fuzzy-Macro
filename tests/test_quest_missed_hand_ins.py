@@ -208,3 +208,25 @@ def test_the_same_quest_taken_again_after_a_hand_in_starts_a_new_hour(visit):
     assert visit(3700, ["pollen_red"]) == (3700, 0)  # handed in and taken on one visit
     assert visit(3800, None) == (3700, 1)  # handed in, nothing new yet
     assert visit(7400, ["pollen_red"], submit=False) == (7400, 0)
+
+
+def test_a_beesmas_quest_missed_by_the_second_read_is_still_worked_on(visit, monkeypatch, macro, timings):
+    """The log is read again when the normal quest is missing, which must not lose the Beesmas quest just found."""
+    beesmasReads = []
+
+    def readQuestCard(giver, _screens, _keepOpen, _log, _cache, beesmas):
+        if beesmas:
+            beesmasReads.append(giver)
+        if beesmas and len(beesmasReads) == 1:
+            macro.questObservations[giver] = [{"title": "brown bear's stockings"}]
+            return ["pollen_red"]
+        return None
+
+    visit(0, ["pollen_red"])
+    del macro.findQuest  # read for real from here on
+    macro.beesmasOn = lambda: True
+    macro.talkUntilQuestsSettled = lambda giver: True
+    macro.readQuestCard = readQuestCard
+    macro.questCards.clear()
+    assert macro.getNewQuest("brown bear", True) == ["pollen_red"]
+    assert timings.saved["brown_bear_quest_state"] == 0
