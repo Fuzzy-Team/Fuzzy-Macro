@@ -95,7 +95,7 @@ def test_quests_leave_a_deadly_field_alone_for_a_while(monkeypatch):
     macro = gather.GatherMixin()
     macro.fieldSettings = {"cactus": {"shape": "e_lol"}, "spider": {"shape": "e_lol"}}
     macro.logger = type("Logger", (), {"webhook": lambda *args, **kwargs: None})()
-    row = {"id": ("black bear", 0), "giver": "black bear", "row": 0, "action": "gather_cactus", "kind": "gather",
+    row = {"id": ("black bear", 0), "giver": "black bear", "title": "cactus", "row": 0, "action": "gather_cactus", "kind": "gather",
            "field": "cactus", "color": "any", "status": "incomplete"}
     settings = {"black_bear_quest": True, "fields": [], "fields_enabled": []}
 
