@@ -106,77 +106,23 @@ def test_finished_trip_starts_the_cooldown_and_notes_the_work(macro, monkeypatch
     macro.stickerSproutDetectedAt = 1_000_000.0
 
     assert macro.collectStickerSprout() is True
+    assert macro.webhooksBeforeTrip >= 1
+    assert macro.logger.calls[0][0][0] == "Sticker Sprout"
+    assert macro.trips == [("hive hub", {"mins": 8, "infinite_gather": False, "backpack": 100, "return": "rejoin"})]
     assert macro.timings["sticker_sprout"] == 1_000_000.0
     assert macro.stickerSproutDetectedAt == 0
     assert macro.noted == ["sticker_sprout"]
 
 
-def test_work_is_noted_before_the_trip(macro, monkeypatch):
-    monkeypatch.setattr(sproutsModule.time, "time", lambda: 1_000_010.0)
-    macro.stickerSproutDetectedAt = 1_000_000.0
-    macro.raiseDuringTrip = RuntimeError("rejoin to Hive Hub failed")
-
-    with pytest.raises(RuntimeError):
-        macro.collectStickerSprout()
-    assert macro.noted == ["sticker_sprout"]
-
-
-def test_cooldown_is_not_written_before_the_trip(macro, monkeypatch):
-    monkeypatch.setattr(sproutsModule.time, "time", lambda: 1_000_010.0)
-    macro.stickerSproutDetectedAt = 1_000_000.0
-
-    macro.collectStickerSprout()
-    assert "sticker_sprout" not in macro.timingsSeenDuringTrip
-
-
-def test_travel_message_is_sent_before_the_trip(macro, monkeypatch):
-    monkeypatch.setattr(sproutsModule.time, "time", lambda: 1_000_010.0)
-    macro.stickerSproutDetectedAt = 1_000_000.0
-
-    macro.collectStickerSprout()
-    assert macro.trips
-    assert macro.webhooksBeforeTrip >= 1
-    assert macro.logger.calls[0][0][0] == "Sticker Sprout"
-
-
-def test_anchor_is_the_detection_time_not_the_end_of_the_trip(macro, monkeypatch):
-    monkeypatch.setattr(sproutsModule.time, "time", lambda: 1_000_300.0)
-    macro.stickerSproutDetectedAt = 1_000_000.0
-
-    macro.collectStickerSprout()
-    assert macro.timings["sticker_sprout"] == 1_000_000.0
-
-
-def test_trip_settings_are_unchanged(macro, monkeypatch):
-    monkeypatch.setattr(sproutsModule.time, "time", lambda: 1_000_010.0)
-    macro.stickerSproutDetectedAt = 1_000_000.0
-
-    macro.collectStickerSprout()
-    assert macro.trips == [("hive hub", {"mins": 8, "infinite_gather": False, "backpack": 100, "return": "rejoin"})]
-
-
-def test_a_trip_in_progress_is_not_ready_again(macro, monkeypatch):
-    monkeypatch.setattr(sproutsModule.time, "time", lambda: 1_000_010.0)
-    macro.stickerSproutDetectedAt = 1_000_000.0
-
-    macro.collectStickerSprout()
-    assert macro.readyDuringTrip is False
-
-
-def test_the_setup_before_the_trip_is_not_ready_again(macro, monkeypatch):
+def test_trip_stays_unavailable_from_setup_through_the_cooldown_write(macro, monkeypatch):
     monkeypatch.setattr(sproutsModule.time, "time", lambda: 1_000_010.0)
     macro.stickerSproutDetectedAt = 1_000_000.0
 
     macro.collectStickerSprout()
     assert macro.readyDuringNote is False
     assert macro.readyDuringMessage is False
-
-
-def test_the_cooldown_is_written_before_the_trip_is_released(macro, monkeypatch):
-    monkeypatch.setattr(sproutsModule.time, "time", lambda: 1_000_010.0)
-    macro.stickerSproutDetectedAt = 1_000_000.0
-
-    macro.collectStickerSprout()
+    assert macro.readyDuringTrip is False
+    assert "sticker_sprout" not in macro.timingsSeenDuringTrip
     assert macro.readyDuringWrite is False
 
 
@@ -188,27 +134,7 @@ def test_stop_during_the_trip_leaves_the_sprout_available(macro, monkeypatch):
     assert macro.collectStickerSprout() is False
     assert "sticker_sprout" not in macro.timings
     assert macro.stickerSproutReady() is True
-
-
-def test_stop_during_the_trip_keeps_the_detection_time(macro, monkeypatch):
-    monkeypatch.setattr(sproutsModule.time, "time", lambda: 1_000_010.0)
-    macro.stickerSproutDetectedAt = 1_000_000.0
-    macro.stopDuringTrip = True
-
-    macro.collectStickerSprout()
     assert macro.stickerSproutDetectedAt == 1_000_000.0
-
-
-def test_a_raised_trip_still_starts_the_cooldown(macro, monkeypatch):
-    monkeypatch.setattr(sproutsModule.time, "time", lambda: 1_000_010.0)
-    macro.stickerSproutDetectedAt = 1_000_000.0
-    macro.raiseDuringTrip = RuntimeError("rejoin to Hive Hub failed")
-
-    with pytest.raises(RuntimeError):
-        macro.collectStickerSprout()
-    assert macro.timings["sticker_sprout"] == 1_000_000.0
-    assert macro.stickerSproutDetectedAt == 0
-    assert macro.stickerSproutReady() is False
 
 
 def test_a_stop_that_surfaces_as_an_exception_leaves_the_sprout_available(macro, monkeypatch):
@@ -257,6 +183,10 @@ def test_a_later_trip_starts_after_a_raised_trip(macro, monkeypatch):
 
     with pytest.raises(RuntimeError):
         macro.collectStickerSprout()
+    assert macro.noted == ["sticker_sprout"]
+    assert macro.timings["sticker_sprout"] == 1_000_000.0
+    assert macro.stickerSproutDetectedAt == 0
+    assert macro.stickerSproutReady() is False
     assert getattr(macro, "stickerSproutTripActive", False) is False
     macro.timings.clear()
     macro.stickerSproutDetectedAt = 1_000_010.0

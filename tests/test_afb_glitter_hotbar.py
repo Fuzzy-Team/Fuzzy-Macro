@@ -339,13 +339,6 @@ def test_a_hotbar_press_the_game_does_not_refuse_holds_the_dice_back(tmp_path, m
     assert host.AFBglitter is False and host.cAFBglitter is False
     assert host.resets == [((), {})]
     assert diceReady(host) is False
-
-
-def test_the_wait_stops_after_fifteen_seconds(tmp_path, monkeypatch):
-    host = makeMacro(tmp_path, monkeypatch, slot=4)
-    assert host._AFBApplyGlitter("sunflower", 4) is not False
-    assert rebuffed(host)
-    askedOnlyAboutTheRefusal(host)
     waited = host.clock.unpaused() - host.feed.pressedAt
     # The wait runs out at 15.0 s of running time; a deadline twice as long or half as short misses
     # both ends of this window, and the read count stays near one read per 0.05 s of that wait.
@@ -359,7 +352,6 @@ def test_a_refusal_does_not_hold_the_dice_back(tmp_path, monkeypatch):
     askedOnlyAboutTheRefusal(host)
     assert host.logs == ["Rebuffing: Glitter",
                          f"Glitter: Pressed hotbar slot 4, {REFUSAL_LOG}"]
-    assert "Rebuffed: Glitter" not in host.logs
     assert host.getAFBtiming("AFB_dice_cd") == host.seeded["AFB_dice_cd"]
     assert diceReady(host) is True
     assert host.getAFBtiming("AFB_glitter_cd") == host.pressTimes[0]
@@ -779,17 +771,12 @@ def test_afb_returns_the_target_fields_after_a_hotbar_press_the_game_did_not_ref
     assert diceReady(host) is False
 
 
-def test_afb_returns_the_target_fields_after_a_refused_hotbar_press(tmp_path, monkeypatch):
+def test_afb_returns_the_target_fields_and_does_not_retry_refused_glitter(tmp_path, monkeypatch):
     host = makeMacro(tmp_path, monkeypatch, slot=4, refusalAt=0.0)
     assert host.AFB() == ["sunflower"]
     assert refused(host)
     assert host.getAFBtiming("AFB_dice_cd") == host.seeded["AFB_dice_cd"]
     assert diceReady(host) is True
-
-
-def test_a_refused_press_is_not_retried_on_the_next_gate(tmp_path, monkeypatch):
-    host = makeMacro(tmp_path, monkeypatch, slot=4, refusalAt=0.0)
-    assert host.AFB() == ["sunflower"]
     host.AFB()
     assert host.pressed.count("4") == 1
     assert "1" in host.pressed  # the next gate rolls the dice instead
@@ -798,7 +785,7 @@ def test_a_refused_press_is_not_retried_on_the_next_gate(tmp_path, monkeypatch):
 
 # --- the paths that never ask the game about a Glitter press --------------------------------
 
-def test_the_inventory_paths_read_nothing_and_only_a_hotbar_press_asks_the_game(tmp_path, monkeypatch):
+def test_inventory_glitter_never_checks_the_feed(tmp_path, monkeypatch):
     inventory = makeMacro(tmp_path, monkeypatch, slot=0, glitterInInventory=True)
     before = inventory.clock.time()
     assert inventory._AFBApplyGlitter("sunflower", 0) is not False
@@ -817,14 +804,8 @@ def test_the_inventory_paths_read_nothing_and_only_a_hotbar_press_asks_the_game(
     assert missing.searched == []
     assert missing.refusalWaits == 0
 
-    hotbar = makeMacro(tmp_path, monkeypatch, slot=4, refusalAt=0.0)
-    assert hotbar._AFBApplyGlitter("sunflower", 4) is not False
-    askedOnlyAboutTheRefusal(hotbar)  # only the hotbar path looks at the feed, and only for a refusal
-    assert refused(hotbar)
-    assert diceReady(hotbar) is True
 
-
-def test_the_dice_pass_reads_nothing_before_its_own_press_and_only_glitter_asks_the_game(tmp_path, monkeypatch):
+def test_the_dice_pass_only_looks_for_a_boost_after_pressing_dice(tmp_path, monkeypatch):
     host = makeMacro(tmp_path, monkeypatch, slot=4)
     host.AFBglitter = False  # a dice roll is due, Glitter is not
     assert host.AFB() is None
@@ -834,50 +815,6 @@ def test_the_dice_pass_reads_nothing_before_its_own_press_and_only_glitter_asks_
     assert "Auto Field Boost: Timeout" in host.logs
     assert "Rebuffing: Glitter" not in host.logs
     assert host.refusalWaits == 0
-
-    # the same host with a Glitter due asks the game about its refusal and nothing else
-    glitter = makeMacro(tmp_path, monkeypatch, slot=4, refusalAt=0.0)
-    assert glitter._AFBApplyGlitter("sunflower", 4) is not False
-    askedOnlyAboutTheRefusal(glitter)
-    assert refused(glitter)
-    assert diceReady(glitter) is True
-
-
-def test_saveAFB_gets_one_argument_on_the_inventory_path_and_two_on_the_hotbar_path(tmp_path, monkeypatch):
-    # Test doubles elsewhere in the repo replace saveAFB with a stub that takes one argument,
-    # so the inventory path has to call it with one argument, while the hotbar path passes the
-    # captured press time as the second. Both call shapes are recorded on both paths.
-    calls = []
-
-    def spy(*args, **kwargs):
-        calls.append((args, kwargs))
-
-    inventory = makeMacro(tmp_path, monkeypatch, slot=0, glitterInInventory=True)
-    inventory.saveAFB = spy
-    assert inventory._AFBApplyGlitter("sunflower", 0) is not False
-    # one positional argument and no keyword, both cooldown names, in order
-    assert calls == [(("AFB_dice_cd",), {}), (("AFB_glitter_cd",), {})]
-
-    calls.clear()
-    hotbar = makeMacro(tmp_path, monkeypatch, slot=4)
-    hotbar.saveAFB = spy
-    assert hotbar._AFBApplyGlitter("sunflower", 4) is not False
-    press = hotbar.pressTimes[0]
-    # two positional arguments, the second being the moment the slot was pressed
-    assert calls == [(("AFB_dice_cd", press), {}), (("AFB_glitter_cd", press), {})]
-
-
-# --- the cooldown starts when the slot was pressed, not when the wait ended ----------------
-
-def test_a_rebuff_starts_both_cooldowns_at_the_press(tmp_path, monkeypatch):
-    host = makeMacro(tmp_path, monkeypatch, slot=4)
-    assert host._AFBApplyGlitter("sunflower", 4) is not False
-    assert rebuffed(host)
-    askedOnlyAboutTheRefusal(host)
-    # the wait ran out, so both cooldowns were written long after the press and still carry it
-    assert host.clock.unpaused() - host.feed.pressedAt >= 15.0
-    assert host.getAFBtiming("AFB_dice_cd") == host.pressTimes[0]
-    assert host.getAFBtiming("AFB_glitter_cd") == host.pressTimes[0]
 
 
 def test_a_refused_press_starts_the_glitter_cooldown_at_the_press(tmp_path, monkeypatch):

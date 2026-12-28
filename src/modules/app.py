@@ -174,6 +174,8 @@ def runApp(macroTarget):
     run = multiprocessing.Value('i', 3, lock=False)
     # The macro process that is about to stop itself. It sets this before it waits for its last messages to be sent.
     stoppingPid = multiprocessing.Value('i', 0, lock=False)
+    # 1 while a rejoin waits for the user to sign in to Roblox, maybe with a code from another app
+    signInPending = multiprocessing.Value('i', 0, lock=False)
     gui.setRunState(3)
     logRepeats = app_log.Repeats()
     recentLogs = manager.list()  # Shared list to store recent log entries for discord bot
@@ -376,7 +378,11 @@ def runApp(macroTarget):
             pass
         
     def stopApp(keepReport=False):
-        nonlocal macroProc
+        nonlocal macroProc, startCancelled
+        # Remote Stop and standby bypass gui.stop(). Retire the request before publishing 3:
+        # a new hop can arrive as soon as Start is accepted again.
+        startCancelled = True
+        gui.cancelHopRequests()
         release_inputs()
         release_inputs()
         if macroProc:
@@ -444,9 +450,9 @@ def runApp(macroTarget):
         # "rejoining", which would hide this one's disconnects
         disconnectDetected = robloxConfirmedClosed = False
         robloxPlayingChecks = 0
-        stoppingPid.value = 0
+        stoppingPid.value = signInPending.value = 0
         status.value = ""
-        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), kwargs={"stoppingPid": stoppingPid}, daemon=True)
+        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, signInPending), kwargs={"stoppingPid": stoppingPid}, daemon=True)
         proc.start()
         diagnostics.labelProcess(proc.pid, "macro")
         if sys.platform == "darwin":
@@ -730,9 +736,11 @@ def runApp(macroTarget):
                 stopApp()
                 run.value = 3
                 gui.setRunState(3)
-            elif stream.streaming and not stream.videoEnabled:
-                # Standby is a stopped state; close a report-only tunnel so it does not stay public.
-                stream.stop()
+            else:
+                gui.cancelHopRequests()  # a start that timed out leaves its hop for a retry
+                if stream.streaming and not stream.videoEnabled:
+                    # Standby is a stopped state; close a report-only tunnel so it does not stay public.
+                    stream.stop()
             # Standby is a stopped state: remove any virtual display the macro
             # was using, just as the normal stop path does.
             displaySession.close()
@@ -760,12 +768,28 @@ def runApp(macroTarget):
         dialog.get()
         processStandbyCommands()
 
+    def serviceWhileWaiting():
+        if quitRequested:
+            sys.exit(0)  # a quit must not wait behind a tool's step, as in showMessageBox
+        processStandbyCommands()
+        # Standby can acknowledge Stop and accept a new Start in the same poll.
+        return not startCancelled and not standbyState.active and run.value == 1
+
+    def showMessageBoxLater(title, text):
+        """Show a native dialog without holding the app loop, so a refused start can be retried
+        while the message is still on screen."""
+        Thread(target=messageBox.msgBox, args=(title, text), daemon=True).start()
+
     # The launcher sets this when it restarts the macro after a crash or starts it on a schedule, so the
     # macro starts the way /start does instead of waiting for someone to press Start.
     if os.environ.get("FUZZY_AUTOSTART") == "1" and run.value == 3:
         run.value = 1
+    claimedToolStarts = False  # set while a start pass holds the tools' input
 
     while True:
+        if claimedToolStarts:
+            gui.releaseToolStarts()
+            claimedToolStarts = False
         # Keep Eel responsive so GUI controls and hotkey recording checks can
         # complete. Standby still skips settings refresh and macro supervision.
         eel.sleep(1 if standbyState.active else 0.5)
@@ -779,6 +803,7 @@ def runApp(macroTarget):
         # Standby has already stopped the macro. A stop hotkey can still assign
         # 0; acknowledge it here so subsequent start requests are accepted.
         if standby_active and run.value == 0:
+            gui.cancelHopRequests()
             run.value = 3
             showRunState(3)
 
@@ -900,7 +925,8 @@ def runApp(macroTarget):
             # Check for resume (transition from paused to running)
             if prevRunState == 6 and run_value == 2:
                 try:
-                    appManager.openApp("Roblox")
+                    if virtual_display.active() or not signInPending.value:
+                        appManager.openApp("Roblox")
                 except Exception:
                     pass
                 if virtual_display.active():
@@ -948,12 +974,31 @@ def runApp(macroTarget):
                 run_value = 0
 
         if run_value == 1:
-            # Taken first so a start that fails below can't leave the request for the next start.
+            # Take the tools' input before asking them to stop: a tool start that already passed
+            # its own check must finish first, and none may start while the macro is about to own
+            # Roblox. It is given back at the top of the next pass.
+            startCancelled = False
+            claimedToolStarts = gui.claimToolStarts(service=serviceWhileWaiting)
+            toolsStopped = False
+            if claimedToolStarts:
+                # Discord and Alt Sync can request a start beside a tool. A stop only asks its
+                # worker to finish; it can still send input until the current step ends.
+                gui.stopAllTools()
+                toolsStopped = gui.waitForToolsToStop(service=serviceWhileWaiting)
+            # A shutdown queued on the last poll wins even if the claim or worker wait timed out.
+            if not serviceWhileWaiting():
+                continue
+            if not toolsStopped:
+                run.value = 3
+                showRunState(3)
+                text = "A tool is still finishing its current step and has not stopped yet.\n\nThe macro was not started, so it cannot fight the tool over Roblox. Start it again once the tool has stopped."
+                logger.webhook("Tool Still Running", text, "red", route_category="system")
+                showMessageBoxLater(title="Tool Still Running", text=text)
+                continue
+            # Taken only now, so a start the wait refused leaves a requested hop for the next one.
             # Server Hop runs as a night hop with options, so it shares that mode's behaviour.
             serverHopRun = gui.takeServerHopRequest()
             nightHopRun = gui.takeNightHopRequest() or bool(serverHopRun)
-            # The window and the hotkey refuse to start beside a tool, but Discord and Alt Sync only set run.value.
-            gui.stopAllTools()
             disconnectDetected = False
             robloxClosedRestarts = 0
             missingPerms = missingPermissions()
@@ -1016,7 +1061,7 @@ def runApp(macroTarget):
                 showMessageBox(title="Blender", text="You have blender enabled, \
                                     but there are no more items left to craft.\n\
 				                    Check the 'repeat' setting on your blender items and reset blender data.")
-            if run.value != 1 or standbyState.active:
+            if run.value != 1 or standbyState.active or startCancelled:
                 # Stop or Standby arrived while a warning was open. Standby closed the display and stream,
                 # so a /start that followed starts over at the top of the loop, which wakes standby first.
                 continue
