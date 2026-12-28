@@ -32,6 +32,8 @@ LINK = "https://example.invalid/screen?k=private"
     ("33", "both", "reports only", None),
     ("33", "both", "rotated", 33),
     ("33", "both", "pin failed", 33),
+    ("33", "both", "stopped while pinning", 33),
+    (SYSTEM, "both", "another message", 22),
 ])
 def test_only_the_delivered_stream_announcement_can_replace_a_pin(monkeypatch, route, mode, result, destination):
     settings = dict(discord_delivery_mode=mode, discord_bot_token="" if result == "no token" else "test",
@@ -75,14 +77,19 @@ def test_only_the_delivered_stream_announcement_can_replace_a_pin(monkeypatch, r
         events.append(("pin", destination, 3))
         if result == "pin failed":
             raise PermissionError
+        if result == "stopped while pinning":
+            pins.reset()
 
     author = SimpleNamespace(id=101)
-    current = SimpleNamespace(id=3, author=author, pin=pin, unpin=AsyncMock())
+    title = "Chat" if result == "another message" else "[12:00:00] Stream Started"
+    current = SimpleNamespace(id=3, author=author, pin=pin, unpin=AsyncMock(),
+                              embeds=[SimpleNamespace(title=title, description=f"Stream URL: {LINK}")])
     old = SimpleNamespace(id=1, author=author, unpin=AsyncMock(side_effect=lambda: events.append("unpin")),
                           embeds=[SimpleNamespace(title="[12:00:00] Stream Started", description="Stream URL: https://old")])
     other = SimpleNamespace(id=2, author=SimpleNamespace(id=202), unpin=AsyncMock(), embeds=old.embeds)
     newer = SimpleNamespace(id=4, author=author, unpin=AsyncMock(), embeds=old.embeds)
-    pinned = [old, other, current, newer]
+    notice = SimpleNamespace(id=1, author=author, unpin=AsyncMock(), embeds=[SimpleNamespace(title="Rules", description="Be kind")])
+    pinned = [notice, old, other, current, newer]
 
     def channel(bot, channel_id):
         async def send(**kwargs):
@@ -130,16 +137,16 @@ def test_only_the_delivered_stream_announcement_can_replace_a_pin(monkeypatch, r
     assert messages.unfinished_tasks == 0
     if destination:
         expected = [("sent", destination, 3), ("fetch", destination, 3)]
-        if result != "rotated":
-            expected.append(("pin", destination, 3))
-            if result != "pin failed":
-                expected.append("unpin")
+        if result not in ("rotated", "another message"):
+            # the old pin goes first: a channel at its pin limit refuses another
+            expected += ["unpin", ("pin", destination, 3)]
         assert events == expected
     else:
         delivered = mode == "webhook" or result in ("no id", "pin off")
         assert events == ([("sent", 22, 3)] if delivered else [])
-    for untouched in (other, current, newer):
+    for untouched in (notice, other, newer):
         untouched.unpin.assert_not_awaited()
+    assert current.unpin.await_count == (result == "stopped while pinning")
     assert pins.pending() is None
 
 

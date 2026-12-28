@@ -1084,25 +1084,30 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             except Exception:
                 terminal.exception("Could not process the stream pin request")
 
+    def _isStreamLink(message):
+        return any((embed.title or "").endswith("] Stream Started") and
+                   (embed.description or "").startswith("Stream URL: https://") for embed in message.embeds)
+
     async def pin_stream_message(receipt):
         _, channel_id, message_id = receipt
         try:
             channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
             message = await channel.fetch_message(message_id)
-            if pin_requests.pending() != receipt:
+            if not _isStreamLink(message):
+                # A webhook that isn't Discord's can answer with any message's ID.
+                terminal.warn("The posted stream link was not found, so nothing was pinned")
                 return
-            await message.pin()
         except Exception:
-            terminal.exception("Could not pin the stream message")
+            terminal.exception("Could not find the stream message to pin")
             return
 
+        # The old links no longer work. They go first because a channel at its pin limit refuses new pins.
         try:
             for old in await channel.pins():
                 # Leave other senders' links and newer announcements alone.
                 if old.id >= message_id or old.author.id != message.author.id:
                     continue
-                if not any((embed.title or "").endswith("] Stream Started") and
-                           (embed.description or "").startswith("Stream URL: https://") for embed in old.embeds):
+                if not _isStreamLink(old):
                     continue
                 if pin_requests.pending() != receipt:
                     return
@@ -1112,6 +1117,15 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     terminal.warn(f"Could not unpin old stream message {old.id}")
         except Exception:
             terminal.exception("Could not check previous stream pins")
+
+        try:
+            if pin_requests.pending() != receipt:
+                return
+            await message.pin()
+            if pin_requests.pending() != receipt:
+                await message.unpin()  # the stream stopped or restarted while Discord was pinning it
+        except Exception:
+            terminal.exception("Could not pin the stream message")
 
     def _parse_id_list(value: Optional[str]) -> List[int]:
         if not value:
