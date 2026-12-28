@@ -736,3 +736,26 @@ def test_roblox_is_kept_awake_while_every_field_is_held(monkeypatch, tmp_path, m
         "time": lambda: next(clock), "click": lambda: clicks.append(next(clock))})
     assert calls == [] and len(clicks) > 1
     assert all(later - earlier >= 60 for earlier, later in zip(clicks, clicks[1:]))
+
+
+def test_a_hand_in_that_comes_due_ends_a_cooldown_gather(monkeypatch, tmp_path):
+    due, ready = [False], []
+
+    def findQuest(self, giver, *args, **kwargs):
+        self.questCards = {giver: (["manual_a row"], [])}
+        return ["manual_a row"]
+
+    def gather(self, field, settings, watch, nextTaskReady):
+        # The profile on disk has not changed, which would end the gather by itself
+        self._loadedProfile = {"profile": "a", "settings": self.setdat, "fields": {}}
+        monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: self._loadedProfile, raising=False)
+        ready.append(nextTaskReady())
+        due[0] = True
+        ready.append(nextTaskReady())
+        due[0] = False
+
+    _beesmas_loop(monkeypatch, tmp_path, "science bear", findQuest, passes=2, settings={"cooldown_field": "rose"},
+                  gather=gather, beesmasHandInDue=lambda self, giver: due[0], timingSnapshot=lambda self: nullcontext(),
+                  hasScheduledRejoinArrived=lambda self: False, stumpTapDue=lambda self: False,
+                  beesmasHandInWaiting=lambda self, giver: False)
+    assert ready[:2] == [False, True]

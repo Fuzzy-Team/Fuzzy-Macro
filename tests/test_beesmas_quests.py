@@ -506,3 +506,46 @@ def test_no_extra_talk_is_started_once_paused_and_stopped(monkeypatch, pressed):
     monkeypatch.setattr(quests, "wait_while_paused", lambda: True)  # paused, then stopped
     assert macro.talkUntilBothQuestsSettled("polar bear")
     assert presses == []
+
+
+def test_a_read_that_misses_rows_leaves_no_card_to_go_by():
+    macro, _ = twoCards(None, [])
+    assert macro.findQuest("polar bear", questScreens=[object()]) == []
+
+    def missedRows(giver, beesmas=False, **kwargs):
+        macro.questCardSeen = bool(beesmas)  # the Beesmas title shows, but not all its rows
+        return None
+
+    macro.readQuestCard = missedRows
+    assert macro.findQuest("polar bear", questScreens=[object()]) is None
+    assert "polar bear" not in macro.questCards
+
+
+def test_one_missed_normal_title_after_a_visit_is_looked_for_again(monkeypatch):
+    monkeypatch.setattr(quests, "sleep", lambda seconds: None)
+    monkeypatch.setattr(quests, "is_stopped", lambda: False)
+    saved, reads = [], []
+    monkeypatch.setattr(quests.settingsManager, "saveSettingFile", lambda *args: None)
+    macro = quests.QuestMixin()
+    macro.setdat = {}
+    macro.goToQuestGiver = lambda *args: True
+    macro.handInDeclined = lambda giver: False
+    macro.clickdialog = lambda: True
+    macro.talkUntilBothQuestsSettled = lambda giver: True
+    macro.keyboard = SimpleNamespace(press=lambda key: None)
+    macro.reset = lambda **kwargs: None
+    macro.getTiming = lambda name: 0
+    macro.saveTiming = saved.append
+
+    def findQuest(giver, **kwargs):
+        # The first scan misses the normal title; a read of the known cards only never sees it
+        macro.prepareQuestCards()
+        missed = not reads or giver in macro.questCardsKnown
+        reads.append(giver)
+        macro.questCards[giver] = (None if missed else ["gather_pumpkin"], ["kill_2_ant"])
+        macro.questCardsKnown[giver] = (not missed, True)
+        return ["kill_2_ant"]
+
+    macro.findQuest = findQuest
+    macro.getNewQuest("black bear", False)
+    assert "black_bear_normal_quest_cd" not in saved

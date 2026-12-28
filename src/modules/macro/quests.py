@@ -499,6 +499,7 @@ class QuestMixin:
                 if result is None and self.questCardSeen and not is_stopped():
                     if not live:
                         self.questObservations[questGiver] = previous
+                        self.questCards.pop(questGiver, None)  # nothing from an older read answers for this one
                         return None  # the captured screens never showed all the rows; the caller reads this giver on its own
                     readCard(beesmas, keepQuestMenuOpen=keepQuestMenuOpen)
         if is_stopped():
@@ -2467,6 +2468,7 @@ class QuestMixin:
             # One missed title read must not skip the bear for an hour, so read again
             # before treating the quest as absent.
             if normalQuestMissing():
+                self.forgetQuestCards(questGiver)  # search for both cards, not just the ones found
                 questObjective = self.findQuest(questGiver)
                 if is_stopped(): return
             state_key = f"{questGiver.replace(' ', '_')}_quest_state"

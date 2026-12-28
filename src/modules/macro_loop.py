@@ -1381,7 +1381,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if macro.stumpTapDue() and macro.status.value != "gather_stump":
                 return True
             if mode not in ("bug", "boost", "resources") and any(
-                giver not in questCache and canClaimTimedBearQuest(giver, macro.getTiming)
+                # or a cached quest is in the way of a Beesmas hand-in that has come due
+                (giver not in questCache or (questCache[giver] != []
+                 and getattr(macro, "questCards", {}).get(giver, (None, None))[1] == [] and macro.beesmasHandInDue(giver)))
+                and canClaimTimedBearQuest(giver, macro.getTiming)
                 for giver in questGivers()
             ):
                 return True
