@@ -300,3 +300,21 @@ def test_windows_coconut_haste_surge_lasts_two_seconds_with_one_icon_left(monkey
     assert read(100.2, "neither") == pytest.approx((28 + 10) * 2.0)
     assert read(101.9, "coconut") == pytest.approx((28 + 10) * 1.1)
     assert read(102.1, "coconut") == pytest.approx(28 * 1.1)
+
+
+def test_coconut_surge_repeated_reads_and_brief_misses_do_not_extend_deadline(monkeypatch):
+    read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], haste=[(38, 10)])
+    assert read(100.0, "both") == pytest.approx(38 * 2.0)
+    assert read(100.5, "both") == pytest.approx(38 * 2.0)
+    assert read(100.6, "haste") == pytest.approx(38 * 2.0)
+    assert read(101.8, "both") == pytest.approx(38 * 2.0)
+    assert read(102.0, "haste") == pytest.approx(28 * 2.0)
+    assert read(103.0, "both") == pytest.approx(38 * 2.0)
+    assert read(105.0, "haste") == pytest.approx(28 * 2.0)
+
+
+def test_continuous_surge_icon_does_not_start_an_extra_hold_at_expiry(monkeypatch):
+    read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], haste=[(38, 10)])
+    assert read(100.0, "both") == pytest.approx(38 * 2.0)
+    assert read(102.0, "both") == pytest.approx(38 * 2.0)
+    assert read(102.1, "haste") == pytest.approx(28 * 2.0)

@@ -52,6 +52,7 @@ class HasteCompensationRevamped():
         # Coconut Haste Surge lasts 2s and now uses the same buff icon as Haste, so a second
         # haste icon is the signal. Hold the +10 for the full surge even if that icon is missed.
         self._coconutHasteUntil = 0.0
+        self._coconutHasteSeen = False
         if sys.platform == "win32" and not self.robloxWindow.isRetina:
             self.hasteFigure = self._loadHasteFigure()
             self.windowsDigitTemplates = self._loadWindowsDigitTemplates()
@@ -347,10 +348,11 @@ class HasteCompensationRevamped():
                 break
 
         # Coconut Haste Surge adds +10 flat for 2s and uses the same icon as Haste. Hold the
-        # bonus for the surge's full length after we actually see the second icon.
+        # bonus from its first detection, without restarting it on every speed poll.
         now = time.monotonic()
-        if seenCoconutHaste:
+        if seenCoconutHaste and not self._coconutHasteSeen and now >= self._coconutHasteUntil:
             self._coconutHasteUntil = now + 2.0
+        self._coconutHasteSeen = seenCoconutHaste
         coconutHasteSpeed = 10 if seenCoconutHaste or now < self._coconutHasteUntil else 0
 
         #search for haste+

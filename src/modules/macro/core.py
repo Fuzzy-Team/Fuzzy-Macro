@@ -297,7 +297,8 @@ class macro(
             self.logger.hourlyReportOnly = self.setdat["only_send_hourly_report"]
             # Update movement settings while keeping the boolean enable flag
             # separate from the compensation object used by keyboard.getMoveSpeed().
-            self.hasteCompensation = HasteCompensationRevamped(self.robloxWindow, self.setdat["movespeed"])
+            # Buff timers belong to the running game, so keep them across settings/profile changes.
+            self.hasteCompensation.baseMoveSpeed = self.setdat["movespeed"]
             self.keyboard.ws = self.setdat["movespeed"]
             self.keyboard.enableHasteCompensation = bool(self.setdat["haste_compensation"])
             self.keyboard.hasteCompensation = self.hasteCompensation
