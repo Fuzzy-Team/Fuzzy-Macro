@@ -71,7 +71,8 @@ class _Macro(quests.QuestMixin, reports.ReportMixin):
 
     def watch(self, status="incomplete"):
         self.questObservations["polar bear"] = [
-            {"id": ("polar bear", "kill_ladybug", 0), "action": "kill_ladybug", "status": status},
+            {"id": ("polar bear", "kill_ladybug", 0), "title": "ladybugs", "action": "kill_ladybug",
+             "status": status},
         ]
         return self
 

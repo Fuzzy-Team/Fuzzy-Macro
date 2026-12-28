@@ -227,6 +227,7 @@ def questReader(monkeypatch, screens):
     macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=800, mh=750, multi=1, isRetina=False, display_type="built-in")
     macro.logger = SimpleNamespace(webhook=lambda *args, **kwargs: None)
     macro.convertCyrillic = lambda text: text
+    macro.noteTimedBearQuest = lambda giver, quest: None
     macro.readQuestScreen = lambda screen: texts[id(screen)]
     macro.questMenuOpen, macro.questGiverSteps, macro.questItemUses = False, {}, {}
     macro.questMenuStep = None
