@@ -167,6 +167,24 @@ def test_a_successful_warmup_keeps_the_ai_pattern_and_asks_for_nothing(tmp_path,
     assert owner.keyboard.walks == [] and owner.keyboard.multi_walks == []
 
 
+def test_a_leftover_core_ml_model_does_not_stop_the_onnx_download(tmp_path, monkeypatch):
+    """A Mac that stops using Core ML still has its Core ML model until the model cleanup runs."""
+    models = tmp_path / "models"
+    (models / "token_detection_standard.mlmodelc").mkdir(parents=True)
+    monkeypatch.setattr(agc, "MODEL_DIR", models)
+    monkeypatch.setattr(agc, "coreml_available", lambda: False)
+    requested = []
+    monkeypatch.setattr(
+        modelManager, "ensure_missing_models",
+        lambda names: requested.extend(names) or {"failures": {name: "no network in this test" for name in names}},
+    )
+    owner, runner, namespace = _failed_warmup(tmp_path, [])
+
+    runner.warmup(namespace)
+
+    assert requested == ["token_detection_standard.onnx"]
+
+
 def test_a_later_gather_warms_up_again_after_a_transient_failure(tmp_path, monkeypatch, no_models):
     alerts = []
     root = _project(tmp_path)

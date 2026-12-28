@@ -766,7 +766,7 @@ def _initialise_runtime():
         (MODEL_DIR / "token_detection_standard.onnx", "opencv_onnx", "Standard"),
     ]
     if not coreml_ok:
-        standard_candidates.reverse()
+        standard_candidates = standard_candidates[1:]  # a leftover Core ML model must not stop the ONNX download
     token_candidates = [candidate for candidate in standard_candidates if candidate[0].exists()]
     download_result = {}
     if not token_candidates:

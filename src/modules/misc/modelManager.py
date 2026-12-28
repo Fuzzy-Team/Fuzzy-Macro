@@ -68,28 +68,12 @@ def _macos_version():
 
 
 # Reading a Core ML output array needs MLMultiArray.getBytesWithHandler, added in macOS 12.3.
-# Older systems use the ONNX models.
+# Older systems use the ONNX models. So do Intel Macs: Core ML's GPU path can abort the whole process
+# there (an MPSGraph assert) and its CPU path can segfault (in libBNNS), neither of which Python can catch.
 COREML_MIN_MACOS = (12, 3)
 
 _coreml = False  # not imported yet
 _coreml_lock = threading.Lock()
-
-
-def import_coreml():
-    """Return the PyObjC CoreML module, or None where Core ML isn't used (before macOS 12.3) or it fails to load."""
-    global _coreml
-    with _coreml_lock:
-        if _coreml is not False:
-            return _coreml
-        _coreml = None
-        if _macos_version() < COREML_MIN_MACOS:
-            return None
-        try:
-            import CoreML
-            _coreml = CoreML
-        except Exception as exc:
-            terminal.warn(f"Could not load Core ML, so Core ML models are unavailable: {exc}", "models")
-        return _coreml
 
 
 def _intel_mac():
@@ -98,6 +82,24 @@ def _intel_mac():
         return False
     result = subprocess.run(["sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True)
     return result.stdout.strip() != "1"
+
+
+def import_coreml():
+    """Return the PyObjC CoreML module, or None where Core ML isn't used (Intel Macs and before macOS 12.3) or it
+    fails to load."""
+    global _coreml
+    with _coreml_lock:
+        if _coreml is not False:
+            return _coreml
+        _coreml = None
+        if _macos_version() < COREML_MIN_MACOS or _intel_mac():
+            return None
+        try:
+            import CoreML
+            _coreml = CoreML
+        except Exception as exc:
+            terminal.warn(f"Could not load Core ML, so Core ML models are unavailable: {exc}", "models")
+        return _coreml
 
 
 class CoreMLModel:
@@ -111,11 +113,9 @@ class CoreMLModel:
         import Foundation
         coreml = import_coreml()
         if coreml is None:
-            raise RuntimeError("Core ML needs macOS 12.3 or later")
+            raise RuntimeError("Core ML needs an Apple Silicon Mac on macOS 12.3 or later")
         config = coreml.MLModelConfiguration.alloc().init()
-        # Core ML's GPU path can abort the whole process on Intel Macs (an MPSGraph assert),
-        # which Python can't catch, so they run models on the CPU.
-        config.setComputeUnits_(coreml.MLComputeUnitsCPUOnly if _intel_mac() else coreml.MLComputeUnitsAll)
+        config.setComputeUnits_(coreml.MLComputeUnitsAll)
         url = Foundation.NSURL.fileURLWithPath_(str(path))
         model, error = coreml.MLModel.modelWithContentsOfURL_configuration_error_(url, config, None)
         if model is None:
