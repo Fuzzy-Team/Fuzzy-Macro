@@ -7,9 +7,6 @@ from modules.logging import app_log, terminal
 from modules.misc.formatting import timestampedEmbedText
 from modules.misc.settingsManager import getMacroVersion
 
-# Channel each webhook posts in, learned from its last message and used for pinning
-channel_ids = {}
-
 
 def response_footer():
     return f"Fuzzy Macro - Version {getMacroVersion()}"
@@ -45,10 +42,6 @@ def webhook(url, title, desc, time, color, imagePath = None, ping_user_id = None
             advice = " Check the webhook URL in Config." if response.status_code in (401, 403, 404) else ""
             app_log.tell("Discord", f"Discord refused a message (error {response.status_code}).{advice}", "orange", every=3600)
             return None
-        # Store the channel ID for potential pinning
-        if response and hasattr(response, 'json'):
-            response_data = response.json()
-            channel_ids[url] = response_data.get('channel_id')
         return response
     except Exception as e:
         # Connection errors embed the webhook URL (and its token) in their text.
