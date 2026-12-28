@@ -1012,7 +1012,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 continue
 
             if taskName in ("king_beetle", "tunnel_bear"):
-                if macro.hasRespawned(taskName, bossCooldowns[taskName], applyMobRespawnBonus=True):
+                if not macro.bossHeld(taskName) and macro.hasRespawned(taskName, bossCooldowns[taskName], applyMobRespawnBonus=True):
                     runTask(macro.kingBeetle if taskName == "king_beetle" else macro.tunnelBear)
                     taskCompleted = True
                 continue
@@ -1345,7 +1345,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             return True
                     elif mob == "stump_snail" and macro.stumpSnailHeld():
                         continue
-                    elif mob in bossCooldowns and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    elif mob in bossCooldowns and not macro.bossHeld(mob) and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         return True
                 elif task.startswith("collect_") and mode != "bug":
                     item = task[8:]
@@ -1656,19 +1656,19 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 mob = taskId.replace("kill_", "")
 
                 if mob == "coconut_crab":
-                    if macro.setdat["coconut_crab"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["coconut_crab"] and not macro.bossHeld(mob) and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.coconutCrab)
                         executedTasks.add(taskId)
                     continue
 
                 if mob == "king_beetle":
-                    if macro.setdat["king_beetle"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["king_beetle"] and not macro.bossHeld(mob) and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.kingBeetle)
                         executedTasks.add(taskId)
                     continue
 
                 if mob == "tunnel_bear":
-                    if macro.setdat["tunnel_bear"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["tunnel_bear"] and not macro.bossHeld(mob) and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.tunnelBear)
                         executedTasks.add(taskId)
                     continue
@@ -1933,7 +1933,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 mob = taskId.replace("kill_", "")
                 
                 if mob == "coconut_crab":
-                    if macro.setdat["coconut_crab"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["coconut_crab"] and not macro.bossHeld(mob) and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.coconutCrab)
                         executedTasks.add(taskId)
                         return True
@@ -1942,7 +1942,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
                 # King Beetle respawns every 24 hours (20 hours 24 minutes with Gifted Vicious Bee)
                 if mob == "king_beetle":
-                    if macro.setdat["king_beetle"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["king_beetle"] and not macro.bossHeld(mob) and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.kingBeetle)
                         executedTasks.add(taskId)
                         return True
@@ -1950,7 +1950,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
                 # Tunnel Bear respawns every 48 hours (40 hours 48 minutes with Gifted Vicious Bee)
                 if mob == "tunnel_bear":
-                    if macro.setdat["tunnel_bear"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["tunnel_bear"] and not macro.bossHeld(mob) and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.tunnelBear)
                         executedTasks.add(taskId)
                         return True
