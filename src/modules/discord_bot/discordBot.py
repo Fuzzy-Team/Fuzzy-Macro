@@ -774,6 +774,39 @@ async def answer_unserved_player_requests(bot, requests, state):
             terminal.warn(f"Could not answer a players request in channel {channel_id}: {e}")
 
 
+# A start waits up to 15 s for a tool to finish its step, so the reply follows it for longer.
+START_OUTCOME_SECONDS = 25.0
+START_OUTCOME_POLL = 0.5
+# Discord drops an embed whose field is longer than 1024 characters
+REASON_FIELD_LIMIT = 980
+
+
+def last_stop(remote_state, notBefore=0.0):
+    """(reason, time) the app recorded for its last stop or refused start, or ("", 0.0) when it
+    recorded none since `notBefore`. The app records the reason before it publishes the stopped
+    state, so a reason from before then belongs to an earlier stop."""
+    if remote_state is None:
+        return "", 0.0
+    reason = str(getattr(remote_state, "reason", "") or "")
+    at = float(getattr(remote_state, "at", 0.0) or 0.0)
+    if not reason or at < notBefore:
+        return "", 0.0
+    return reason, at
+
+
+def waiting_for(remote_state, run_value):
+    """What the macro is waiting for, or "" when it is waiting for nothing."""
+    if remote_state is None:
+        return ""
+    if run_value == 1:
+        if getattr(remote_state, "waitingTool", False):
+            return "A tool still finishing its current step"
+    elif run_value in (2, 4, 6):
+        if getattr(remote_state, "signInPending", False):
+            return "You to sign in to Roblox, so the rejoin can continue"
+    return ""
+
+
 # One worker, so a slow webhook doesn't hold up the bot's other messages and refused ones stay in order
 _fallbackExecutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="webhook-fallback")
 # The executor's queue has no limit, so a rate-limited webhook would pile up messages and their screenshots
@@ -811,7 +844,7 @@ def send_with_fallback_webhook(data):
                 pass
 
 
-def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, player_list_queue=None):
+def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, player_list_queue=None, remote_state=None):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
     _patch_discord_response_footers(legacyCommands.InteractionResponse if prefixMode else None)
@@ -2604,8 +2637,29 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if run.value != 3:
             await interaction.response.send_message("Macro is not fully stopped yet")
             return 
+        requestedAt = time.time()
         run.value = 1
         await interaction.response.send_message("Starting Macro")
+        # The app takes the request on its next pass and can still refuse it, so the reply
+        # follows the outcome rather than leaving "Starting Macro" as the last word.
+        deadline = time.monotonic() + START_OUTCOME_SECONDS
+        while True:
+            if run.value == 2:
+                outcome = "The macro is running."
+                break
+            if run.value == 3:
+                # Only a reason recorded since this request explains this refusal
+                outcome = "The macro did not start: " + (last_stop(remote_state, requestedAt)[0] or "Stopped")[:REASON_FIELD_LIMIT]
+                break
+            if time.monotonic() >= deadline:
+                outcome = f"The macro is still starting. Check what it is waiting for with {legacyCommands.PREFIX if prefixMode else '/'}status."
+                break
+            await asyncio.sleep(START_OUTCOME_POLL)
+        if prefixMode:
+            # A prefix command's reply is an ordinary message it cannot edit
+            await interaction.followup.send(outcome)
+        else:
+            await interaction.edit_original_response(embed=_build_response_embed(outcome))
 
     @bot.tree.command(name = "stop", description = "Stop the macro")
     @requires_discord_permission("macro_control")
@@ -2788,6 +2842,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         embed.add_field(name="Current Task", value=current_task.replace('_', ' ').title(), inline=True)
         if until:
             embed.add_field(name="Standby", value=until, inline=True)
+        reason, stoppedAt = last_stop(remote_state)
+        if reason:
+            # Discord shows <t:...:R> as "5 minutes ago" in the reader's time zone
+            embed.add_field(name="Last stop", value=f"{reason[:REASON_FIELD_LIMIT]}\n<t:{int(stoppedAt)}:R>", inline=False)
+        else:
+            embed.add_field(name="Last stop", value="Nothing recorded yet", inline=False)
+        embed.add_field(name="Waiting for", value=waiting_for(remote_state, run.value) or "Nothing", inline=False)
         
         await interaction.response.send_message(embed=embed)
 
