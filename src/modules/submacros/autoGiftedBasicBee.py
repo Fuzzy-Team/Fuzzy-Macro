@@ -108,7 +108,7 @@ class AutoGiftedBasicBeeRunner:
             self._final_event_sent = True
         self._emit_event("finished", result=result, message=message)
 
-    def start(self, capture_delay_seconds=3, run_state=3, pause_settings=None):
+    def start(self, capture_delay_seconds=3, run_state=3, pause_settings=None, stopped=lambda: False):
         capture_delay_seconds = int(capture_delay_seconds or 3)
         capture_delay_seconds = max(1, min(capture_delay_seconds, 10))
 
@@ -139,6 +139,8 @@ class AutoGiftedBasicBeeRunner:
             merged_pause_settings["pause_on_gifted_basic"] = True
             self._pause_settings = merged_pause_settings
             self._stop_event.clear()
+            if stopped():  # asked after the clear, which would otherwise erase that stop
+                return {"ok": False, "message": "The tool was stopped before it could start."}
             self._final_event_sent = False
             self._cached_inventory_positions = {}
             self._scroll_steps = None
