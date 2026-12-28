@@ -371,6 +371,10 @@ class CollectiblesMixin:
                 self.runPath("boss/ant_challenge")
                 self.location = "ant challenge"
             time.sleep(1)
+            if "need" in (self.getTextBesideE() or "").lower():
+                self.logger.webhook("", "Still no Ant Pass", "orange", "screen")
+                self.questCollectBackoff["ant_challenge"] = time.time()
+                return False
 
         if self.isBesideE(["spen","play"], ["need"]):
             self.logger.webhook("","Start Ant Challenge","bright green", "screen")

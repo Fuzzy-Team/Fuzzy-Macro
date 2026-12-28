@@ -533,3 +533,23 @@ def test_the_wind_shrine_only_ends_a_quest_cooldown_gather_while_a_row_can_donat
     }, now=[real_time.time()], gather=gather, timingSnapshot=lambda self: nullcontext(), beesmasSkips=lambda self, _name: False,
         captureQuestScreenshots=lambda self, **_kwargs: self.fieldSettings.update(rose={}) or [])
     assert set(ended) == {wanted}
+
+
+def test_a_hand_in_that_becomes_due_ends_a_quest_cooldown_gather(monkeypatch, tmp_path):
+    profile = {"profile": "p", "settings": {}, "fields": {}}
+    monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: profile)
+    ended = []
+
+    def gather(self, _field, _settings, _objective, stopWhen):
+        self._loadedProfile = profile
+        self.pendingQuestRows = lambda _name: ["collect_sprouts"]
+        ended.append(stopWhen())
+        self.pendingQuestRows = lambda _name: []
+        ended.append(stopWhen())
+        self.pendingQuestRows = lambda _name: ["collect_sprouts"]
+
+    _run_brown_bear_row(monkeypatch, tmp_path, "collect_sprouts", "quest", {
+        "task_priority_order": [], "cooldown_field": "rose",
+    }, now=[real_time.time()], gather=gather, timingSnapshot=lambda self: nullcontext(), sproutBeansReady=lambda self: 0,
+        captureQuestScreenshots=lambda self, **_kwargs: self.fieldSettings.update(rose={}) or [])
+    assert ended[:2] == [False, True]

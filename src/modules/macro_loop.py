@@ -1395,7 +1395,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if macro.stumpTapDue() and macro.status.value != "gather_stump":
                 return True
             if mode not in ("bug", "boost", "resources") and any(
-                giver not in questCache and canClaimTimedBearQuest(giver, macro.getTiming)
+                (giver not in questCache or (macro.questCards.get(giver) and macro.pendingQuestRows(giver) == []))
+                and canClaimTimedBearQuest(giver, macro.getTiming)
                 for giver in questGivers()
             ):
                 return True
