@@ -26,6 +26,11 @@ def fieldBoostIcon(key):
     return cv2.imread(f"hourly_report/assets/{BUFF_RENDER_CONFIG[key][3]}.png", cv2.IMREAD_UNCHANGED)
 
 
+def hourStart(seconds):
+    """When the clock hour of a time.time() value began."""
+    return datetime.fromtimestamp(seconds).replace(minute=0, second=0, microsecond=0).timestamp()
+
+
 class ReportMixin:
     def liveGatherReportEnabled(self):
         return (
@@ -131,8 +136,9 @@ class ReportMixin:
     def hourlyReportBackgroundOnce(self):
         from modules.screen import virtual_display
         try:
-            currMin = datetime.now().minute
-            currSec = datetime.now().second
+            sample = datetime.now()
+            currMin = sample.minute
+            currSec = sample.second
 
             #check if its time to send hourly report
             if currMin == 0 and time.time() - self.lastHourlyReport > 120:
@@ -204,6 +210,7 @@ class ReportMixin:
                     backpack = self.getBackpack()
 
                     self.prevMin = currMin
+                    self.hourlyReport.recordHourSlot(hourStart(sample.timestamp()), 60, currMin)
                     self.hourlyReport.addHourlyStat("honey_per_min", honey, save=False)
                     self.hourlyReport.addHourlyStat("backpack_per_min", backpack)
                     if currMin in (15, 30, 45):
@@ -366,6 +373,7 @@ class ReportMixin:
 
                 isGathering = "gather_" in self.status.value
                 self.hourlyReport.recordUptimeSample(i, sampleValues, isGathering=isGathering, monitoredBuffs=monitoredBuffs)
+                self.hourlyReport.recordHourSlot(hourStart(sample.timestamp()), 600, i)
                 self.hourlyReport.saveHourlyReportData()
         except virtual_display.DisplayError:
             # The macro's display-error handler reports the failure and stops input.

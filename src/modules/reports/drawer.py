@@ -1,7 +1,7 @@
 """Draw hourly, final, and item monitor report images."""
 import time
 from PIL import Image, ImageDraw, ImageFont
-from datetime import datetime, timedelta
+from datetime import datetime
 from modules.misc.formatting import formatHMS, millify
 from modules.misc.settingsManager import getCurrentProfile, getMacroVersion, loadUserLiteral
 from modules.reports.buffs import (
@@ -113,11 +113,15 @@ class HourlyReportDrawer(CardLayoutMixin):
                 tick = 45 if i % 10 == 0 else 25
                 self.draw.line((gx, y + h + 20, gx, y + h + 20 + tick), fill=self.graphTickColor, width=3)
 
+    hourStart = None  # start of the hour to label, for a report sent later than the first minute after it
+
     def _hourBase(self):
+        if self.hourStart:
+            return datetime.fromtimestamp(self.hourStart)
         now = datetime.now()
         # a report sent in the first minute of an hour covers the hour that just ended
         if now.minute == 0:
-            now -= timedelta(hours=1)
+            now = datetime.fromtimestamp(now.timestamp() - 3600)
         return now.replace(minute=0, second=0, microsecond=0)
 
     def _timeLabels(self, count=7):
@@ -125,7 +129,7 @@ class HourlyReportDrawer(CardLayoutMixin):
         base = self._hourBase()
         for i in range(count):
             minute = i * 10
-            t = base.replace(hour=(base.hour + (minute // 60)) % 24, minute=minute % 60)
+            t = datetime.fromtimestamp(base.timestamp() + minute * 60)
             if self.time_format == 12:
                 labels.append(t.strftime("%I:%M %p"))
             else:
@@ -264,15 +268,26 @@ class HourlyReportDrawer(CardLayoutMixin):
                     planters.append((name, fields[i] if i < len(fields) else "", (harvestTimes[i] if i < len(harvestTimes) else 0) - time.time()))
         return planters
 
+    sampleRanges = None
+
+    @staticmethod
+    def estimateHourSlots(base, startTime, savedAt, count):
+        step = 3600 // count
+        end = max(0, min(count, int((savedAt - base) // step) + 1))
+        first = max(0, int(((startTime or base) - base) // step))
+        return min(first, end), end
+
     def _hourSlots(self, startTime, count):
         """Where this hour's readings begin and end when the hour is split into count slots."""
-        base = self._hourBase().timestamp()
-        end = min(count, int((time.time() - base) / 3600 * count) + 1)
-        return min(max(0, int(((startTime or 0) - base) / 3600 * count)), end - 1), end
+        if self.sampleRanges is not None:
+            return self.sampleRanges.get(count, (0, 0))
+        return self.estimateHourSlots(self._hourBase().timestamp(), startTime, time.time(), count)
 
     def _hourSeries(self, values, startTime):
-        """One value per minute of the hour, 0 before Start and after now, so it lines up with the time labels."""
+        """One value per minute of the hour, 0 outside the sampled interval."""
         first, end = self._hourSlots(startTime, 60)
+        if first == end:
+            return [0] * 60
         values = list(values or [0])[first - end:]
         if end - first == 60:
             return values

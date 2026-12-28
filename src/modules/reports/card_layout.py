@@ -273,7 +273,7 @@ class CardLayoutMixin:
                 honey, honeyLabels = self._sessionHoneySeries(source, startHoney, onlyValidHourlyHoney, sessionTime, labels)
                 self._drawSessionStrip(belowHoney, self._activityRows(source, hourlyReportStats), honey, honeyLabels)
             gather = buffGatherIntervals or []
-            # the hour's slots before Start and after now have no samples, so they don't count as time without the buff
+            # Slots outside the sample range don't count as time without the buff.
             sampled = slice(None) if isSession else slice(*self._hourSlots(hourlyReportStats.get("start_time"), 600))
             for i, key in enumerate(buffKeys):
                 self._drawBuffCard(key, MARGIN + (i % 3) * (CARD_W + GAP), belowHoney + stripH + (i // 3) * (CARD_H + GAP),

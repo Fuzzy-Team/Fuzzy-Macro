@@ -1,6 +1,8 @@
 import base64
 import io
+import os
 import pickle
+import time
 import re
 import threading
 from datetime import datetime
@@ -193,3 +195,169 @@ def test_a_session_report_still_fills_its_own_time_axis(monkeypatch, cardLayout)
     assert backpack == [50] * 20
     if cardLayout:
         assert uptime(texts) == "33%"
+
+
+@pytest.fixture(name="savedHour")
+def saved_hour_fixture(monkeypatch, tmp_path):
+    pytest.importorskip("mss")
+    import numpy as np
+    from modules.macro import reports
+    from modules.reports import hourly
+    from modules.screen import virtual_display
+
+    host = reports.ReportMixin()
+    host.setdat = {"item_monitor": False, "hourly_report_uptime_buffs": ["melody"], "hourly_report_hourly_buffs": []}
+    host.status = SimpleNamespace(value="gather_rose")
+    host.robloxWindow = SimpleNamespace(yOffset=0)
+    host.multi = 1
+    host.prevMin = host.prevSec = -1
+    host.buffDetector = SimpleNamespace(
+        getBuffsWithImage=lambda keys: [0] * len(keys), getNectars=lambda: [0] * 5,
+        screenshotBuffArea=lambda: np.zeros((90, 320, 4), dtype=np.uint8), buffBarWidth=lambda screen: 320,
+        detectBuffColorInImage=lambda *args, **kwargs: (1, 1, 2, 2) if host.melody else None)
+    host.logger = SimpleNamespace(webhook=lambda *args, **kwargs: pytest.fail(str(args)))
+    clock = SimpleNamespace(time=lambda: host.now)
+    for module in (reports, drawer, hourly):
+        monkeypatch.setattr(module, "time", clock)
+    dates = SimpleNamespace(now=lambda: datetime.fromtimestamp(host.now), fromtimestamp=datetime.fromtimestamp)
+    for module in (reports, drawer):
+        monkeypatch.setattr(module, "datetime", dates)
+    monkeypatch.setattr(virtual_display, "active", lambda: False)
+    monkeypatch.setattr(settingsManager, "getUserDataDir", lambda: str(tmp_path))
+    monkeypatch.setattr(hourly, "saveReportCanvas", lambda canvas, path: None)
+    plots, texts = [], []
+    for name, index in (("_points", 0), ("_drawAreaSeries", 1), ("_text", 2)):
+        original = getattr(HourlyReportDrawer, name)
+
+        def observe(self, *args, index=index, original=original, **kwargs):
+            if index == 2:
+                texts.append(args[index])
+            elif len(plots) < 2:
+                plots.append(list(args[index]))
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(HourlyReportDrawer, name, observe)
+
+    def run(start, duration, request, cards=True, off=0, old=False):
+        host.now = host.lastHourlyReport = start
+        host.getSettledHoney = lambda: 10**11 + int((host.now - start) // 60) * 60 * 10**6
+        host.getBackpack = lambda: 11 + int((host.now - start) // 60)
+        host.hourlyReport = HourlyReport(host.buffDetector)
+        host.hourlyReport.setSessionStats(host.getSettledHoney(), start)
+        for second in range(0, duration + 1, 6):
+            host.now = start + second
+            host.melody = second <= duration - off
+            host.hourlyReportBackgroundOnce()
+        path = tmp_path / "hourly_report_stats.pkl"
+        if old:
+            data = pickle.loads(path.read_bytes())
+            if old == "unlabelled":
+                data.pop("reportHour", None)
+            data.pop("sampleRanges", None)
+            path.write_bytes(pickle.dumps(data))
+        os.utime(path, (host.now, host.now))
+        host.now = request
+        report = HourlyReport(host.buffDetector)
+        report.loadHourlyReportData()
+        # A disconnect can write the snapshot again hours after sampling stopped.
+        report.addHourlyStat("disconnects", 1)
+        report.saveHourlyReportData()
+        os.utime(path, (request, request))
+        report = HourlyReport(host.buffDetector)
+        report.loadHourlyReportData()
+        report.generateHourlyReport({**host.setdat, "hourly_report_card_layout": cards})
+        assert report.sessionReportStats == host.hourlyReport.sessionReportStats | {"disconnects": 1}
+        return report.hourlyReportDrawer._timeLabels(), plots[0], plots[1], texts
+
+    return run
+
+
+@pytest.mark.parametrize("cards", [True, False])
+def test_stopped_hour_keeps_all_readings_at_their_minutes(savedHour, cards):
+    labels, honey, pack, texts = savedHour(datetime(2026, 12, 26, 14, 40).timestamp(), 600,
+                                          datetime(2026, 12, 26, 15, 2).timestamp(), cards)
+    assert pack == [0] * 40 + list(range(11, 22)) + [0] * 9
+    assert honey == [0] * 41 + [10**6] * 10 + [0] * 9
+    assert labels[0] == "14:00"
+    if cards:
+        assert uptime(texts) == "100%"
+
+
+def test_first_minute_is_not_the_end_of_the_previous_hour(savedHour):
+    start = datetime(2026, 12, 26, 15).timestamp()
+    labels, _, pack, texts = savedHour(start, 30, start + 32)
+    assert labels[0] == "15:00"
+    assert pack == [11] + [0] * 59
+    assert uptime(texts) == "100%"
+
+
+def test_uptime_counts_real_off_samples_but_not_idle_time(savedHour):
+    start = datetime(2026, 12, 26, 14, 40).timestamp()
+    _, _, _, texts = savedHour(start, 54, start + 300, off=24)
+    assert uptime(texts) == "60%"
+
+
+@pytest.mark.parametrize("old", ["unlabelled", "hour_only"])
+def test_an_older_save_uses_the_saved_time(savedHour, old):
+    start = datetime(2026, 12, 26, 14, 40).timestamp()
+    labels, _, pack, texts = savedHour(start, 600, start + 1320, old=old)
+    assert labels[0] == "14:00"
+    assert pack[40:51] == list(range(11, 22))
+    assert uptime(texts) == "100%"
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="needs a local clock with DST")
+def test_spring_forward_labels_the_hour_before_the_jump(savedHour, monkeypatch):
+    try:
+        with monkeypatch.context() as zone:
+            zone.setenv("TZ", "America/New_York")
+            time.tzset()
+            start = datetime(2026, 3, 8, 1, 40).timestamp()
+            labels, _, pack, texts = savedHour(start, 1194, start + 1206)
+            assert labels[0] == "01:00" and labels[-1] == "03:00"
+            assert pack[40:] == list(range(11, 31))
+            assert uptime(texts) == "100%"
+    finally:
+        time.tzset()
+
+
+def test_a_reading_from_before_the_first_night_server_stays_out_of_the_next_hour(savedHour, monkeypatch):
+    # Vic Hop reads honey right after Start, but its session starts at the first night server.
+    start = datetime(2026, 12, 26, 15, 40).timestamp()
+
+    class EarlyReading(HourlyReport):
+        def setSessionStats(self, honey, startTime):
+            self.recordHourSlot(datetime(2026, 12, 26, 14).timestamp(), 60, 10)
+            self.recordHourSlot(datetime(2026, 12, 26, 14).timestamp(), 600, 100)
+            self.reportHour = datetime(2026, 12, 26, 15).timestamp()  # The report loop moves the hour until the session starts.
+            for stat, value in (("honey_per_min", honey), ("backpack_per_min", 5)):
+                self.addHourlyStat(stat, value)
+            super().setSessionStats(honey, startTime)
+
+    monkeypatch.setitem(savedHour.__globals__, "HourlyReport", EarlyReading)
+    labels, honey, pack, texts = savedHour(start, 600, start + 630)
+    assert labels[0] == "15:00"
+    assert pack == [0] * 40 + list(range(11, 22)) + [0] * 9
+    assert honey == [0] * 41 + [10**6] * 10 + [0] * 9
+    assert uptime(texts) == "100%"
+
+
+def test_a_new_start_in_the_same_hour_keeps_its_own_minutes(tmp_path, monkeypatch):
+    monkeypatch.setattr(settingsManager, "getUserDataDir", lambda: str(tmp_path))
+    report = HourlyReport(SimpleNamespace())
+    report.recordHourSlot(3600, 60, 10)
+    report.resetHourlyStats()
+    report.recordHourSlot(3600, 60, 40)
+    assert report.sampleRanges[60] == (40, 41)
+
+
+@pytest.mark.parametrize("ranges, reportHour, expected", [
+    ({"hour": 3600, 60: (58, 60)}, 3600, {"hour": 3600, 60: (5, 60)}),  # the 01:00 report is still due
+    ({"hour": 3600, 60: (58, 60)}, 7200, {"hour": 7200, 60: (5, 6)}),
+    ({60: (0, 5)}, 7200, {"hour": 7200, 60: (0, 6)}),  # saved before the hour was
+], ids=["report-due", "new-hour", "older-save"])
+def test_a_reading_starts_new_ranges_only_after_the_last_report(ranges, reportHour, expected):
+    report = HourlyReport(SimpleNamespace())
+    report.sampleRanges, report.reportHour = ranges, reportHour
+    report.recordHourSlot(7200, 60, 5)
+    assert (report.sampleRanges, report.reportHour) == (expected, reportHour)
