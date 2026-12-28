@@ -32,6 +32,7 @@ from modules.controls.sleep import (
     INTERRUPT_STICKER_SPROUT,
     INTERRUPT_FIND_ITEM,
     take_interrupt,
+    interrupt_reset_owner,
     HANG_FILE,
     arm_interrupts,
     disarm_interrupts,
@@ -563,7 +564,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             }
             return taskKeys.get(functionName)
 
-        def handle_interrupt(action):
+        def handle_interrupt(action, returningFromGlitter=False):
             nonlocal taskCompleted
             macro.stickerSproutInterruptRequested = False
             macro.keyboard.releaseMovement()
@@ -605,7 +606,16 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if (getattr(func, "__name__", "") == "shareJellyBeans" or macro.location == "hive hub") and not is_stopped():
                 # The Hive Hub has no hive to reset in and only its own field to gather; go back to the main game first.
                 macro.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
-            macro.reset(convert=True)
+            if returningFromGlitter:
+                # AFB released its latch while unwinding. A refusal leaves dice due;
+                # convert() must not start another boost before this action is handled.
+                macro.afb = True
+                try:
+                    macro.reset(convert=True)
+                finally:
+                    macro.afb = False
+            else:
+                macro.reset(convert=True)
             if action in (INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM):
                 processPlanterCommandQueue()
                 return None
@@ -656,6 +666,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         # Only this task is interruptible. Rejoin, startup and menu scanning run
         # outside here with no handler, so they must not be handed an interrupt.
         arm_interrupts()
+        previousOwner = interrupt_reset_owner.get()
+        interrupt_reset_owner.set(macro)
         armed = True
         funcStarted = True
         try:
@@ -780,16 +792,18 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     macro.AFB(gatherInterrupt=False)
                     taskCompleted = True
         except InterruptRequested as interrupt:
+            interrupt_reset_owner.set(previousOwner)
             disarm_interrupts()
             armed = False
             interrupt.consume(skipTask)
             if questWatchContext:
                 macro.finishQuestTaskWatch(questWatchContext, checkCompletion=False)
                 questWatchContext = None
-            return handle_interrupt(interrupt.action)
+            return handle_interrupt(interrupt.action, interrupt.returningFromGlitter)
         finally:
             late_skip = False
             if armed:
+                interrupt_reset_owner.set(previousOwner)
                 disarm_interrupts()
                 # Clear a Skip that arrived after the last checkpoint before any cleanup that could raise.
                 late_skip = take_interrupt(skipTask, INTERRUPT_SKIP) == INTERRUPT_SKIP
