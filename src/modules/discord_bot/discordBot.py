@@ -2611,6 +2611,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @requires_discord_permission("macro_control")
     async def stop(interaction: discord.Interaction):
         if run.value == 3:
+            # A refused start leaves a requested hop for the next one, and it lives in the app process
+            # where every other Stop clears it. The app loop owns it, so ask it to do the same.
+            standby_command_queue.put({"action": "cancel_hops"})
             await interaction.response.send_message("Macro is already stopped")
             return
         run.value = 0

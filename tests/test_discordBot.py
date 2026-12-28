@@ -1,5 +1,6 @@
 import asyncio
 import time
+from queue import Queue
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -1299,3 +1300,39 @@ def test_the_settings_panel_refreshes_the_app(discord_app):
         discord_app.updateGUI.value = 0
         discord_app.choose(view, *choice)
         assert discord_app.updateGUI.value == 1, choice
+
+
+@pytest.fixture
+def discordStop(profile, monkeypatch):
+    """The real /stop on a bot that never connects, with the run state and command queue it shares with the app."""
+    from modules.discord_bot import discordBot
+
+    queue, run = Queue(), SimpleNamespace(value=3)
+    bots = []
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    discordBot.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None, standby_command_queue=queue)
+
+    def stop():
+        response = SimpleNamespace(send_message=AsyncMock())
+        asyncio.run(bots[0].tree.get_command("stop").callback(SimpleNamespace(user=SimpleNamespace(id=1), response=response)))
+        return response.send_message.await_args.args[0]
+
+    yield SimpleNamespace(stop=stop, run=run, queue=queue)
+    discordBot.clear_settings_cache()
+
+
+def test_a_discord_stop_on_a_stopped_macro_asks_the_app_to_drop_a_requested_hop(discordStop):
+    """A hop that a refused start left for the next one lives in the app process, which only Stop there clears."""
+    assert discordStop.stop() == "Macro is already stopped"
+    assert discordStop.run.value == 3
+    assert discordStop.queue.get_nowait() == {"action": "cancel_hops"}
+    assert discordStop.queue.empty()
+
+
+@pytest.mark.parametrize("state", [0, 2, 6], ids=["stopping", "running", "paused"])
+def test_a_discord_stop_on_a_started_macro_stops_it_as_before(discordStop, state):
+    discordStop.run.value = state
+    assert discordStop.stop() == "Stopping Macro"
+    assert discordStop.run.value == 0
+    assert discordStop.queue.empty()
