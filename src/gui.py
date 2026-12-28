@@ -1,5 +1,5 @@
 import eel
-from modules.gather_session import PATTERN_FIELDS
+from modules.gather_session import PATTERN_FIELDS, unused_pattern_settings
 import gevent
 import gevent.lock
 from gevent.exceptions import ConcurrentObjectUseError
@@ -635,6 +635,13 @@ def configureInteractiveReport(stream):
 
 
 @eel.expose
+def getSessionSummary():
+    """The Home page's figures for the last session the macro ran."""
+    from modules.reports.interactive import sessionSummary
+    return sessionSummary()
+
+
+@eel.expose
 def openInteractiveReport(kind="hourly"):
     """Open the interactive report in a browser tab; returns whether the page could be served."""
     if _report_stream is None or not _report_stream.ensureServer():
@@ -792,6 +799,13 @@ def getPatterns():
             # an imported .ahk pattern sits beside the .py it was converted to
             if ext.lower() == ".ahk" and root.lower() in python_patterns:
                 continue
+            unused = []
+            if ext.lower() == ".py":
+                try:
+                    with open(os.path.join(patterns_dir, x), encoding="utf-8") as pattern_file:
+                        unused = unused_pattern_settings(pattern_file.read())
+                except (OSError, ValueError):
+                    pass
             patterns.append(
                 {
                     "name": root,
@@ -799,6 +813,7 @@ def getPatterns():
                     "value": root,
                     "type": ext.lstrip(".").lower(),
                     "supported_fields": sorted(PATTERN_FIELDS[root.lower()]) if root.lower() in PATTERN_FIELDS else None,
+                    "unused_settings": unused,
                 }
             )
     except Exception:

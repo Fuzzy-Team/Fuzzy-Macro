@@ -1,6 +1,8 @@
 """Gather session pattern execution and failure policy."""
 
+import ast
 import os
+import re
 
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import paused_seconds
@@ -64,6 +66,47 @@ def field_pattern_variables(field_setting):
         "alignment": field_setting.get("alignment", 0),
         "repetitions": field_setting.get("repetitions", 1),
     }
+
+
+# the names above that carry each setting on the Gather page
+PATTERN_SETTING_NAMES = {
+    "size": {"size", "sizeword"},
+    "width": {"width"},
+    "alignment": {"alignment"},
+    "repetitions": {"repetitions"},
+    "invert_lr": {"invert_lr", "tclrkey", "afclrkey"},
+    "invert_fb": {"invert_fb", "tcfbkey", "afcfbkey"},
+}
+
+
+def unused_pattern_settings(source):
+    """The settings a pattern's code never reads, or [] when its code can't tell."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+    read, own = set(), set()
+    for statement in tree.body:
+        names = set()
+        for node in ast.walk(statement):
+            if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Store):
+                names.add(node.id)
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                names.update(re.findall(r"\w+", node.value))  # globals().get("size")
+            elif isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Name) and node.func.id in ("exec", "eval"):
+                    return []
+                # other code gets every name and may read any of them
+                for argument in node.args + [keyword.value for keyword in node.keywords]:
+                    if (isinstance(argument, ast.Call) and isinstance(argument.func, ast.Name)
+                            and argument.func.id in ("globals", "locals", "vars")):
+                        return []
+        if isinstance(statement, ast.Assign) and isinstance(statement.value, ast.Constant):
+            # the pattern sets its own value before reading the one from the settings
+            own.update(target.id for target in statement.targets
+                       if isinstance(target, ast.Name) and target.id not in read)
+        read |= names
+    return [setting for setting, names in PATTERN_SETTING_NAMES.items() if not names & (read - own)]
 
 
 def gather_task_id(key, settings):

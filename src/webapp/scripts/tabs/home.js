@@ -993,14 +993,14 @@ $("#home-placeholder")
     if (logSearchInput) logSearchInput.addEventListener("input", filterLogs);
 
     // loadTasks already set the dropdown; log replay can outlast a mode change.
-    refreshVicHopStats();
+    refreshHomeStats();
 
     if (!buttonStateInterval) {
       buttonStateInterval = setInterval(checkAndUpdateButtonState, 500);
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden) {
           checkAndUpdateButtonState();
-          refreshVicHopStats();
+          refreshHomeStats();
         }
       });
     }
@@ -1250,7 +1250,40 @@ async function refreshVicHopStats() {
     vicHopStatsInFlight = false;
   }
 }
-$("#tabs-placeholder").on("click", "#home-tab", refreshVicHopStats);
+
+const honeyFormat = new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: 3 });
+const sessionTotals = [
+  ["honey", "Honey made", "honey"],
+  ["perHour", "Honey an hour", "wealth_clock"],
+  ["mobs", "Mobs killed", "ladybug"],
+  ["quests", "Quests done", "polar_bear"],
+  ["planters", "Planters", "planter"],
+  ["vicious", "Vicious Bees", "stinger"],
+];
+
+// The Interactive Report card's totals. Ones the session doesn't have are left out.
+async function refreshSessionSummary() {
+  const box = document.getElementById("session-summary");
+  if (!box) return;
+  try {
+    const [summary, runState] = await Promise.all([eel.getSessionSummary()(), eel.getRunState()()]);
+    const totals = sessionTotals.filter(([key]) => summary[key] > 0);
+    const time = secondsToMinsAndHours(summary.duration || 0);
+    const html = totals.length ? `<p>${runState === 3 ? "Last session ran for" : "This session, running for"} ${time}</p>
+      <div>${totals.map(([key, label, icon]) => `<div>${itemIcon({ icon: `tasks/${icon}` }, "icon", label)}<span><b>${/honey|perHour/.test(key) ? honeyFormat.format(summary[key]) : summary[key].toLocaleString()}</b><small>${label}</small></span></div>`).join("")}</div>` : "";
+    if (box.drawn !== html) box.innerHTML = html;
+    box.drawn = html;
+    box.hidden = !html;
+  } catch (error) {
+    console.warn("Could not refresh the session totals", error);
+  }
+}
+
+function refreshHomeStats() {
+  refreshVicHopStats();
+  refreshSessionSummary();
+}
+$("#tabs-placeholder").on("click", "#home-tab", refreshHomeStats);
 setInterval(() => {
-  if (homeIsVisible()) refreshVicHopStats();
+  if (homeIsVisible()) refreshHomeStats();
 }, 5000);

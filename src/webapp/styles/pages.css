@@ -591,6 +591,23 @@
   height: 2.25rem;
 }
 
+/* a setting the chosen pattern doesn't read: its note takes the description's place */
+.unused-note,
+.unused-setting p {
+  display: none;
+}
+
+.unused-setting .unused-note {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.82rem;
+}
+
+.unused-setting label:first-child,
+.unused-setting > :last-child {
+  opacity: 0.45;
+}
+
 /* Settings that only matter for some choices of the one above them (see withSubSettings) */
 .sub-settings {
   margin: 0.6rem 0 0 0.15rem;
@@ -1239,6 +1256,52 @@
 
 .home-card-header h2 {
   margin-right: auto;
+}
+
+/* the session's totals in the Interactive Report card */
+#session-summary p {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.82rem;
+  font-weight: 400;
+}
+
+#session-summary > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+#session-summary > div > div {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+#session-summary .item-icon {
+  flex-shrink: 0;
+  width: 2.1rem;
+  height: 2.1rem;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+#session-summary b {
+  display: block;
+  color: var(--text-main);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+#session-summary small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.76rem;
+  font-weight: 400;
+  line-height: 1.25;
 }
 
 .icon-img.icon-after {

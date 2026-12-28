@@ -419,9 +419,7 @@ function showGatherPatternOptions(currentShape) {
   const current = String(currentShape || "").toLowerCase();
   const isHidden = (pattern) =>
     hiddenGatherPatterns.includes(pattern.value.toLowerCase()) && pattern.value.toLowerCase() !== current;
-  const field = String(getSelectedGatherField()).toLowerCase().replaceAll("_", " ");
-  const supportsField = (pattern) =>
-    showDisabledGatherPatterns || pattern.supported_fields == null || pattern.supported_fields.includes(field);
+  const supportsField = (pattern) => supportsGatherField(pattern, getSelectedGatherField());
   setDropdownData("shape", gatherPatterns
     .filter((pattern) => !isHidden(pattern) &&
       (supportsField(pattern) || pattern.value.toLowerCase() === current))
@@ -437,9 +435,29 @@ function getSelectedGatherField() {
   return getDropdownValue(fieldDropdown);
 }
 
+const supportsGatherField = (pattern, field) =>
+  showDisabledGatherPatterns || pattern.supported_fields == null ||
+  pattern.supported_fields.includes(String(field).toLowerCase().replaceAll("_", " "));
+
+// Dim the settings the pattern doesn't read. They still save, for when another pattern is picked.
+function dimUnusedPatternSettings(shape, field) {
+  const find = (value) => gatherPatterns.find((x) => x.value.toLowerCase() === value.toLowerCase());
+  let pattern = find(shape);
+  // a pattern that can't run in this field is replaced by e_lol
+  if (pattern && !supportsGatherField(pattern, field)) pattern = find("e_lol");
+  for (const id of ["size", "width", "alignment", "repetitions", "invert_lr", "invert_fb"]) {
+    const form = document.getElementById(id).closest("form");
+    if (!form.querySelector(".unused-note")) {
+      form.querySelector("p").insertAdjacentHTML("afterend", '<small class="unused-note">Not used by this pattern</small>');
+    }
+    form.classList.toggle("unused-setting", Boolean(pattern?.unused_settings?.includes(id)));
+  }
+}
+
 function updateGatherPatternUI() {
   const pattern = getSelectedGatherPattern();
   const field = getSelectedGatherField();
+  dimUnusedPatternSettings(pattern, field);
   const fuzzySection = document.getElementById("fuzzy-ai-gather-section");
   const description = document.getElementById("gather-pattern-metadata");
   const isFuzzyAI = pattern === "fuzzy_ai_gather";

@@ -30,6 +30,7 @@ CACHE_SECONDS = 2
 _lock = threading.Lock()
 _report = None
 _cache = (0.0, None)
+_summaryCache = (None, None)
 
 
 def _hex(rgb):
@@ -284,6 +285,45 @@ def buildReportPayload(setdat=None):
                 terminal.exception("Interactive report could not read the saved data")
         _cache = (time.monotonic(), payload)
         return payload
+
+
+def _modified(path):
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return 0
+
+
+def sessionSummary():
+    """The last session's totals for the Home page, or {} before the first one is saved.
+    A total that is still 0 is one the session didn't have or couldn't read, so the page leaves it out."""
+    global _summaryCache
+    from modules.reports import statistics
+    reportPath = settingsManager.getUserDataPath("hourly_report_stats.pkl")
+    with _lock:
+        stamp = (reportPath, _modified(reportPath), _modified(statistics._path()))
+        if _summaryCache[0] == stamp:
+            return _summaryCache[1]
+        summary = {}
+        if stamp[1]:
+            try:
+                report = _loadReport()
+                if report.snapshotSavedAt and report.hourlyReportStats.get("start_time"):
+                    session = _session(report, report.snapshotSavedAt, [])
+                    counts = session["counts"]
+                    summary = {
+                        "duration": session["duration"],
+                        "honey": session["earned"],
+                        "perHour": session["earned"] / (session["duration"] / 3600) if session["duration"] else 0,
+                        "mobs": counts["bugs"] + counts["bosses"],
+                        "vicious": counts["vicious"],
+                        "quests": counts["quests"],
+                        "planters": statistics.load()["session"]["totals"].get("planter_harvests", 0),
+                    }
+            except Exception:
+                terminal.exception("The session summary could not read the saved data")
+        _summaryCache = (stamp, summary)
+        return summary
 
 
 # ---------- saved history ----------
