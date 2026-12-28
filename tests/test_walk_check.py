@@ -42,7 +42,7 @@ def setup(tmp_path, monkeypatch):
     # no test may press a real key
     monkeypatch.setattr(keyboardModule, "keys", types.SimpleNamespace(
         PAUSE=0, keyDown=lambda key, _pause=True: None, keyUp=lambda key, _pause=True: None))
-    monkeypatch.setattr(keyboardModule, "_held", ["w"])
+    monkeypatch.setattr(keyboardModule, "_held", [keyboardModule._Hold("w")])
     monkeypatch.setattr(sleepModule, "walkCheck", None)
     return tmp_path / walk_check.FILENAME
 

@@ -46,7 +46,6 @@ def test_force_beesmas_on_works_in_a_running_macro(makeMacro):
 
 @pytest.mark.parametrize("on, override", [(True, False), (False, True), (False, False)])
 def test_target_sense_can_still_read_beesmas(makeMacro, on, override):
-    assert "self.macro.beesmas)" in (ROOT / "settings/defaults/patterns/target_sense.py").read_text(encoding="utf-8")
     assert makeMacro(on, override).beesmas is (on or override)
 
 

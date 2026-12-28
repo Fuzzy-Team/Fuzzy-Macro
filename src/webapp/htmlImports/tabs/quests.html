@@ -34,7 +34,7 @@
         settingSwitch("quest_hunt_vicious", "Vicious Bees", "Vic hop public servers when a quest asks for vicious bee kills, checking every field they spawn in, then rejoin your server"),
         settingSwitch("quest_donate_wind_shrine", "Wind Shrine Donations", "Donate when a quest asks for it, instead of your Wind Shrine item. Spirit Bear's quests can spend Gold, Silver and Basic Eggs, Royal Jelly and thousands of Treats this way"),
       ], [
-        settingDropdown("quest_blender_item", "Blender Crafts", "Item to craft when a quest asks for blender crafts. None leaves those to you", toImgArray(blenderIcons)),
+        settingDropdown("quest_blender_item", "Blender Crafts", "Item to craft when a quest asks for blender crafts, or when a Beesmas quest asks you to collect this item. Uses your ingredients. None leaves those to you", toImgArray(blenderIcons)),
       ]);
 
       const questObjectivesParent = splitPanel("quests-objectives", { docs: "using-the-macro/quests" });

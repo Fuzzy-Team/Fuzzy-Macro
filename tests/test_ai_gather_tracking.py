@@ -90,16 +90,21 @@ def _walk_loop_keyboard(clock, speed_at, run_state, *, tick=0.01, oversleep=0.0,
     path = Path(agc.__file__).parents[1] / "controls" / "keyboard.py"
     module = ast.parse(path.read_text()).body
     cls = next(n for n in module if isinstance(n, ast.ClassDef) and n.name == "keyboard")
-    methods = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("tileWait", "_walkDistance")]
-    pause = [n for n in module if isinstance(n, ast.FunctionDef) and n.name == "_pausePoint"]
+    # a pause lets go of the held keys and a walk ends on keys the display held back, so the module's own records are used
+    names = ("_pausePoint", "_refused", "_dropKeys", "_lifted", "_ownHolds", "_sendDown", "_noteKeyChange", "_Hold", "_Withheld")
+    helpers = [n for n in module if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
+    settle = [n for n in module if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) in ("REFUSED_SETTLE_SECONDS", "MOVE_KEYS")]
     ns = dict(time=SimpleNamespace(perf_counter=clock, sleep=lambda s: clock.advance(max(s, 1e-6) + oversleep)),
               WALK_TICK=tick, check_run_state=run_state, wait_while_paused=wait_while_paused, is_stopped=is_stopped,
               begin_walk_step=lambda _amount: None, raise_if_walk_blocked=lambda: None, walk_on_hold=contextlib.nullcontext,
-              keys=keys, _held=keys.held, virtual_display=SimpleNamespace(
+              is_paused=lambda: False, threading=threading, sys=SimpleNamespace(platform="test"),
+              sleepModule=SimpleNamespace(walkCheck=None), _shiftPresses=0, _held=[], _heldLock=threading.RLock(),
+              keys=SimpleNamespace(keyDown=keys.keyDown, keyUp=keys.keyUp), virtual_display=SimpleNamespace(
                   active=lambda: False, stalled=lambda: False, input_allowed=lambda kind: True))
-    exec(compile(ast.Module(body=pause + methods, type_ignores=[]), str(path), "exec"), ns)
-    for method in methods:
-        setattr(keys, method.name, ns[method.name].__get__(keys))
+    exec(compile(ast.Module(body=module[:1] + helpers + settle + [cls], type_ignores=[]), str(path), "exec"), ns)
+    ns["_withheld"] = ns["_Withheld"]()
+    for name in ("tileWait", "_walkDistance", "keyDown", "keyUp"):
+        setattr(keys, name, vars(ns["keyboard"])[name].__get__(keys))
     keys.currentSpeed = current_speed
     return keys
 

@@ -273,9 +273,11 @@ class CardLayoutMixin:
                 honey, honeyLabels = self._sessionHoneySeries(source, startHoney, onlyValidHourlyHoney, sessionTime, labels)
                 self._drawSessionStrip(belowHoney, self._activityRows(source, hourlyReportStats), honey, honeyLabels)
             gather = buffGatherIntervals or []
+            # Slots outside the sample range don't count as time without the buff.
+            sampled = slice(None) if isSession else slice(*self._hourSlots(hourlyReportStats.get("start_time"), 600))
             for i, key in enumerate(buffKeys):
                 self._drawBuffCard(key, MARGIN + (i % 3) * (CARD_W + GAP), belowHoney + stripH + (i // 3) * (CARD_H + GAP),
-                                   uptimeBuffsValues or {}, gather, labels, 44 if isSession else 90)
+                                   uptimeBuffsValues or {}, gather, labels, 44 if isSession else 90, sampled)
 
             gap = min(SIDE_MAX_GAP, (pageH - SIDE_TOP - SIDE_BOTTOM - sideNatural) / (len(sidebar) - 1))
             y = SIDE_TOP
@@ -370,13 +372,13 @@ class CardLayoutMixin:
         self._lineChart(_bucket([v - low for v in honey], 120), (gx, gy, gw, gh), span, self.gatherColor)
         self._drawTimeAxis(gx, gw, gy + gh + 28, labels[::2])
 
-    def _drawBuffCard(self, key, x, y, values, gather, labels, points):
+    def _drawBuffCard(self, key, x, y, values, gather, labels, points, sampled):
         chartType, _, colorInfo, asset = BUFF_RENDER_CONFIG[key]
         layers = [(values.get(k) or [], c) for k, c in colorInfo] if chartType == "multi" else [(values.get(key) or [], colorInfo)]
         maxY = uptimeChartMax(key, [series for series, _ in layers])
         length = max((len(s) for s, _ in layers), default=0)
         combined = [max((s[i] if i < len(s) else 0) or 0 for s, _ in layers) for i in range(length)]
-        up = sum(1 for v in combined if v > 0) / max(length, 1)
+        up = sum(1 for v in combined[sampled] if v > 0) / max(len(combined[sampled]), 1)
         # a buff turned on mid-session has fewer samples than gather; its samples are the latest ones
         offset = max(0, len(gather) - length)
         gathering = [combined[i - offset] for i, g in enumerate(gather) if g and offset <= i < length + offset]
