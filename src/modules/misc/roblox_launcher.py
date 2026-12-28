@@ -5,7 +5,6 @@ So links go straight to the version that was open last, or to the one chosen in 
 bootstrapper such as Bloxstrap) registers itself under roblox-player, and the Store version in Windows' app list.
 """
 
-import glob
 import os
 import re
 import subprocess
@@ -47,18 +46,6 @@ def website_player():
         if program and os.path.isfile(program) and not is_store_path(program):
             return program
     return None
-
-
-def performance_stats_visible(folder=None):
-    """True when Roblox's Performance Stats strip is on. It covers prompts at the top of the game, such as Claim Hive."""
-    folder = folder or os.path.join(os.environ.get("LOCALAPPDATA", ""), "Roblox")
-    files = glob.glob(os.path.join(folder, "GlobalBasicSettings_*.xml"))
-    try:
-        # old versions leave their files behind, so only the last one written counts
-        with open(max(files, key=os.path.getmtime), encoding="utf-8", errors="ignore") as f:
-            return re.search(r'name="PerformanceStatsVisible">\s*true', f.read(), re.IGNORECASE) is not None
-    except (OSError, ValueError):
-        return False
 
 
 def store_link_class():

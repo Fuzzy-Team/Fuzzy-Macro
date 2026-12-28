@@ -146,10 +146,82 @@ def test_honey_with_a_short_comma_group_is_read_again(monkeypatch, texts, honey)
     from modules.macro import reports
     monkeypatch.setattr(reports, "mssScreenshot", lambda *args: Image.new("RGB", (245, 36)))
     texts = {36: texts[0], 72: texts[-1]}
-    monkeypatch.setattr(reports.ocr, "ocrFunc", lambda image: [[None, (texts[image.height], 1)]])
+    monkeypatch.setattr(reports.ocr, "ocrFunc", lambda image: [textBox(texts[image.height], 0, 200)])
     host = reports.ReportMixin()
     host.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, yOffset=21)
     assert host.getHoney() == honey
+
+
+def textBox(text, left, right, top=8):
+    return [((left, top), (right, top), (right, top + 20), (left, top + 20)), (text, 1)]
+
+
+def readHoney(monkeypatch, plain, clean=()):
+    """The honey read from these text boxes, and how many pictures were read."""
+    pytest.importorskip("mss")
+    from PIL import Image
+    from modules.macro import reports
+    monkeypatch.setattr(reports, "mssScreenshot", lambda *args: Image.new("RGB", (245, 36)))
+    reads = []
+
+    def ocrFunc(image):
+        # a black picture stays black until the outline is removed, which turns it white
+        reads.append(image)
+        return list(clean if image.getpixel((0, 0)) == (255, 255, 255) else plain)
+
+    monkeypatch.setattr(reports.ocr, "ocrFunc", ocrFunc)
+    host = reports.ReportMixin()
+    host.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, yOffset=21)
+    return host.readHoney(), len(reads)
+
+
+def test_a_number_with_every_comma_is_read_once(monkeypatch):
+    assert readHoney(monkeypatch, [textBox("Honey", 0, 40), textBox("349,315", 50, 120)]) == (349315, 1)
+
+
+@pytest.mark.parametrize("plain, clean, honey", [
+    ("3495315", "349,315", 349315),
+    ("3085155,653", "308,155,653", 308155653),
+    ("726,9305038", "726,930,038", 726930038),
+    ("308.155653", "308,155,653", 308155653),
+])
+def test_a_number_missing_commas_is_read_again_without_the_outline(monkeypatch, plain, clean, honey):
+    assert readHoney(monkeypatch, [textBox(plain, 50, 150)], [textBox(clean, 50, 150)]) == (honey, 2)
+
+
+@pytest.mark.parametrize("clean", ["", "5,052", "1,234,567,890,123", "349315"])
+def test_a_worse_read_without_the_outline_is_not_used(monkeypatch, clean):
+    assert readHoney(monkeypatch, [textBox("5052209227", 50, 150)], [textBox(clean, 50, 150)])[0] == 5052209227
+
+
+# a popup over the number, so neither read is it
+@pytest.mark.parametrize("plain, clean", [("49,9672", "49,967"), ("40,267,", "40,267"), ("50,68750325313", "50,687,033,213")])
+def test_a_covered_number_is_not_guessed(monkeypatch, plain, clean):
+    assert readHoney(monkeypatch, [textBox(plain, 50, 150)], [textBox(clean, 50, 150)])[0] is None
+
+
+# a comma that was read, or a digit other than a 5, is not the reader taking a comma for a digit
+@pytest.mark.parametrize("plain, clean", [("1234,567,890", "34,567,890"), ("349315789", "34,315,789"),
+                                          ("123567890", "12,567,890")])
+def test_a_shorter_read_without_the_outline_keeps_the_first(monkeypatch, plain, clean):
+    honey = int(plain.replace(",", ""))
+    assert readHoney(monkeypatch, [textBox(plain, 50, 150)], [textBox(clean, 50, 150)])[0] == honey
+
+
+@pytest.mark.parametrize("boxes, honey", [
+    # split over two boxes, listed right one first
+    ([textBox(",338 ", 215, 250, top=6), textBox("Honey", 0, 40), textBox("39,644,257", 50, 218)], 39644257338),
+    ([textBox("790,007,", 50, 120), textBox("744", 122, 160)], 790007744),
+    # the rate lost its "(+", and popups sit on their own line
+    ([textBox("533,110/sec", 190, 240), textBox("5,038,974", 50, 150)], 5038974),
+    ([textBox("15", 0, 30, top=34), textBox("49,644,882", 50, 150)], 49644882),
+    ([textBox("15", 0, 30, top=17), textBox("49,644,882", 50, 150)], 49644882),
+    # the end of the number boxed twice
+    ([textBox("349,315", 50, 150), textBox("315", 110, 150)], 349315),
+    ([textBox("349,315", 50, 150), textBox("315", 111, 152)], 349315),
+])
+def test_text_boxes_are_read_left_to_right(monkeypatch, boxes, honey):
+    assert readHoney(monkeypatch, boxes)[0] == honey
 
 
 def test_the_converting_message_says_where_the_balloon_honey_comes_from():

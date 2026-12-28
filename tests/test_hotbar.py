@@ -1,8 +1,9 @@
 import types
+from pathlib import Path
 
 import pytest
 
-from modules.macro import core
+from modules.macro import core, inventory
 from modules.macro.hotbar import INVENTORY_RETRY_SECS, activitySeconds, inventoryItemName
 from modules.misc import settingsManager
 from modules.misc.macro_profile import MacroProfileStore
@@ -43,6 +44,7 @@ def makeMacro(**settings):
     host.canUseSproutBeanSlot = lambda slot: True
     host.questMenuOpen = False
     host.hotbarLock = core.threading.Lock()
+    host.hotbarPressWaiting = False
     host.inventoryTimersCheckedAt = 0
     host.inventoryRetryAt = {}
     return host
@@ -528,3 +530,125 @@ def test_request_materials_only_contacts_enabled_alts(monkeypatch):
     monkeypatch.setattr(sync, "_post_command", lambda url, message: sent.append((url, message)))
     sync.request_materials()
     assert sent == [("first", "?materials"), ("field", "?materials")]
+
+
+@pytest.fixture
+def itemHost(monkeypatch, pressed):
+    def make(**settings):
+        host = makeMacro(**settings)
+        host.keyboard = types.SimpleNamespace(press=pressed.append)
+        host.checkPauseAndWait = lambda: False
+        host.searched = []
+        host.useItemInInventory = lambda name: host.searched.append(name) or True
+        return host
+    monkeypatch.setattr(inventory, "is_stopped", lambda: False)
+    monkeypatch.setattr(inventory, "is_paused", lambda: False)
+    monkeypatch.setattr(inventory, "time", types.SimpleNamespace(time=lambda: 5.0, sleep=lambda secs: None))
+    return make
+
+
+def test_an_item_in_a_hotbar_slot_is_pressed_instead_of_searched_for(itemHost, pressed):
+    host = itemHost(hotbar5_item="whirligig")  # Use When stays on never
+    assert host.useItem("whirligig") is True
+    assert pressed == ["5"] and host.searched == []
+    assert host._loadHotbarTimings()[5] == 5.0
+
+
+@pytest.mark.parametrize("settings", [{}, {"hotbar5_item": "glitter"},
+                                      {"hotbar5_item": "whirligig", "hotbar5_from_inventory": True}])
+def test_an_item_with_no_hotbar_slot_comes_from_the_inventory(itemHost, pressed, settings):
+    host = itemHost(**settings)
+    assert host.useItem("whirligig") is True
+    assert pressed == [] and host.searched == ["whirligig"]
+
+
+def test_a_stop_presses_no_hotbar_slot(itemHost, pressed):
+    host = itemHost(hotbar5_item="whirligig")
+    host.checkPauseAndWait = lambda: True
+    assert host.useItem("whirligig") is False and pressed == []
+
+
+@pytest.mark.parametrize("slot, settings, used", [
+    (0, {}, 0),
+    (0, {"hotbar2_item": "glitter"}, 2),
+    (4, {"hotbar2_item": "glitter"}, 4),
+])
+def test_glitter_set_to_the_inventory_still_uses_its_hotbar_slot(itemHost, pressed, slot, settings, used):
+    host = itemHost(**settings)
+    assert host.useGlitterFromSlot(slot) == used
+    assert pressed == ([str(used)] if used else [])
+    assert host.searched == ([] if used else ["glitter"])
+
+
+def test_a_needed_press_and_the_slot_timer_do_not_overlap(itemHost, pressed):
+    """The press waits for the background thread, and saves its time before that thread can look again."""
+    host = itemHost(hotbar5_item="whirligig")
+    locked = []
+    host.keyboard.press = lambda key: locked.append(host.hotbarLock.locked())
+    host.pressHotbarSlot("5")
+    assert locked == [True] and not host.hotbarLock.locked()
+    assert host._loadHotbarTimings()[5] == 5.0
+
+
+def test_a_stop_while_waiting_for_the_lock_presses_nothing(itemHost, pressed, monkeypatch):
+    host = itemHost(hotbar5_item="whirligig")
+    stopped = []
+    monkeypatch.setattr(inventory, "is_stopped", lambda: bool(stopped))
+    host.checkPauseAndWait = lambda: bool(stopped)
+
+    class Lock:
+        def __enter__(self):
+            stopped.append(True)
+
+        def __exit__(self, *error):
+            return False
+
+    host.hotbarLock = Lock()
+    assert host.useItem("whirligig") is False and pressed == []
+
+
+def test_due_slots_give_way_to_a_press_the_macro_needs(clock, pressed):
+    host = makeMacro(**{f"hotbar{slot}_{key}": value for slot in (1, 2) for key, value in
+                        {"use_when": "always", "item": "glue"}.items()})
+    host.hotbarPressWaiting = True
+    host.useHotbar()
+    assert pressed == []
+    host.hotbarPressWaiting = False
+    host.useHotbar()
+    assert pressed == ["1", "1", "2", "2"]
+
+
+@pytest.mark.parametrize("settings, remaining, short", [
+    ({"hotbar4_item": "red extract"}, 10, True),   # nothing left in the slot
+    ({"hotbar4_item": "red extract"}, 7, False),
+    ({}, 10, False),
+])
+def test_a_quest_backs_off_when_its_hotbar_slot_did_nothing(itemHost, monkeypatch, settings, remaining, short):
+    host = itemHost(quest_use_extracts=True, **settings)
+    host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
+    host.questItemUses, host.questItemShort, host.questHotbarUses = {}, {}, {}
+    quest = ("red bear", "title", ["use_10_redextract"], ["incomplete"])
+    host.recordQuestObjectives(*quest, [10])
+    [row] = host.questObservations["red bear"]
+    monkeypatch.setattr(host, "pendingQuestObjectives", lambda kind: [row])
+    host.useQuestItems("gather")
+    host.questObservations["red bear"] = None  # a live read clears this first
+    host.recordQuestObjectives(*quest, [None])  # a count that couldn't be read says nothing
+    host.recordQuestObjectives(*quest, [remaining])
+    assert (row["id"] in host.questItemShort) is short
+
+
+@pytest.mark.parametrize("settings, slot", [
+    ({"hotbar5_item": "gumdrops"}, "5"),
+    ({"glue_dispenser_use_gumdrop_slot": True, "goo_slot": 3, "hotbar5_item": "gumdrops"}, "3"),
+    ({}, None),
+])
+def test_the_glue_dispenser_uses_the_gumdrops_hotbar_slot(itemHost, pressed, settings, slot):
+    host = itemHost(**settings)
+    host.keyboard = types.SimpleNamespace(press=pressed.append, **{name: lambda *args: None for name in
+                                          ("slowPress", "keyDown", "keyUp", "walk")})
+    host.findItemInInventory = lambda name: host.searched.append(name)
+    path = Path(__file__).parents[1] / "paths/collect/glue_dispenser.py"
+    exec(path.read_text(encoding="utf-8"), {"self": host, "sleep": lambda secs: None, "time": inventory.time})
+    assert pressed == ([slot] if slot else [])
+    assert host.searched == ([] if slot else ["gumdrops"])

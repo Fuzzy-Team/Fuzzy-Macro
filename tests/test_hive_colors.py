@@ -111,3 +111,11 @@ def test_save_token_ranking_refuses_corrupt_or_non_dict_file(tmp_path, monkeypat
         assert path.read_text(encoding="utf-8") == bad
         # Non-strict display reads still fall back to defaults.
         assert isinstance(settingsManager.loadFuzzyAITokenRankings(), dict)
+
+
+def test_no_hive_colour_drops_a_loot_token():
+    script = (GATHER_JS.parents[1] / "ai-tokens.js").read_text(encoding="utf-8")
+    loot = set(re.findall(r'"([^"]+)"', script.split("const LOOT_TOKENS = [")[1].split("];")[0]))
+    assert loot
+    for color in ("all", *hive_colors.HIVE_COLORS):
+        assert not loot & set(hive_colors.ignored_for_hive("", color).split(","))

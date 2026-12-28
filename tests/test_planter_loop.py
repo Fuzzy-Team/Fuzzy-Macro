@@ -3,6 +3,7 @@ import ast
 import datetime
 import json
 import time as real_time
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +11,7 @@ import pytest
 import modules.macro_loop as macro_loop
 from modules.macro import planter_bonus_loot, planter_plan
 from modules.misc import planter_clock, settingsManager
+from modules.quest_planning import make_quest_objectives
 from test_macro_loop_skip import _make_stub_macro, _StopAfterPasses
 
 HOUR = 3600
@@ -33,7 +35,9 @@ def test_a_bonus_planter_in_a_set_time_slot_grows_in_full(monkeypatch, tmp_path,
         "fields": ["sunflower"], "fields_enabled": [False], "planters_mode": 2,
         "auto_max_planters": 1, "auto_planter_candy": True, "auto_planter_paper": True,
         "auto_field_stump": True, "auto_field_sunflower": True, "auto_field_dandelion": True,
-        "auto_priority_0_nectar": "motivating", "auto_priority_0_min": 90,
+        # the first planter goes in another field, so the bonus one isn't slowed by a used field
+        "auto_priority_0_nectar": "satisfying", "auto_priority_0_min": 90,
+        "auto_priority_2_nectar": "motivating",
         "auto_planters_collect_auto": False, "auto_planters_collect_full": True,
         "planter_slot1_schedule": schedule, "planter_slot1_times": "12:00",
         "planter_bonus_loot": False,
@@ -115,6 +119,41 @@ def _run_passes(monkeypatch, tmp_path, settings, count, detector, now=None, **me
 
     with pytest.raises(_StopAfterPasses):
         macro_loop._run_macro(status, None, update_gui, run, skip_task)
+
+
+@pytest.mark.parametrize("due", [False, True], ids=["empty", "harvest-and-replace"])
+def test_ready_sprouts_leave_spare_time_for_planters(monkeypatch, tmp_path, due):
+    from modules.macro import macro, planters, sprouts
+
+    now = [real_time.time()]
+    settings = {
+        **settingsManager.getDefaultProfileSettings(),
+        "task_list": ["planters", "collect_sprouts"], "planters_mode": 1,
+        "planter_slot1_rule": "leftover", "cycle1_1_planter": "paper", "cycle1_1_field": "clover",
+        "manual_planters_collect_full": False, "manual_planters_collect_every": 1,
+    }
+    actions = []
+    monkeypatch.setattr(planters, "is_stopped", lambda: False)
+    methods = {name: method for name, method in vars(sprouts.SproutMixin).items() if not name.startswith("__")}
+
+    def run():
+        _run_passes(monkeypatch, tmp_path, settings, 1, {"getNectars": lambda: [0.0] * 5}, now=now,
+                    timingSnapshot=macro.timingSnapshot, questWantsCollect=lambda self, item: False,
+                    placePlanterInCycle=macro.placePlanterInCycle, directPath=lambda self, field: False,
+                    sproutBeansUsed=0,
+                    placePlanter=lambda self, planter, field, glitter: actions.append(("place", field)) or True,
+                    collectPlanter=lambda self, planter, field: actions.append(("harvest", field)) or True,
+                    gather=lambda self, field, override: actions.append(("gather", field)), **methods)
+
+    if due:
+        run()
+        now[0] = settingsManager.loadUserLiteral("manualplanters.txt")["harvestTimes"][0] + 1
+        actions.clear()
+    settings["sprouts_enable"] = True
+    run()
+    expected = [("harvest", "clover")] if due else []
+    assert actions == expected + [("place", "clover"), ("gather", "sunflower")]
+    assert settingsManager.loadUserLiteral("manualplanters.txt")["harvestTimes"][0] == now[0] + HOUR
 
 
 def test_a_short_planter_file_does_not_stop_a_protect_nectar_slot(monkeypatch, tmp_path):
@@ -343,3 +382,177 @@ def test_planter_timers_cleared_during_a_trip_stay_cleared(monkeypatch, tmp_path
     onDisk.append(ast.literal_eval(file.read_text())["planters"])
     others = ["", ""] if cleared else ["tacky", "candy"]
     assert onDisk[0] == [("paper" if trip == "place" else ""), *others]
+
+
+def _run_brown_bear_row(monkeypatch, tmp_path, action, mode, settings, title="brown bear's stockings", **methods):
+    """Three passes with one unfinished Beesmas row as the only quest work."""
+    settings = {**settingsManager.getDefaultProfileSettings(), "fields_enabled": [False], "bees": 50,
+                "brown_bear_quest": True, "macro_mode": mode, **settings}
+    rows = make_quest_objectives("brown bear", title, [action], ["incomplete"], [5])
+
+    def findQuest(self, name, **_kwargs):
+        self.questCards[name], self.questObservations[name] = {True: [action]}, rows
+        return [action]
+
+    def start(self):
+        self.manualQuestNotices, self.questItemShort, self.questCollectBackoff = {}, {}, {}
+        self.questVicHopped = self.questMenuOpen = False
+        self.buffDetector = SimpleNamespace(nectars=list(planter_plan.nectarNames), screenshotBuffArea=lambda: None,
+                                            getNectar=lambda *_args: 0.0, getNectars=lambda: [0.0] * 5)
+
+    _run_passes(monkeypatch, tmp_path, settings, 3, {}, **{
+        "start": start, "findQuest": findQuest, "getNewQuest": lambda self, *_args: [action],
+        "captureQuestScreenshots": lambda self, **_kwargs: [], "pendingQuestRows": lambda self, name: [action],
+        "questItemIsShort": lambda self, row: row in self.questItemShort, "questItemsLeft": lambda self, row: 5,
+        "pendingQuestObjectives": lambda self, kind: [
+            row for row in rows if row["kind"] == kind and row["id"] not in self.questItemShort],
+        "questWantsCollect": lambda self, name: False, "directPath": lambda self, *_args: False,
+        "noteWork": lambda self, *_args: None, **methods})
+
+
+@pytest.mark.parametrize("mode", ["normal", "quest"])
+def test_satisfying_nectar_uses_the_auto_planters(monkeypatch, tmp_path, mode):
+    placed = []
+    _run_brown_bear_row(monkeypatch, tmp_path, "nectar_satisfying", mode, {
+        "task_priority_order": ["planters"], "planters_mode": 2, "auto_max_planters": 1, "auto_planter_paper": True,
+    }, placePlanter=lambda self, name, field, *_args: placed.append((name, field)) or True)
+    assert placed[0][1] in ("pumpkin", "sunflower", "pineapple")
+
+
+def test_a_planter_held_by_its_rules_does_not_end_a_quest_cooldown_gather(monkeypatch, tmp_path):
+    (tmp_path / "auto_planters.json").write_text(json.dumps({"planters": [
+        {"planter": "paper", "field": "clover", "harvest_time": 1, "nectar": "invigorating"}]}))
+    profile = {"profile": "p", "settings": {}, "fields": {}}
+    monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: profile)
+    ended = []
+
+    def gather(self, _field, _settings, _objective, stopWhen):
+        self._loadedProfile = profile
+        self.night = False
+        ended.append(stopWhen())
+        self.night = True
+        ended.append(stopWhen())
+        self.night = False
+
+    _run_brown_bear_row(monkeypatch, tmp_path, "nectar_satisfying", "quest", {
+        "task_priority_order": ["planters"], "planters_mode": 2, "auto_max_planters": 1, "auto_planter_paper": True,
+        "cooldown_field": "rose", "task_rules": {"planters": {"when": "night"}},
+    }, now=[real_time.time()], gather=gather, timingSnapshot=lambda self: nullcontext(),
+        captureQuestScreenshots=lambda self, **_kwargs: self.fieldSettings.update(rose={}) or [])
+    assert ended[:2] == [False, True]
+
+
+@pytest.mark.parametrize("mode", ["normal", "quest"])
+@pytest.mark.parametrize("item, crafts", [("field dice", [("field dice", 5)]), ("none", [])])
+def test_a_quest_crafts_once_and_only_the_chosen_item(monkeypatch, tmp_path, mode, item, crafts):
+    made = []
+    _run_brown_bear_row(monkeypatch, tmp_path, "loot_5_field dice", mode, {
+        "task_priority_order": ["quest_brown_bear"], "quest_blender_item": item,
+    }, blender=lambda self, _data, craft=None: made.append(craft))  # a craft that never starts
+    assert made == crafts
+
+
+@pytest.mark.parametrize("loot, trips", [(True, 1), (False, 0)])
+def test_quest_mode_visits_mondo_for_micro_converters(monkeypatch, tmp_path, loot, trips):
+    visits = []
+    _run_brown_bear_row(monkeypatch, tmp_path, "loot_5_micro-converter", "quest", {
+        "task_priority_order": [], "mondo_buff": True, "mondo_buff_loot": loot,
+    }, hasMondoRespawned=lambda self: not visits, collectMondoBuff=lambda self: visits.append(1),
+        location=property(lambda self: "spawn", lambda self, _value: None))  # at the hive there is no reset to check after
+    assert len(visits) == trips
+
+
+@pytest.mark.parametrize("beans", [0, 1])
+def test_quest_mode_gathers_while_there_is_no_sprout_to_plant(monkeypatch, tmp_path, beans):
+    profile = {"profile": "p", "settings": {}, "fields": {}}
+    monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: profile)
+    ran = []
+    _run_brown_bear_row(monkeypatch, tmp_path, "collect_sprouts", "quest", {
+        "task_priority_order": [], "sprouts_enable": True, "cooldown_field": "rose",
+    }, sproutBeansReady=lambda self: beans, collectSprouts=lambda self: ran.append("sprouts"),
+        gather=lambda self, *_args: ran.append("gather"),
+        captureQuestScreenshots=lambda self, **_kwargs: self.fieldSettings.update(rose={}) or [])
+    assert set(ran) == ({"sprouts"} if beans else {"gather"})
+
+
+def test_two_givers_wanting_sprouts_get_one_trip_a_pass(monkeypatch, tmp_path):
+    trips, passes = [], []
+
+    def findQuest(self, name, **_kwargs):
+        if name == "brown bear":
+            passes.append(1)
+        self.questCards[name] = {True: ["collect_sprouts"]}
+        self.questObservations[name] = make_quest_objectives(
+            name, "brown bear's stockings", ["collect_sprouts"], ["incomplete"], [5])
+        return ["collect_sprouts"]
+
+    _run_brown_bear_row(monkeypatch, tmp_path, "collect_sprouts", "quest", {
+        "task_priority_order": [], "sprouts_enable": True, "polar_bear_quest": True,
+    }, findQuest=findQuest, sproutBeansReady=lambda self: 1, collectSprouts=lambda self: trips.append(len(passes)))
+    assert len(trips) == len(set(trips)) > 0
+
+
+def test_quest_mode_leaves_the_ant_challenge_alone_while_out_of_passes(monkeypatch, tmp_path):
+    trips = []
+
+    def antChallenge(self):
+        trips.append(1)
+        self.questCollectBackoff["ant_challenge"] = real_time.time()
+
+    _run_brown_bear_row(monkeypatch, tmp_path, "kill_10_fireant", "quest", {
+        "task_priority_order": [], "ant_challenge": True}, title="rampage", antChallenge=antChallenge)
+    assert trips == [1]
+
+
+def test_a_quest_set_aside_for_an_hour_is_handed_in_after_it(monkeypatch, tmp_path):
+    visits = []
+    _run_brown_bear_row(monkeypatch, tmp_path, "collect_sprouts", "quest", {"task_priority_order": []},
+                        pendingQuestRows=lambda self, _name: [],  # the hour ended after the first read
+                        sproutBeansReady=lambda self: 0,
+                        hourlyReport=SimpleNamespace(addHourlyStat=lambda *_args: None),
+                        getNewQuest=lambda self, _name, submitting: visits.append(submitting) or ["collect_sprouts"],
+                        location=property(lambda self: "spawn", lambda self, _value: None))  # idle, so the read is kept
+    assert True in visits
+
+
+@pytest.mark.parametrize("wanted", [True, False])
+def test_the_wind_shrine_only_ends_a_quest_cooldown_gather_while_a_row_can_donate(monkeypatch, tmp_path, wanted):
+    profile = {"profile": "p", "settings": {}, "fields": {}}
+    monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: profile)
+    ended = []
+
+    def gather(self, _field, _settings, _objective, stopWhen):
+        self._loadedProfile = profile
+        self.collectCooldowns = {"wind_shrine": 1}
+        self.questWantsCollect = lambda name: wanted and name == "wind_shrine"
+        ended.append(stopWhen())
+        self.questWantsCollect = lambda _name: False
+
+    _run_brown_bear_row(monkeypatch, tmp_path, "donate_*", "quest", {
+        "task_priority_order": [], "wind_shrine": True, "quest_donate_wind_shrine": True, "cooldown_field": "rose",
+    }, now=[real_time.time()], gather=gather, timingSnapshot=lambda self: nullcontext(), beesmasSkips=lambda self, _name: False,
+        captureQuestScreenshots=lambda self, **_kwargs: self.fieldSettings.update(rose={}) or [])
+    assert set(ended) == {wanted}
+
+
+@pytest.mark.parametrize("mode, tasks, due", [
+    ("quest", ["planters"], True), ("normal", ["planters", "quest_brown_bear"], True), ("normal", ["planters"], False),
+])
+def test_a_due_hand_in_ends_a_cooldown_gather_only_if_it_can_be_made(monkeypatch, tmp_path, mode, tasks, due):
+    profile = {"profile": "p", "settings": {}, "fields": {}}
+    monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: profile)
+    ended = []
+
+    def gather(self, _field, _settings, _objective, stopWhen):
+        self._loadedProfile = profile
+        self.pendingQuestRows = lambda _name: ["collect_sprouts"]
+        ended.append(stopWhen())
+        self.pendingQuestRows = lambda _name: []
+        ended.append(stopWhen())
+        self.pendingQuestRows = lambda _name: ["collect_sprouts"]
+
+    _run_brown_bear_row(monkeypatch, tmp_path, "collect_sprouts", mode, {
+        "task_list": tasks, "task_priority_order": tasks, "cooldown_field": "rose",
+    }, now=[real_time.time()], gather=gather, timingSnapshot=lambda self: nullcontext(), sproutBeansReady=lambda self: 0,
+        captureQuestScreenshots=lambda self, **_kwargs: self.fieldSettings.update(rose={}) or [])
+    assert ended[:2] == [False, due]

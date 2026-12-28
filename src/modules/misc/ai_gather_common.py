@@ -1584,6 +1584,9 @@ def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None):
     finally:
         for key in reversed(keys):
             keyboard.keyUp(key, False)
+    # tileWait takes off a 1/8 stud head start, which isn't progress when the move never started.
+    if not finished and keyboard.walkLeft >= tiles * 4 - 1 / 8:
+        return 0.0, True
     # Stop can arrive on the final sleep or while releasing the keys.
     return tiles - keyboard.walkLeft / 4, not finished or is_stopped()
 
