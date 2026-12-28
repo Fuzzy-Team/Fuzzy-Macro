@@ -1213,6 +1213,35 @@ def test_a_setting_changed_from_discord_shows_in_the_app(discord_app, monkeypatc
     assert discord_app.updateGUI.value == (0 if save_fails else 1)
 
 
+@pytest.mark.parametrize("command,key,updated,confirmation", [
+    (("field", "clover", "true"), "fields_enabled", [True, True, False], "✅ Enabled field: Clover"),
+    (("field", "rose", "false"), "fields_enabled", [False, False, False], "✅ Disabled field: Rose"),
+    (("macromode", "field"), "macro_mode", "field", "🔄 Macro mode set to Field!\n✅ Successfully updated macro_mode to field"),
+], ids=["enable", "disable", "mode"])
+@pytest.mark.parametrize("save_fails", [False, True], ids=["saved", "failed"])
+def test_command_reply_and_cache_match_the_save(discord_app, monkeypatch, command, key, updated, confirmation, save_fails):
+    from modules.discord_bot import discordBot
+
+    settingsManager.saveProfileSetting("fields", ["rose", "clover", "sunflower"])
+    settingsManager.saveProfileSetting("fields_enabled", [True, False, False])
+    before = settingsManager.loadAllSettings()[key]
+    cached = discordBot.get_cached_settings()
+    if save_fails:
+        def fail(setting, value):
+            raise PermissionError(13, "Permission denied", "/Users/private/profiles/test/.macro_profile_123.tmp")
+        monkeypatch.setattr(settingsManager, "saveGeneralSetting", fail)
+
+    response = discord_app.command(*command)
+
+    failure = "❌ Could not save the field setting." if key == "fields_enabled" else "❌ Could not save the macro mode."
+    response.send_message.assert_awaited_once_with(failure if save_fails else confirmation)
+    assert discord_app.updateGUI.value == (0 if save_fails else 1)
+    if save_fails:
+        assert cached[key] == before
+    expected = before if save_fails else updated
+    assert discordBot.get_cached_settings()[key] == settingsManager.loadAllSettings()[key] == expected
+
+
 def test_the_settings_panel_refreshes_the_app(discord_app):
     home = discord_app.command("settings").send_message.await_args.kwargs["view"]
     pages = {}
