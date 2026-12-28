@@ -48,7 +48,7 @@ def load_scheduler(clock, sleeps):
         "_parseRejoinAtTime", "hasScheduledRejoinArrived", "_joinErrorFromText", "_applyJoinError",
     }, dict(datetime=FixedDatetime, timezone=timezone, re=re, time=SimpleNamespace(sleep=sleeps.append),
             mouse=SimpleNamespace(mouseUp=lambda: None), keyboard=SimpleNamespace(releaseMovement=lambda: None),
-            is_stopped=lambda: False))
+            is_stopped=lambda: False, _joinScreenshot=lambda macro: None))
     timing = methods("macro/core.py", "macro", {"getTiming", "saveTiming", "hasRespawned"},
                      dict(settingsManager=settingsManager, time=SimpleNamespace(time=clock, sleep=sleeps.append)))
 

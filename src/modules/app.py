@@ -159,6 +159,8 @@ def runApp(macroTarget):
     run = multiprocessing.Value('i', 3, lock=False)
     # The macro process that is about to stop itself. It sets this before it waits for its last messages to be sent.
     stoppingPid = multiprocessing.Value('i', 0, lock=False)
+    # 1 while a rejoin waits for the user to sign in to Roblox, maybe with a code from another app
+    signInPending = multiprocessing.Value('i', 0, lock=False)
     gui.setRunState(3)
     logRepeats = app_log.Repeats()
     recentLogs = manager.list()  # Shared list to store recent log entries for discord bot
@@ -433,9 +435,9 @@ def runApp(macroTarget):
         # "rejoining", which would hide this one's disconnects
         disconnectDetected = robloxConfirmedClosed = False
         robloxPlayingChecks = 0
-        stoppingPid.value = 0
+        stoppingPid.value = signInPending.value = 0
         status.value = ""
-        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer), kwargs={"stoppingPid": stoppingPid}, daemon=True)
+        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, signInPending), kwargs={"stoppingPid": stoppingPid}, daemon=True)
         proc.start()
         diagnostics.labelProcess(proc.pid, "macro")
         if sys.platform == "darwin":
@@ -908,7 +910,8 @@ def runApp(macroTarget):
             # Check for resume (transition from paused to running)
             if prevRunState == 6 and run_value == 2:
                 try:
-                    appManager.openApp("Roblox")
+                    if virtual_display.active() or not signInPending.value:
+                        appManager.openApp("Roblox")
                 except Exception:
                     pass
                 if virtual_display.active():
