@@ -5,6 +5,7 @@ import modules.screen.ocr as ocr
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time
 from modules.logging import terminal
 from modules.macro.game_data import startLocationDimensions
+from modules.misc.settings_defaults import hotbar_slot_for
 
 
 # The "(from <field>)" note on a loot line names where the item came from, never a
@@ -172,7 +173,7 @@ class AFBMixin:
             time.sleep(0.5)
             if is_stopped():
                 return False
-            self.keyboard.press(str(glitterslot))
+            self.pressHotbarSlot(glitterslot)
 
         if is_stopped():
             return False
@@ -363,8 +364,8 @@ class AFBMixin:
         rebuff = self.setdat["AFB_rebuff"]
         dice = self.setdat["AFB_dice"]
         glitter = self.setdat["AFB_glitter"]
-        diceslot = self.setdat["AFB_slotD"]
-        glitterslot = self.setdat["AFB_slotG"]
+        diceslot = self.setdat["AFB_slotD"] or hotbar_slot_for(self.setdat, dice)
+        glitterslot = self.setdat["AFB_slotG"] or hotbar_slot_for(self.setdat, "glitter")
         if not glitter:
             self.AFBglitter = False
             self.cAFBglitter = False
@@ -451,7 +452,7 @@ class AFBMixin:
                                 if is_stopped():
                                     return failedExit()
                         else:
-                            self.keyboard.press(str(diceslot))
+                            self.pressHotbarSlot(diceslot)
 
                         deadline = time.monotonic() + 15
                         while True:

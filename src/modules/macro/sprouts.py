@@ -1,7 +1,7 @@
 import re
 from datetime import datetime
 import modules.misc.settingsManager as settingsManager
-from modules.controls.sleep import INTERRUPT_STICKER_SPROUT, pause_aware_time as time
+from modules.controls.sleep import INTERRUPT_STICKER_SPROUT, is_stopped, pause_aware_time as time
 from modules.macro.game_data import (
     SPROUT_BASE_TOKEN_PRIORITY,
     SPROUT_FIELD_TOKEN_PRIORITY,
@@ -92,6 +92,10 @@ class SproutMixin:
 
     def stickerSproutReady(self):
         if not self.setdat.get("sticker_sprout_watch", False):
+            return False
+        # The cooldown starts when the trip ends, so a trip in progress would otherwise be ready again
+        # and a second announcement would interrupt or re-enter it.
+        if getattr(self, "stickerSproutTripActive", False):
             return False
         cooldownReady = self.hasRespawned("sticker_sprout", self.collectCooldowns.get("sticker_sprout", 3*60*60))
         if not cooldownReady:
@@ -247,26 +251,47 @@ class SproutMixin:
     def collectStickerSprout(self):
         if not self.stickerSproutReady():
             return False
-        gatherMinutes = _clampedInt(self.setdat, "sticker_sprout_gather_minutes", 8, 1, 30)
-        timingAnchor = self.stickerSproutTimingAnchor()
-        self.stickerSproutDetectedAt = 0
-        self.stickerSproutInterruptRequested = False
-        settingsManager.saveSettingFile("sticker_sprout", timingAnchor, settingsManager.getUserDataPath("timings.txt"))
-        noteWork = getattr(self, "noteWork", None)
-        if callable(noteWork):
-            noteWork("sticker_sprout")
-        self.logger.webhook(
-            "Sticker Sprout",
-            f"Travelling to Hive Hub to collect for {gatherMinutes} minutes",
-            "light green",
-            "screen",
-            ping_category="ping_sticker_events",
-            route_category="activities",
-        )
-        self.gather("hive hub", {
-            "mins": gatherMinutes,
-            "infinite_gather": False,
-            "backpack": 100,
-            "return": "rejoin",
-        })
-        return True
+        # The trip is decided here, so a second announcement must not interrupt or re-enter it while the
+        # note and the travel message are still going out.
+        self.stickerSproutTripActive = True
+        stopped = False
+        # Replaced below by the schedule or detection anchor; reading that anchor is the only thing that
+        # can fail before the trip, and the cooldown still has to be written when it does.
+        timingAnchor = time.time()
+        try:
+            gatherMinutes = _clampedInt(self.setdat, "sticker_sprout_gather_minutes", 8, 1, 30)
+            timingAnchor = self.stickerSproutTimingAnchor()
+            self.stickerSproutInterruptRequested = False
+            noteWork = getattr(self, "noteWork", None)
+            if callable(noteWork):
+                noteWork("sticker_sprout")
+            self.logger.webhook(
+                "Sticker Sprout",
+                f"Travelling to Hive Hub to collect for {gatherMinutes} minutes",
+                "light green",
+                "screen",
+                ping_category="ping_sticker_events",
+                route_category="activities",
+            )
+            self.gather("hive hub", {
+                "mins": gatherMinutes,
+                "infinite_gather": False,
+                "backpack": 100,
+                "return": "rejoin",
+            })
+            stopped = is_stopped()
+        finally:
+            # A Stop can also surface as an exception, so the state is read again as the trip ends.
+            stopped = stopped or is_stopped()
+            # Only a Stop leaves the cooldown open: a finished trip, a Skip and an error all start it as
+            # before, so they cannot repeat the trip. A stop ends with the sprout still on the field, and
+            # starting the cooldown would skip it for the next 3 hours.
+            try:
+                if not stopped:
+                    settingsManager.saveSettingFile("sticker_sprout", timingAnchor, settingsManager.getUserDataPath("timings.txt"))
+                    self.stickerSproutDetectedAt = 0
+            finally:
+                # Released even when the cooldown write fails, so a sprout that could not be recorded
+                # can still be read again instead of being locked out for the life of the macro.
+                self.stickerSproutTripActive = False
+        return not stopped

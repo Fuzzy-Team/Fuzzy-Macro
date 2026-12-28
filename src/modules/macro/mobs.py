@@ -142,6 +142,7 @@ class MobMixin:
                 # Go back for the buff after a death, up to 3 times (deathRetries counts them).
                 if deathRetries >= 3:
                     self.logger.webhook("", "Mondo: died 3 times, giving up on this buff", "red")
+                    self.saveTiming("mondo") # otherwise it is still due, and the tries start over
                     self.clear_task_status()
                     return
                 self.collectMondoBuff(deathRetries=deathRetries + 1)
@@ -358,8 +359,10 @@ class MobMixin:
 
     def lootBySight(self, field):
         """Collect a kill's drops by walking to the tokens Fuzzy AI Gather sees, until none are left. Returns False
-        (nothing walked or nothing seen) when the token model isn't installed or no token shows up, so the fixed
-        loot walk runs instead. Ends with mobRunStatus "done" once it has collected what it saw."""
+        (nothing walked or nothing seen) when AI loot is off, the token model isn't installed, or no token shows up,
+        so the fixed loot walk runs instead. Ends with mobRunStatus "done" once it has collected what it saw."""
+        if not self.setdat.get("bug_run_ai_loot", True):
+            return False
         from modules.misc import ai_gather_common as agc
         if not any((agc.MODEL_DIR / name).exists() for name in ("token_detection_standard.onnx", "token_detection_standard.mlmodelc")):
             return False

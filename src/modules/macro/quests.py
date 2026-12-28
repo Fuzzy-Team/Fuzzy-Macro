@@ -10,6 +10,7 @@ from PIL import Image
 from difflib import SequenceMatcher
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
+from modules.misc.settings_defaults import hotbar_slot_for
 import modules.screen.ocr as ocr
 from modules import bitmap_matcher
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep, wait_while_paused
@@ -234,6 +235,13 @@ class QuestMixin:
         observations = make_quest_objectives(giver, title, actions, statuses, remaining)
         if petalQuest and identified:
             observations = [observations[row] for row in identified]
+        # A hotbar press can't show that the slot is empty, but a count that didn't move does
+        hotbarUses = getattr(self, "questHotbarUses", {})
+        for row in observations:
+            if row["id"] not in hotbarUses or (row["status"] != "complete" and row["remaining"] is None):
+                continue
+            if hotbarUses.pop(row["id"]) == row["remaining"] and row["status"] == "incomplete":
+                self.questItemShort[row["id"]] = time.time()
         self.questObservations[giver] = observations
         # A progress check of one card must not reset item counts for its neighbour.
         for key in [key for key in self.questItemUses if key[0] == giver
@@ -300,10 +308,12 @@ class QuestMixin:
                 continue
             used = 0
             for _ in range(self.questItemsLeft(objective)):
-                if not self.useItemInInventory(name):
+                if not self.useItem(name):
                     self.questItemShort[objective["id"]] = time.time()
                     break
                 used += 1
+            if used and objective["remaining"] is not None and hotbar_slot_for(self.setdat, name):
+                self.questHotbarUses.setdefault(objective["id"], objective["remaining"])
             self.questItemUses[objective["id"]] = self.questItemUses.get(objective["id"], 0) + used
             if used:
                 self.logger.webhook("", f"Used {used} {name} for {objective['giver'].title()}", "bright green",
@@ -336,18 +346,24 @@ class QuestMixin:
             idle = 0
             while (objective and objective["status"] == "incomplete" and objective["remaining"] is not None and idle < 5
                    and time.time() < deadline and not is_stopped()):
-                # Find the beans once and use a batch, so each bean skips the inventory search.
-                with self.inventoryInteraction():
-                    spot = self._findItemInInventory(QUEST_ITEMS["jellybean"][0])
-                    if spot:
-                        for _ in range(max(1, min(15, objective["remaining"]))):
-                            if not self.useItemInInventory(x=spot[0], y=spot[1], closeInventoryAfter=False):
-                                break
-                    # The search opens the inventory and leaves it open when no beans were found.
-                    self.toggleInventory("close")
-                if not spot:
-                    outOfBeans = True
-                    break
+                batch = max(1, min(15, objective["remaining"]))
+                if hotbar_slot_for(self.setdat, QUEST_ITEMS["jellybean"][0]):
+                    for _ in range(batch):
+                        if not self.useItem(QUEST_ITEMS["jellybean"][0]):
+                            break
+                else:
+                    # Find the beans once and use a batch, so each bean skips the inventory search.
+                    with self.inventoryInteraction():
+                        spot = self._findItemInInventory(QUEST_ITEMS["jellybean"][0])
+                        if spot:
+                            for _ in range(batch):
+                                if not self.useItemInInventory(x=spot[0], y=spot[1], closeInventoryAfter=False):
+                                    break
+                        # The search opens the inventory and leaves it open when no beans were found.
+                        self.toggleInventory("close")
+                    if not spot:
+                        outOfBeans = True
+                        break
                 time.sleep(2)
                 before = objective["remaining"]
                 objective = self.readQuestObjective(objective)
@@ -618,14 +634,15 @@ class QuestMixin:
                     # The menu was left at the normal quest
                     self.readWatchedQuestObjective(watchedObjective, reposition=True)
                 startedAt = time.time()
-                report = self.createLiveQuestProgressReport()
-                report.start(
-                    questGiver,
-                    objective,
-                    lambda: time.time() - startedAt,
-                    lambda: self.run is not None and self.run.value == 6,
-                    activity="Quest Progress",
-                )
+                report = self.createLiveQuestProgressReport() if self.liveQuestProgressReportEnabled() else None
+                if report:
+                    report.start(
+                        questGiver,
+                        objective,
+                        lambda: time.time() - startedAt,
+                        lambda: self.run is not None and self.run.value == 6,
+                        activity="Quest Progress",
+                    )
                 self.moveMouseToDefault()
                 self.logger.webhook(
                     "Live Quest Progress",
@@ -1853,6 +1870,11 @@ class QuestMixin:
             left = itemsLeft(text)
             if left is not None:
                 observedRemaining[row] = left
+                if objectives[row].startswith("feed_"):
+                    _, amount, item = objectives[row].split("_", 2)
+                    # A row below the title's screen would otherwise feed the whole amount in the catalog.
+                    if amount.isdigit() and 0 < left < int(amount):
+                        objectives[row] = f"feed_{left}_{item}"
             if index is not None:
                 # A call carrying the panel's position comes from the title's screen;
                 # rows read below it pass index=None.
