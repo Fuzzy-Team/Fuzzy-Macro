@@ -10,15 +10,18 @@ QUEST_GIVERS = ("polar bear", "brown bear", "black bear", "honey bee", "bucko be
                 "panda bear", "science bear", "mother bear", "onett", "spirit bear")
 # Givers with a fixed list of quests that ends: they are switched off after the last one.
 FIXED_LINE_GIVERS = ("panda bear", "science bear", "mother bear", "onett", "spirit bear")
-# Listed beside a giver's normal quest, so finishing one says nothing about where their line is
-BEESMAS_LINE_QUESTS = ("onett's yard art on the lid", "panda bear's snowbear", "science bear's beesmas lights")
+# Held beside a giver's normal quest, so finishing one says nothing about where their line is
+BEESMAS_QUESTS = ("onett's yard art on the lid", "panda bear's snowbear", "science bear's beesmas lights",
+                  "polar bear's beesmas feast", "brown bear's stockings", "black bear's honey wreath",
+                  "mother bear's gingerbread house", "bucko bee's snow machine", "riley bee's honeyday candles",
+                  "spirit bear's galentine's shrine")
 
 
 def empty_hand_in_switch_off(title, last_title, submitting, empty_count):
     """After a visit that brought no quest: "off" saves the giver off, "skip" leaves them for this run, None waits."""
     if submitting and title == last_title:
         return "off"
-    if (submitting and title in BEESMAS_LINE_QUESTS) or empty_count >= 3:
+    if (submitting and title in BEESMAS_QUESTS) or empty_count >= 3:
         return "skip"
     return None
 # Hive bees needed before a giver talks to you; givers above the config's bee count stay locked.
@@ -245,6 +248,8 @@ def objective_matches_text(action, text):
         # "Red Pollen from the Cactus Field" belongs to the field row, not the any-field colour row.
         return target in words and required in words and (kind == "pollengoo" or "from" not in words)
     if kind == "token":
+        if target == "honey" and not words & {"token", "from"}:
+            return False  # "Make 5,000 Honey" is not about Honey Tokens
         names = {"blueboost": ("blue", "boost"), "redboost": ("red", "boost"),
                  "blueability": ("blue", "ability"), "redability": ("red", "ability")}
         return set(names.get(target, (target,))).issubset(words)

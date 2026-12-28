@@ -133,7 +133,7 @@ def test_a_title_read_as_two_boxes_is_matched_whole(monkeypatch, macro):
 
 def test_half_a_beesmas_title_is_not_the_givers_own_quest(monkeypatch, macro):
     monkeypatch.setattr(quests.ocr, "ocrRead", splitTitle("Black Bear's", "Honey Wreath"))
-    assert macro.findQuest("black bear", questScreens=[screenAt(100)], logDetection=False) is None
+    assert macro.findQuest("black bear", questScreens=[screenAt(100)], logDetection=False, beesmas=False) is None
     assert "black bear" not in getattr(macro, "_last_quest_title", {})
 
 

@@ -29,7 +29,7 @@ def giver(monkeypatch, popupAfterDialog):
     macro.clickNo = clickNo
     macro.reset = lambda: events.append("reset")
     macro.setdat = {}
-    macro.findQuest = lambda questGiver: ["gather_clover"]
+    macro.findQuest = lambda questGiver, **kwargs: ["gather_clover"]
     return macro, events
 
 

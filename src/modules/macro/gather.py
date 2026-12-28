@@ -3,6 +3,7 @@ import os
 import threading
 import modules.controls.mouse as mouse
 from modules.logging import terminal
+from modules.quest_planning import BEESMAS_QUESTS
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
 from modules.misc.docs import guide
@@ -660,9 +661,11 @@ class GatherMixin:
         if questObjective and self.setdat.get("quest_progress_watch", False) and not isSproutGather:
             try:
                 questMenuKeptOpen = True
-                found = self.findQuest(questWatchGiver, keepQuestMenuOpen=True, logDetection=False)
+                found = self.findQuest(questWatchGiver, keepQuestMenuOpen=True, logDetection=False,
+                                       beesmas=questObjective["title"] in BEESMAS_QUESTS)
                 if found is None:
-                    found = self.findQuest(questWatchGiver, keepQuestMenuOpen=True, logDetection=False)
+                    found = self.findQuest(questWatchGiver, keepQuestMenuOpen=True, logDetection=False,
+                                           beesmas=questObjective["title"] in BEESMAS_QUESTS)
                 if found is None:
                     questMenuKeptOpen = False
                     self.questGatherOutcome = "unreadable"

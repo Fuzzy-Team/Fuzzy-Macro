@@ -421,6 +421,26 @@ def test_a_task_inserted_by_a_quest_ignores_its_rule_in_normal_mode(monkeypatch,
     assert calls == ([CLOCK] if quest_tasks else [])
 
 
+@pytest.mark.parametrize("normal, visits", [(None, 1), (["manual_a row"], 0)])
+def test_a_giver_holding_only_a_beesmas_quest_is_asked_for_a_normal_one_once(monkeypatch, tmp_path, normal, visits):
+    monkeypatch.setattr(macro_loop, "quest_giver_order", lambda _settings: ["panda bear"])
+    visited = []
+
+    def findQuest(self, giver, *args, **kwargs):
+        self.questCards = {giver: (normal, ["manual_b row"])}
+        return ["manual_b row"]
+
+    stubs = {
+        "findQuest": findQuest,
+        "getNewQuest": lambda self, giver, submitting: visited.append(submitting) or ["manual_b row"],
+        "captureQuestScreenshots": lambda self, **kwargs: None,
+    }
+    settings = {**_settings(["collect_wealth_clock"], {}), "macro_mode": "quest"}
+    stubs.update(questVicHopped=False, returnFromQuestVicHop=lambda self: None)
+    _run(monkeypatch, tmp_path, settings, passes=3, stubs=stubs, hooks={})
+    assert visited == [False] * visits
+
+
 def test_a_badge_scan_that_finds_it_done_does_not_count_a_run(monkeypatch, tmp_path):
     saved = {}
     settings = _settings(["badge_sunflower"], {"badge_sunflower": {"per_session": 1}}, sunflower_badge=True)

@@ -21,7 +21,7 @@ from modules.submacros.tadAltSync import PREP, PREP_BOOSTERS, broadcast_to_field
 from modules.quest_planning import (quest_giver_order, bee_locked_quest_givers, choose_quest_gather, is_gather_objective, allowed_fields,
                                     quest_uses_ant_challenge, kill_objective_mob, manual_objective_name, objective_allowed,
                                     FIXED_LINE_GIVERS, QUEST_BLENDER_SETTING, QUEST_VICIOUS_SETTING,
-                                    empty_hand_in_switch_off)
+                                    BEESMAS_QUESTS, empty_hand_in_switch_off)
 from modules.controls.sleep import (
     InterruptRequested,
     INTERRUPT_NONE,
@@ -836,13 +836,16 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 or all(row["status"] == "unknown" for row in rows):
             return
         names = [manual_objective_name(row["action"]) for row in rows]
-        notice = (rows[0]["title"], tuple(names))
+        title = " & ".join(dict.fromkeys(row["title"] for row in rows))
+        notice = (title, tuple(names))
         if macro.manualQuestNotices.get(questGiver) == notice:
             return
         macro.manualQuestNotices[questGiver] = notice
-        macro.logger.webhook(f"{questGiver.title()} - {rows[0]['title'].title()}",
+        macro.logger.webhook(f"{questGiver.title()} - {title.title()}",
                              "Waiting on you for:\n" + "\n".join(names), "light blue",
                              ping_category="ping_quests", route_category="quests")
+
+    askedForQuest = set()
 
     def handleQuest(questGiver, executeQuest=True, keepMenuOpen=False):
         nonlocal questScanScreens, questScanOcrCache, taskCompleted
@@ -858,10 +861,23 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             objectives = macro.findQuest(questGiver)
         questCache[questGiver] = objectives
         title = (getattr(macro, "_last_quest_title", {}) or {}).get(questGiver, "")
+        cards = getattr(macro, "questCards", {}).get(questGiver)
         if macro.setdat.get("ignore_petal_quests", False) and title in HARDCODED_PETAL_IGNORE_TITLES:
-            macro.questObservations[questGiver] = None
-            return [], []
-        if executeQuest and (objectives is None or not objectives) and canClaimTimedBearQuest(questGiver):
+            # Only the normal quest is the petal one; a Beesmas quest beside it is still worked on
+            rows = [row for row in (macro.questObservations.get(questGiver) or []) if row["title"] in BEESMAS_QUESTS]
+            macro.questObservations[questGiver] = rows or None
+            if not rows:
+                return [], []
+            objectives = (cards[1] if cards else None) or []
+            normalMissing = False
+        else:
+            # A Beesmas quest with no normal one beside it: ask the giver for one, once per run.
+            # Brown and Black Bear are asked again when their hour is up.
+            normalMissing = bool(cards and cards[0] is None and cards[1] is not None
+                                 and (questGiver in ("brown bear", "black bear") or questGiver not in askedForQuest))
+        if executeQuest and (not objectives or normalMissing) and canClaimTimedBearQuest(questGiver):
+            if normalMissing:
+                askedForQuest.add(questGiver)
             submitting = objectives == []
             taskCompleted = True
             freshQuestReads.clear()

@@ -1,5 +1,14 @@
 ==polar bear==
 
+-polar bear's beesmas feast
+gather_pumpkin
+manual_collect 2 hours of satisfying nectar
+manual_pop 10 puffshrooms in the pumpkin patch
+manual_pop 10 puffshrooms in the strawberry field
+manual_pop 1 rare puffshroom
+manual_collect 500 sunflower seeds
+manual_collect 10 gingerbread bears
+
 -spooky stew
 gather_spider
 gather_mushroom
@@ -103,6 +112,16 @@ kill_4_rhinobeetle
 
 ==bucko bee==
 
+-bucko bee's snow machine
+gather_bamboo
+manual_collect 1,000 snowflakes
+manual_catch 500 blue bloom petals
+manual_catch 100 cyan bloom petals
+manual_grow 50 bamboo shoots
+manual_collect 10 blue extracts from bamboo shoots
+manual_discover the explosively cool hive combo
+manual_discover the blue team go hive combo
+
 -abilities
 token_blueability
 
@@ -180,6 +199,16 @@ kill_5_rhinobeetle
 kill_3_mantis
 
 ==riley bee==
+
+-riley bee's honeyday candles
+gather_rose
+manual_collect 100 soft waxes
+manual_collect 1 hour of flame heat
+kill_10_fireant
+manual_defeat 500 brambles
+manual_collect 10 red extracts from the rosebud
+manual_discover the mischief maker hive combo
+manual_discover the red team go hive combo
 
 -abilities	
 token_redability
@@ -260,7 +289,25 @@ kill_3_scorpion
 -honey hunt
 token_honey
 
+==brown bear==
+
+-brown bear's stockings
+gather_clover
+manual_collect 500 ability tokens
+manual_collect 250 tokens from sprouts
+manual_collect 25 bitterberries
+manual_collect 5 field dice
+manual_collect 5 micro-converters
+
 ==black bear==
+
+-black bear's honey wreath
+manual_make 5,000 honey
+pollen_white
+manual_catch 25 bloom petals
+token_honey
+manual_collect 10 tokens from leaves
+manual_collect 10 snowflakes
 
 -just white
 pollen_white
@@ -1105,6 +1152,14 @@ kill_1_tunnelbear
 
 ==mother bear==
 
+-mother bear's gingerbread house
+gather_sunflower
+manual_collect 100 treat tokens
+fieldtoken_strawberry
+fieldtoken_blueberry
+manual_collect 100 gumdrops
+manual_collect 10 moon charms
+
 -treat tutorial
 manual_raise a bee to level 2
 feed_1_treat
@@ -1273,6 +1328,18 @@ kill_5_kingbeetle
 kill_5_tunnelbear
 
 ==spirit bear==
+
+-spirit bear's galentine's shrine
+pollen_white
+gathergoo_rose
+manual_catch 4,000 white bloom petals
+manual_collect 1,100 tokens from wild windy bee
+manual_let lobs bounce 400 times
+manual_share 400 jelly bean tokens
+pairs_80
+manual_grow a rosebud to level 10
+manual_donate 1 star jelly to the wind shrine
+manual_obtain sticker to give to spirit bear
 
 -spirit's starter
 pollen_white
