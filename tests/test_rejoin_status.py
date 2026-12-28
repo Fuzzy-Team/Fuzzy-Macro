@@ -57,6 +57,7 @@ def test_a_kick_while_the_last_server_saves_waits_and_rejoins(monkeypatch):
     joinError = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
     assert rejoin.RejoinMixin._applyJoinError(macro, joinError, False, "", set()) is False
     assert macro.run.value == 2 and sum(waits) == 120
+    assert "waiting 2 minutes before retrying" in macro.logger.webhook.call_args.args[1]
 
 
 def test_any_other_kick_still_stops_the_macro():
@@ -67,6 +68,166 @@ def test_any_other_kick_still_stops_the_macro():
 def test_chat_about_saving_does_not_turn_a_ban_into_a_retry():
     text = "Player: is it still saving? You have been kicked by this experience or its moderators. (Error Code: 267) Leave"
     assert rejoin.RejoinMixin._joinErrorFromText(text)["action"] == "abort"
+
+
+def test_a_save_error_message_still_counts_however_the_reader_spells_it():
+    # the same kick, with the confusions the reader makes at dialog sizes and with the rest of the sentence damaged
+    readings = [
+        STILL_SAVING.replace("still", "st1ll"),
+        STILL_SAVING.replace("still", "stiII"),
+        STILL_SAVING.replace("previous", "prev1ous"),
+        STILL_SAVING.replace("previous", "prevlous"),
+        STILL_SAVING.replace("previous", "previ0us"),
+        STILL_SAVING.replace("saving", "savlng"),
+        STILL_SAVING.replace("still saving", "still- saving"),
+        STILL_SAVING.replace("Moderation message:", "Moderation rnessage:"),
+        STILL_SAVING.replace("Moderation message:", "Moderation m\u00e8ssage:").replace(
+            "on the previous server", "on th\u00e8 previous serv\u00e8r"),
+        STILL_SAVING.replace("server", "servcr"),
+        STILL_SAVING.replace("server", "serve"),
+        STILL_SAVING.replace("server", "sever"),
+        STILL_SAVING.replace("server", "srver"),
+        STILL_SAVING.replace(" server. Please rejoin in a few minutes.", ""),  # the reader lost the second half
+        STILL_SAVING.replace("on the previous", "the last one finished late, on the previous"),
+        STILL_SAVING.replace("This file is still saving on the previous server.", "The previous server is still saving."),
+        STILL_SAVING.replace("Moderation message: ", ""),  # no marker was read at all
+    ]
+    actions = [rejoin.RejoinMixin._joinErrorFromText(text)["action"] for text in readings]
+    assert actions == ["saving"] * len(readings)
+
+
+@pytest.mark.parametrize("reading", [
+    "Disconnected You have been kick This file is still saving on rejoin in a fea (Error Code: 267) Leave y this experience or its",
+    "Disconnected You have been kicked by this experience or its This file is still saving on rejoin in a fea (Error Code: 267) Leave",
+    "Moderation message: This file is still saving on the (Error Code: 267) previous server. Leave",
+    "Disconnected You have been kicked by this experience or its This file is still saving on the previous "
+    "server. Please rejoin in a few minutes. moderators. Moderation message: (Error Code: 267) Leave",
+    "Disconnected You have been kicked by this experience or its moderators. This file is still saving on the previous "
+    "server. Please rejoin in a few minutes. Moderation message: (Error Code: 267) Leave",
+    STILL_SAVING.replace("server", "serner"),
+    STILL_SAVING.replace("Moderation", "Mxderation"),
+    STILL_SAVING.replace("message:", "messag:"),
+    "Player: leave now " + STILL_SAVING,
+    STILL_SAVING.replace("still", "stíll").replace("message", "rnessage"),
+])
+def test_dropped_or_reordered_dialog_rows(reading):
+    assert rejoin.RejoinMixin._joinErrorFromText(reading)["action"] == "saving"
+
+
+@pytest.mark.parametrize("stop, colon", [
+    ("server. ", "server: "), ("minutes. ", "minutes: "), ("moderators. ", "moderators: "),
+    ("its moderators. ", "is moderatora: "),
+    ("(Error", "[Error"), ("Leave", "[Leave"),
+])
+def test_punctuation_misread_in_the_dialog_is_not_a_speaker(stop, colon):
+    reading = STILL_SAVING.replace(stop, colon)
+    assert reading != STILL_SAVING
+    assert rejoin.RejoinMixin._joinErrorFromText(reading)["action"] == "saving"
+    everywhere = STILL_SAVING.replace(". ", ": ")
+    assert rejoin.RejoinMixin._joinErrorFromText(everywhere)["action"] == "saving"
+    # A name in front of the sentence is still a player quoting it, and a ban is still a ban.
+    for prefix in ("Alice: ", "[Alice] ", "Moderator: ", "You have been banned: "):
+        for text in (reading, everywhere):
+            assert rejoin.RejoinMixin._joinErrorFromText(text.replace("This file", prefix + "This file"))["action"] == "abort"
+
+
+@pytest.mark.parametrize("header, body, code", [
+    ("by this experience or it", "on the previous server. Please", "(Error Code: 267)"),
+    ("by this experience or it •", "on the previous server. Please, rejoin in a few minutes", "(Error Code: 267)"),
+    ("by the sence or it", "on the previous server. Please, rejoin in a few minutes", "(Error Code: 267)"),
+    ("ence or it", "on the previous server. Please,", "(Error Code: 267)"),
+    ("by this experience or its", "on the previous server. Please rejoin in a few minutes.", "(Error Code: 267)"),
+    ("by this experience or its", "on the previous server. Please rejoin in a few minute", "/Error Code: 267l Leave"),
+    ("by th", "on the previous server. Please rejoin in a few minutes.", "(Error Code: 267) Leave"),
+    ("by this experience or its moderato", "on the previous server. Pl rejoin in a few mir nutes", "(Error Code: 267) Leave"),
+])
+def test_saving_when_vision_loses_the_moderation_row(header, body, code):
+    text = f"Disconnected You have been kicked {header} This file is still saving {body} {code}"
+    assert rejoin.RejoinMixin._joinErrorFromText(text)["action"] == "saving"
+    for prefix in ("Player: ", "[Alice] ", "You have been banned. ", "Removed. "):
+        quoted = text.replace("This file", prefix + "This file")
+        assert rejoin.RejoinMixin._joinErrorFromText(quoted)["action"] == "abort"
+
+
+@pytest.mark.parametrize("reading", [
+    "Disconnected You nave been Kicked by this experience or its This file is still saving on the previous server. "
+    "Please rejoin in a few minutes. (Error Code: 267) Leave",
+    "Disconnected You have been kicked by this experience or its moderators. Moonscon missage "
+    "This file is still saving on the previous server. Please (Error Code: 267) Leave",
+    "Disconnected You have been kicked by this experience or it moderators. Moderabion message "
+    "This file is still saving on the previous server. Please rejoin in a few minutes. TError Code: 267",
+    "Disconnected This file is still saving on rejoin in a fea (Error Code: 267) Leave",
+    "Moderation message: still saving on the previous (Error Code: 267)",
+])
+def test_saving_does_not_need_an_intact_kick_header(reading):
+    assert rejoin.RejoinMixin._joinErrorFromText(reading)["action"] == "saving"
+
+
+@pytest.mark.parametrize("prefix", [
+    "[Alice] Moderation message: ", "Alice: Moderation message: ", "[Alice] moderators. Moderation message: ",
+    "You have been banned. Moderation message: ", "Removed. ", "Player: ", "Message: ", "Moderation: ",
+])
+@pytest.mark.parametrize("ending", ["rejoin in a fea", "the previous server."])
+def test_chat_and_bans_still_stop_without_a_kick_row(prefix, ending):
+    text = f"Disconnected {prefix}This file is still saving on {ending} (Error Code: 267) Leave"
+    assert rejoin.RejoinMixin._joinErrorFromText(text)["action"] == "abort"
+
+
+@pytest.mark.parametrize("prefix", ["[Alice] ", "Alice: ", "You have been banned. "])
+def test_a_quoted_kick_header_does_not_hide_chat_or_a_ban(prefix):
+    text = STILL_SAVING.replace("You have been kicked", prefix + "You have been kicked")
+    assert rejoin.RejoinMixin._joinErrorFromText(text)["action"] == "abort"
+
+
+@pytest.mark.parametrize("message", [
+    "Player: my file is still saving on the previous server You have been banned.",
+    "You were previously removed for still saving too often.",
+    "You were previously warned about still saving progress.",
+    "[Alice] my file is still saving on the previous server.",
+    "This file is still saving, and you are banned because you broke the rules on the previous server.",
+    "Alice: This file is still saving on the previous server. Please rejoin in a few minutes.",
+    "You have been banned. Player: This file is still saving on rejoin in a fea",
+])
+def test_chat_or_a_ban_in_the_message_is_not_a_save(message):
+    text = f"Disconnected Moderation message: {message} (Error Code: 267) Leave"
+    assert rejoin.RejoinMixin._joinErrorFromText(text)["action"] == "abort"
+
+
+def test_chat_cannot_supply_a_missing_moderation_message():
+    chat = "Player: my file is still saving on the previous server, wait "
+    partial = STILL_SAVING[STILL_SAVING.index("Moderation"):]
+    assert rejoin.RejoinMixin._joinErrorFromText(chat + partial)["action"] == "saving"
+    kick = "Disconnected You have been kicked by this experience or its moderators. (Error Code: 267) Leave"
+    quote = "Player: moderation message: This file is still saving on the previous server. "
+    for text in (chat + kick, kick + chat, kick.replace("(Error", chat + "(Error"), kick.replace("(Error", quote + "(Error")):
+        assert rejoin.RejoinMixin._joinErrorFromText(text)["action"] == "abort"
+
+
+def test_only_the_file_save_sentence_turns_a_kick_into_a_retry():
+    saveError = "This file is still saving on the previous server. Please rejoin in a few minutes."
+    banned = STILL_SAVING.replace(saveError, "You have been banned from this experience.")
+    chat = "Player: my file is still saving on the previous server, wait "
+    quotedMarker = "Player: moderation message: my file is still saving on the previous server "
+    nearMisses = [
+        banned,
+        STILL_SAVING.replace(saveError, "Your previous session has ended."),
+        STILL_SAVING.replace(saveError, "You were removed for saving too often on a previous server."),
+        STILL_SAVING.replace("saving", "loading"),
+        STILL_SAVING.replace("still saving", "saved"),
+        STILL_SAVING.replace(" on the previous server", ""),
+        STILL_SAVING.replace(" the previous server. Please rejoin in a few minutes.", ""),
+        chat + banned,  # the reader reads player chat before the dialog
+        chat + banned.replace("Moderation message:", "Moderation rnessage:"),
+        quotedMarker + banned,  # and a player can quote the dialog's own words
+        banned + " Player: is it still saving on the previous server?",  # and after it
+        "Player: is it still saving? You have been kicked by this experience or its moderators. (Error Code: 267) Leave",
+        "You have been kicked by this experience or its moderators. (Error Code: 267) Leave",  # no message at all
+    ]
+    actions = [rejoin.RejoinMixin._joinErrorFromText(text)["action"] for text in nearMisses]
+    assert actions == ["abort"] * len(nearMisses)
+    # only a kick is answered by the sentence, whatever else was read in the crop
+    for code in ("279", "524", "256"):
+        assert rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING.replace("267", code))["action"] != "saving"
 
 
 def test_a_kick_that_opens_after_the_error_read_is_read_before_retrying(monkeypatch):
@@ -179,9 +340,13 @@ def test_a_failed_server_hop_join_leaves_its_popup_to_the_next_join(monkeypatch,
     macro.clear_task_status.side_effect = lambda: setattr(macro.status, "value", "")
     macro._finish_rejoin.side_effect = lambda *args, **kwargs: rejoin.RejoinMixin._finish_rejoin(macro, *args, **kwargs)
     macro._detectJoinError.return_value = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
+    budget = 1 if serverId else 10
+    monkeypatch.setattr(rejoin, "is_stopped", lambda: rejoin.appManager.openDeeplink.call_count > budget)
 
     assert not rejoin.RejoinMixin._rejoin(macro, "Server Hop", rejoin.MAIN_GAME_PLACE_ID, False, False, False, True, serverId)
     assert macro.status.value == status and macro.canDetectNight
+    assert rejoin.appManager.openDeeplink.call_count == budget
+    assert macro.joinWasSaving is True
 
 
 def test_a_roblox_that_keeps_quitting_mid_join_only_fails_the_attempts(monkeypatch, tmp_path):
