@@ -781,7 +781,7 @@ class GatherMixin:
             gatherSession.add_cleanup(liveGatherReport.stop)
 
         liveQuestProgressReport = None
-        if questMenuKeptOpen:
+        if questMenuKeptOpen and self.liveQuestProgressReportEnabled():
             liveQuestProgressReport = self.createLiveQuestProgressReport()
             liveQuestProgressReport.start(
                 questWatchGiver,

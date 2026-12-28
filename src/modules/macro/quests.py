@@ -420,14 +420,15 @@ class QuestMixin:
                     continue
 
                 startedAt = time.time()
-                report = self.createLiveQuestProgressReport()
-                report.start(
-                    questGiver,
-                    objective,
-                    lambda: time.time() - startedAt,
-                    lambda: self.run is not None and self.run.value == 6,
-                    activity="Quest Progress",
-                )
+                report = self.createLiveQuestProgressReport() if self.liveQuestProgressReportEnabled() else None
+                if report:
+                    report.start(
+                        questGiver,
+                        objective,
+                        lambda: time.time() - startedAt,
+                        lambda: self.run is not None and self.run.value == 6,
+                        activity="Quest Progress",
+                    )
                 self.moveMouseToDefault()
                 self.logger.webhook(
                     "Live Quest Progress",
