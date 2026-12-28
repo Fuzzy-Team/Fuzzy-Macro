@@ -1,6 +1,6 @@
 from modules.controls.sleep import InterruptRequested, hang_exit, heartbeat, hang_watchdog_started
 from modules.logging import terminal
-from modules.screen.screenshot import mssScreenshot, mw, mh
+from modules.screen.screenshot import mssScreenshot
 from modules.screen.vision_process import VisionProcess, run_with_limit
 import numpy as np
 import platform
@@ -280,11 +280,12 @@ def ocrEasy(img):
         result = easyocrReader.readtext(img)
         return [[(x[0]), (x[1], x[2])] for x in result]
 
-#read the blue notification text in the bottom right of the screen
-def readBlueText(includePopups=False):
+#read the blue notification text in the bottom right of the Roblox window
+def readBlueText(window, includePopups=False):
+    mw, mh = window.mw, window.mh
     # The Windy Bee and Vicious Bee popups sit above the corner messages, from 48% of the window height.
     top = mh*45//100 if includePopups else mh//3*2
-    cap = mssScreenshot(mw*3//4, top, mw//4, mh-top if includePopups else mh//3)
+    cap = mssScreenshot(window.mx + mw*3//4, window.my + top, mw//4, mh-top if includePopups else mh//3)
     result = ocrFunc(cap)
     try:
         result = sorted(result, key = lambda x: (min(point[1] for point in x[0]), min(point[0] for point in x[0])))

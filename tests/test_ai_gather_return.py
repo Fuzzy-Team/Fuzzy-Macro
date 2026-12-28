@@ -67,7 +67,7 @@ def _extract_walk_to_hive(namespace):
     wrapper = ast.Module(body=[walk_node], type_ignores=[])
     ast.fix_missing_locations(wrapper)
     code = compile(wrapper, gather_path, "exec")
-    env = dict(namespace, contextlib=contextlib, WalkBlocked=WalkBlocked)
+    env = dict({"patternYawTurn": 0, **namespace}, contextlib=contextlib, WalkBlocked=WalkBlocked)
     exec(code, env)
     return env["walkToHive"]
 
@@ -393,6 +393,18 @@ def test_walk_to_hive_returns_before_camera_turn(monkeypatch):
     assert call_order[4] == ("runPath", "field_to_hive/pine tree")
 
 
+def test_a_walk_home_that_does_not_convert_still_notes_the_hive(monkeypatch):
+    """Otherwise earlier missed resets would stay counted and could cause a needless rejoin."""
+    walk_fn, _, _ = _make_walk_to_hive_harness(pattern="e_lol", turn="none", monkeypatch=monkeypatch)
+    owner, seen = walk_fn.__globals__["self"], []
+    owner.isBesideEImage = lambda name: True
+    owner.noteHiveSeen = lambda: seen.append(True)
+    owner.runPath = lambda path: None
+    owner.checkPauseAndWait = lambda: False
+    assert walk_fn(convertAtHive=False) is True
+    assert seen == [True]
+
+
 def test_walk_to_hive_respects_stop_after_return(monkeypatch):
     state = {"gather_end_offset": (2.0, 3.0)}
     walk_fn, call_order, kb = _make_walk_to_hive_harness(
@@ -429,6 +441,35 @@ def test_return_to_sprinkler_stops_between_diagonal_and_axial_segments():
     assert len(segments) == 1
     assert set(segments[0][0]) == {"s", "d"}
     assert kb.held == []
+
+
+@pytest.mark.parametrize("turn, times", [("left", 2), ("right", 3), ("none", 2)])
+@pytest.mark.parametrize("target", [2, 0, -3, None])
+def test_the_walk_home_undoes_the_patterns_own_turn(turn, times, target):
+    """Target Sense turns the camera to its own angle, and only the field's turn was undone, so the walk went the wrong way."""
+    yaw, atWalk = [0], []
+    host = _FakeOwner(FakeKeyboard(), [])
+    host.keyboard.press = lambda key: yaw.__setitem__(0, yaw[0] + {".": 1, ",": -1}[key])
+    host.runPath = lambda path: atWalk.append(yaw[0] % 8) or False
+
+    # gather()'s own steps: the field's turn, the function patterns turn with, and the walk home.
+    path = os.path.join(SRC_DIR, "modules", "macro", "gather.py")
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read(), filename=path)
+    gather = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "gather")
+    first = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.If) and "'turn'" in ast.dump(n.test))
+    last = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "setPatternYaw")
+    walk = next(n for n in gather.body if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
+    # a pattern asks on every pass, and only the first counts
+    turns = "" if target is None else f"setPatternYaw({target})\nsetPatternYaw(5)\n"
+    gather.body = gather.body[first:last + 1] + [walk] + ast.parse(turns + "walkToHive()").body
+    gather.args = ast.parse("def f(self): pass").body[0].args
+    env = dict(fieldSetting={"turn": turn, "turn_times": times}, pattern="target_sense", aiPatternLabels=set(),
+               gatherNameSpace={}, field="pepper", is_stopped=lambda: False, os=os,
+               contextlib=contextlib, WalkBlocked=WalkBlocked)
+    exec(compile(ast.fix_missing_locations(ast.Module(body=[gather], type_ignores=[])), path, "exec"), env)
+    env["gather"](host)
+    assert atWalk == [0]
 
 
 def test_gather_clears_stale_offset_before_loop():
@@ -468,19 +509,19 @@ def test_gather_clears_stale_offset_before_loop():
 def test_whirligig_return(monkeypatch, pattern, used, outcome):
     from itertools import count
     from unittest.mock import Mock
-    from modules.macro import hive
+    from modules.macro import hive, vicious
 
-    class Host(_FakeOwner, hive.HiveMixin):
+    class Host(_FakeOwner, hive.HiveMixin, vicious.ViciousMixin):
         serverGeneration = conversions = 0
 
     host = Host(FakeKeyboard(), [])
     host._blooms_ai_state = {"gather_end_offset": (3.0, 0.0)}
     host.setdat = {"inactive_honey_reset": True, "disable_tool_at_hive": True, "Auto_Field_Boost": False,
-                   "convert_balloon": "every_gather", "convert_wait": 0}
+                   "convert_balloon": "every_gather", "convert_wait": 0, "stinger_hunt": False}
     host.enableNightDetection = False
     host.vicFields = []
     host.hourlyReport = Mock()
-    host.useItemInInventory = Mock(return_value=used)
+    host.useItem = Mock(return_value=used)
     host.isBesideEImage = Mock(return_value=outcome != "no_prompt")
     host.isBesideE = lambda *args, **kwargs: True
     host.getTextBesideE = lambda: "pollen" if outcome == "finished" else "stop making honey"
@@ -503,12 +544,12 @@ def test_whirligig_return(monkeypatch, pattern, used, outcome):
     start = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
     gather.body = gather.body[start:]
     env = dict(time=clock, os=os, contextlib=contextlib, WalkBlocked=WalkBlocked, is_stopped=lambda: False, pattern=pattern, aiPatternLabels={"blooms_ai"},
-               returnType="whirligig", fieldSetting={"turn": "none"}, honeyWreathPending=False, readyQuestMobs=[],
+               patternYawTurn=0, returnType="whirligig", fieldSetting={"turn": "none"}, honeyWreathPending=False, readyQuestMobs=[],
                gatherNameSpace=dict(tcfbkey="w", afcfbkey="s", tclrkey="a", afclrkey="d"))
     exec(compile(ast.Module(body=[gather], type_ignores=[]), path, "exec"), env)
     env["gather"](host, "pine tree")
 
-    host.useItemInInventory.assert_called_once_with("whirligig")
+    host.useItem.assert_called_once_with("whirligig")
     host.isBesideEImage.assert_called_once_with("makehoney")
     if outcome == "inactive":
         assert any("Inactive Honey Reset (Beta)" in args for args, _ in host.logger.messages)
@@ -520,6 +561,35 @@ def test_whirligig_return(monkeypatch, pattern, used, outcome):
     else:
         host.reset.assert_called_once_with(convert=False)
         assert host.events == []
+
+
+@pytest.mark.parametrize("setting", ["every_gather", "never", "auto"])
+@pytest.mark.parametrize("returnType, wreath", [("reset", False), ("rejoin", False), ("walk", True)])
+def test_every_gather_converts_the_balloon_on_each_way_home(returnType, wreath, setting):
+    from unittest.mock import Mock
+
+    host = _FakeOwner(FakeKeyboard(), [])
+    host.setdat = {"convert_balloon": setting}
+    host.serverGeneration = host.conversions = host.lastConvertTime = 0
+    host.getBackpack = lambda: 100
+    host.collect = host.reset = host.rejoin = Mock(return_value=True)
+
+    # Run everything after walkToHive, as gather() does once it has stopped.
+    path = os.path.join(SRC_DIR, "modules", "macro", "gather.py")
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read(), filename=path)
+    gather = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "gather")
+    start = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
+    gather.body = gather.body[start + 1:]
+    env = dict(walkToHive=lambda **kwargs: True, honeyWreathPending=wreath, readyQuestMobs=[], returnType=returnType,
+               is_stopped=lambda: False, convert_due=lambda *args: True, time=types.SimpleNamespace(time=lambda: 0),
+               endedForBalloon=False, endedForFullBag=False, isHiveHubField=False,
+               isSproutGather=False, MAIN_GAME_PLACE_ID="1")
+    exec(compile(ast.Module(body=[gather], type_ignores=[]), path, "exec"), env)
+    host.isBalloonEveryDue = lambda: False
+    env["gather"](host, "pine tree")
+
+    assert host.reset.call_args.kwargs["forced_convert_balloon"] is (setting == "every_gather")
 
 
 def test_wreath_claim_keeps_the_full_backpack():

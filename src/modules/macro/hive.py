@@ -88,7 +88,12 @@ def _restore_reset_state_on_interrupt(func):
     return wrapper
 
 
+RESETS_WITHOUT_HIVE_LIMIT = 3 #resets in a row that don't end at the player's hive before the macro rejoins
+
+
 class HiveMixin:
+    #None on a server joined without claiming a hive, where missing it is expected
+    resetsWithoutHive = 0
     conversions = 0 #finished conversions, for the "after converting" task rule
     lastResetTime = 0 #when the character last reset, which empties the backpack without making honey
     startHoneyUnchecked = False #True from reading the session's starting honey until the hive is reached
@@ -96,6 +101,10 @@ class HiveMixin:
     def isBalloonEveryDue(self):
         conv_setting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
         return conv_setting == "every" and self.hasRespawned("convert_balloon", int(self.setdat.get("convert_balloon_every", 30))*60)
+
+    def noteHiveSeen(self):
+        if self.resetsWithoutHive is not None:
+            self.resetsWithoutHive = 0
 
     def convert(self, bypass = False, forced_convert_balloon=None):
         return bool(self._tryConvert(bypass, forced_convert_balloon))
@@ -114,6 +123,8 @@ class HiveMixin:
         if not bypass and not self.isBesideEImage("makehoney"):
             self.alreadyConverted = False
             return None
+        if not bypass:
+            self.noteHiveSeen()
         # Pressing E adds honey, so a check that failed can't be repeated after it
         self.startHoneyUnchecked = False
         for _ in range(3):  #must always be an odd number
@@ -227,10 +238,8 @@ class HiveMixin:
                 self.useInventoryTimers()
 
                 if (
-                    self.vicFields
-                    and self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "boost")
-                    and self.night
-                    and self.setdat["stinger_hunt"]
+                    self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "boost")
+                    and self.stingerHuntDue()
                 ):
                     self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
                     if liveGatherReport:
@@ -545,6 +554,7 @@ class HiveMixin:
                     return _finish_reset(False)
                 self.keyboard.press("o")
             if atHive:
+                self.noteHiveSeen()
                 self.cannonFromHive = True
                 result = True
                 if convert:
@@ -556,7 +566,12 @@ class HiveMixin:
             else:
                 self.keyboard.walk("w", 5)
                 result = True
-                if convert:
+                #the game can move the player to another server with no disconnect message, where no hive is theirs
+                if self.resetsWithoutHive is not None:
+                    self.resetsWithoutHive += 1
+                lastChance = (self.resetsWithoutHive or 0) >= RESETS_WITHOUT_HIVE_LIMIT
+                #before rejoining, walk to the hive even when not converting, in case only the respawn pad was missed
+                if convert or lastChance:
                     if is_stopped():
                         return _finish_reset(False)
                     self.cannonFromHive = True
@@ -570,7 +585,23 @@ class HiveMixin:
                     self.walkHiveSlots(dir, abs(self.setdat["hive_number"]-3))
                     if is_stopped():
                         return _finish_reset(False)
-                    result = bool(self.convert(forced_convert_balloon=forced_convert_balloon))
+                    if convert:
+                        result = bool(self.convert(forced_convert_balloon=forced_convert_balloon))
+                    #one failed image check isn't enough to rejoin
+                    if not convert or (lastChance and self.resetsWithoutHive):
+                        for _ in range(3):
+                            time.sleep(0.4)
+                            if self.isMakeHoneyPrompt():
+                                self.noteHiveSeen()
+                                if convert:
+                                    result = bool(self.convert(bypass=True, forced_convert_balloon=forced_convert_balloon))
+                                break
+                    #convert() and the prompt check clear the count when the hive is there
+                    if lastChance and self.resetsWithoutHive and not is_stopped():
+                        self.resetsWithoutHive = 0
+                        result = bool(self.rejoin(
+                            rejoinMsg=f"No hive after {RESETS_WITHOUT_HIVE_LIMIT} resets, rejoining to claim one",
+                            forced_convert_balloon=forced_convert_balloon))
                 else:
                     self.keyboard.walk("s", 0.15)
                     self.cannonFromHive = False
@@ -1183,6 +1214,7 @@ class HiveMixin:
             self.logger.webhook("", "Could not find Make Honey while rechecking hive slot", "orange", "screen")
             return False
 
+        self.noteHiveSeen()
         self.setdat["hive_number"] = hiveNumber
         settingsManager.saveGeneralSetting("hive_number", hiveNumber)
         self.cannonFromHive = True

@@ -934,6 +934,8 @@ def runApp(macroTarget):
             # Server Hop runs as a night hop with options, so it shares that mode's behaviour.
             serverHopRun = gui.takeServerHopRequest()
             nightHopRun = gui.takeNightHopRequest() or bool(serverHopRun)
+            # The window and the hotkey refuse to start beside a tool, but Discord and Alt Sync only set run.value.
+            gui.stopAllTools()
             disconnectDetected = False
             robloxClosedRestarts = 0
             missingPerms = missingPermissions()

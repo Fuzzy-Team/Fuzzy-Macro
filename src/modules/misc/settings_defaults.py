@@ -88,6 +88,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'ladybug_fields': ['strawberry', 'mushroom', 'clover'],
  'rhinobeetle_fields': ['clover', 'blue flower', 'bamboo', 'pineapple'],
  'mantis_fields': ['pineapple', 'pine tree'],
+ 'bug_run_ai_loot': True,
  'ladybug_loot': True,
  'ladybug_min_kill_interval': 0,
  'rhinobeetle_loot': True,
@@ -334,12 +335,12 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'auto_degradation_weight': 1.0,
  'auto_upkeep_nectars': 5,
  'auto_preset': 'blue',
- 'auto_priority_0_nectar': 'comforting',
- 'auto_priority_1_nectar': 'motivating',
+ 'auto_priority_0_nectar': 'motivating',
+ 'auto_priority_1_nectar': 'comforting',
  'auto_priority_2_nectar': 'satisfying',
  'auto_priority_3_nectar': 'refreshing',
  'auto_priority_4_nectar': 'invigorating',
- 'auto_priority_0_min': 70,
+ 'auto_priority_0_min': 80,
  'auto_priority_1_min': 80,
  'auto_priority_2_min': 80,
  'auto_priority_3_min': 80,
@@ -923,8 +924,16 @@ DEFAULT_AI_PATTERN_PRESETS = {
 }
 
 
+def hotbar_slot_for(settings, item):
+    """The hotbar slot (1-7) the user set this item in on the Hotbar tab, or 0 if there is none."""
+    for slot in range(1, 8):
+        if settings.get(f"hotbar{slot}_item") == str(item).lower() and not settings.get(f"hotbar{slot}_from_inventory"):
+            return slot
+    return 0
+
+
 def glitter_slot(settings, key="glitter_slot"):
-    """Glitter's hotbar slot (1-7), or 0 to find Glitter in the inventory."""
+    """Glitter's hotbar slot (1-7), or 0 for the hotbar slot Glitter is set in, else the inventory."""
     try:
         slot = int(settings.get(key, 1))
     except (TypeError, ValueError):

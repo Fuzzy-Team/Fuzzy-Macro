@@ -9,6 +9,7 @@ from modules.controls.sleep import (InterruptRequested, interrupt_cleanup, inter
 from modules.logging import terminal
 from modules.screen.imageSearch import require_match_score
 from modules.macro.game_data import startLocationDimensions
+from modules.misc.settings_defaults import hotbar_slot_for
 
 
 # The "(from <field>)" note on a loot line names where the item came from, never a
@@ -261,7 +262,8 @@ class AFBMixin:
             # A normal return can also mean the display held the key back. Start both clocks
             # at dispatch, after any contention and before the key hold and slot bookkeeping.
             with HotbarDispatch(str(glitterslot)) as dispatch:
-                self.keyboard.press(str(glitterslot))
+                if not self.pressHotbarSlot(glitterslot):
+                    return False
             if dispatch.wallTime is None:
                 # The player is still standing in the field, and an interrupted conversion has to go on at the hive.
                 if not is_stopped():
@@ -505,8 +507,8 @@ class AFBMixin:
         rebuff = self.setdat["AFB_rebuff"]
         dice = self.setdat["AFB_dice"]
         glitter = self.setdat["AFB_glitter"]
-        diceslot = self.setdat["AFB_slotD"]
-        glitterslot = self.setdat["AFB_slotG"]
+        diceslot = self.setdat["AFB_slotD"] or hotbar_slot_for(self.setdat, dice)
+        glitterslot = self.setdat["AFB_slotG"] or hotbar_slot_for(self.setdat, "glitter")
         if not glitter:
             self.AFBglitter = False
             self.cAFBglitter = False
@@ -593,7 +595,7 @@ class AFBMixin:
                                 if is_stopped():
                                     return failedExit()
                         else:
-                            self.keyboard.press(str(diceslot))
+                            self.pressHotbarSlot(diceslot)
 
                         deadline = time.monotonic() + 15
                         while True:
@@ -610,12 +612,15 @@ class AFBMixin:
                                 if diceslot == 0:
                                     self.toggleInventory("close")
                                 self.saveAFB("AFB_dice_cd")
+                                if glitter:
+                                    # Otherwise the Glitter still counts as due, and AFB is called after every task.
+                                    self.saveAFB("AFB_glitter_cd")
                                 self.AFBglitter = False
                                 return failedExit()
                             time.sleep(0.05)
 
                         for _ in range(8):
-                            bluetexts += ocr.readBlueText() + "\n"
+                            bluetexts += ocr.readBlueText(self.robloxWindow) + "\n"
 
                         if is_stopped():
                             return failedExit()

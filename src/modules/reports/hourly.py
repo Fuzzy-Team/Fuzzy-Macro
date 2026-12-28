@@ -144,6 +144,7 @@ class HourlyReport():
         self.sessionReportStats = self._defaultSessionReportStats()
         self.vicLastSession = {}
         self.vicCompletedTotals = {}
+        self.reportHour = 0  # start of the clock hour the hourly stats belong to
         self.uptimeBuffsValues = self._defaultHourlyUptimeBuffs()
         self.buffGatherIntervals = [0]*600
         self.sessionUptimeBuffsValues = self._defaultSessionUptimeBuffs()
@@ -344,7 +345,7 @@ class HourlyReport():
 
         return fields
 
-    def generateHourlyReport(self, setdat, itemMonitorData=None):
+    def generateHourlyReport(self, setdat, itemMonitorData=None, hourStart=None):
         raw_hourly = setdat.get("hourly_report_hourly_buffs", "") if isinstance(setdat, dict) else ""
         hourly_buffs = normalizeHourlyBuffSelection(raw_hourly, self.configuredHourlyBuffs)
         self.configuredHourlyBuffs = hourly_buffs
@@ -413,6 +414,7 @@ class HourlyReport():
             self.hourlyReportDrawer = HourlyReportDrawer(time_format, theme=theme, cardLayout=card_layout)
             self._theme = theme
             self._palette = THEMES.get(theme)
+        self.hourlyReportDrawer.hourStart = hourStart
 
         canvas = self.hourlyReportDrawer.drawHourlyReport(hourlyReportStats, sessionTime, honeyPerMin,
                                                           sessionHoney, honeyThisHour, onlyValidHourlyHoney,
@@ -477,11 +479,16 @@ class HourlyReport():
         self.latestBuffKeys = []
         self.latestNectarQuantity = []
         self.itemMonitorSnapshot = None
+        self.reportHour = 0
         self.resetHourlyStats()
         # the Honey Earned arrow compares with the last hour of this run only
         settingsManager.saveUserLiteral("hourly_report_history.txt", [])
 
     def addHourlyStat(self, stat, value, save=True):
+        # a duration leaves out pauses and time another stat already counted, as on the Statistics page
+        counted = statistics.record(stat, value)
+        if counted is not None:
+            value = counted
         if isinstance(self.hourlyReportStats[stat], list):
             self.hourlyReportStats[stat].append(value)
         else:
@@ -493,7 +500,6 @@ class HourlyReport():
                 self.sessionReportStats[stat].append(value)
             else:
                 self.sessionReportStats[stat] += value
-        statistics.record(stat, value)
         if save:
             # Stat bumps are batched; saveHourlyReportData() writes immediately.
             self._dirty = True
@@ -565,6 +571,7 @@ class HourlyReport():
             "latestBuffKeys": self.latestBuffKeys,
             "latestNectarQuantity": self.latestNectarQuantity,
             "itemMonitorSnapshot": self.itemMonitorSnapshot,
+            "reportHour": self.reportHour,
         })
         # The interactive report uses mtime for session duration, even for identical snapshots.
         directory = os.path.dirname(path)
@@ -629,6 +636,7 @@ class HourlyReport():
             self.latestBuffKeys = data.get("latestBuffKeys", [])
             self.latestNectarQuantity = data.get("latestNectarQuantity", [])
             self.itemMonitorSnapshot = data.get("itemMonitorSnapshot")
+            self.reportHour = data.get("reportHour", 0)
             # older saves kept misread stacks above a buff's cap
             for series in (self.uptimeBuffsValues, self.sessionUptimeBuffsValues):
                 for key, values in series.items():

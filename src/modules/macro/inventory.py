@@ -10,10 +10,12 @@ from PIL import Image
 from difflib import SequenceMatcher
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
+import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.logging import terminal
 from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time, sleep
 from modules.macro.planters import compactText
+from modules.misc.settings_defaults import hotbar_slot_for
 from modules.screen.imageSearch import locateImageInScreen, locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 
@@ -107,7 +109,9 @@ class InventoryMixin:
                     with self._inventoryGatherInput() as active:
                         if active:
                             self.moveMouseToDefault()
-                            mouse.mouseDown()
+                            # a death during the search ends the gather, so the click stays up
+                            if not getattr(self, "died", False):
+                                mouse.mouseDown()
 
     @contextmanager
     def _inventoryGatherInput(self):
@@ -508,6 +512,37 @@ class InventoryMixin:
             return None
         # The words alone could be anything in the world behind, so there has to be a box too
         return names[-1] if self.clickYes(detectOnly=True) else None
+
+    def pressHotbarSlot(self, slot):
+        """Press a slot because the macro needs its item. False if the macro was stopped first.
+        The slot's own timer counts this use too, and the lock keeps the background thread from
+        pressing it on an old time."""
+        while not self.checkPauseAndWait():
+            self.hotbarPressWaiting = True  # the background thread leaves its other slots for later
+            with self.hotbarLock:
+                self.hotbarPressWaiting = False
+                # A stop, pause or skip can come while waiting for the lock
+                self.raiseIfInterrupted()
+                if is_stopped() or is_paused():
+                    continue
+                self.keyboard.press(str(slot))
+                timings = self._loadHotbarTimings()
+                timings[int(slot)] = time.time()
+                settingsManager.saveUserLiteral("hotbar_timings.txt", timings)
+                return True
+        return False
+
+    def useItem(self, itemName):
+        """Use an item from the hotbar slot the user set it in, else find it in the inventory.
+        A slot press can't be checked, so it counts as used."""
+        slot = hotbar_slot_for(self.setdat, itemName)
+        if not slot:
+            return self.useItemInInventory(itemName)
+        if not self.pressHotbarSlot(slot):
+            return False
+        terminal.info(f"Used {itemName} from hotbar slot {slot}")
+        time.sleep(0.5)
+        return True
 
     #click at the specified coordinates to use an item in the inventory
     #if x/y is not provided, find the item in inventory

@@ -1,6 +1,7 @@
 """Reports keep counting through spent honey, large conversions and misreads, and only read buffs from the buff bar."""
 import os
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,7 +9,7 @@ import cv2
 import numpy as np
 import pytest
 
-from modules.reports import buffs, interactive
+from modules.reports import buffs, drawer, hourly, interactive, item_monitor
 from modules.reports.buffs import BuffDetector, TILE_FILL_COLORS
 from modules.reports.final import FinalReport
 
@@ -145,10 +146,82 @@ def test_honey_with_a_short_comma_group_is_read_again(monkeypatch, texts, honey)
     from modules.macro import reports
     monkeypatch.setattr(reports, "mssScreenshot", lambda *args: Image.new("RGB", (245, 36)))
     texts = {36: texts[0], 72: texts[-1]}
-    monkeypatch.setattr(reports.ocr, "ocrFunc", lambda image: [[None, (texts[image.height], 1)]])
+    monkeypatch.setattr(reports.ocr, "ocrFunc", lambda image: [textBox(texts[image.height], 0, 200)])
     host = reports.ReportMixin()
     host.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, yOffset=21)
     assert host.getHoney() == honey
+
+
+def textBox(text, left, right, top=8):
+    return [((left, top), (right, top), (right, top + 20), (left, top + 20)), (text, 1)]
+
+
+def readHoney(monkeypatch, plain, clean=()):
+    """The honey read from these text boxes, and how many pictures were read."""
+    pytest.importorskip("mss")
+    from PIL import Image
+    from modules.macro import reports
+    monkeypatch.setattr(reports, "mssScreenshot", lambda *args: Image.new("RGB", (245, 36)))
+    reads = []
+
+    def ocrFunc(image):
+        # a black picture stays black until the outline is removed, which turns it white
+        reads.append(image)
+        return list(clean if image.getpixel((0, 0)) == (255, 255, 255) else plain)
+
+    monkeypatch.setattr(reports.ocr, "ocrFunc", ocrFunc)
+    host = reports.ReportMixin()
+    host.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, yOffset=21)
+    return host.readHoney(), len(reads)
+
+
+def test_a_number_with_every_comma_is_read_once(monkeypatch):
+    assert readHoney(monkeypatch, [textBox("Honey", 0, 40), textBox("349,315", 50, 120)]) == (349315, 1)
+
+
+@pytest.mark.parametrize("plain, clean, honey", [
+    ("3495315", "349,315", 349315),
+    ("3085155,653", "308,155,653", 308155653),
+    ("726,9305038", "726,930,038", 726930038),
+    ("308.155653", "308,155,653", 308155653),
+])
+def test_a_number_missing_commas_is_read_again_without_the_outline(monkeypatch, plain, clean, honey):
+    assert readHoney(monkeypatch, [textBox(plain, 50, 150)], [textBox(clean, 50, 150)]) == (honey, 2)
+
+
+@pytest.mark.parametrize("clean", ["", "5,052", "1,234,567,890,123", "349315"])
+def test_a_worse_read_without_the_outline_is_not_used(monkeypatch, clean):
+    assert readHoney(monkeypatch, [textBox("5052209227", 50, 150)], [textBox(clean, 50, 150)])[0] == 5052209227
+
+
+# a popup over the number, so neither read is it
+@pytest.mark.parametrize("plain, clean", [("49,9672", "49,967"), ("40,267,", "40,267"), ("50,68750325313", "50,687,033,213")])
+def test_a_covered_number_is_not_guessed(monkeypatch, plain, clean):
+    assert readHoney(monkeypatch, [textBox(plain, 50, 150)], [textBox(clean, 50, 150)])[0] is None
+
+
+# a comma that was read, or a digit other than a 5, is not the reader taking a comma for a digit
+@pytest.mark.parametrize("plain, clean", [("1234,567,890", "34,567,890"), ("349315789", "34,315,789"),
+                                          ("123567890", "12,567,890")])
+def test_a_shorter_read_without_the_outline_keeps_the_first(monkeypatch, plain, clean):
+    honey = int(plain.replace(",", ""))
+    assert readHoney(monkeypatch, [textBox(plain, 50, 150)], [textBox(clean, 50, 150)])[0] == honey
+
+
+@pytest.mark.parametrize("boxes, honey", [
+    # split over two boxes, listed right one first
+    ([textBox(",338 ", 215, 250, top=6), textBox("Honey", 0, 40), textBox("39,644,257", 50, 218)], 39644257338),
+    ([textBox("790,007,", 50, 120), textBox("744", 122, 160)], 790007744),
+    # the rate lost its "(+", and popups sit on their own line
+    ([textBox("533,110/sec", 190, 240), textBox("5,038,974", 50, 150)], 5038974),
+    ([textBox("15", 0, 30, top=34), textBox("49,644,882", 50, 150)], 49644882),
+    ([textBox("15", 0, 30, top=17), textBox("49,644,882", 50, 150)], 49644882),
+    # the end of the number boxed twice
+    ([textBox("349,315", 50, 150), textBox("315", 110, 150)], 349315),
+    ([textBox("349,315", 50, 150), textBox("315", 111, 152)], 349315),
+])
+def test_text_boxes_are_read_left_to_right(monkeypatch, boxes, honey):
+    assert readHoney(monkeypatch, boxes)[0] == honey
 
 
 def test_the_converting_message_says_where_the_balloon_honey_comes_from():
@@ -309,3 +382,202 @@ def test_permission_error_on_stats_file_still_warns(monkeypatch, tmp_path, capsy
     finally:
         os.chmod(locked, 0o700)  # let tmp_path cleanup remove it
     assert "Could not save the session to the report history" in capsys.readouterr().out
+
+
+class HourlyLoop:
+    """The macro's report loop with a clock moved by hand, one look a minute and a honey bar that gains 1B a minute."""
+    def __init__(self, monkeypatch, folder, start):
+        pytest.importorskip("mss")
+        from modules.macro import reports
+        self.reports, self.now, self.sent, self.lump = reports, datetime.fromisoformat(start).timestamp(), [], (0, 0)
+        self.started, self.paused = self.now, 0
+        loop = self
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls.fromtimestamp(loop.now)
+
+        clock = SimpleNamespace(time=lambda: loop.now, monotonic=lambda: loop.now, sleep=lambda seconds: None)
+        for module in (reports, drawer, interactive):
+            monkeypatch.setattr(module, "datetime", Clock)
+            monkeypatch.setattr(module, "time", clock)
+        monkeypatch.setattr(hourly, "time", clock)
+        monkeypatch.setattr(hourly, "saveReportCanvas", lambda canvas, path: None)
+        monkeypatch.setattr(hourly.settingsManager, "getUserDataPath", lambda name: str(folder / name))
+        monkeypatch.setattr(hourly.settingsManager, "getUserDataDir", lambda: str(folder))
+        self.report = hourly.HourlyReport(SimpleNamespace(getBuffsWithImage=lambda found: [0] * len(found), getNectars=lambda: [0] * 5))
+        self.report.resetAllStats()
+        assert self.report.reportHour == 0
+        self.report.reportHour = reports.hourStart(self.now)  # what the macro does when it starts
+        host = self.host = reports.ReportMixin()
+        host.setdat, host.hourlyReport = {"item_monitor": False}, self.report
+        host.itemMonitor = SimpleNamespace(reset_hourly=lambda: None)
+        host.logger = SimpleNamespace(webhook=lambda *args, **kwargs: pytest.fail(str(args)), hourlyReport=self.send)
+        host.status, host.prevMin, host.prevSec, host.lastHourlyReport = SimpleNamespace(value=""), -1, -1, 0
+        host.readHoney, host.getBackpack = self.honey, lambda: 50
+
+    def honey(self):
+        at, amount = self.lump
+        return int(START + (self.now - self.started - self.paused) * B / 60 + (amount if at and self.now >= at else 0))
+
+    def send(self, *args, **kwargs):
+        self.sent.append((datetime.fromtimestamp(self.now).strftime("%H:%M"), self.report.hourlyReportDrawer._timeLabels()[0]))
+
+    def begin(self):
+        self.report.setSessionStats(self.honey(), self.now)
+
+    def runUntil(self, end):
+        while self.now < datetime.fromisoformat(end).timestamp():
+            self.host.hourlyReportBackgroundOnce()
+            self.now += 60
+
+    def hours(self):
+        """Honey of the finished hours in B, oldest first."""
+        return [round(hour["honey"] / B, 2) for hour in hourly.settingsManager.loadUserLiteral("hourly_report_history.txt")][::-1]
+
+
+def test_full_hours_are_reported_once_and_add_up_to_the_session(monkeypatch, tmp_path):
+    """The honey made between the last reading of an hour and the first of the next used to be in no hour."""
+    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T13:00:05")
+    loop.begin()
+    loop.lump = datetime(2026, 12, 26, 14, 59, 30).timestamp(), 20 * B  # a conversion after the last reading
+    loop.runUntil("2026-12-26T16:01:00")
+    assert loop.sent == [("14:00", "13:00"), ("15:00", "14:00"), ("16:00", "15:00")]
+    assert loop.hours() == [59, 60, 80]
+    # the session also has the first reading of the hour that has just begun
+    assert loop.report.sessionHoney() / B == sum(loop.hours()) + 1
+    saved = [interactive.loadEntry(hour["id"]) for hour in interactive.listHistory()["hours"]][::-1]
+    assert [round(hour["earned"] / B, 2) for hour in saved] == loop.hours()
+    assert [hour["from"] for hour in saved] == [0, 0, 0]
+    assert [round(hour["perHour"] / B, 2) for hour in interactive.listHistory()["hours"]][::-1] == [60, 60, 80]
+
+
+def test_a_pause_over_the_start_of_an_hour_does_not_join_two_hours(monkeypatch, tmp_path):
+    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T14:01:05")
+    loop.begin()
+    loop.runUntil("2026-12-26T14:58:00")
+    loop.now, loop.paused = loop.now + 240, 240  # 14:58 to 15:02
+    loop.runUntil("2026-12-26T16:01:00")
+    assert loop.sent == [("15:02", "14:00"), ("16:00", "15:00")]
+    assert loop.hours() == [56, 58]
+    starts = [datetime.fromtimestamp(hour["start"]).hour for hour in interactive.listHistory()["hours"]]
+    assert starts == [15, 14]
+
+
+def test_a_pause_that_ends_in_a_kick_does_not_join_two_hours(monkeypatch, tmp_path):
+    """The app saves the disconnect before it restarts the macro, which made the hour before look like this one."""
+    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T14:01:05")
+    loop.begin()
+    loop.runUntil("2026-12-26T14:50:00")
+    loop.now, loop.paused = loop.now + 1800, 1800
+    app = hourly.HourlyReport(SimpleNamespace())
+    app.loadHourlyReportData()
+    app.addHourlyStat("disconnects", 1)
+    app.saveHourlyReportData()
+    loop.report = loop.host.hourlyReport = hourly.HourlyReport(loop.report.buffDetector)  # the new macro process
+    loop.report.loadHourlyReportData()
+    loop.runUntil("2026-12-26T16:01:00")
+    assert loop.sent == [("15:20", "14:00"), ("16:00", "15:00")]
+
+
+def test_a_report_sent_hours_late_is_kept_as_the_hour_it_covers(monkeypatch, tmp_path):
+    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T14:01:05")
+    loop.begin()
+    items = []
+    monkeypatch.setattr(item_monitor, "generate_item_report", lambda snapshot, *args, **kwargs: items.append(snapshot["hour_start"]) or ("", None))
+    loop.host.setdat["item_monitor"] = True
+    loop.host.itemMonitor.get_snapshot = lambda: {"collected_items": {"Honey": 5}}
+    loop.host.itemMonitor.tick = loop.host.itemMonitor.update = lambda *args, **kwargs: None
+    loop.runUntil("2026-12-26T14:50:00")
+    loop.now += 7200
+    loop.host.hourlyReportBackgroundOnce()
+    assert loop.sent == [("16:50", "14:00")]
+    assert [datetime.fromtimestamp(hour["start"]).hour for hour in interactive.listHistory()["hours"]] == [14]
+    assert [datetime.fromtimestamp(start).hour for start in items] == [14]
+
+
+def test_a_clock_set_back_over_the_hour_sends_no_second_report(monkeypatch, tmp_path):
+    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T14:01:05")
+    loop.begin()
+    loop.runUntil("2026-12-26T15:00:30")
+    loop.now = datetime(2026, 12, 26, 14, 59, 57).timestamp()
+    loop.runUntil("2026-12-26T15:10:00")
+    assert [covers for _, covers in loop.sent] == ["14:00"]
+    assert loop.hours() == [58]
+
+
+@pytest.mark.parametrize("start", ["2026-12-26T15:00:20", "2026-12-26T14:59:50"])
+def test_starting_around_the_hour_sends_no_empty_report(monkeypatch, tmp_path, start):
+    loop = HourlyLoop(monkeypatch, tmp_path, start)
+    loop.runUntil("2026-12-26T15:02:00")  # still joining the game
+    loop.begin()
+    loop.runUntil("2026-12-26T15:59:59")
+    assert loop.sent == [] and loop.hours() == []
+    loop.runUntil("2026-12-26T16:01:00")
+    assert loop.sent == [("16:00", "15:00")]
+
+
+def test_vic_hop_reports_an_hour_without_a_night_server(monkeypatch, tmp_path):
+    """Vic Hop only sets the session's start time at its first night server."""
+    from modules.reports import vicious
+    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T14:41:05")
+    reports = []
+    monkeypatch.setattr(vicious, "send_report", lambda logger, report: reports.append(report.hourlyReportStats["vic_servers"]))
+    loop.report.addHourlyStat("vic_servers", 3)
+    loop.runUntil("2026-12-26T15:05:00")
+    loop.report.addHourlyStat("vic_servers", 2)
+    loop.begin()
+    loop.runUntil("2026-12-26T16:01:00")
+    assert reports == [3, 2]
+    assert [covers for _, covers in loop.sent] == ["14:00", "15:00"]
+
+
+def test_an_hour_without_a_readable_honey_does_not_carry_the_start_over(monkeypatch, tmp_path):
+    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T13:00:05")
+    loop.begin()
+    loop.host.readHoney = lambda: None
+    loop.runUntil("2026-12-26T14:00:01")
+    loop.host.readHoney = loop.honey
+    loop.runUntil("2026-12-26T15:01:00")
+    assert loop.hours() == [0, 59]
+
+
+@pytest.mark.parametrize("savedHour, savedAgo, hour", [
+    (datetime(2026, 12, 26, 14).timestamp(), 0, 14), (0, 0, 15), (0, 600, 14), (0, None, 15)])
+def test_a_restarted_macro_knows_which_hour_its_saved_stats_are_from(monkeypatch, savedHour, savedAgo, hour):
+    """A crash at 14:55 with the restart at 15:05 must still report the hour from 14:00."""
+    pytest.importorskip("mss")
+    from modules.macro import core
+    now = datetime(2026, 12, 26, 15, 5).timestamp()
+    monkeypatch.setattr(core, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.setattr(core.threading, "Thread", lambda **kwargs: SimpleNamespace(start=lambda: None))
+    nothing = lambda *args, **kwargs: None
+    host = SimpleNamespace(
+        resetAFBSessionTimings=nothing, tadAltSync=SimpleNamespace(initialize_alts=nothing), setdat={}, run=None,
+        hourlyReport=SimpleNamespace(loadHourlyReportData=nothing, reportHour=savedHour, snapshotSavedAt=0 if savedAgo is None else now - savedAgo),
+        robloxWindow=SimpleNamespace(multi=1), background=nothing, hourlyReportBackground=nothing, rejoin=lambda: False)
+    assert core.macro.start(host) is False
+    assert datetime.fromtimestamp(host.hourlyReport.reportHour) == datetime(2026, 12, 26, hour)
+
+
+def test_a_late_item_report_is_labelled_with_the_hour_it_covers(monkeypatch):
+    labels = []
+    monkeypatch.setattr(item_monitor.ItemReportDrawer, "_drawTimeline", lambda self, *args: labels.append(self._base._timeLabels()[0]))
+    monkeypatch.setattr(item_monitor.ItemReportDrawer, "_drawTopThree", lambda *args: None)
+    items = {"collected_items": {"Honey": 5}}
+    for snapshot in ({**items, "hour_start": datetime(2026, 12, 26, 3).timestamp()}, items):
+        item_monitor.ItemReportDrawer().draw(snapshot)
+    assert labels[0] == "03:00"
+    ended = datetime.now()
+    assert labels[1] in {(ended - timedelta(minutes=minutes)).strftime("%H:00") for minutes in (0, 1, 2)}
+
+
+def test_without_a_pause_each_hour_is_reported_when_it_ends(monkeypatch, tmp_path):
+    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T13:20:05")
+    loop.begin()
+    loop.runUntil("2026-12-26T15:01:00")
+    assert loop.sent == [("14:00", "13:00"), ("15:00", "14:00")]
+    assert loop.hours()[0] == 39  # the first hour has no hour before it to start from
+    assert loop.report.sessionHoney() / B == 100
+    assert len(loop.report.sessionReportStats["honey_per_min"]) == 101

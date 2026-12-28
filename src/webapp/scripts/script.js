@@ -315,6 +315,7 @@ window.refreshCurrentTabContent = async function (profile) {
     if (typeof restoreSsaRollerSettings === "function") {
       await restoreSsaRollerSettings();
     }
+    if (typeof refreshToolStopHotkey === "function") await refreshToolStopHotkey();
 
     const activeSidebarTab = document.querySelector(".sidebar-item.active");
     const activeMainTab = activeSidebarTab
@@ -335,6 +336,7 @@ window.refreshCurrentTabContent = async function (profile) {
       const hiddenTabs = {
         gather: loadActiveGatherTab,
         collect: () => (typeof loadCollect === "function" ? loadCollect() : undefined),
+        boost: () => (typeof loadBoost === "function" ? loadBoost() : undefined),
         quests: () => (typeof loadQuests === "function" ? loadQuests() : undefined),
         planters: () =>
           typeof loadPlanters === "function"
@@ -515,36 +517,26 @@ function generateSettingObject(properties) {
 
 eel.expose(loadInputs);
 // Whether Beesmas is on, shown in the heading of the Beesmas sections in Config and Collect
-const BEESMAS_STATUS = `<span class="beesmas-status">Checking if Beesmas is on...</span>`;
-let beesmasOnline; // undefined until the first check answers, null when the last one failed
+const BEESMAS_STATUS = `<span class="beesmas-status"></span>`;
+let beesmasOn; // undefined until the app answers
 
 function showBeesmasStatus() {
-  if (beesmasOnline === undefined) return;
+  if (beesmasOn === undefined) return;
   const forced = document.getElementById("beesmas_override")?.checked;
   let text;
-  if (beesmasOnline) text = "Beesmas is on. You don't need Force Beesmas On.";
-  else if (forced) text = beesmasOnline === null ? "Beesmas is forced on" : "Beesmas is off, but you forced it on";
-  else if (beesmasOnline === null) text = "Couldn't check if Beesmas is on. The macro will still try its collect tasks.";
+  if (beesmasOn) text = "Beesmas is on. You don't need Force Beesmas On.";
+  else if (forced) text = "Beesmas is off, but you forced it on";
   else text = "Beesmas is off. The macro skips its collect tasks.";
   document.querySelectorAll(".beesmas-status").forEach((ele) => {
     ele.textContent = text;
-    ele.dataset.on = Boolean(beesmasOnline || forced);
+    ele.dataset.on = Boolean(beesmasOn || forced);
   });
 }
 
-async function checkBeesmasOnline() {
-  try {
-    beesmasOnline = await eel.getBeesmasOnline()();
-  } catch (error) {
-    beesmasOnline = null;
-  }
+document.addEventListener("DOMContentLoaded", async () => {
+  if (!window.eel) return;
+  beesmasOn = await eel.getBeesmasOn()();
   showBeesmasStatus();
-  // every 30 minutes like the macro, sooner after a failed check
-  setTimeout(checkBeesmasOnline, beesmasOnline === null ? 60000 : 30 * 60000);
-}
-
-document.addEventListener("DOMContentLoaded", () => {
-  if (window.eel) checkBeesmasOnline();
 });
 document.addEventListener("change", (event) => {
   if (event.target.id === "beesmas_override") showBeesmasStatus();
@@ -899,13 +891,14 @@ function getKeybindConflict(keybind, currentId) {
     if (id === currentId) return false;
     const other = normalizeKeybindString(document.getElementById(id)?.dataset.keybind);
     if (other === keybind) return true;
-    if (!keybindIds.includes(id) || !keybindIds.includes(currentId)) return false;
+    // Only the stop keybind outranks another keybind, so no other pair can shadow one.
+    if (id !== "stop_keybind" && currentId !== "stop_keybind") return false;
 
     // The listener ignores empty fields, including those produced by a recorded literal "+".
     const recorded = normalizeKeybindString(keybind);
     const stop = currentId === "stop_keybind" ? recorded : id === "stop_keybind" ? other : "";
     const action = currentId === "stop_keybind" ? other : recorded;
-    // Stop takes priority even when extra keys for Start, Pause or a tool are held.
+    // Stop takes priority even when extra keys for Start, Pause, a tool or an alarm are held.
     const actionKeys = action.split("+");
     return Boolean(stop) && stop.split("+").every((key) => actionKeys.includes(key));
   });
@@ -1282,6 +1275,7 @@ async function updateKeybindDisplay() {
     const key = settings[id] ?? defaults[id] ?? "";
     display.textContent = key ? keybindDisplayText(key) : "Click to record";
   }
+  if (typeof refreshToolStopHotkey === "function") await refreshToolStopHotkey();
 }
 
 function stopKeybindRecording() {
@@ -1292,6 +1286,10 @@ function stopKeybindRecording() {
   if (currentKeybindElement) {
     currentKeybindElement.style.borderColor = "var(--primary)";
     currentKeybindElement.style.boxShadow = "none";
+    const saved = currentKeybindElement.dataset.keybind;
+    currentKeybindElement.querySelector(".keybind-display").textContent = saved
+      ? keybindDisplayText(saved)
+      : "Click to record";
   }
   currentKeybindElement = null;
   keybindSequence = [];
@@ -1336,10 +1334,6 @@ async function finalizeKeybind() {
   stopKeybindRecording();
   if (error) {
     alert(error);
-    const existingKeybind = normalizeKeybindString(element.dataset.keybind);
-    element.querySelector(".keybind-display").textContent = existingKeybind
-      ? keybindDisplayText(existingKeybind)
-      : "Click to record";
   } else {
     await saveKeybind(element, keybindString);
   }

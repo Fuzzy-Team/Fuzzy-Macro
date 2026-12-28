@@ -222,7 +222,7 @@
         },
       ]);
       buildStandardContainer(parentOther, "Beesmas", BEESMAS_STATUS, [
-        settingCheckbox("beesmas_override", "Force Beesmas On", "Treat Beesmas as running. Normally the macro checks online whether Beesmas is on when it starts and every 30 minutes, and skips Beesmas collect tasks while it is off. You can turn this on while the macro is running. After turning it off, restart the macro.", saveGeneralTriggerFunction),
+        settingCheckbox("beesmas_override", "Force Beesmas On", "Treat Beesmas as running. Normally each version of the macro knows whether Beesmas is on, and skips Beesmas collect tasks while it is off. You can change this while the macro is running.", saveGeneralTriggerFunction),
       ]);
       buildStandardContainer(parentOther, "Appearance", "", [
         {
