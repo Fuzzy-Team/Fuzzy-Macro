@@ -191,6 +191,7 @@ def runApp(macroTarget):
     app_log.setQueue(logQueue)
     discordMessageQueue = manager.Queue()
     planterCommandQueue = manager.Queue()
+    playerListQueue = manager.Queue()  # channels waiting for a /players picture
     streamControlQueue = manager.Queue()
     gui.remoteStreamControl = streamControlQueue
     gui.remoteProtocol = 2  # Launcher reads these for Fuzzy Remote: task, field and stream-link rotation
@@ -452,7 +453,7 @@ def runApp(macroTarget):
         robloxPlayingChecks = 0
         stoppingPid.value = signInPending.value = 0
         status.value = ""
-        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, signInPending), kwargs={"stoppingPid": stoppingPid}, daemon=True)
+        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, signInPending, playerListQueue), kwargs={"stoppingPid": stoppingPid}, daemon=True)
         proc.start()
         diagnostics.labelProcess(proc.pid, "macro")
         if sys.platform == "darwin":
@@ -869,7 +870,7 @@ def runApp(macroTarget):
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
-            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks), kwargs={"logQueue": logQueue}, daemon=True)
+            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks, playerListQueue), kwargs={"logQueue": logQueue}, daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
             prevDiscordCommandStyle = currentDiscordCommandStyle
             discordBotStartedAt = current_time

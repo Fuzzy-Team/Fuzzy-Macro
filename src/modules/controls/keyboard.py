@@ -305,8 +305,8 @@ class keyboard:
 
     @staticmethod
     # press through the platform key backend (pyautogui on macOS, pydirectinput on Windows)
-    def pagPress(k, allowed=None):
-        if not virtual_display.input_allowed("key") or (allowed is not None and not allowed()):
+    def pagPress(k, allowed=None, kind="key"):
+        if not virtual_display.input_allowed(kind) or (allowed is not None and not allowed()):
             return False
         if allowed is None:
             keys.press(k)

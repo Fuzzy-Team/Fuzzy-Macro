@@ -764,5 +764,30 @@ class log:
         app_log.tell(title, desc, color)
         self._deliver(title, desc, color, "finalReport.png", "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)
 
+    def replyToChannel(self, channel_id, desc, color, imagePath=None):
+        """Answer a Discord command in the channel it was used in. The bot took the command, so this
+        skips the notification routes and their settings."""
+        app_log.tell("Discord", desc or "Sent a picture", color)
+        data = {
+            "channel_id": str(channel_id),
+            "title": "",
+            "desc": desc,
+            "time": timeModule.strftime("%H:%M:%S", timeModule.localtime()),
+            "color": colors[color],
+            "imagePath": imagePath,
+            "time_format": self.webhookTimeFormat,
+        }
+        # not _put_bot: it drops messages when notifications only use webhooks
+        try:
+            imageCopy = self._snapshot_image(imagePath)
+            if imageCopy != imagePath:
+                data["imagePath"] = data["_temporaryImage"] = imageCopy
+            elif imagePath: # the copy failed, and a later request can overwrite the original before it is sent
+                data.update(imagePath=None, desc="Could not attach the picture. Use the command again.", color=colors["red"])
+            self.discordMessageQueue.put(data)
+        except Exception as e:
+            terminal.warn(f"Could not send a command reply to Discord: {e}")
+            self._cleanup_temp_image(data.get("_temporaryImage"))
+
     def itemReport(self, title, desc, color, time_format=None, fields=None, imagePath="itemReport.png"):
         self._deliver(title, desc, color, imagePath, "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)
