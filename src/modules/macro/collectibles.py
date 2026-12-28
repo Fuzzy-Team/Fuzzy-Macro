@@ -235,9 +235,13 @@ class CollectiblesMixin:
                 if itemMatch and itemMatch[0] > 0.62:
                     foundItem = True
                     break
+            if is_stopped():
+                return None
             mouse.moveTo(nextX, nextY)
             mouse.click()
             time.sleep(0.15)
+        if is_stopped():
+            return None
 
         if not foundItem:
             self.logger.webhook("", f"Wind Shrine offering failed: could not find {item.title()} in shrine selector", "red", "screen")
@@ -251,6 +255,9 @@ class CollectiblesMixin:
                 self.keyboard.press("e")
             if questDonation:
                 self.questItemShort[questDonation["id"]] = time.time()
+            else:
+                self.saveTiming("wind_shrine", remaining=30*60) # or every pass goes back for an item that has run out
+                self.collectBackedOff = "wind_shrine"
             return None
 
         addX = selectorCenterX + shrineScaleX(157)
