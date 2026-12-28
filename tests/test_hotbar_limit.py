@@ -1,15 +1,18 @@
 import datetime
 import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 
 import pytest
 
-from modules.macro import core, inventory, planters
+from modules.controls.sleep import InterruptRequested
+from modules.macro import core, gather, inventory, planters
+from modules.macro.afb import AFBMixin
 from modules.macro.planters import PlanterMixin
 from modules.misc import hotbar_limit, settingsManager
-from test_hotbar import clock, makeMacro, pressed  # noqa: F401 (fixtures)
+from test_hotbar import _gatherHost, clock, makeMacro, pressed  # noqa: F401 (fixtures)
 
 
 @pytest.fixture(autouse=True)
@@ -181,14 +184,21 @@ def test_a_dropped_key_is_not_counted(monkeypatch):
     monkeypatch.setattr(inventory, "is_paused", lambda: False)
     monkeypatch.setattr(host, "_loadHotbarTimings", dict)
     monkeypatch.setattr(inventory.settingsManager, "saveUserLiteral", lambda name, value: None)
-    host.pressHotbarSlot(1)
+    saved = []
+    monkeypatch.setattr(inventory.settingsManager, "saveUserLiteral", lambda name, value: saved.append(name))
+    assert not host.pressHotbarSlot(1)
+    assert saved == []
     assert hotbar_limit.available(host.setdat, 1)
+    host.setdat["hotbar1_daily_limit"] = 0  # without a limit the press is recorded as before
+    assert host.pressHotbarSlot(1)
+    assert saved == ["hotbar_timings.txt"]
 
 
 def test_a_dropped_timed_press_is_not_counted(clock, pressed, monkeypatch):
     monkeypatch.setattr(core.keyboard, "pagPress", lambda key: False)
     host = makeMacro(hotbar1_use_when="always", hotbar1_daily_limit=1)
     host.useHotbar()
+    assert core.settingsManager.loadUserLiteral("hotbar_timings.txt") == {}
     assert hotbar_limit.available(host.setdat, 1)
 
 
@@ -215,3 +225,94 @@ def test_a_planter_comes_from_the_inventory_when_its_slot_was_just_used_up(monke
     monkeypatch.setattr(planters, "is_stopped", lambda: False)
     with pytest.raises(Placed, match="3, 4"):
         host.placePlanter("Paper", "sunflower", False)
+
+
+def test_a_saved_count_that_is_not_a_number_is_ignored(tmp_path):
+    (tmp_path / hotbar_limit.FILE).write_text(str({"day": "2026-01-01", "uses": {1: "lots", 2: 1}}))
+    assert hotbar_limit.take(LIMIT_ONE, 1)
+    assert not hotbar_limit.available({"hotbar2_daily_limit": 1}, 2)
+
+
+def test_a_used_up_dice_slot_does_not_interrupt_a_gather():
+    host = AFBMixin.__new__(AFBMixin)
+    host.setdat = {"AFB_rebuff": 1, "AFB_glitter": False, "AFB_dice": "field dice", "AFB_slotD": 1,
+                   "AFB_slotG": 2, "hotbar1_daily_limit": 1}
+    host.AFBglitter = False
+    host._AFBTimeLimitReached = lambda: False
+    host.hasAFBRespawned = lambda name, cooldown: True
+    assert host.canAFBInterruptGather()
+    hotbar_limit.take(host.setdat, 1)
+    assert not host.canAFBInterruptGather()
+    assert not host.AFBDiceReady()
+
+
+def test_glue_dispenser_is_not_due_while_its_gumdrop_slot_is_used_up():
+    host = makeMacro(glue_dispenser_use_gumdrop_slot=True, goo_slot=1, hotbar1_daily_limit=1)
+    assert host.hasRespawned("glue_dispenser", 10, timing=0)
+    hotbar_limit.take(host.setdat, 1)
+    assert not host.hasRespawned("glue_dispenser", 10, timing=0)
+    assert host.hasRespawned("wreath", 10, timing=0)
+
+
+def sproutGather(monkeypatch, messages, sent=True):
+    """A Sprouts gather with one Magic Bean use left today. messages is what the game says after a press."""
+    host = _gatherHost(monkeypatch, [])
+    host.stumpTapDue.return_value = False
+    host.stingerHuntDue.return_value = False
+    host.setdat.update(hotbar1_daily_limit=1, sprouts_magic_bean_slot=1)
+    host.sproutBeansUsed = 0
+    host.getBackpack.return_value = 0
+    host.canUseSproutBeanSlot = lambda slot: True
+    host._sproutBeanLimit = host._sproutGatherBeanLimit = lambda: 10
+    host._sproutFinalLootSeconds = lambda: 0
+    host.sproutReplantFallbackSeconds = lambda rarity: 0
+    host.blueSproutMessageInfo = lambda: messages
+    host.isSproutCompletionMessage = lambda text: False
+    host.blueTextImageSearch = lambda name: False
+    host.markSproutBeanUsed = lambda: setattr(host, "sproutBeansUsed", host.sproutBeansUsed + 1)
+    host.unmarkSproutBeanUsed = lambda: setattr(host, "sproutBeansUsed", host.sproutBeansUsed - 1)
+    host.keyboard.press = lambda key, *args: None if key != "1" or sent else False
+    monkeypatch.setattr(gather, "time", types.SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=lambda secs: None))
+    cycles = []
+
+    def run_cycle(*args, **kwargs):
+        cycles.append(1)
+        assert len(cycles) < 5, "the gather kept retrying a used up Magic Bean slot"
+        return "e_lol"
+
+    monkeypatch.setattr(gather.GatherSession, "run_cycle", run_cycle)
+    gather.GatherMixin.gather(host, "pine tree", {"skip_travel": True, "plant_sprout": True, "sprout_magic_bean_slot": 1},
+                              stopWhen=lambda: not sent and bool(cycles))
+    return host
+
+
+def test_a_used_up_bean_slot_ends_the_sprout_gather_after_final_loot(monkeypatch):
+    host = sproutGather(monkeypatch, None)
+    assert host.reset.called
+    assert host.sproutBeansUsed == 1
+
+
+def test_a_bean_the_game_refused_still_used_its_daily_press(monkeypatch):
+    host = sproutGather(monkeypatch, {"text": "there is already a sprout in this field", "rarity": None})
+    assert host.sproutBeansUsed == 0
+    assert not hotbar_limit.available(host.setdat, 1)
+
+
+def test_a_bean_key_that_was_not_sent_counts_no_bean(monkeypatch):
+    host = sproutGather(monkeypatch, None, sent=False)
+    assert host.sproutBeansUsed == 0
+    assert hotbar_limit.available(host.setdat, 1)
+
+
+@pytest.mark.parametrize("used, left", [(False, True), (True, False)], ids=["before-use", "after-use"])
+def test_an_interrupted_inventory_search_keeps_only_a_use_that_was_made(clock, pressed, used, left):
+    host = timedItemHost(clock)
+
+    def interrupted(item):
+        host.inventoryItemUsed = used
+        raise InterruptRequested("skip")
+
+    host.useItemInInventory = interrupted
+    with pytest.raises(InterruptRequested):
+        host.useInventoryTimers()
+    assert hotbar_limit.available(host.setdat, 1) is left

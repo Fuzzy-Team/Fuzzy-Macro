@@ -515,7 +515,7 @@ class InventoryMixin:
         return names[-1] if self.clickYes(detectOnly=True) else None
 
     def pressHotbarSlot(self, slot):
-        """Press a slot because the macro needs its item. False if the macro was stopped first, or the slot's daily limit is used up.
+        """Press a slot because the macro needs its item. False if the macro was stopped first, or a limited slot was not pressed.
         The slot's own timer counts this use too, and the lock keeps the background thread from
         pressing it on an old time."""
         while not self.checkPauseAndWait():
@@ -526,11 +526,9 @@ class InventoryMixin:
                 self.raiseIfInterrupted()
                 if is_stopped() or is_paused():
                     continue
-                if not hotbar_limit.take(self.setdat, slot):
-                    terminal.info(f"Hotbar slot {slot} is at its daily limit, not pressing it")
+                if not hotbar_limit.press(self.setdat, slot, lambda: self.keyboard.press(str(slot))):
+                    terminal.info(f"Hotbar slot {slot} was not pressed: daily limit reached, or the key was not sent")
                     return False
-                if self.keyboard.press(str(slot)) is False:
-                    hotbar_limit.give_back(self.setdat, slot)
                 timings = self._loadHotbarTimings()
                 timings[int(slot)] = time.time()
                 settingsManager.saveUserLiteral("hotbar_timings.txt", timings)
@@ -592,6 +590,7 @@ class InventoryMixin:
                         if closeInventoryAfter:
                             self.toggleInventory("close")
                         return None
+                    self.inventoryItemUsed = True
                     if self.checkPauseAndWait():
                         return False
                     if closeInventoryAfter:

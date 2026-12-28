@@ -263,7 +263,8 @@ class AFBMixin:
             # A normal return can also mean the display held the key back. Start both clocks
             # at dispatch, after any contention and before the key hold and slot bookkeeping.
             with HotbarDispatch(str(glitterslot)) as dispatch:
-                if not self.pressHotbarSlot(glitterslot):
+                # A key that was not sent leaves dispatch.wallTime unset, which is handled below
+                if not self.pressHotbarSlot(glitterslot) and not hotbar_limit.available(self.setdat, glitterslot):
                     self.AFBglitter = self.cAFBglitter = False
                     return False
             if dispatch.wallTime is None:
@@ -463,15 +464,30 @@ class AFBMixin:
                 return True
         return False
 
+    def _AFBSlot(self, override, item):
+        return self.setdat.get(override) or hotbar_slot_for(self.setdat, item)
+
+    def AFBDiceReady(self):
+        """Whether a dice roll can be made now: off cooldown, and its slot not at its Daily Limit."""
+        return (self.hasAFBRespawned("AFB_dice_cd", self.setdat["AFB_rebuff"] * 60)
+                and hotbar_limit.available(self.setdat, self._AFBSlot("AFB_slotD", self.setdat.get("AFB_dice"))))
+
+    def AFBGlitterUsable(self):
+        """Glitter is on and its slot is not at its Daily Limit."""
+        return bool(self.setdat["AFB_glitter"]
+                    and hotbar_limit.available(self.setdat, self._AFBSlot("AFB_slotG", "glitter")))
+
+    def AFBGlitterReady(self, extraSeconds=0):
+        return (self.AFBGlitterUsable()
+                and self.hasAFBRespawned("AFB_glitter_cd", self.setdat["AFB_rebuff"] * 60 + extraSeconds))
+
     def canAFBInterruptGather(self):
         """True if AFB(gatherInterrupt=True) would leave the field to boost. Does not start the boost."""
         if self._AFBTimeLimitReached():
             return False
-        rebuff = self.setdat["AFB_rebuff"]
-        glitter = self.setdat["AFB_glitter"]
-        afbGlitter = glitter and self.AFBglitter
-        diceReady = self.hasAFBRespawned("AFB_dice_cd", rebuff * 60)
-        glitterReady = glitter and self.hasAFBRespawned("AFB_glitter_cd", rebuff * 60)
+        afbGlitter = self.AFBGlitterUsable() and self.AFBglitter
+        diceReady = self.AFBDiceReady()
+        glitterReady = self.AFBGlitterReady()
         canUseGlitter = glitterReady and afbGlitter
         canUseDice = diceReady and not afbGlitter
         # The dice/glitter cooldowns already suppress a retry after a failed
@@ -506,18 +522,16 @@ class AFBMixin:
 
         attempts = max(1, int(self.setdat.get("AFB_attempts", 10) or self.setdat.get("attempts", 10) or 10))
         targetFields = self._getAFBTargetFields()
-        rebuff = self.setdat["AFB_rebuff"]
         dice = self.setdat["AFB_dice"]
-        glitter = self.setdat["AFB_glitter"]
-        diceslot = self.setdat["AFB_slotD"] or hotbar_slot_for(self.setdat, dice)
-        glitterslot = self.setdat["AFB_slotG"] or hotbar_slot_for(self.setdat, "glitter")
-        # A slot at its daily limit is not due, and Glitter at its limit goes back to dice
-        glitter = glitter and hotbar_limit.available(self.setdat, glitterslot)
+        diceslot = self._AFBSlot("AFB_slotD", dice)
+        glitterslot = self._AFBSlot("AFB_slotG", "glitter")
+        # Glitter at its limit goes back to dice
+        glitter = self.AFBGlitterUsable()
         if not glitter:
             self.AFBglitter = False
             self.cAFBglitter = False
-        diceReady = self.hasAFBRespawned("AFB_dice_cd", rebuff * 60) and hotbar_limit.available(self.setdat, diceslot)
-        glitterReady = glitter and self.hasAFBRespawned("AFB_glitter_cd", rebuff * 60)
+        diceReady = self.AFBDiceReady()
+        glitterReady = self.AFBGlitterReady()
 
         # A failed roll armed the cooldowns above; clear the latch once a boost is
         # due again so the interrupt below can take AFB back to the hive.

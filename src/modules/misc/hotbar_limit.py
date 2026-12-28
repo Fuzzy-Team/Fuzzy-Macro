@@ -29,8 +29,10 @@ def _uses(today):
     """{slot: uses} for today. Raises OSError when the file is there but can't be read."""
     try:
         data = ast.literal_eval(readFile(settingsManager.getUserDataPath(FILE), "r"))
-        return dict(data["uses"]) if data["day"] == today else {}
-    except (FileNotFoundError, ValueError, SyntaxError, TypeError, KeyError):
+        if data["day"] != today:
+            return {}
+        return {slot: used for slot, used in data["uses"].items() if isinstance(used, int)}
+    except (FileNotFoundError, ValueError, SyntaxError, TypeError, KeyError, AttributeError):
         return {}
 
 
@@ -89,8 +91,25 @@ def take(settings, slot):
     return True
 
 
+def press(settings, slot, send):
+    """Send a slot's key with send(), counting it only if it goes down (send() returning False says it did not).
+
+    False when a limited slot is used up or its key did not go down, so nothing must be recorded for it.
+    A slot without a limit always gives True.
+    """
+    if not daily_limit(settings, slot):
+        send()
+        return True
+    if not take(settings, slot):
+        return False
+    if send() is False:
+        give_back(settings, slot)
+        return False
+    return True
+
+
 def give_back(settings, slot):
-    """Undo take() for a press that was not sent."""
+    """Undo take() for a use that was not made."""
     if not daily_limit(settings, slot):
         return
     slot = int(slot)

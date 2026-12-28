@@ -44,6 +44,7 @@ from modules.submacros import patternSync
 from modules.submacros.tadAltSync import ALT_BUFF_STATE_USE_WHEN, TadAltSync, active_alt_buff_states, is_field_alt
 from modules.macro.shift_lock import ShiftLockMixin
 from modules.misc import hotbar_limit
+from modules.misc.settings_defaults import hotbar_slot_for
 from modules.macro.events import EventDetectionMixin
 from modules.macro.sprouts import SproutMixin
 from modules.macro.hotbar import INVENTORY_MIN_SECS, INVENTORY_RETRY_SECS, activitySeconds, inventoryItemName
@@ -459,6 +460,13 @@ class macro(
     #returns true if the cooldown is up
     #note that cooldown is in seconds
     def hasRespawned(self, name, cooldown, applyMobRespawnBonus = False, timing = None):
+        # Not due while its gumdrop slot is used up, and its cooldown is left alone
+        if name == "glue_dispenser":
+            # the slot paths/collect/glue_dispenser.py presses
+            slot = (self.setdat.get("goo_slot", 2) if self.setdat.get("glue_dispenser_use_gumdrop_slot")
+                    else hotbar_slot_for(self.setdat, "gumdrops"))
+            if not hotbar_limit.available(self.setdat, slot):
+                return False
         if timing is None: timing = self.getTiming(name)
         if not isinstance(timing, float) and not isinstance(timing, int):
             terminal.warn(f"The saved time for {name} is not a number: {timing}")
@@ -654,12 +662,12 @@ class macro(
                 if self.setdat[f"hotbar{i}_use_when"] == "main_materials" and "materials" not in self._altBuffStates():
                     break
                 # One use left today means one press
-                if not hotbar_limit.take(self.setdat, i):
+                if not hotbar_limit.available(self.setdat, i):
                     break
                 if not pressed:
                     terminal.info(f"Pressed hotbar slot {i}")
-                if keyboard.pagPress(str(i)) is False:
-                    hotbar_limit.give_back(self.setdat, i)
+                if not hotbar_limit.press(self.setdat, i, lambda: keyboard.pagPress(str(i))):
+                    break
                 pressed = True
                 # One bean is used per press that actually went out, so count it now.
                 if sproutHotbarSlot:
@@ -716,9 +724,15 @@ class macro(
                         hotbar_limit.give_back(self.setdat, j)
                     continue
             pausedBefore = paused_seconds()
-            if not self.useItemInInventory(item):
-                for j in reserved:
-                    hotbar_limit.give_back(self.setdat, j)
+            used = self.inventoryItemUsed = False
+            try:
+                used = self.useItemInInventory(item)
+            finally:
+                # An interrupt or a stop can end this after the item was already used
+                if not (used or self.inventoryItemUsed):
+                    for j in reserved:
+                        hotbar_limit.give_back(self.setdat, j)
+            if not used:
                 if is_stopped() or is_paused():
                     return
                 if paused_seconds() != pausedBefore:

@@ -232,15 +232,15 @@ class PlanterMixin:
                 if is_stopped():
                     updateHourlyTime()
                     return False
-                if hotbarSlot and not hotbar_limit.take(self.setdat, hotbarSlot):
-                    # The slot's last use went elsewhere on the way here
-                    hotbarSlot = 0
-                    startInventorySearch()
                 if hotbarSlot:
                     self.logger.webhook("", f"Placing {planter.title()} (slot {hotbarSlot})", "dark brown")
-                    if self.keyboard.press(str(hotbarSlot)) is False:
-                        hotbar_limit.give_back(self.setdat, hotbarSlot)
-                else:
+                    # A key that was not sent is caught by the placement check below
+                    if (not hotbar_limit.press(self.setdat, hotbarSlot, lambda: self.keyboard.press(str(hotbarSlot)))
+                            and not hotbar_limit.available(self.setdat, hotbarSlot)):
+                        # The slot's last use went elsewhere on the way here
+                        hotbarSlot = 0
+                        startInventorySearch()
+                if not hotbarSlot:
                     #wait for thread to finish; a legitimate scan may take >5 s
                     joinInventorySearch()
                     if is_stopped():

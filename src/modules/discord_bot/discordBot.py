@@ -3860,10 +3860,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 settings = settingsManager.loadAllSettings()
                 pressed = False
                 for _ in range(2):
-                    if not hotbar_limit.take(settings, slot):
-                        break
-                    if keyboard.pagPress(str(slot)) is False:
-                        hotbar_limit.give_back(settings, slot)
+                    if not hotbar_limit.press(settings, slot, lambda: keyboard.pagPress(str(slot))):
                         break
                     pressed = True
                     time.sleep(0.4)

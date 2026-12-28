@@ -622,10 +622,9 @@ class HotbarBuffRunner:
                     for index in range(count):
                         if self._stop_event.is_set() or self._paused_at is not None:
                             break
-                        if not hotbar_limit.take(settings, slot):
-                            break
-                        if not keyboardModule.keyboard.pagPress(str(slot), allowed=self._can_press):
-                            hotbar_limit.give_back(settings, slot)
+                        sent = []
+                        send = lambda: sent.append(keyboardModule.keyboard.pagPress(str(slot), allowed=self._can_press)) or sent[0]
+                        if not hotbar_limit.press(settings, slot, send) or not sent[0]:
                             break
                         with self._lock:
                             self._presses[slot] = self._presses.get(slot, 0) + 1

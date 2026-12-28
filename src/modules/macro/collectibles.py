@@ -375,7 +375,7 @@ class CollectiblesMixin:
         elif not self.pressHotbarSlot(slot):
             if not hotbar_limit.available(self.setdat, slot):
                 raise RuntimeError(f"hotbar slot {slot} is at its daily limit")
-            raise RuntimeError("the macro was stopped")
+            raise RuntimeError("the macro was stopped" if is_stopped() else "the key was not sent")
         return slot
 
 
@@ -587,14 +587,6 @@ class CollectiblesMixin:
         self.toggleInventory("close")
 
     def collect(self, objective):
-        if objective == "glue_dispenser":
-            # the same slot paths/collect/glue_dispenser.py presses
-            slot = (self.setdat.get("goo_slot", 2) if self.setdat.get("glue_dispenser_use_gumdrop_slot")
-                    else hotbar_slot_for(self.setdat, "gumdrops"))
-            if slot and not hotbar_limit.available(self.setdat, slot):
-                self.logger.webhook("", f"Skipping Glue Dispenser: hotbar slot {slot} is at its daily limit", "orange")
-                self.saveTiming(objective) #try again after its usual cooldown
-                return
         self.set_task_status(objective, activity=objective)
         reached = None
         objectiveData = mergedCollectData[objective]
