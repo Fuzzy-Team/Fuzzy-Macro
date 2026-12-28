@@ -3,6 +3,7 @@ import weakref
 
 import pytest
 
+from modules.controls.sleep import INTERRUPT_SKIP, InterruptRequested
 from modules.macro import gather
 from test_ai_gather_return import _make_walk_to_hive_harness
 
@@ -25,6 +26,7 @@ def walk_home(monkeypatch, tmp_path, hiveSide):
     owner.checkPauseAndWait = lambda: False
     owner.isBesideEImage = lambda name: swept[-1:] == [hiveSide]  # still there once the key is up
     owner.noteHiveSeen = lambda: None
+    owner.raiseIfInterrupted = lambda: None
     owner.hiveSlotTiles, owner.sweptTiles = 9.75, distances
     owner.robloxWindow = types.SimpleNamespace(mx=0, my=0, mw=100, mh=80)
     owner.reset = lambda **kwargs: swept.append("reset") or True
@@ -105,3 +107,33 @@ def test_the_screenshot_is_dropped_before_converting(monkeypatch, tmp_path, hive
 
     assert walk() is True
     assert held == [False]
+
+
+@pytest.mark.parametrize("during", ["screenshot", "webhook"])
+def test_no_key_is_pressed_while_paused(monkeypatch, tmp_path, during):
+    walk, _, _ = walk_home(monkeypatch, tmp_path, None)
+    owner, paused, pressedWhilePaused = walk.__globals__["self"], [], []
+    owner.keyboard.keyDown = lambda key, *args: paused and pressedWhilePaused.append(key)
+    owner.checkPauseAndWait = lambda: paused.clear()  # waits until resumed
+    if during == "screenshot":
+        walk.__globals__["mssScreenshot"] = lambda *args, **kwargs: paused.append(True)
+    else:
+        owner.logger.webhook = lambda title, message, *args, **kwargs: "sweeping" in message and paused.append(True)
+
+    walk(convertAtHive=False)
+    assert pressedWhilePaused == []
+
+
+def test_a_skip_ends_the_sweep_right(monkeypatch, tmp_path):
+    walk, swept, _ = walk_home(monkeypatch, tmp_path, None)
+    owner, released = walk.__globals__["self"], []
+    owner.keyboard.keyUp = lambda key, *args: released.append(key)
+
+    def skip():
+        if swept[-1:] == ["d"]:
+            raise InterruptRequested(INTERRUPT_SKIP)
+
+    owner.raiseIfInterrupted = skip
+    with pytest.raises(InterruptRequested):
+        walk()
+    assert released == ["a", "d"]

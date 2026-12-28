@@ -1249,7 +1249,8 @@ class GatherMixin:
                 return seenHive
 
             #find hive and convert
-            if is_stopped():
+            #a Pause or Stop can arrive while the screen is read, so deal with both before pressing a key
+            if self.checkPauseAndWait() or is_stopped():
                 return False
             try:
                 self.keyboard.keyDown("a")
@@ -1289,12 +1290,13 @@ class GatherMixin:
                 self.logger.webhook("", "No hive to the left, sweeping back to the right", "orange", "screen")
             walkEnd = None #a full screen image, so not held through the conversion
             if missed:
-                if is_stopped():
+                if self.checkPauseAndWait() or is_stopped():
                     return False
                 try:
                     self.keyboard.keyDown("d")
                     #the width of the six hive slots: enough from anywhere along them, or one slot short of the first
-                    self.keyboard.tileWait(6 * self.hiveSlotTiles, until=seesHive)
+                    #the walk itself doesn't look for a Skip or Reset, so ask on each tick like the sweep left does
+                    self.keyboard.tileWait(6 * self.hiveSlotTiles, until=lambda: self.raiseIfInterrupted() or seesHive())
                 finally:
                     self.keyboard.keyUp("d")
                 time.sleep(0.4)
