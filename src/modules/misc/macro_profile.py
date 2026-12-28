@@ -245,8 +245,6 @@ class MacroProfileStore:
         """Create missing files and run pending migrations, then return the profile like load()."""
         with self._lock, self._file_lock(profile):
             profile_data, general_data, fields_data, errors, changed, warnings = self._read_and_normalize(profile)
-            profile_dir = self._profile_dir(profile)
-            os.makedirs(profile_dir, exist_ok=True)
             for warning in warnings:
                 terminal.warn(f"Macro Profile '{profile}': {warning}")
 
@@ -257,19 +255,22 @@ class MacroProfileStore:
                 changed[self.PROFILE_FILE] = changed[self.PROFILE_FILE] or profile_changed
                 changed[self.GENERAL_FILE] = changed[self.GENERAL_FILE] or general_changed
 
-            for filename, data in (
-                (self.PROFILE_FILE, profile_data),
-                (self.GENERAL_FILE, general_data),
-                (self.FIELDS_FILE, fields_data),
-            ):
-                if filename in errors:
-                    continue
-                path = os.path.join(profile_dir, filename)
-                if changed.get(filename) or not os.path.exists(path):
-                    self._write_file(path, data, fields=filename == self.FIELDS_FILE)
-            if pending:
-                self._atomic_write(os.path.join(profile_dir, self.MIGRATION_FILE), str(len(self.MIGRATIONS)).encode("utf-8"))
+            datas = ((self.PROFILE_FILE, profile_data), (self.GENERAL_FILE, general_data), (self.FIELDS_FILE, fields_data))
+            self._save_initialized(profile, datas, errors, changed, pending)
             return self._profile_dict(profile, profile_data, general_data, fields_data, errors, warnings)
+
+    def _save_initialized(self, profile, datas, errors, changed, pending):
+        profile_dir = self._profile_dir(profile)
+        os.makedirs(profile_dir, exist_ok=True)
+        for filename, data in datas:
+            if filename not in errors and (changed.get(filename) or not os.path.exists(os.path.join(profile_dir, filename))):
+                self._save(profile, filename, data)
+        if pending:
+            self._atomic_write(os.path.join(profile_dir, self.MIGRATION_FILE), str(len(self.MIGRATIONS)).encode("utf-8"))
+
+    def _save(self, profile, filename, data, changed=None):
+        self._write_file(os.path.join(self._profile_dir(profile), filename), data,
+                         fields=filename == self.FIELDS_FILE, changed=changed)
 
     def load(self, profile):
         """Return the profile without changing files:
@@ -307,7 +308,7 @@ class MacroProfileStore:
             self._validate(setting, value, defaults, {**profile_data, **general_data})
             target = profile_data if owner == "profile" else general_data
             target[setting] = copy.deepcopy(value)
-            self._write_file(os.path.join(self._profile_dir(profile), filename), target, changed=(setting,))
+            self._save(profile, filename, target, changed=(setting,))
             return {**profile_data, **general_data}
 
     def apply_changes(self, profile, scope, changes):
@@ -335,12 +336,11 @@ class MacroProfileStore:
             for setting, value in changes.items():
                 defaults = self._profile_defaults if owners[setting] == "profile" else self._general_defaults
                 self._validate(setting, value, defaults, combined, validation_cache=validation_cache)
-            profile_dir = self._profile_dir(profile)
             if next_profile != profile_data:
-                self._write_file(os.path.join(profile_dir, self.PROFILE_FILE), next_profile,
+                self._save(profile, self.PROFILE_FILE, next_profile,
                                  changed=[key for key in changes if owners[key] == "profile"])
             if next_general != general_data:
-                self._write_file(os.path.join(profile_dir, self.GENERAL_FILE), next_general,
+                self._save(profile, self.GENERAL_FILE, next_general,
                                  changed=[key for key in changes if owners[key] == "general"])
 
     def save_field(self, profile, field, settings):
@@ -351,7 +351,7 @@ class MacroProfileStore:
             self._refuse_overwrite(errors, self.FIELDS_FILE)
             normalized = self._normalize_field(field, settings)
             fields_data[field] = normalized
-            self._write_file(os.path.join(self._profile_dir(profile), self.FIELDS_FILE), fields_data, fields=True)
+            self._save(profile, self.FIELDS_FILE, fields_data)
 
     @staticmethod
     def _profile_dict(profile, profile_data, general_data, fields_data, errors, warnings):
@@ -375,9 +375,11 @@ class MacroProfileStore:
     def _read_and_normalize(self, profile):
         """Read the profile and fill in defaults. Migrations run in initialize, not here."""
         profile_data, general_data, errors, changed, warnings = self._read_settings(profile)
-        fields_path = os.path.join(self._profile_dir(profile), self.FIELDS_FILE)
-        fields_data, changed[self.FIELDS_FILE] = self._read_and_normalize_fields(fields_path, errors)
+        fields_data, changed[self.FIELDS_FILE] = self._read_fields_data(profile, errors)
         return profile_data, general_data, fields_data, errors, changed, warnings
+
+    def _read_fields_data(self, profile, errors):
+        return self._read_and_normalize_fields(os.path.join(self._profile_dir(profile), self.FIELDS_FILE), errors)
 
     def _read_and_normalize_fields(self, path, errors):
         try:
@@ -629,8 +631,7 @@ class MacroProfileStore:
             if not isinstance(index, int) or not 0 <= index < len(fields) or fields[index] != field:
                 raise MacroProfileError(f"Gather field {index + 1 if isinstance(index, int) else index} is no longer {field}")
             changed = self._set_gather_entry(profile_data, fields_data, index, field, settings)
-            self._write_file(os.path.join(self._profile_dir(profile), self.PROFILE_FILE), profile_data,
-                             changed=changed)
+            self._save(profile, self.PROFILE_FILE, profile_data, changed=changed)
 
     def update_gather_entry(self, profile, index, field, updater, extend=False):
         """Read, transform, and save one gather-list entry under lock so concurrent edits are kept.
@@ -660,8 +661,7 @@ class MacroProfileStore:
             if not isinstance(updated, dict):
                 raise MacroProfileValidationError("fields_settings", "entry settings must be an object")
             changed += self._set_gather_entry(profile_data, fields_data, index, field, updated)
-            self._write_file(os.path.join(self._profile_dir(profile), self.PROFILE_FILE), profile_data,
-                             changed=tuple(changed))
+            self._save(profile, self.PROFILE_FILE, profile_data, changed=tuple(changed))
 
     def save_basic_gather_slot(
         self,
@@ -724,11 +724,7 @@ class MacroProfileStore:
                 if field_drift_compensation is not None:
                     updated["field_drift_compensation"] = bool(field_drift_compensation)
                 changed += self._set_gather_entry(profile_data, fields_data, index, requested_field, updated)
-            self._write_file(
-                os.path.join(self._profile_dir(profile), self.PROFILE_FILE),
-                profile_data,
-                changed=tuple(changed),
-            )
+            self._save(profile, self.PROFILE_FILE, profile_data, changed=tuple(changed))
 
     @staticmethod
     def _merge_quest_gumdrop_slot(profile_data, general_data, fields_data):

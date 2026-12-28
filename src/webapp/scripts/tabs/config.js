@@ -344,19 +344,21 @@ $("#config-placeholder")
 
 /*
 =============================================
-Profiles subtab logic
+Presets & Accounts subtab logic
 =============================================
 */
 
+const PROFILE_KINDS = ["account", "preset"];
 let profileStatusTimer = null;
-let pendingDuplicateSource = "";
-let pendingDeleteProfile = "";
+let pendingDuplicate = null; // { kind, name }
+let pendingDelete = null; // { kind, name }
+let importPatternsAccepted = false;
 let profileLastFocus = null;
 let profileModalSubmitting = false;
 let activeProfileModal = null;
 const profileModalInertEls = [];
-let loadedProfilesCache = [];
-let loadedCurrentProfile = "";
+const loadedItems = { account: [], preset: [] };
+let loadedSelection = {};
 
 function setProfileModalInert(modal) {
   activeProfileModal = modal;
@@ -418,43 +420,38 @@ function clearProfileModalError(errorId) {
   }
 }
 
-function renderProfileListRows() {
-  const profileList = document.getElementById("profile-list");
-  const emptyFilter = document.getElementById("profile-empty-filter");
-  const filterInput = document.getElementById("profile-filter-input");
-  if (!profileList) return;
+function renderItemRows(kind) {
+  const list = document.getElementById(`${kind}-list`);
+  const emptyFilter = document.getElementById(`${kind}-empty-filter`);
+  const filterInput = document.getElementById(`${kind}-filter-input`);
+  if (!list) return;
 
+  const current = loadedSelection[kind];
   const query = (filterInput?.value || "").trim().toLowerCase();
-  const ordered = [...loadedProfilesCache].sort((a, b) => {
-    if (a === loadedCurrentProfile) return -1;
-    if (b === loadedCurrentProfile) return 1;
+  const ordered = [...loadedItems[kind]].sort((a, b) => {
+    if (a === current) return -1;
+    if (b === current) return 1;
     return a.localeCompare(b);
   });
-  const visible = query
-    ? ordered.filter((name) => name.toLowerCase().includes(query))
-    : ordered;
+  const visible = query ? ordered.filter((name) => name.toLowerCase().includes(query)) : ordered;
 
-  profileList.replaceChildren();
-  if (emptyFilter) {
-    emptyFilter.hidden = visible.length > 0 || ordered.length === 0;
-  }
+  list.replaceChildren();
+  if (emptyFilter) emptyFilter.hidden = visible.length > 0 || ordered.length === 0;
 
-  const canDeleteOthers = loadedProfilesCache.length > 1;
-  visible.forEach((profile) => {
-    const isActive = profile === loadedCurrentProfile;
+  const canDeleteOthers = ordered.length > 1;
+  visible.forEach((name) => {
+    const isActive = name === current;
     const item = document.createElement("div");
     item.className = `profile-item${isActive ? " active" : ""}`;
     item.setAttribute("role", "listitem");
-    if (isActive) {
-      item.setAttribute("aria-current", "true");
-    }
+    if (isActive) item.setAttribute("aria-current", "true");
 
     const identity = document.createElement("div");
     identity.className = "profile-item-identity";
 
     const nameEl = document.createElement("span");
     nameEl.className = "profile-item-name";
-    nameEl.textContent = profile;
+    nameEl.textContent = name;
     identity.appendChild(nameEl);
 
     if (isActive) {
@@ -466,42 +463,25 @@ function renderProfileListRows() {
 
     const actions = document.createElement("div");
     actions.className = "profile-item-actions";
+    const addButton = (label, className, onClick) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = className;
+      button.textContent = label;
+      button.setAttribute("aria-label", `${label} ${kind} ${name}`);
+      button.addEventListener("click", onClick);
+      actions.appendChild(button);
+      return button;
+    };
 
-    if (!isActive) {
-      const switchBtn = document.createElement("button");
-      switchBtn.type = "button";
-      switchBtn.className = "import-export-button profile-row-switch";
-      switchBtn.textContent = "Switch";
-      switchBtn.setAttribute("aria-label", `Switch to ${profile}`);
-      switchBtn.addEventListener("click", () => switchToProfile(profile));
-      actions.appendChild(switchBtn);
-    }
-
-    const dupBtn = document.createElement("button");
-    dupBtn.type = "button";
-    dupBtn.className = "profile-row-btn";
-    dupBtn.textContent = "Duplicate";
-    dupBtn.setAttribute("aria-label", `Duplicate ${profile}`);
-    dupBtn.addEventListener("click", () => openDuplicateModal(profile));
-    actions.appendChild(dupBtn);
-
-    const exportBtn = document.createElement("button");
-    exportBtn.type = "button";
-    exportBtn.className = "profile-row-btn";
-    exportBtn.textContent = "Export";
-    exportBtn.setAttribute("aria-label", `Export ${profile}`);
-    exportBtn.addEventListener("click", () => exportProfile(profile));
-    actions.appendChild(exportBtn);
+    if (!isActive) addButton("Switch", "import-export-button profile-row-switch", () => switchItem(kind, name));
+    addButton("Duplicate", "profile-row-btn", () => openDuplicateModal(kind, name));
+    if (kind === "preset") addButton("Export", "profile-row-btn", () => exportPreset(name));
 
     if (!isActive && canDeleteOthers) {
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "profiles-delete-btn";
-      delBtn.title = "Delete profile";
-      delBtn.textContent = "×";
-      delBtn.setAttribute("aria-label", `Delete ${profile}`);
-      delBtn.addEventListener("click", () => openDeleteModal(profile));
-      actions.appendChild(delBtn);
+      const delBtn = addButton("×", "profiles-delete-btn", () => openDeleteModal(kind, name));
+      delBtn.title = `Delete ${kind}`;
+      delBtn.setAttribute("aria-label", `Delete ${kind} ${name}`);
     } else if (canDeleteOthers) {
       const spacer = document.createElement("span");
       spacer.className = "profiles-icon-spacer";
@@ -510,7 +490,7 @@ function renderProfileListRows() {
     }
 
     item.append(identity, actions);
-    profileList.appendChild(item);
+    list.appendChild(item);
   });
 }
 
@@ -569,77 +549,44 @@ function handleProfileNameKeydown(e, submit) {
   if (!e.repeat) submit();
 }
 
+function bindOnce(element, type, handler) {
+  if (!element || element.dataset[`bound${type}`] === "true") return;
+  element.dataset[`bound${type}`] = "true";
+  element.addEventListener(type, handler);
+}
+
+function bindNameInput(inputId, hintId, errorId, submit) {
+  const input = document.getElementById(inputId);
+  bindOnce(input, "input", () => {
+    input.classList.remove("is-invalid");
+    if (errorId) clearProfileModalError(errorId);
+    updateProfileNameHint(input, document.getElementById(hintId));
+  });
+  bindOnce(input, "keydown", (e) => handleProfileNameKeydown(e, submit));
+}
+
 function setupProfileControls() {
   // Native Shift+Tab from the update can land back on a covered row or dialog button.
-  document.getElementById("profiles")?.addEventListener("focusin", focusCoveringUpdate);
-  ["duplicate-profile-modal", "import-profile-modal", "delete-profile-modal"].forEach((id) =>
-    trapProfileModalFocus(document.getElementById(id))
-  );
+  bindOnce(document.getElementById("profiles"), "focusin", focusCoveringUpdate);
 
-  const newInput = document.getElementById("new-profile-name");
-  const newHint = document.getElementById("new-profile-name-hint");
-  if (newInput && newInput.dataset.bound !== "true") {
-    newInput.dataset.bound = "true";
-    newInput.addEventListener("input", () => {
-      newInput.classList.remove("is-invalid");
-      updateProfileNameHint(newInput, newHint);
+  PROFILE_KINDS.forEach((kind) => {
+    bindNameInput(`new-${kind}-name`, `new-${kind}-name-hint`, null, () => createNewItem(kind));
+    bindOnce(document.getElementById(`${kind}-filter-input`), "input", () => renderItemRows(kind));
+  });
+  bindNameInput("duplicate-new-name", "duplicate-name-hint", "duplicate-modal-error", confirmDuplicateProfile);
+  bindNameInput("modal-profile-name", "import-name-hint", "import-modal-error", confirmImportProfile);
+
+  [
+    ["duplicate-profile-modal", hideDuplicateModal],
+    ["import-profile-modal", hideImportModal],
+    ["delete-profile-modal", hideDeleteModal],
+  ].forEach(([id, hide]) => {
+    const modal = document.getElementById(id);
+    trapProfileModalFocus(modal);
+    bindOnce(modal, "click", (e) => {
+      if (e.target === modal) hide();
     });
-    newInput.addEventListener("keydown", (e) => handleProfileNameKeydown(e, createNewProfile));
-  }
-
-  const filterInput = document.getElementById("profile-filter-input");
-  if (filterInput && filterInput.dataset.bound !== "true") {
-    filterInput.dataset.bound = "true";
-    filterInput.addEventListener("input", renderProfileListRows);
-  }
-
-  const dupInput = document.getElementById("duplicate-new-name");
-  const dupHint = document.getElementById("duplicate-name-hint");
-  if (dupInput && dupInput.dataset.bound !== "true") {
-    dupInput.dataset.bound = "true";
-    dupInput.addEventListener("input", () => {
-      dupInput.classList.remove("is-invalid");
-      clearProfileModalError("duplicate-modal-error");
-      updateProfileNameHint(dupInput, dupHint);
-    });
-    dupInput.addEventListener("keydown", (e) => handleProfileNameKeydown(e, confirmDuplicateProfile));
-  }
-
-  const importInput = document.getElementById("modal-profile-name");
-  const importHint = document.getElementById("import-name-hint");
-  if (importInput && importInput.dataset.bound !== "true") {
-    importInput.dataset.bound = "true";
-    importInput.addEventListener("input", () => {
-      importInput.classList.remove("is-invalid");
-      clearProfileModalError("import-modal-error");
-      updateProfileNameHint(importInput, importHint);
-    });
-    importInput.addEventListener("keydown", (e) => handleProfileNameKeydown(e, confirmImportProfile));
-  }
-
-  const dupModal = document.getElementById("duplicate-profile-modal");
-  if (dupModal && dupModal.dataset.bound !== "true") {
-    dupModal.dataset.bound = "true";
-    dupModal.addEventListener("click", (e) => {
-      if (e.target === dupModal) hideDuplicateModal();
-    });
-  }
-
-  const importModal = document.getElementById("import-profile-modal");
-  if (importModal && importModal.dataset.bound !== "true") {
-    importModal.dataset.bound = "true";
-    importModal.addEventListener("click", (e) => {
-      if (e.target === importModal) hideImportModal();
-    });
-  }
-
-  const deleteModal = document.getElementById("delete-profile-modal");
-  if (deleteModal && deleteModal.dataset.bound !== "true") {
-    deleteModal.dataset.bound = "true";
-    deleteModal.addEventListener("click", (e) => {
-      if (e.target === deleteModal) hideDeleteModal();
-    });
-  }
+  });
 }
 
 async function loadProfiles() {
@@ -654,47 +601,44 @@ async function loadProfiles() {
 
 async function loadProfileList() {
   try {
-    const profiles = await eel.listProfiles()();
-    const currentProfile = await eel.getCurrentProfile()();
-    loadedProfilesCache = Array.isArray(profiles) ? profiles : [];
-    loadedCurrentProfile = currentProfile || "";
+    loadedSelection = await eel.getSelection()();
+    for (const kind of PROFILE_KINDS) {
+      const names = await eel.listItems(kind)();
+      loadedItems[kind] = Array.isArray(names) ? names : [];
+      const count = loadedItems[kind].length;
+      const countEl = document.getElementById(`${kind}-count`);
+      if (countEl) countEl.textContent = `${count} ${kind}${count === 1 ? "" : "s"}`;
 
-    const countEl = document.getElementById("profile-count");
-    if (countEl) {
-      const count = loadedProfilesCache.length;
-      countEl.textContent = `${count} ${count === 1 ? "profile" : "profiles"}`;
+      const filterWrap = document.getElementById(`${kind}-filter-wrap`);
+      const filterInput = document.getElementById(`${kind}-filter-input`);
+      if (filterWrap) {
+        filterWrap.hidden = count <= 5;
+        if (count <= 5 && filterInput) filterInput.value = "";
+      }
+      renderItemRows(kind);
     }
-
-    const filterWrap = document.getElementById("profile-filter-wrap");
-    const filterInput = document.getElementById("profile-filter-input");
-    if (filterWrap) {
-      const showFilter = loadedProfilesCache.length > 5;
-      filterWrap.hidden = !showFilter;
-      if (!showFilter && filterInput) filterInput.value = "";
-    }
-
-    renderProfileListRows();
   } catch (error) {
-    console.error("Error loading profiles:", error);
-    showProfileStatus("profile-status-banner", `Could not load profiles: ${error}`, "error");
+    console.error("Error loading presets and accounts:", error);
+    showProfileStatus("preset-status-banner", `Could not load presets and accounts: ${error}`, "error");
   }
 }
 
-async function switchToProfile(profileName) {
+async function switchItem(kind, name) {
+  const banner = `${kind}-status-banner`;
   try {
-    const [success, message] = await eel.switchProfile(profileName)();
+    const [success, message] = await eel.switchItem(kind, name)();
     if (success) {
-      showProfileStatus("profile-status-banner", message, "success");
+      showProfileStatus(banner, message, "success");
 
       // Fully refresh GUI like a page reload
-      await refreshAllSettings(profileName);
+      await refreshAllSettings(await eel.getCurrentProfile()());
 
       await loadProfileList();
     } else {
-      showProfileStatus("profile-status-banner", message, "error");
+      showProfileStatus(banner, message, "error");
     }
   } catch (error) {
-    showProfileStatus("profile-status-banner", `Error: ${error}`, "error");
+    showProfileStatus(banner, `Error: ${error}`, "error");
   }
 }
 
@@ -815,47 +759,49 @@ async function updateDiscordCommandStyleText() {
   desc.innerHTML = html;
 }
 
-async function createNewProfile() {
+async function createNewItem(kind) {
   if (activeProfileModal || profileModalSubmitting || focusCoveringUpdate()) return;
-  const nameInput = document.getElementById("new-profile-name");
-  const hintEl = document.getElementById("new-profile-name-hint");
+  const nameInput = document.getElementById(`new-${kind}-name`);
+  const hintEl = document.getElementById(`new-${kind}-name-hint`);
+  const banner = `${kind}-status-banner`;
   const name = (nameInput?.value || "").trim();
 
   if (!name) {
     shakeProfileInput(nameInput);
-    showProfileStatus("profile-status-banner", "Enter a profile name first.", "error");
+    showProfileStatus(banner, "Enter a name first.", "error");
     return;
   }
 
   profileModalSubmitting = true;
   try {
-    const [success, message] = await eel.createProfile(name)();
+    const [success, message] = await eel.createItem(kind, name)();
     if (success) {
-      showProfileStatus("profile-status-banner", message, "success");
+      showProfileStatus(banner, message, "success");
       nameInput.value = "";
       if (hintEl) hintEl.textContent = "";
       await loadProfileList();
     } else {
       shakeProfileInput(nameInput);
-      showProfileStatus("profile-status-banner", message, "error");
+      showProfileStatus(banner, message, "error");
     }
   } catch (error) {
-    showProfileStatus("profile-status-banner", `Error: ${error}`, "error");
+    showProfileStatus(banner, `Error: ${error}`, "error");
   } finally {
     profileModalSubmitting = false;
   }
 }
 
-function openDeleteModal(profileName) {
+function openDeleteModal(kind, name) {
   if (activeProfileModal || profileModalSubmitting || focusCoveringUpdate()) return;
-  pendingDeleteProfile = profileName;
+  pendingDelete = { kind, name };
   profileLastFocus = document.activeElement;
   const modal = document.getElementById("delete-profile-modal");
   const target = document.getElementById("delete-modal-target");
   const cancelBtn = document.getElementById("delete-modal-cancel");
   if (!modal || !target) return;
 
-  target.textContent = profileName;
+  document.getElementById("delete-modal-title").textContent = `Delete ${kind}`;
+  target.textContent = name;
   modal.style.display = "flex";
   setProfileModalInert(modal);
   requestAnimationFrame(() => cancelBtn?.focus());
@@ -867,7 +813,7 @@ function hideDeleteModal(restoreFocus = true) {
   const modal = document.getElementById("delete-profile-modal");
   if (modal) modal.style.display = "none";
   clearProfileModalInert(modal);
-  pendingDeleteProfile = "";
+  pendingDelete = null;
   if (restoreFocus && profileLastFocus?.isConnected) {
     profileLastFocus.focus?.();
   }
@@ -875,32 +821,28 @@ function hideDeleteModal(restoreFocus = true) {
 }
 
 async function confirmDeleteProfile() {
-  const profileName = pendingDeleteProfile;
-  if (!profileName || profileModalSubmitting) return;
+  if (!pendingDelete || profileModalSubmitting) return;
+  const { kind, name } = pendingDelete;
+  const banner = `${kind}-status-banner`;
   profileModalSubmitting = true;
 
   try {
-    const [success, message] = await eel.deleteProfile(profileName)();
+    const [success, message] = await eel.deleteItem(kind, name)();
     hideDeleteModal(false);
-    if (success) {
-      showProfileStatus("profile-status-banner", message, "success");
-      await loadProfileList();
-    } else {
-      showProfileStatus("profile-status-banner", message, "error");
-    }
-    document.getElementById("new-profile-name")?.focus?.();
+    showProfileStatus(banner, message, success ? "success" : "error");
+    if (success) await loadProfileList();
   } catch (error) {
     hideDeleteModal(false);
-    showProfileStatus("profile-status-banner", `Error: ${error}`, "error");
-    document.getElementById("new-profile-name")?.focus?.();
+    showProfileStatus(banner, `Error: ${error}`, "error");
   } finally {
+    document.getElementById(`new-${kind}-name`)?.focus?.();
     profileModalSubmitting = false;
   }
 }
 
-function openDuplicateModal(sourceName) {
+function openDuplicateModal(kind, name) {
   if (activeProfileModal || profileModalSubmitting || focusCoveringUpdate()) return;
-  pendingDuplicateSource = sourceName;
+  pendingDuplicate = { kind, name };
   profileLastFocus = document.activeElement;
   const modal = document.getElementById("duplicate-profile-modal");
   const sourceEl = document.getElementById("duplicate-modal-source");
@@ -908,8 +850,9 @@ function openDuplicateModal(sourceName) {
   const hint = document.getElementById("duplicate-name-hint");
   if (!modal || !sourceEl || !input) return;
 
-  sourceEl.textContent = sourceName;
-  input.value = `${sourceName}_copy`;
+  document.getElementById("duplicate-modal-title").textContent = `Duplicate ${kind}`;
+  sourceEl.textContent = name;
+  input.value = `${name}_copy`;
   input.classList.remove("is-invalid");
   clearProfileModalError("duplicate-modal-error");
   updateProfileNameHint(input, hint);
@@ -926,7 +869,7 @@ function hideDuplicateModal(restoreFocus = true) {
   const modal = document.getElementById("duplicate-profile-modal");
   if (modal) modal.style.display = "none";
   clearProfileModalInert(modal);
-  pendingDuplicateSource = "";
+  pendingDuplicate = null;
   if (restoreFocus && profileLastFocus?.isConnected) {
     profileLastFocus.focus?.();
   }
@@ -934,24 +877,24 @@ function hideDuplicateModal(restoreFocus = true) {
 }
 
 async function confirmDuplicateProfile() {
-  const sourceName = pendingDuplicateSource;
   const newNameInput = document.getElementById("duplicate-new-name");
   const newName = (newNameInput?.value || "").trim();
 
-  if (!sourceName || profileModalSubmitting) return;
+  if (!pendingDuplicate || profileModalSubmitting) return;
+  const { kind, name } = pendingDuplicate;
   if (!newName) {
-    showProfileModalError("duplicate-modal-error", "Enter a name for the duplicated profile.", newNameInput);
+    showProfileModalError("duplicate-modal-error", "Enter a name for the copy.", newNameInput);
     return;
   }
 
   profileModalSubmitting = true;
   try {
-    const [success, message] = await eel.duplicateProfile(sourceName, newName)();
+    const [success, message] = await eel.duplicateItem(kind, name, newName)();
     if (success) {
       hideDuplicateModal(false);
-      showProfileStatus("profile-status-banner", message, "success");
+      showProfileStatus(`${kind}-status-banner`, message, "success");
       await loadProfileList();
-      document.getElementById("new-profile-name")?.focus?.();
+      document.getElementById(`new-${kind}-name`)?.focus?.();
     } else {
       showProfileModalError("duplicate-modal-error", message, newNameInput);
     }
@@ -962,10 +905,9 @@ async function confirmDuplicateProfile() {
   }
 }
 
-async function exportProfile(profileName) {
+async function exportPreset(name) {
   try {
-    const result = await eel.exportProfile(profileName)();
-    const [success, contentOrMessage, filename] = result;
+    const [success, contentOrMessage, filename] = await eel.exportPreset(name)();
 
     if (success) {
       const blob = new Blob([contentOrMessage], { type: "application/json" });
@@ -980,13 +922,21 @@ async function exportProfile(profileName) {
 
       URL.revokeObjectURL(url);
 
-      showProfileStatus("profile-status-banner", `Exported ${filename}`, "success");
+      showProfileStatus("preset-status-banner", `Exported ${filename}`, "success");
     } else {
-      showProfileStatus("profile-status-banner", contentOrMessage, "error");
+      showProfileStatus("preset-status-banner", contentOrMessage, "error");
     }
   } catch (error) {
-    showProfileStatus("profile-status-banner", `Error: ${error}`, "error");
+    showProfileStatus("preset-status-banner", `Error: ${error}`, "error");
   }
+}
+
+function resetImportPatterns() {
+  importPatternsAccepted = false;
+  const warning = document.getElementById("import-patterns-warning");
+  if (warning) warning.hidden = true;
+  const confirmButton = document.getElementById("import-modal-confirm");
+  if (confirmButton) confirmButton.textContent = "Import";
 }
 
 function showImportModal(fileName) {
@@ -1007,9 +957,10 @@ function showImportModal(fileName) {
 
   const baseName = fileName.replace(/\.(json|ini)$/i, "").replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase();
   selectedFileSpan.textContent = fileName;
-  profileNameInput.value = baseName || "imported_profile";
+  profileNameInput.value = baseName || "imported";
   profileNameInput.classList.remove("is-invalid");
   clearProfileModalError("import-modal-error");
+  resetImportPatterns();
   updateProfileNameHint(profileNameInput, hint);
   modal.style.display = "flex";
   setProfileModalInert(modal);
@@ -1045,13 +996,13 @@ async function confirmImportProfile() {
   if (profileModalSubmitting) return;
   if (!fileInput?.files || fileInput.files.length === 0) {
     hideImportModal();
-    showProfileStatus("profile-status-banner", "No file selected for import.", "error");
+    showProfileStatus("preset-status-banner", "No file selected for import.", "error");
     return;
   }
 
   const profileName = (profileNameInput?.value || "").trim();
   if (!profileName) {
-    showProfileModalError("import-modal-error", "Enter a profile name.", profileNameInput);
+    showProfileModalError("import-modal-error", "Enter a name.", profileNameInput);
     return;
   }
 
@@ -1064,16 +1015,24 @@ async function confirmImportProfile() {
     const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : "utf-8";
     const fileContent = new TextDecoder(encoding).decode(bytes);
     const fromNatro = file.name.toLowerCase().endsWith(".ini");
-    const importer = fromNatro ? eel.importNatroConfig : eel.importProfileContent;
-    const [success, message] = await importer(fileContent, profileName)();
+    const [success, message, patterns] = fromNatro
+      ? await eel.importNatroConfig(fileContent, profileName)()
+      : await eel.importProfileContent(fileContent, profileName, importPatternsAccepted)();
 
     if (success) {
       hideImportModal(false);
-      // a Natro import lists what the player still has to set up, so it stays until the next message
-      const stay = fromNatro || message.includes("Left out invalid settings");
-      showProfileStatus("profile-status-banner", message, "success", stay);
+      // these list what the player still has to set up or check, so they stay until the next message
+      const stay = fromNatro || /Left out invalid settings|Kept your own/.test(message);
+      showProfileStatus("preset-status-banner", message, "success", stay);
       await loadProfileList();
-      document.getElementById("new-profile-name")?.focus?.();
+      document.getElementById("new-preset-name")?.focus?.();
+    } else if (patterns) {
+      // patterns are code, so ask before adding them
+      importPatternsAccepted = true;
+      const warning = document.getElementById("import-patterns-warning");
+      warning.textContent = `${message}: ${patterns.join(", ")}. Patterns are code that runs on your computer. Only import them from someone you trust.`;
+      warning.hidden = false;
+      document.getElementById("import-modal-confirm").textContent = "Import with patterns";
     } else {
       showProfileModalError("import-modal-error", message, profileNameInput);
     }
@@ -1099,7 +1058,7 @@ function setupFileInputListener() {
 }
 
 function showProfileStatus(elementId, message, type, stay = false) {
-  const statusElement = document.getElementById(elementId) || document.getElementById("profile-status-banner");
+  const statusElement = document.getElementById(elementId) || document.getElementById("preset-status-banner");
   if (!statusElement) return;
 
   if (profileStatusTimer) {
@@ -1221,11 +1180,10 @@ function openLogFolder() {
   eel.openLogFolder()();
 }
 
-// Export debug folder (profile, logs, system info)
+// Export debug folder (settings, logs, system info)
 async function exportDebugFolder() {
   try {
-    const current = await eel.getCurrentProfile()();
-    const res = await eel.exportDebugZip(current)();
+    const res = await eel.exportDebugZip()();
     if (!res) return alert("Failed to export debug folder.");
     if (res[0] !== true) return alert("Export failed: " + res[1]);
 

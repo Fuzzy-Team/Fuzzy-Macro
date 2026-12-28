@@ -8,7 +8,7 @@ Rules for the app UI in `src/webapp` and the hourly and session reports.
   Why: new UI should feel integrated, like it belongs in the macro.
 - **Show a tag or status only when it tells the user something they need to know.** Leave out a tag that would appear on every item or that covers every option, and leave out idle states such as "Stopped".
   Why: labels that carry no information make the UI cluttered.
-- **Lists that users manage or reorder follow the Profiles tab: a title bar with its action on the right, a filter with a count, and bordered rows.**
+- **Lists that users manage or reorder follow the Presets & Accounts tab: a title bar with its action on the right, a filter with a count, and bordered rows.**
   Why: similar lists should look and work the same way.
 - **Build hourly and session reports around large charts and large text. Never add decorative styling, and never offer a recolor of an existing style as a new design.**
   Why: reports are functional first, and bigger charts and text are easier to read.

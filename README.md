@@ -86,7 +86,7 @@ Use the [command-line installer](https://www.fuzzymacro.com/docs/getting-started
 | **[Discord](https://www.fuzzymacro.com/docs/discord-setup/discord-bot-setup)** | Bot commands, webhooks, screenshots and a live stream. |
 | **[Tools](https://www.fuzzymacro.com/docs/tools/standalone-tools)** | Server Hop, Alarms, Auto Clicker, Hotbar Buff, Auto Gifted Basic Bee, SSA Roller, and bond and ticket calculators. |
 
-It also rejoins after a disconnect, supports private servers, and saves separate profiles for different setups. Pick from 13 themes, including one you color yourself.
+It also rejoins after a disconnect, supports private servers, and saves shareable presets and separate accounts. Pick from 13 themes, including one you color yourself.
 
 <table>
   <tr>

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -235,14 +236,10 @@ def test_tasklist_keeps_other_modes_selection(tasklist_reply, mode, order, expec
 
 
 @pytest.fixture
-def profile(tmp_path, monkeypatch):
-    """An empty profile in a temporary folder, so no test touches the real one."""
-    monkeypatch.setattr(settingsManager, "getProfilesDir", lambda: str(tmp_path / "profiles"))
-    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(tmp_path / "current_profile.txt"))
-    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
-    monkeypatch.setattr(settingsManager, "profileName", "test")
+def profile(storage, monkeypatch):
+    """An empty preset and account in a temporary folder, so no test touches the real ones."""
     monkeypatch.setattr(settingsManager, "loadCurrentProfile", lambda: None)
-    settingsManager.initializeMacroProfile("test")
+    settingsManager.initializeMacroProfile()
 
 
 def test_changing_a_gather_slots_field_takes_the_new_fields_settings(profile):
@@ -334,13 +331,13 @@ def test_edits_made_before_they_were_recorded_are_kept(profile, tmp_path):
     for slot in (0, 1):
         settingsManager.resetGatherEntry(slot, "rose", settingsManager.loadFields()["rose"])
     settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 77})
-    folder = tmp_path / "profiles" / "test"
-    lines = (folder / "settings.txt").read_text(encoding="utf-8").splitlines()
-    (folder / "settings.txt").write_text(
-        "\n".join(line for line in lines if not line.startswith("fields_remembered=")), encoding="utf-8")
-    (folder / ".migration_version").write_text("5", encoding="utf-8")
+    path = tmp_path / "presets" / "test.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    del document["settings"]["fields_remembered"]
+    document["migration"] = 5
+    path.write_text(json.dumps(document), encoding="utf-8")
     settingsManager._macro_profile_store = None
-    settingsManager.initializeMacroProfile("test")
+    settingsManager.initializeMacroProfile()
     settingsManager.saveField("rose", {**settingsManager.loadFields()["rose"], "mins": 33})
     for slot, mins in ((0, 77), (1, 33)):
         for field in ("clover", "rose"):
@@ -479,14 +476,13 @@ def test_a_damaged_or_short_remembered_list_is_repaired(profile, tmp_path, remem
     settingsManager.saveProfileSetting("fields", ["rose", "rose"])
     for slot in (0, 1):
         settingsManager.resetGatherEntry(slot, "rose", {**settingsManager.loadFields()["rose"], "mins": 77})
-    folder = tmp_path / "profiles" / "test"
-    lines = (folder / "settings.txt").read_text(encoding="utf-8").splitlines()
-    (folder / "settings.txt").write_text("\n".join(
-        f"fields_remembered={remembered}" if line.startswith("fields_remembered=") else line for line in lines),
-        encoding="utf-8")
-    (folder / ".migration_version").unlink()  # an imported profile runs every migration
+    path = tmp_path / "presets" / "test.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["settings"]["fields_remembered"] = remembered
+    del document["migration"]  # an imported preset runs every migration
+    path.write_text(json.dumps(document), encoding="utf-8")
     settingsManager._macro_profile_store = None
-    settingsManager.initializeMacroProfile("test")
+    settingsManager.initializeMacroProfile()
     assert leaveAndReturn(0, "clover") == settingsManager.loadFields()["clover"]["mins"]
     assert leaveAndReturn(1, "rose") == 77
 
@@ -870,9 +866,11 @@ def test_placeholder_setting_update_leaves_nothing_behind_on_a_corrupt_fields_fi
         settingsManager.updateGatherEntrySetting(0, "sunflower", "shift_lock", True, extend=True)
 
     store = settingsManager._getMacroProfileStore()
-    fields_path = os.path.join(store._profile_dir(settingsManager.profileName), store.FIELDS_FILE)
-    with open(fields_path, "w", encoding="utf-8") as fh:
-        fh.write("{not valid json")
+    path = store.path("preset", "test")
+    with open(path, encoding="utf-8") as fh:
+        document = json.load(fh)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({**document, "fields": "not an object"}, fh)
 
     with pytest.raises(MacroProfileError, match="Cannot save"):
         settingsManager.updateGatherEntrySetting(2, "sunflower", "shift_lock", True, extend=True)
@@ -936,9 +934,11 @@ def test_save_basic_gather_slot_refuses_corrupt_fields_without_creating_slots(pr
     settingsManager.saveProfileSetting("fields", ["rose"])
     settingsManager.saveProfileSetting("fields_enabled", [True])
     store = settingsManager._getMacroProfileStore()
-    fields_path = os.path.join(store._profile_dir(settingsManager.profileName), store.FIELDS_FILE)
-    with open(fields_path, "w", encoding="utf-8") as fh:
-        fh.write("{not valid json")
+    path = store.path("preset", "test")
+    with open(path, encoding="utf-8") as fh:
+        document = json.load(fh)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({**document, "fields": "not an object"}, fh)
 
     with pytest.raises(MacroProfileError):
         settingsManager.saveBasicGatherSlot(
@@ -977,7 +977,7 @@ def test_save_basic_gather_slot_updates_atomically_and_preserves_untouched_flags
     settingsManager.updateGatherEntrySetting(0, "rose", "shift_lock", True)
     settingsManager.saveProfileSetting("fields", ["rose", "clover"])
     store = settingsManager._getMacroProfileStore()
-    profile_data = store.load(settingsManager.profileName)["fields"]
+    profile_data = store.load(settingsManager.currentSelection())["fields"]
     clover_shift = profile_data["clover"]["shift_lock"]
     settingsManager.saveBasicGatherSlot(0, "rose", "clover", False)
     assert settingsManager.loadSettings()["fields"][0] == "clover"

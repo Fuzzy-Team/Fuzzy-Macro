@@ -1183,7 +1183,7 @@ async function restoreAlarms() {
     console.error("Failed to load alarms:", error);
     if (request === alarmRestoreId) {
       alarmRestoring = false;
-      rows.textContent = "Could not load this profile's alarms. Trying again.";
+      rows.textContent = "Could not load this account's alarms. Trying again.";
     }
     return;
   }
@@ -1205,7 +1205,7 @@ async function restoreAlarms() {
     // Stay locked and try again from the status poll rather than showing half a list.
     console.error("Failed to show alarms:", error);
     alarmsLoaded = false;
-    rows.textContent = "Could not show this profile's alarms. Trying again.";
+    rows.textContent = "Could not show this account's alarms. Trying again.";
     return;
   }
   rows.inert = false;

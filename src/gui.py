@@ -1245,34 +1245,20 @@ def exportFieldSettings(field_name, entry_index=None):
 
 
 @eel.expose
-def exportDebugZip(profile_name=None):
-    """Create a zip containing the exported profile, recent logs, and system info. Returns (True, base64zip, filename) or (False, error)."""
+def exportDebugZip():
+    """Create a zip containing the settings in use, recent logs, and system info. Returns (True, base64zip, filename) or (False, error)."""
     try:
         import base64
         import io
         import zipfile
         import platform
 
-        if not profile_name:
-            profile_name = settingsManager.getCurrentProfile()
-
-        try:
-            exported = settingsManager.exportProfile(profile_name)
-        except Exception as e:
-            exported = (False, f"Export profile error: {e}")
-
         mem = io.BytesIO()
         with zipfile.ZipFile(mem, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            # Add profile export
             try:
-                if isinstance(exported, (list, tuple)) and exported and exported[0] is True:
-                    _, json_content, json_fname = exported
-                    zf.writestr(json_fname, json_content.encode("utf-8"))
-                else:
-                    err = exported[1] if isinstance(exported, (list, tuple)) and len(exported) > 1 else str(exported)
-                    zf.writestr("profile_export_error.txt", str(err).encode("utf-8"))
+                zf.writestr("settings.json", settingsManager.exportDebugSettings().encode("utf-8"))
             except Exception as e:
-                zf.writestr("profile_export_error.txt", f"Failed to include profile: {e}".encode("utf-8"))
+                zf.writestr("settings_export_error.txt", f"Failed to include settings: {e}".encode("utf-8"))
 
             # Add recent logs from in-memory store
             try:
@@ -1790,13 +1776,14 @@ def getSystemFonts():
     return sorted((str(name) for name in families if not str(name).startswith(".")), key=str.casefold)
 
 # Profile management functions
-eel.expose(settingsManager.listProfiles)
+eel.expose(settingsManager.listItems)
 eel.expose(settingsManager.getCurrentProfile)
-eel.expose(settingsManager.switchProfile)
-eel.expose(settingsManager.createProfile)
-eel.expose(settingsManager.deleteProfile)
-eel.expose(settingsManager.duplicateProfile)
-eel.expose(settingsManager.exportProfile)
+eel.expose(settingsManager.getSelection)
+eel.expose(settingsManager.switchItem)
+eel.expose(settingsManager.createItem)
+eel.expose(settingsManager.deleteItem)
+eel.expose(settingsManager.duplicateItem)
+eel.expose(settingsManager.exportPreset)
 eel.expose(settingsManager.importProfileContent)
 eel.expose(settingsManager.importNatroConfig)
 

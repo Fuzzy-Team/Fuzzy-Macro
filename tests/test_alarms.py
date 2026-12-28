@@ -11,7 +11,7 @@ def clock(monkeypatch):
     alarm = {"id": "a1", "name": "Tea", "duration": 600, "alert": "sound"}
     now = SimpleNamespace(value=1000.0, profile="main", alarms={"main": [alarm], "copy": [dict(alarm)]})
     monkeypatch.setattr(alarms, "time", SimpleNamespace(monotonic=lambda: now.value))
-    monkeypatch.setattr(alarms.settingsManager, "getCurrentProfile", lambda: now.profile)
+    monkeypatch.setattr(alarms.settingsManager, "getCurrentAccount", lambda: now.profile)
     monkeypatch.setattr(alarms.settingsManager, "loadAllSettings", lambda: {"alarms": now.alarms[now.profile]})
     monkeypatch.setattr(alarms.AlarmClock, "_ensure_tick_thread", lambda self: None)
     now.clock = alarms.AlarmClock()

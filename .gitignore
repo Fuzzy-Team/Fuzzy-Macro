@@ -28,6 +28,10 @@ TODO.md
 src/data/user
 src/data/models/
 settings/profiles
+settings/presets/
+settings/accounts/
+settings/converted_profiles.json*
+settings/.presets.lock
 .backup_pending
 backup_macro.zip
 backups/

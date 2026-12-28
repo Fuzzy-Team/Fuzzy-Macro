@@ -69,8 +69,9 @@ class ScheduledRejoinTest(unittest.TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = directory.name
-        settings = dict(getProjectRoot=lambda: root, CURRENT_PROFILE_FILE=str(Path(root) / "current_profile.txt"),
-                        _macro_profile_store=None, profileName=settingsManager.DEFAULT_CURRENT_PROFILE, _READ_CACHE={})
+        settings = dict(getProjectRoot=lambda: root, SELECTION_FILE=str(Path(root) / "selection.json"),
+                        _macro_profile_store=None, presetName=settingsManager.DEFAULT_CURRENT_PROFILE,
+                        accountName=settingsManager.DEFAULT_CURRENT_PROFILE, _READ_CACHE={})
         manager = patch.multiple(settingsManager, **settings)
         manager.start()
         self.addCleanup(manager.stop)

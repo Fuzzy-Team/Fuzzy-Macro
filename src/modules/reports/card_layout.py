@@ -494,7 +494,7 @@ class CardLayoutMixin:
                 self._text(cx, y + 84, label, 17, "medium", self.subtleColor, "m")
 
         def footer(y):
-            line = f"Fuzzy Macro v{getMacroVersion()} · Profile: {getCurrentProfile()}"
+            line = f"Fuzzy Macro v{getMacroVersion()} · Setup: {getCurrentProfile()}"
             self._text(x, y + 16, line, self._fitSize(line, SIDE_W, "medium", 17, 9), "medium", self.subtleColor)
             self._text(x, y + 40, "Made by Logan :)", 17, "medium", self.subtleColor)
 

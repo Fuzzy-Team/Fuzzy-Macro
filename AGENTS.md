@@ -11,7 +11,7 @@ Keep shared features working on Windows 10+ and macOS 10.12+ with Python 3.9 thr
 ## Runtime behavior
 
 - If several paths or patterns fail alike, trace the shared engine first. Before removing imports, check which names scripts in `paths/` and `settings/` inherit through `exec`.
-- Give new settings defaults. For new tasks, migrate a temporary copy of an older profile. Verify the new task appears in `task_priority_order` and existing tasks retain their custom order.
+- Give new settings defaults and sort them into preset or account in `src/modules/misc/settings_split.py`. For new tasks, migrate a temporary copy of an older profile. Verify the new task appears in `task_priority_order` and existing tasks retain their custom order.
 - For new `eel.expose` calls, choose a script matched by `allowed_extensions` in `src/gui.py` or update that list. Eel skips other scripts.
 
 ## UI

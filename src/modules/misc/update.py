@@ -455,6 +455,8 @@ def _profile_export_status(path):
         return False
     except (ValueError, RecursionError):
         return None
+    if isinstance(data, dict) and data.get("format") == "fuzzy-preset":
+        return isinstance(data.get("settings"), dict)
     return (
         isinstance(data, dict)
         and all(isinstance(data.get(key), str) and data[key] for key in ("profile_name", "export_date", "version"))
@@ -941,6 +943,8 @@ _UPDATE_PROTECTED_FOLDERS = [
     os.path.join("src", "data", "user"),
     os.path.join("src", "data", "models"),
     os.path.join("settings", "profiles"),
+    os.path.join("settings", "presets"),
+    os.path.join("settings", "accounts"),
     os.path.join("settings", "patterns"),
 ]
 _UPDATE_PROTECTED_FILES = [".git"]

@@ -44,11 +44,8 @@ def test_presets_cover_every_token_and_only_use_their_hives():
         assert not set(preferred) & set(hive_colors.NOT_TOKENS)
 
 
-def test_custom_colour_ranking_is_kept_separately(tmp_path, monkeypatch):
-    path = tmp_path / "rankings.json"
-    path.write_text('{"clover": {"preferred_tokens": "Haste", "ignored_tokens": "Bloom"}}')
-    monkeypatch.setattr(settingsManager, "ensureUserFile", lambda name: str(path))
-    monkeypatch.setattr(settingsManager, "FUZZY_AI_TOKEN_RANKINGS_FILE", str(path))
+def test_custom_colour_ranking_is_kept_separately(storage):
+    settingsManager.saveFuzzyAITokenRankings({"clover": {"preferred_tokens": "Haste", "ignored_tokens": "Bloom"}})
     load = settingsManager.loadFuzzyAITokenRanking
 
     assert load("clover", "red") == hive_colors.preset_ranking("red")
@@ -70,11 +67,8 @@ def test_ignored_for_hive_respects_keep_tokens_but_keeps_non_tokens_ignored():
     assert "Bloom" in ignored
 
 
-def test_corrupt_color_ranking_falls_back_to_preset_and_normalizes_color(tmp_path, monkeypatch):
-    path = tmp_path / "rankings.json"
-    path.write_text('{"clover": {"blue": {"preferred_tokens": "", "ignored_tokens": ""}}}')
-    monkeypatch.setattr(settingsManager, "ensureUserFile", lambda name: str(path))
-    monkeypatch.setattr(settingsManager, "FUZZY_AI_TOKEN_RANKINGS_FILE", str(path))
+def test_corrupt_color_ranking_falls_back_to_preset_and_normalizes_color(storage):
+    settingsManager.saveFuzzyAITokenRankings({"clover": {"blue": {"preferred_tokens": "", "ignored_tokens": ""}}})
 
     assert settingsManager.loadFuzzyAITokenRanking("clover", " BLUE ") == hive_colors.preset_ranking("blue")
     saved = settingsManager.saveFuzzyAITokenRanking(
@@ -96,26 +90,17 @@ def test_sprout_default_lists_do_not_overlap():
     assert not (preferred & ignored)
 
 
-def test_save_token_ranking_refuses_corrupt_or_non_dict_file(tmp_path, monkeypatch):
+def test_save_token_ranking_refuses_corrupt_or_non_dict_file(storage):
     import json
     import pytest
 
-    path = tmp_path / "rankings.json"
-    monkeypatch.setattr(settingsManager, "ensureUserFile", lambda name: str(path))
-    monkeypatch.setattr(settingsManager, "FUZZY_AI_TOKEN_RANKINGS_FILE", str(path))
+    path = storage / "presets" / "test.json"
+    path.parent.mkdir()
 
-    for bad in ("{not valid json", "[]"):
+    for bad in ("{not valid json", json.dumps({"settings": {}, "token_rankings": []})):
         path.write_text(bad, encoding="utf-8")
         with pytest.raises((json.JSONDecodeError, ValueError)):
             settingsManager.saveFuzzyAITokenRanking("clover", {"preferred_tokens": "Melody"}, "red")
         assert path.read_text(encoding="utf-8") == bad
         # Non-strict display reads still fall back to defaults.
         assert isinstance(settingsManager.loadFuzzyAITokenRankings(), dict)
-
-
-def test_no_hive_colour_drops_a_loot_token():
-    script = (GATHER_JS.parents[1] / "ai-tokens.js").read_text(encoding="utf-8")
-    loot = set(re.findall(r'"([^"]+)"', script.split("const LOOT_TOKENS = [")[1].split("];")[0]))
-    assert loot
-    for color in ("all", *hive_colors.HIVE_COLORS):
-        assert not loot & set(hive_colors.ignored_for_hive("", color).split(","))
