@@ -1299,3 +1299,189 @@ def test_the_settings_panel_refreshes_the_app(discord_app):
         discord_app.updateGUI.value = 0
         discord_app.choose(view, *choice)
         assert discord_app.updateGUI.value == 1, choice
+
+
+# ------------------------------- Auto Gifted Basic Bee: keep or reroll -------------------------------
+
+def innerBotFunctions(bot):
+    """The functions and classes discordBot() defines, found through the closures its on_ready keeps."""
+    import inspect
+
+    found, seen, cells = {}, set(), list(bot.on_ready.__closure__ or [])
+    while cells:
+        cell = cells.pop()
+        try:
+            value = cell.cell_contents
+        except ValueError:
+            continue
+        if id(value) in seen:
+            continue
+        seen.add(id(value))
+        if inspect.isfunction(value) or inspect.isclass(value):
+            found[value.__name__] = value
+            methods = vars(value).values() if inspect.isclass(value) else (value,)
+            cells.extend(cell for method in methods if inspect.isfunction(method) for cell in (method.__closure__ or []))
+    return found
+
+
+def botWithoutLogin(monkeypatch, **kwargs):
+    from modules.discord_bot import discordBot as module
+
+    monkeypatch.setattr(module, "_patch_discord_response_footers", lambda _response_class: None)
+    bots = []
+    monkeypatch.setattr(module.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    module.discordBot("offline", run=None, status=SimpleNamespace(value=""), skipTask=None, **kwargs)
+    return bots[0]
+
+
+@pytest.fixture(name="beeBot")
+def beeBotFixture(monkeypatch):
+    """The bot's real handling of the bee tool's question, without a Discord connection."""
+    from queue import Queue
+    from modules.discord_bot import discordBot as module
+
+    shared, queue = SimpleNamespace(value=""), Queue()
+    inner = innerBotFunctions(botWithoutLogin(monkeypatch, bee_command=shared, discord_message_queue=queue))
+    return SimpleNamespace(module=module, shared=shared, queue=queue, loop=inner["process_discord_messages"],
+                           answer=inner["answer_bee_prompt"], view=inner["BeePromptView"], close=inner["close_bee_prompt"])
+
+
+def beeQuestion(queue, prompt_id):
+    """The message the real logger queues for the bot when the tool asks keep or reroll."""
+    from queue import Queue
+    from modules.logging.log import build_route_settings, log
+
+    # "both": the bot message would carry a webhook to fall back to
+    settings = {"discord_delivery_mode": "both", "discord_bot_token": "token", "route_default": "123"}
+    logger = log(Queue(), True, MAIN_WEBHOOK, False, discordMessageQueue=queue, routeSettings=build_route_settings(settings))
+    logger.webhook("Auto Gifted Basic Bee", "Gifted Basic Bee detected.\nPress **Keep the bee** to keep it and stop, or **Reroll** to continue rerolling.",
+                   "purple", route_category="default", extra={"_beePrompt": prompt_id})
+
+
+class BeeChannel:
+    def __init__(self, error=None):
+        self.error, self.posted, self.message = error, [], SimpleNamespace(edit=AsyncMock())
+
+    async def send(self, **kwargs):
+        if self.error:
+            raise self.error
+        self.posted.append(kwargs)
+        return self.message
+
+
+def runMessageLoop(beeBot, monkeypatch, channel):
+    """Run the bot's real message loop on what is queued, with one channel standing in for Discord."""
+    from modules.discord_bot import discordBot as module
+
+    class Idle(BaseException):
+        """The loop never returns, so it ends here when it goes back to sleep with nothing queued."""
+
+    async def sleep(delay):
+        if beeBot.queue.empty():
+            raise Idle
+
+    async def drain():
+        monkeypatch.setattr(asyncio, "sleep", sleep)
+        with pytest.raises(Idle):
+            await beeBot.loop()
+
+    monkeypatch.setattr(module.commands.Bot, "get_channel", lambda self, channelId: channel)
+    asyncio.run(drain())
+    assert beeBot.queue.empty()
+
+
+def pressBeeButton(beeBot, monkeypatch, button, user_id, allowed):
+    interaction = SimpleNamespace(user=SimpleNamespace(id=user_id), response=SimpleNamespace(edit_message=AsyncMock(), send_message=AsyncMock(), is_done=lambda: False))
+    from modules.discord_bot import discordBot as module
+    monkeypatch.setattr(module, "get_cached_settings", lambda: {"discord_permission_task_interrupt_ids": allowed})
+    asyncio.run(button.callback(interaction))
+    return interaction
+
+
+@pytest.mark.parametrize("before, after", [("waiting:7", "sent:7"), ("closed:7", "closed:7")], ids=["tool-waiting", "tool-gave-up"])
+def test_the_bee_question_is_posted_with_a_keep_button_and_a_reroll_button(beeBot, monkeypatch, before, after):
+    import discord
+
+    beeBot.shared.value = before
+    beeQuestion(beeBot.queue, 7)
+    channel = BeeChannel()
+    runMessageLoop(beeBot, monkeypatch, channel)
+    (posted,) = channel.posted
+    buttons = posted["view"].children
+    assert [(b.label, b.style) for b in buttons] == [("Keep the bee", discord.ButtonStyle.success), ("Reroll", discord.ButtonStyle.danger)]
+    assert "Keep the bee" in posted["embed"].description and "_beePrompt" not in str(posted["embed"].to_dict())
+    assert beeBot.shared.value == after
+
+
+def test_only_task_interrupt_users_may_answer_and_a_second_press_is_ignored(beeBot, monkeypatch):
+    beeBot.shared.value = "sent:7"
+    keep, reroll = beeBot.view(7).children
+
+    refused = pressBeeButton(beeBot, monkeypatch, keep, user_id=1, allowed="2")
+    refused.response.send_message.assert_awaited_once()
+    assert "do not have permission" in refused.response.send_message.await_args.args[0]
+    refused.response.edit_message.assert_not_awaited()
+    assert beeBot.shared.value == "sent:7", "a user without the Task Interrupts permission answered"
+
+    answered = pressBeeButton(beeBot, monkeypatch, keep, user_id=2, allowed="2")
+    answered.response.edit_message.assert_awaited_once_with(content="Kept the bee. The tool stops.", view=None)
+    answered.response.send_message.assert_not_awaited()
+    assert beeBot.shared.value == "keep:7"
+
+    late = pressBeeButton(beeBot, monkeypatch, reroll, user_id=2, allowed="2")
+    late.response.edit_message.assert_not_awaited()
+    assert "already been answered" in late.response.send_message.await_args.args[0]
+    assert beeBot.shared.value == "keep:7", "a second press rerolled the bee"
+
+
+def test_the_reroll_button_passes_reroll_to_the_tool(beeBot, monkeypatch):
+    beeBot.shared.value = "waiting:7"  # a press before the bot has even reported the message as sent
+    _, reroll = beeBot.view(7).children
+    pressed = pressBeeButton(beeBot, monkeypatch, reroll, user_id=2, allowed="")
+    pressed.response.edit_message.assert_awaited_once_with(content="Rerolling.", view=None)
+    assert beeBot.shared.value == "reroll:7"
+    assert beeBot.answer(8, "keep") == (False, "This question has already been answered or closed."), "an old question's press was taken"
+
+
+def test_a_bee_question_the_bot_cannot_post_is_not_copied_to_a_webhook_and_tells_the_tool(beeBot, monkeypatch):
+    import discord
+
+    beeBot.shared.value = "waiting:7"
+    beeQuestion(beeBot.queue, 7)
+    copied = []
+    monkeypatch.setattr(beeBot.module.logWebhook, "webhook", lambda *args: copied.append(args))
+    runMessageLoop(beeBot, monkeypatch, BeeChannel(error=discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "Missing Access")))
+    assert beeBot.shared.value == "failed:7", "the tool was not told that its question could not be posted"
+    assert copied == [], "a question without buttons was copied to a webhook"
+
+
+def test_the_legacy_prefix_bot_has_no_buttons_so_it_refuses_the_question(beeBot, monkeypatch):
+    from queue import Queue
+
+    shared, queue = SimpleNamespace(value="waiting:7"), Queue()
+    bot = botWithoutLogin(monkeypatch, command_style="prefix", bee_command=shared, discord_message_queue=queue)
+    legacy = SimpleNamespace(shared=shared, queue=queue, loop=innerBotFunctions(bot)["process_discord_messages"])
+    beeQuestion(queue, 7)
+    channel = BeeChannel()
+    runMessageLoop(legacy, monkeypatch, channel)
+    assert channel.posted == [] and shared.value == "failed:7"
+
+
+@pytest.mark.parametrize("final, closed", [("closed:7", True), ("waiting:8", True), ("keep:7", False), ("reroll:7", False)],
+                         ids=["stopped-or-timed-out", "a-new-question", "kept", "rerolled"])
+def test_the_buttons_come_off_a_question_the_tool_stopped_waiting_for(beeBot, final, closed):
+    beeBot.shared.value = "sent:7"
+    message = SimpleNamespace(edit=AsyncMock())
+
+    async def run():
+        watcher = asyncio.create_task(beeBot.close(message, 7))
+        await asyncio.sleep(0.7)  # longer than the watcher's poll, with nothing decided yet
+        message.edit.assert_not_awaited()
+        beeBot.shared.value = final
+        await asyncio.wait_for(watcher, 5)
+
+    asyncio.run(run())
+    if closed:
+        message.edit.assert_awaited_once_with(content="This question is closed. The bee was kept.", view=None)
+    else:
+        message.edit.assert_not_awaited(), "the watcher overwrote what the button or a new question did"

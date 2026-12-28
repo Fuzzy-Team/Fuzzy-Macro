@@ -150,14 +150,29 @@ def _clear_tool_presence(presence_key=None):
         pass
 
 
-def _send_tool_webhook(title, desc, color="light blue", ss=None, image_path=None, route_category=None):
+def _send_tool_webhook(title, desc, color="light blue", ss=None, image_path=None, route_category=None, extra=None):
     if _tool_logger is None:
         return
     _refresh_tool_logger_settings()
     try:
-        _tool_logger.webhook(title, desc, color, ss, imagePath=image_path, route_category=route_category)
+        _tool_logger.webhook(title, desc, color, ss, imagePath=image_path, route_category=route_category, extra=extra)
     except Exception:
         pass
+
+
+def _discord_can_ask(title, desc):
+    """Whether the bot will post this text with buttons: the question then goes to Discord instead of a
+    dialog. The legacy prefix bot has no buttons, and a message that goes out by webhook cannot be answered."""
+    _refresh_tool_logger_settings()
+    if _tool_logger is None:
+        return False
+    try:
+        settings = settingsManager.loadAllSettings()
+    except Exception:
+        settings = {}
+    if str(settings.get("discord_command_style") or "").strip().lower() == "prefix":
+        return False
+    return bool(_tool_logger.bot_text_route(title, desc, "default"))
 
 
 def _handle_auto_gifted_basic_bee_event(event_name, payload=None):
@@ -165,6 +180,15 @@ def _handle_auto_gifted_basic_bee_event(event_name, payload=None):
         _set_tool_presence("tool_auto_gifted_basic_bee")
         _send_tool_webhook("Tool Started", "Auto Gifted Basic Bee started.", "purple")
         return
+
+    if event_name == "question":
+        # True tells the tool that Discord is asking, so it waits for a button instead of opening a dialog.
+        title, desc = "Auto Gifted Basic Bee", f"{payload['detected']}\nPress **Keep the bee** to keep it and stop, or **Reroll** to continue rerolling."
+        if not _discord_can_ask(title, desc):
+            return False
+        # route_category="default": the question's text must not pick the channel
+        _send_tool_webhook(title, desc, "purple", route_category="default", extra={"_beePrompt": payload["prompt_id"]})
+        return True
 
     if event_name != "finished":
         return
@@ -690,12 +714,13 @@ def hotbarChatKey(name):
     _hotbar_buff_runner.input.key(name)
 
 
-def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None):
+def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None, bee_command=None):
     global _tool_logger, _tool_status, _tool_presence
     _tool_logger = logger
     _tool_status = status
     _tool_presence = presence
     _ssa_roller_runner.command = ssa_command
+    _auto_gifted_basic_bee_runner.command = bee_command
 
 
 _report_stream = None

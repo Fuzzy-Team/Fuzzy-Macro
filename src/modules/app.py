@@ -186,6 +186,7 @@ def runApp(macroTarget):
     skipServer = manager.Value('i', 0)  # one-shot request to abandon the active private-server join
     status = manager.Value(ctypes.c_wchar_p, "none")
     ssaCommand = manager.Value(ctypes.c_wchar_p, "")  # SSA Roller tool <-> /ssa command
+    beeCommand = manager.Value(ctypes.c_wchar_p, "")  # Auto Gifted Basic Bee tool <-> Keep the bee / Reroll buttons
     presence = manager.Value(ctypes.c_wchar_p, "")
     logQueue = manager.Queue()
     app_log.setQueue(logQueue)
@@ -202,7 +203,7 @@ def runApp(macroTarget):
     pin_requests = manager.StreamPin()
     start_keyboard_listener_fn = watch_for_hotkeys(run)
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
-    gui.configureToolRuntime(logger=logger, status=status, presence=presence, ssa_command=ssaCommand)
+    gui.configureToolRuntime(logger=logger, status=status, presence=presence, ssa_command=ssaCommand, bee_command=beeCommand)
     gui.remoteStatus = status
     gui.remotePresence = presence
 
@@ -870,7 +871,7 @@ def runApp(macroTarget):
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
-            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks, playerListQueue), kwargs={"logQueue": logQueue}, daemon=True)
+            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks, playerListQueue, beeCommand), kwargs={"logQueue": logQueue}, daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
             prevDiscordCommandStyle = currentDiscordCommandStyle
             discordBotStartedAt = current_time

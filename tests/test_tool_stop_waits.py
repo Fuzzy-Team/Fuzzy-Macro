@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from queue import Queue
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -99,12 +100,13 @@ def tools(monkeypatch):
     monkeypatch.setattr(afb, "mssScreenshot", lambda *box: SimpleNamespace())
     monkeypatch.setattr(afb, "mssScreenshotNP", frame)
     monkeypatch.setattr(afb, "uncheckGridView", lambda window: False)
+    send_tool_webhook = gui._send_tool_webhook
     monkeypatch.setattr(gui, "_send_tool_webhook", lambda *a, **k: None)
     monkeypatch.setattr(gui, "_set_tool_presence", lambda *a, **k: None)
     monkeypatch.setattr(gui, "_clear_tool_presence", lambda *a, **k: None)
     gui.setRunState(3)
     try:
-        yield SimpleNamespace(gui=gui, input=sent, stuck=stuck)
+        yield SimpleNamespace(gui=gui, input=sent, stuck=stuck, send_tool_webhook=send_tool_webhook)
     finally:
         stuck["released"].set()
         settle(gui)
@@ -973,3 +975,177 @@ def test_a_stop_during_a_wait_that_succeeds_leaves_the_real_stats_alone(appLoop,
     assert "kept" in historyPath.read_text(), "the real hourly report was archived and reset after the Stop"
     assert not appLoop.started.exists()
     assert "Tool Still Running" not in answered.titles
+
+
+# --------------------------------- Keep or reroll from Discord ---------------------------------
+
+class Shared:
+    """Stands in for the value the app's manager shares between the bee tool and the Discord bot."""
+
+    def __init__(self):
+        self.value = ""
+
+
+BEE_SETTINGS = {"discord_delivery_mode": "discord_bot", "discord_bot_token": "token", "route_default": "123", "discord_command_style": "slash"}
+
+
+def waitUntil(condition, seconds=20):
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert condition(), "the condition never became true"
+
+
+@pytest.fixture
+def rollingBee(tools, monkeypatch):
+    """The bee tool on a roll that reads "Gifted Basic Bee" every time, so it asks keep or reroll.
+    Its dialogs are recorded instead of shown; nothing is sent to Discord unless a test asks for it."""
+    import modules.screen
+    import modules.submacros.autoGiftedBasicBee as afb
+    from modules.logging import log as logModule
+
+    ocr = sys.modules["modules.screen.ocr"]
+    ocr.ocrRead = lambda image: [("", ("Gifted Basic Bee", 1))]
+    monkeypatch.setattr(modules.screen, "ocr", ocr, raising=False)  # the tool imports the name again, lazily
+    monkeypatch.setattr(afb, "time", SimpleNamespace(sleep=lambda seconds: None, time=time.time))
+    monkeypatch.setattr(tools.gui, "_send_tool_webhook", tools.send_tool_webhook)  # the real one queues for the bot
+    dialogs, queue, webhooks = [], Queue(), []
+    monkeypatch.setattr(afb.messageBox, "msgBoxOkCancel", lambda title, body: dialogs.append(body) or True)
+    runner = tools.gui._auto_gifted_basic_bee_runner
+    monkeypatch.setattr(runner, "_find_item_in_inventory", lambda item: {"royaljelly": (40, 180), "basicegg": (40, 220)}[item])
+    monkeypatch.setattr(runner, "_drag_item_to_bee_slot", lambda item, slot: None)
+    monkeypatch.setattr(runner, "_wait_for_yes_and_click", lambda: True)
+    monkeypatch.setattr(runner, "_match_template_on_image", lambda *args: False)
+
+    def deliver(settings):
+        """Give the gui a real logger with these delivery settings; its messages queue for the bot.
+        Webhook deliveries are recorded, not sent: tests do not reach Discord."""
+        monkeypatch.setattr(tools.gui.settingsManager, "loadAllSettings", lambda: settings)
+        monkeypatch.setattr(logModule.logWebhook, "webhook", lambda **data: webhooks.append(data["desc"]))
+        logger = logModule.log(Queue(), False, "", False, discordMessageQueue=queue, routeSettings=logModule.build_route_settings(settings))
+        monkeypatch.setattr(tools.gui, "_tool_logger", logger)
+
+    try:
+        yield SimpleNamespace(gui=tools.gui, runner=runner, dialogs=dialogs, queue=queue, webhooks=webhooks, deliver=deliver, start=tools.gui.startAutoGiftedBasicBeeTool)
+    finally:
+        settle(tools.gui)
+
+
+def questionQueued(bee):
+    """Wait for the tool's question to reach the bot's message queue, past the tool's other messages."""
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        data = bee.queue.get(timeout=20)
+        if "_beePrompt" in data:
+            assert (data["title"], data["channel_id"]) == ("Auto Gifted Basic Bee", "123")
+            assert "Keep the bee" in data["desc"] and "Reroll" in data["desc"]
+            return data["_beePrompt"]
+    raise AssertionError("the question never reached the bot's queue")
+
+
+def startAsking(bee, monkeypatch):
+    """Start the tool with the bot's shared value in place; returns the value and the question's number."""
+    shared = Shared()
+    monkeypatch.setattr(bee.runner, "command", shared)
+    assert bee.start(1)["ok"]
+    return shared, questionQueued(bee)
+
+
+def questionsQueued(bee):
+    return sum(1 for data in list(bee.queue.queue) if "_beePrompt" in data)
+
+
+def test_the_question_goes_to_discord_with_keep_and_reroll_and_keep_stops_the_tool(rollingBee, monkeypatch):
+    bee = rollingBee
+    bee.deliver(BEE_SETTINGS)
+    shared, prompt_id = startAsking(bee, monkeypatch)
+    assert bee.dialogs == [], "the local dialog opened although Discord is asking"
+    assert bee.runner.get_status()["running"] is True
+    shared.value = f"sent:{prompt_id}"  # what the bot writes once it has posted the message
+    shared.value = f"keep:{prompt_id}"  # the Keep the bee button
+    waitUntil(lambda: not bee.gui.isAnyToolRunning())
+    status = bee.runner.get_status()
+    assert (status["result"], status["message"]) == ("stopped", "Stopped after a paused result was kept.")
+    assert (status["royal_jellies_used"], status["basic_eggs_used"]) == (1, 0), "the bee was rerolled"
+    assert bee.dialogs == []
+
+
+def test_reroll_from_discord_rolls_again_and_asks_again(rollingBee, monkeypatch):
+    bee = rollingBee
+    bee.deliver(BEE_SETTINGS)
+    shared, prompt_id = startAsking(bee, monkeypatch)
+    shared.value = f"reroll:{prompt_id}"
+    assert questionQueued(bee) != prompt_id, "the tool did not ask again after the reroll"
+    assert bee.runner.get_status()["basic_eggs_used"] == 1, "no Basic Egg was used after the reroll"
+    assert bee.dialogs == []
+    shared.value = f"keep:{prompt_id + 1}"
+    waitUntil(lambda: not bee.gui.isAnyToolRunning())
+    status = bee.runner.get_status()
+    assert (status["rolls"], status["royal_jellies_used"], status["basic_eggs_used"]) == (3, 2, 1), "jelly, egg, jelly"
+    assert status["result"] == "stopped"
+
+
+@pytest.mark.parametrize("posted, reason", [(True, "nobody answered in Discord"), (False, "the question could not be sent to Discord")])
+def test_a_question_nobody_answers_keeps_the_bee(rollingBee, monkeypatch, posted, reason):
+    from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
+
+    monkeypatch.setattr(AutoGiftedBasicBeeRunner, "DISCORD_SEND_TIMEOUT", 0.3)
+    monkeypatch.setattr(AutoGiftedBasicBeeRunner, "DISCORD_ANSWER_TIMEOUT", 0.3)
+    bee = rollingBee
+    bee.deliver(BEE_SETTINGS)
+    shared, prompt_id = startAsking(bee, monkeypatch)
+    if posted:
+        shared.value = f"sent:{prompt_id}"
+    waitUntil(lambda: not bee.gui.isAnyToolRunning())
+    status = bee.runner.get_status()
+    assert (status["result"], status["message"]) == ("stopped", f"Stopped and kept the bee because {reason}.")
+    assert (status["royal_jellies_used"], status["basic_eggs_used"]) == (1, 0), "the bee was rerolled without an answer"
+    assert bee.dialogs == [], "a dialog opened after Discord was asked"
+    assert shared.value == f"closed:{prompt_id}", "the bot was not told that its buttons are too late"
+
+
+def test_a_stop_while_discord_is_asked_keeps_the_bee_and_ends_the_wait_at_once(rollingBee, monkeypatch):
+    bee = rollingBee
+    bee.deliver(BEE_SETTINGS)
+    shared, prompt_id = startAsking(bee, monkeypatch)
+    shared.value = f"sent:{prompt_id}"
+    assert bee.gui.isAnyToolRunning()
+    began = time.monotonic()
+    bee.gui.stopAllTools()
+    assert bee.gui.waitForToolsToStop(timeout=5) is True, "the worker kept waiting for Discord after the Stop"
+    elapsed = time.monotonic() - began
+    assert elapsed < 2, f"a /start after the Stop waited {elapsed:.2f}s for the worker"
+    status = bee.runner.get_status()
+    assert (status["result"], status["message"]) == ("stopped", "Stopped by user.")
+    assert (status["royal_jellies_used"], status["basic_eggs_used"]) == (1, 0), "the bee was rerolled after the Stop"
+    assert shared.value == f"closed:{prompt_id}"
+    shared.value = f"reroll:{prompt_id}"  # a button pressed after the worker is gone changes nothing
+    assert bee.runner.get_status()["basic_eggs_used"] == 0
+    assert not bee.gui.isAnyToolRunning()
+
+
+@pytest.mark.parametrize("settings", [
+    {"discord_delivery_mode": "webhook", "webhook_link": "https://discord.com/api/webhooks/1/main"},
+    {**BEE_SETTINGS, "discord_command_style": "prefix"},
+    {**BEE_SETTINGS, "route_default": ""},
+], ids=["webhook", "prefix-bot", "no-channel"])
+def test_without_bot_buttons_the_local_dialog_asks_as_before(rollingBee, settings):
+    bee = rollingBee
+    bee.deliver(settings)
+    assert bee.start(1)["ok"]
+    waitUntil(lambda: not bee.gui.isAnyToolRunning())
+    assert bee.dialogs == ["Gifted Basic Bee detected.\nPress OK to keep it and stop, or Cancel to continue rerolling."]
+    assert questionsQueued(bee) == 0, "a question without buttons was queued for the bot"
+    status = bee.runner.get_status()
+    assert (status["result"], status["message"]) == ("stopped", "Stopped after a paused result was kept.")
+    if settings["discord_delivery_mode"] == "webhook":
+        # The tool's last message goes out by webhook: wait for it while the sender is still faked.
+        waitUntil(lambda: "Auto Gifted Basic Bee: Stopped after a paused result was kept." in bee.webhooks)
+        assert not any("Keep the bee" in desc for desc in bee.webhooks), "the question went out by webhook"
+
+
+def test_without_a_logger_the_local_dialog_asks_as_before(rollingBee):
+    bee = rollingBee
+    assert bee.start(1)["ok"]
+    waitUntil(lambda: not bee.gui.isAnyToolRunning())
+    assert len(bee.dialogs) == 1 and bee.runner.get_status()["result"] == "stopped"

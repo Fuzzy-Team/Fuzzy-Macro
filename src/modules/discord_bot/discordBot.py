@@ -811,7 +811,7 @@ def send_with_fallback_webhook(data):
                 pass
 
 
-def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, player_list_queue=None):
+def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, player_list_queue=None, bee_command=None):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
     _patch_discord_response_footers(legacyCommands.InteractionResponse if prefixMode else None)
@@ -1061,8 +1061,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     async def send_logger_message(data):
         channel_id = str(data.get("channel_id", "")).strip()
+        bee_prompt = data.get("_beePrompt")
         if not channel_id.isdigit():
             terminal.warn(f"Invalid Discord channel route: {channel_id}")
+            if bee_prompt is not None:
+                _set_bee_prompt_state(bee_prompt, "failed")
             return
         channel = None
         content = None
@@ -1071,6 +1074,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         embed = _build_logger_embed(data)
         image_path = data.get("imagePath")
         file_obj = None
+        if bee_prompt is not None and (prefixMode or bee_command is None):
+            # Without buttons the message could not be answered, so the tool keeps the bee instead.
+            _set_bee_prompt_state(bee_prompt, "failed")
+            return
         try:
             channel = bot.get_channel(int(channel_id)) or await bot.fetch_channel(int(channel_id))
             if image_path and os.path.exists(image_path):
@@ -1079,14 +1086,19 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             # the SSA Roller's manual review message gets Approve/Deny buttons (discord.py 1.x has none)
             if data.get("title") == "SSA Roller Review" and not prefixMode:
                 options["view"] = SsaReviewView()
+            elif bee_prompt is not None:
+                options["view"] = BeePromptView(bee_prompt)
             message = await channel.send(content=content, embed=embed, file=file_obj, **options)
         except Exception as e:
             what = " ".join(f"{data.get('title', '')} {data.get('desc', '')}".split())[:80]
             terminal.warn(f"Discord logger send error: {e} (channel #{getattr(channel, 'name', '?')} {channel_id}, message: {what})")
             if isinstance(e, (discord.Forbidden, discord.NotFound)):
                 app_log.tell("Discord bot", f"It can't post in #{getattr(channel, 'name', None) or channel_id}. Check that the channel exists and that the bot may post there.", "orange", every=3600)
+            if bee_prompt is not None:
+                _set_bee_prompt_state(bee_prompt, "failed")
             # Only a refusal is certain not to have posted; after a timeout this could send it twice.
-            if data.get("fallback_webhook") and isinstance(e, (discord.Forbidden, discord.NotFound)):
+            # A message with buttons is not copied to a webhook: the copy could not be answered.
+            if data.get("fallback_webhook") and bee_prompt is None and isinstance(e, (discord.Forbidden, discord.NotFound)):
                 fallback = _queue_fallback(dict(data))
                 if fallback:
                     data.pop("_temporaryImage", None)  # the fallback deletes the copy once it has sent it
@@ -1094,6 +1106,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         else:
             if "_streamGeneration" in data and pin_requests is not None:
                 pin_requests.confirm(data["_streamGeneration"], message.channel.id, message.id)
+            if bee_prompt is not None:
+                _set_bee_prompt_state(bee_prompt, "sent")
+                asyncio.get_running_loop().create_task(close_bee_prompt(message, bee_prompt))
 
     async def process_pin_requests():
         while True:
@@ -2976,6 +2991,54 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             super().__init__(timeout=None)
             self.add_item(SsaReviewButton("approve", "Approve", discord.ButtonStyle.success))
             self.add_item(SsaReviewButton("deny", "Deny", discord.ButtonStyle.danger))
+
+    def _set_bee_prompt_state(prompt_id, state):
+        """Tell the Auto Gifted Basic Bee tool how its question stands, unless it has stopped waiting."""
+        if bee_command is None:
+            return
+        if bee_command.value in (f"waiting:{prompt_id}", f"sent:{prompt_id}"):
+            bee_command.value = f"{state}:{prompt_id}"
+
+    def answer_bee_prompt(prompt_id, action):
+        """Pass a Keep the bee / Reroll press to the Auto Gifted Basic Bee tool. Returns (accepted, reply text).
+        The tool polls bee_command, which it set to "waiting:<n>" or the bot set to "sent:<n>"."""
+        if bee_command is not None and bee_command.value in (f"waiting:{prompt_id}", f"sent:{prompt_id}"):
+            bee_command.value = f"{action}:{prompt_id}"
+            return True, "Kept the bee. The tool stops." if action == "keep" else "Rerolling."
+        return False, "This question has already been answered or closed."
+
+    class BeePromptButton(discord.ui.Button):
+        def __init__(self, prompt_id, action, label, style):
+            super().__init__(label=label, style=style)
+            self.prompt_id = prompt_id
+            self.action = action
+
+        async def callback(self, interaction: discord.Interaction):
+            if not _user_can_use_permission_category(interaction, "task_interrupts"):
+                await _send_permission_denied(interaction, "task_interrupts")
+                return
+            accepted, reply = answer_bee_prompt(self.prompt_id, self.action)
+            if accepted:
+                await interaction.response.edit_message(content=reply, view=None)
+            else:
+                await interaction.response.send_message(reply, ephemeral=True)
+
+    class BeePromptView(discord.ui.View):
+        def __init__(self, prompt_id):
+            super().__init__(timeout=None)
+            self.add_item(BeePromptButton(prompt_id, "keep", "Keep the bee", discord.ButtonStyle.success))
+            self.add_item(BeePromptButton(prompt_id, "reroll", "Reroll", discord.ButtonStyle.danger))
+
+    async def close_bee_prompt(message, prompt_id):
+        """Once the tool has stopped waiting for a question it did not answer, take the buttons off."""
+        while bee_command.value in (f"waiting:{prompt_id}", f"sent:{prompt_id}"):
+            await asyncio.sleep(0.5)
+        if bee_command.value in (f"keep:{prompt_id}", f"reroll:{prompt_id}"):
+            return
+        try:
+            await message.edit(content="This question is closed. The bee was kept.", view=None)
+        except Exception as e:
+            terminal.warn(f"Could not close the bee question in Discord: {e}")
 
     @bot.tree.command(name = "ssa", description = "Control the SSA Roller tool")
     @requires_discord_permission("task_interrupts")
