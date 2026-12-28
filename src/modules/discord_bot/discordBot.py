@@ -1060,7 +1060,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             # the SSA Roller's manual review message gets Approve/Deny buttons (discord.py 1.x has none)
             if data.get("title") == "SSA Roller Review" and not prefixMode:
                 options["view"] = SsaReviewView()
-            await channel.send(content=content, embed=embed, file=file_obj, **options)
+            message = await channel.send(content=content, embed=embed, file=file_obj, **options)
         except Exception as e:
             what = " ".join(f"{data.get('title', '')} {data.get('desc', '')}".split())[:80]
             terminal.warn(f"Discord logger send error: {e} (channel #{getattr(channel, 'name', '?')} {channel_id}, message: {what})")
@@ -1072,90 +1072,61 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if fallback:
                     data.pop("_temporaryImage", None)  # the fallback deletes the copy once it has sent it
                     return fallback
-    
-    async def process_pin_requests():
-        """Process pin requests from the queue"""
-        while True:
-            try:
-                await asyncio.sleep(1)
-                
-                # Check if there are any pin requests
-                if pin_requests and not pin_requests.empty():
-                    try:
-                        request = pin_requests.get_nowait()
-                        channel_id = request.get('channel_id')
-                        search_text = request.get('search_text', 'Stream URL')
-                        
-                        if channel_id:
-                            await pin_message_by_search(channel_id, search_text)
-                    except Exception as e:
-                        terminal.warn(f"Error processing pin request: {e}")
-            except Exception as e:
-                terminal.warn(f"Error in process_pin_requests loop: {e}")
-                await asyncio.sleep(1)
-    
-    async def pin_message_by_search(channel_id, search_text):
-        """Pin a message in the specified channel that contains the search text"""
-        try:
-            channel = bot.get_channel(int(channel_id))
-            if not channel:
-                channel = await bot.fetch_channel(int(channel_id))
-            
-            # First, unpin any old stream URL messages
-            try:
-                pinned_messages = await channel.pins()
-                for pinned_msg in pinned_messages:
-                    should_unpin = False
-                    # Check embed titles/descriptions for stream indicator
-                    if pinned_msg.embeds:
-                        for embed in pinned_msg.embeds:
-                            title = getattr(embed, 'title', '') or ''
-                            desc = getattr(embed, 'description', '') or ''
-                            if ("Stream Started" in title) and ("http" in desc or "Stream URL" in desc):
-                                should_unpin = True
-                                break
-                            # Fallback: if description itself contains a Stream URL with http
-                            if "http" in desc and ("stream" in desc.lower() or "stream url" in desc.lower()):
-                                should_unpin = True
-                                break
-                    if not should_unpin and pinned_msg.content:
-                        content = pinned_msg.content or ''
-                        if "http" in content and ("stream" in content.lower() or "stream url" in content.lower()):
-                            should_unpin = True
+        else:
+            if "_streamGeneration" in data and pin_requests is not None:
+                pin_requests.confirm(data["_streamGeneration"], message.channel.id, message.id)
 
-                    if should_unpin:
-                        try:
-                            await pinned_msg.unpin()
-                            terminal.debug(f"Unpinned old stream message: {pinned_msg.id}")
-                        except Exception as unpin_error:
-                            terminal.warn(f"Error unpinning message {pinned_msg.id}: {unpin_error}")
-            except Exception as e:
-                terminal.warn(f"Error checking/unpinning old messages: {e}")
-            
-            # Now search for and pin the new message
-            # Search for message with the search text
-            async for message in channel.history(limit=10):
-                found = False
-                if message.embeds:
-                    for embed in message.embeds:
-                        title = getattr(embed, 'title', '') or ''
-                        desc = getattr(embed, 'description', '') or ''
-                        if search_text.lower() in title.lower() or search_text.lower() in desc.lower():
-                            found = True
-                            break
-                if not found and message.content and search_text.lower() in message.content.lower():
-                    found = True
-                
-                if found:
-                    try:
-                        await message.pin()
-                        terminal.debug(f"Successfully pinned stream message in channel {channel_id}")
-                        return
-                    except Exception as pin_error:
-                        terminal.warn(f"Error pinning message {message.id}: {pin_error}")
-                        return
-            
-            terminal.warn(f"Could not find message with '{search_text}' in channel {channel_id}")
+    async def process_pin_requests():
+        while True:
+            await asyncio.sleep(1)
+            try:
+                receipt = pin_requests.pending()
+                if receipt:
+                    await pin_stream_message(receipt)
+                    pin_requests.finish(receipt)
+            except Exception:
+                terminal.exception("Could not process the stream pin request")
+
+    def _isStreamLink(message):
+        return any((embed.title or "").endswith("] Stream Started") and
+                   (embed.description or "").startswith("Stream URL: https://") for embed in message.embeds)
+
+    async def pin_stream_message(receipt):
+        _, channel_id, message_id = receipt
+        try:
+            channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+            message = await channel.fetch_message(message_id)
+            if not _isStreamLink(message):
+                # A webhook that isn't Discord's can answer with any message's ID.
+                terminal.warn("The posted stream link was not found, so nothing was pinned")
+                return
+        except Exception:
+            terminal.exception("Could not find the stream message to pin")
+            return
+
+        # The old links no longer work. They go first because a channel at its pin limit refuses new pins.
+        try:
+            for old in await channel.pins():
+                # Leave other senders' links and newer announcements alone.
+                if old.id >= message_id or old.author.id != message.author.id:
+                    continue
+                if not _isStreamLink(old):
+                    continue
+                if pin_requests.pending() != receipt:
+                    return
+                try:
+                    await old.unpin()
+                except Exception:
+                    terminal.warn(f"Could not unpin old stream message {old.id}")
+        except Exception:
+            terminal.exception("Could not check previous stream pins")
+
+        try:
+            if pin_requests.pending() != receipt:
+                return
+            await message.pin()
+            if pin_requests.pending() != receipt:
+                await message.unpin()  # the stream stopped or restarted while Discord was pinning it
         except Exception:
             terminal.exception("Could not pin the stream message")
 
