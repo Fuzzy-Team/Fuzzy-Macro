@@ -132,6 +132,15 @@ def test_one_drop_does_not_download_every_model(server, tmp_path, monkeypatch):
     assert (tmp_path / MODEL).read_bytes() == CONTENT
 
 
+def test_a_mac_that_cannot_be_checked_counts_as_intel(monkeypatch):
+    def run(*_args, **_kwargs):
+        raise FileNotFoundError("sysctl")
+
+    monkeypatch.setattr(modelManager.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(modelManager.subprocess, "run", run)
+    assert modelManager._intel_mac() is True
+
+
 @pytest.mark.parametrize("intel, suffix", [(True, ".onnx"), (False, ".mlmodelc")])
 def test_intel_macs_use_the_onnx_models(monkeypatch, intel, suffix):
     """Core ML can abort or segfault the whole process on Intel Macs."""

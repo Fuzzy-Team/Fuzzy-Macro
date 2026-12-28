@@ -80,7 +80,10 @@ def _intel_mac():
     # Python under Rosetta also reports x86_64, so ask the hardware.
     if platform.machine() != "x86_64":
         return False
-    result = subprocess.run(["sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True)
+    try:
+        result = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True)
+    except OSError:
+        return True  # ONNX runs on either kind of Mac
     return result.stdout.strip() != "1"
 
 
