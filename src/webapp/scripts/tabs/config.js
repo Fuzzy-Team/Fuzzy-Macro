@@ -1131,7 +1131,7 @@ async function triggerBetaUpdate() {
     return alert('Please enter a valid 7-character hex commit hash, or "latest".');
   }
 
-  const target = isLatest ? "the latest main" : `commit ${hash}`;
+  const target = isLatest ? (isLinux ? "the latest Linux version" : "the latest main") : `commit ${hash}`;
   if (!confirm(`Update macro from ${target}? This will backup and apply files.`)) return;
 
   try {

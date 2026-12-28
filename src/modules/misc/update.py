@@ -42,10 +42,20 @@ USER_EXTENSIBLE_FOLDERS = {"paths"}
 GITHUB_RELEASES_API = "https://api.github.com/repos/Fuzzy-Team/Fuzzy-Macro/releases?per_page=100"
 RELEASE_DOWNLOAD_PREFIX = "https://github.com/Fuzzy-Team/Fuzzy-Macro/releases/download/"
 
+# Releases are built from main, which can't run on Linux, so Linux follows the commits of this branch instead.
+LINUX_BRANCH = "feat/add-linux-support"
+LINUX_COMMITS_API = f"https://api.github.com/repos/Fuzzy-Team/Fuzzy-Macro/commits?sha={LINUX_BRANCH}&per_page=1"
+# Only the Linux version has this file. The branch's history also holds commits of main, which don't.
+LINUX_ONLY_FILE = "install_dependencies.sh"
+
 # Preserve this flag across importlib.reload().  It prevents the freshly
 # loaded updater from handing off to itself a second time.
 if "_UPDATER_HANDOFF_ACTIVE" not in globals():
     _UPDATER_HANDOFF_ACTIVE = False
+
+def _is_linux():
+    return sys.platform.startswith("linux")
+
 
 # Helper: parse version strings like 1.2.3 or 1.2.3a
 def _parse_version(v):
@@ -615,7 +625,9 @@ def _check_ai_models():
 
 
 def _refresh_updater(destination, progress_callback=None):
-    update_py_url = "https://raw.githubusercontent.com/Fuzzy-Team/Fuzzy-Macro/refs/heads/main/src/modules/misc/update.py"
+    # main's updater would install a release, which Linux can't run
+    branch = LINUX_BRANCH if _is_linux() else "main"
+    update_py_url = f"https://raw.githubusercontent.com/Fuzzy-Team/Fuzzy-Macro/refs/heads/{branch}/src/modules/misc/update.py"
     headers = {
         "Cache-Control": "no-cache, no-store, must-revalidate",
         "Pragma": "no-cache",
@@ -964,6 +976,39 @@ def _read_local_version(destination):
     return local_version
 
 
+def _read_installed_commit(destination):
+    """The first 7 characters of the commit this copy was installed from, or "" when that wasn't recorded."""
+    try:
+        with open(os.path.join(destination, "src", "webapp", "updated_commit.txt"), "r") as fh:
+            return fh.read().strip()[:7].lower()
+    except (OSError, ValueError):
+        return ""
+
+
+def _newest_linux_commit():
+    """The full SHA of the Linux branch's newest commit. Raises when GitHub can't be asked."""
+    r = requests.get(LINUX_COMMITS_API, timeout=10, headers=_GITHUB_HEADERS)
+    r.raise_for_status()
+    return r.json()[0]["sha"]
+
+
+def _update_linux(destination, progress_callback):
+    """Install the Linux branch's newest commit."""
+    try:
+        _report_update_progress(progress_callback, 25, "Checking latest version")
+        newest = _newest_linux_commit()
+    except Exception as exc:
+        terminal.warn(f"Could not check for updates: {exc}", "updater")
+        _report_update_progress(progress_callback, 100, "Update failed: could not fetch remote version")
+        msgBox("Update failed", "Could not fetch remote version. Update aborted.")
+        return False
+    if newest[:7] == _read_installed_commit(destination):
+        _report_update_progress(progress_callback, 100, "No update available")
+        msgBox("Up to date", "No update available. You have the newest Linux version.")
+        return False
+    return _install_commit(destination, newest[:7], newest, progress_callback)
+
+
 def _apply_downloaded_update(destination, extracted, temp_dir, progress_callback, after_apply=None):
     try:
         try:
@@ -1036,7 +1081,7 @@ def _run_install_script(destination):
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                                  creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS)
             return
-        linux = sys.platform.startswith("linux")
+        linux = _is_linux()
         script = os.path.join(destination, "install_dependencies.sh" if linux else "install_dependencies.command")
         if os.path.exists(script):
             st = os.stat(script)
@@ -1050,7 +1095,7 @@ def _run_install_script(destination):
 
 
 def update(t="main", update_channel="stable", progress_callback=None):
-    """Install the latest release from the selected update channel."""
+    """Install the latest release from the selected update channel, or on Linux the Linux branch's newest commit."""
     _report_update_progress(progress_callback, 0, "Starting update")
     try:
         destination = _installation_root()
@@ -1068,6 +1113,9 @@ def update(t="main", update_channel="stable", progress_callback=None):
     )
     if refreshed_result is not None:
         return refreshed_result[1]
+
+    if _is_linux():
+        return _update_linux(destination, progress_callback)
 
     backup_path = os.path.join(destination, "backup_macro.zip")
     local_version = _read_local_version(destination)
@@ -1140,7 +1188,7 @@ def update(t="main", update_channel="stable", progress_callback=None):
 def update_from_commit(commit_hash, progress_callback=None):
     """Update the macro from a specific commit hash (zip at /archive/<hash>.zip).
 
-    "latest" installs the current tip of main.
+    "latest" installs the current tip of main, or of the Linux branch on Linux.
     """
     _report_update_progress(progress_callback, 0, f"Starting update to {commit_hash}")
     try:
@@ -1159,11 +1207,18 @@ def update_from_commit(commit_hash, progress_callback=None):
     if refreshed_result is not None:
         return refreshed_result[1]
 
+    ref = commit_hash
+    if commit_hash.lower() == "latest":
+        ref = f"refs/heads/{LINUX_BRANCH}" if _is_linux() else "main"
+    return _install_commit(destination, commit_hash, ref, progress_callback)
+
+
+def _install_commit(destination, commit_hash, ref, progress_callback):
+    """Ask, then install the source archive of a commit or branch. commit_hash is what the user sees."""
     if not msgBoxOkCancel("Update available", f"Press OK to update to commit {commit_hash}. Do not close the terminal while it updates."):
         _report_update_progress(progress_callback, 100, "Update cancelled")
         return False
 
-    ref = "main" if commit_hash.lower() == "latest" else commit_hash
     remote_zip = f"https://github.com/Fuzzy-Team/Fuzzy-Macro/archive/{ref}.zip"
     backup_path = os.path.join(destination, "backup_macro.zip")
 
@@ -1192,6 +1247,12 @@ def update_from_commit(commit_hash, progress_callback=None):
     finally:
         _close_zip(zipf)
 
+    if _is_linux() and not os.path.isfile(os.path.join(extracted, LINUX_ONLY_FILE)):
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        _report_update_progress(progress_callback, 100, "Update failed: not a Linux version")
+        msgBox("Update failed", f"Commit {commit_hash} does not support Linux. Nothing was changed.")
+        return False
+
     def _write_commit_marker():
         try:
             webapp_commit = os.path.join(destination, "src", "webapp", "updated_commit.txt")
@@ -1208,6 +1269,7 @@ def check_for_updates_silent(update_channel="stable"):
     """
     Silently check if an update is available without downloading or showing popups.
     Uses GitHub releases API to find the latest version based on the update channel.
+    Linux compares the Linux branch's newest commit with the installed one instead.
     
     Args:
         update_channel: "stable" (non-prerelease) or "beta" (includes prerelease)
@@ -1218,6 +1280,16 @@ def check_for_updates_silent(update_channel="stable"):
     try:
         destination = _installation_root()
         local_version = _read_local_version(destination)
+        if _is_linux():
+            installed = _read_installed_commit(destination)
+            if not installed and os.path.exists(os.path.join(destination, ".git")):
+                return None  # a Git checkout is updated with Git
+            newest = _newest_linux_commit()[:7]
+            return {
+                'available': newest != installed,
+                'current_version': f"{local_version} - {installed}" if installed else local_version,
+                'latest_version': newest
+            }
         r = requests.get(GITHUB_RELEASES_API, timeout=10, headers=_GITHUB_HEADERS)
         r.raise_for_status()
         release = _select_release(r.json(), update_channel)

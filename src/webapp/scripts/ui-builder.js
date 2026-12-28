@@ -3,6 +3,7 @@
 
 //commonly used
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const isLinux = /Linux/.test(navigator.platform || navigator.userAgent);
 const slotArray = [1, 2, 3, 4, 5, 6, 7];
 
 function toTitleCase(str) {
