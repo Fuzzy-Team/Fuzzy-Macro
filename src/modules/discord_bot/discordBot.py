@@ -1002,8 +1002,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if field not in valid_fields or not gather_settings:
                     return
                 field_settings = dict(valid_fields[field])
-                field_settings.update(gather_settings)
-                field_settings["infinite_gather"] = True
+                # saveField brings back what the alt last used with this pattern, so the host's choices go in there too.
+                shape = gather_settings.get("shape", field_settings.get("shape"))
+                presets = field_settings.pop("pattern_presets", None) or {}
+                field_settings.update({**presets.get(shape, {}), **gather_settings, "infinite_gather": True})
+                field_settings["pattern_presets"] = {**presets, shape: dict(field_settings)}
                 settingsManager.saveField(field, field_settings)
                 return
 

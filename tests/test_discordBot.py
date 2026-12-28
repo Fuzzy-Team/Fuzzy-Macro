@@ -502,6 +502,53 @@ def test_alt_sync_uses_the_fields_settings_and_keeps_the_slots_own(profile):
     assert settingsManager.loadGatherEntry(0)["mins"] == 77
 
 
+@pytest.fixture
+def host_message(profile):
+    """Sends a message from the host's webhook to an alt's real on_message handler."""
+    import ast
+    from modules.discord_bot import discordBot
+
+    with open(discordBot.__file__, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    handler = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "on_message")
+    handler.decorator_list = []
+    env = {**vars(discordBot), "run": SimpleNamespace(value=3)}
+    exec(compile(ast.Module(body=[handler], type_ignores=[]), discordBot.__file__, "exec"), env)
+    settingsManager.saveGeneralSetting("macro_mode", "alt")
+    settingsManager.saveProfileSetting("alt_mode_field", "pine tree")
+    discordBot.clear_settings_cache()
+    author = SimpleNamespace(bot=True)
+    yield lambda text: asyncio.run(env["on_message"](SimpleNamespace(content=text, webhook_id=1, author=author, channel=None)))
+    discordBot.clear_settings_cache()
+
+
+def _use_pattern(shape, **changes):
+    field = settingsManager.loadFields()["pine tree"]
+    settingsManager.saveField("pine tree", {**field, "shape": shape})
+    settingsManager.saveField("pine tree", {**settingsManager.loadFields()["pine tree"], **changes})
+
+
+@pytest.mark.parametrize("shape", ["e_lol", "fuzzy_ai_gather", "snake"])
+def test_an_alt_gathers_with_the_settings_the_host_sent(host_message, shape):
+    """The alt went back to what it last used with that pattern, so the host's size and width were ignored."""
+    _use_pattern("e_lol", width=2, size="s", mins=7)
+    _use_pattern("skillet", width=4)
+    host_message('?set AltGatherSettings {"shape": "%s", "size": "l", "width": 7, "distance": 4}' % shape)
+    saved = settingsManager.loadFields()["pine tree"]
+    assert (saved["shape"], saved["size"], saved["width"], saved["distance"], saved["infinite_gather"]) == (shape, "l", 7, 4, True)
+    if shape == "e_lol":
+        assert saved["mins"] == 7
+    assert saved["pattern_presets"]["skillet"]["width"] == 4
+
+
+def test_a_pattern_sent_on_its_own_keeps_the_alts_settings_for_it(host_message):
+    _use_pattern("e_lol", width=2, size="s")
+    _use_pattern("skillet", width=4)
+    host_message('?set AltGatherSettings {"shape": "e_lol"}')
+    saved = settingsManager.loadFields()["pine tree"]
+    assert (saved["shape"], saved["size"], saved["width"], saved["infinite_gather"]) == ("e_lol", "s", 2, True)
+
+
 def test_a_change_to_every_slot_in_a_field_reaches_the_remembered_ones(profile):
     settingsManager.saveProfileSetting("fields", ["rose"])
     settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 77, "goo": False})
