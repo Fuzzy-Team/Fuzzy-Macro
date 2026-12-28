@@ -6,8 +6,8 @@ manual_collect 2 hours of satisfying nectar
 manual_pop 10 puffshrooms in the pumpkin patch
 manual_pop 10 puffshrooms in the strawberry field
 manual_pop 1 rare puffshroom
-manual_collect 500 sunflower seeds
-manual_collect 10 gingerbread bears
+fieldtoken_sunflowerseed
+collect_gingerbread
 
 -spooky stew
 gather_spider
@@ -114,9 +114,9 @@ kill_4_rhinobeetle
 
 -bucko bee's snow machine
 gather_bamboo
-manual_collect 1,000 snowflakes
-manual_catch 500 blue bloom petals
-manual_catch 100 cyan bloom petals
+token_snowflake
+gatherpetal_blue
+gatherpetal_cyan
 manual_grow 50 bamboo shoots
 manual_collect 10 blue extracts from bamboo shoots
 manual_discover the explosively cool hive combo
@@ -290,12 +290,12 @@ kill_3_scorpion
 token_honey
 
 -honey bee's honey wreath
-manual_make 999,999,999 honey
-manual_complete 99,999 honey conversion links
+pollen_honey
+pollen_conversion
 token_honey
 collect_honeystorm
-manual_catch 999 yellow bloom petals
-manual_collect 999 honey tokens in the hub field
+gatherpetal_yellow
+fieldtoken_hub
 manual_collect 999 honey gift lobs
 manual_discover the handsome hive combo
 manual_give honey bee a honey bee bear sticker
@@ -304,8 +304,8 @@ manual_give honey bee a honey bee bear sticker
 
 -brown bear's stockings
 gather_clover
-manual_collect 500 ability tokens
-manual_collect 250 tokens from sprouts
+token_ability
+collect_sprouts
 manual_collect 25 bitterberries
 manual_collect 5 field dice
 manual_collect 5 micro-converters
@@ -313,12 +313,12 @@ manual_collect 5 micro-converters
 ==black bear==
 
 -black bear's honey wreath
-manual_make 5,000 honey
+pollen_honey
 pollen_white
-manual_catch 25 bloom petals
+gatherpetal_any
 token_honey
 manual_collect 10 tokens from leaves
-manual_collect 10 snowflakes
+token_snowflake
 
 -just white
 pollen_white
@@ -740,8 +740,8 @@ gather_coconut
 -panda bear's snowbear
 kill_5_spider
 vicious_5
-manual_collect 5 gingerbread bears
-manual_collect 100 snowflake tokens
+collect_gingerbread
+token_snowflake
 manual_earn 1 battle badge
 manual_obtain 6 blueberries
 
@@ -1165,11 +1165,11 @@ kill_1_tunnelbear
 
 -mother bear's gingerbread house
 gather_sunflower
-manual_collect 100 treat tokens
+token_treat
 fieldtoken_strawberry
 fieldtoken_blueberry
 manual_collect 100 gumdrops
-manual_collect 10 moon charms
+collect_moon-sprouts
 
 -treat tutorial
 manual_raise a bee to level 2
@@ -1260,7 +1260,7 @@ feed_250_blueberry
 
 -onett's yard art on the lid
 gather_mountain top
-manual_collect 250 stacks of inspire
+token_inspire
 manual_catch 250 lobs
 manual_activate 25 anomalies
 manual_activate a hive combo in the retro swarm challenge
@@ -1343,13 +1343,13 @@ kill_5_tunnelbear
 -spirit bear's galentine's shrine
 pollen_white
 gathergoo_rose
-manual_catch 4,000 white bloom petals
+gatherpetal_white
 manual_collect 1,100 tokens from wild windy bee
 manual_let lobs bounce 400 times
-manual_share 400 jelly bean tokens
+use_400_jellybean
 pairs_80
 manual_grow a rosebud to level 10
-manual_donate 1 star jelly to the wind shrine
+donate_1_star jelly
 manual_obtain sticker to give to spirit bear
 
 -spirit's starter

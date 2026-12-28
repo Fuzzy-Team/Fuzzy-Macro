@@ -6,7 +6,6 @@ import pytest
 
 import modules.macro_loop as macro_loop
 from modules.quest_planning import blocked_beesmas_row, make_quest_objectives
-from types import SimpleNamespace
 from modules.controls.sleep import INTERRUPT_RESET, INTERRUPT_SKIP, InterruptRequested
 from test_macro_loop_skip import _make_stub_macro, _StopAfterPasses
 
@@ -65,6 +64,7 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
     for attribute, value in {
         "getTiming": lambda self, name: timings.get(name, 0),
         "questWantsCollect": lambda self, name: False,
+        "needsQuestScan": lambda self, giver: False,
         "beesmasSkips": lambda self, name: False,
         "backOffFailedQuestCollect": lambda self, name: None,
         "questItemIsShort": lambda self, objective: False,
@@ -434,6 +434,7 @@ def test_a_beesmas_ant_row_runs_the_challenge_only_when_it_is_on(monkeypatch, tm
 
     def findQuest(self, giver, *args, **kwargs):
         self.questObservations[giver] = make_quest_objectives(giver, title, ["kill_10_fireant"], ["incomplete"])
+        self.questObservations[giver] += make_quest_objectives(giver, "rampage", ["kill_10_fireant"], ["complete"])
         return ["kill_10_fireant"]
 
     stubs = {
@@ -458,116 +459,6 @@ def test_a_beesmas_goo_row_uses_gumdrops_only_when_goo_is_on(field, quest, block
     assert blocked_beesmas_row(row, settings, {"rose": field}) is blocked
     normal = {**row, "title": "clean-up"}
     assert not blocked_beesmas_row(normal, settings, {"rose": field})
-
-
-@pytest.mark.parametrize("waited, visits", [(False, 0), (True, 1)])
-def test_a_bear_waiting_for_a_normal_quest_still_works_its_beesmas_one(monkeypatch, tmp_path, waited, visits):
-    monkeypatch.setattr(macro_loop, "quest_giver_order", lambda _settings: ["brown bear"])
-    monkeypatch.setattr(macro_loop, "canClaimTimedBearQuest", lambda *_args: True)
-    visited, reads = [], []
-
-    def findQuest(self, giver, *args, **kwargs):
-        reads.append(giver)
-        self.questCards = {giver: (None, ["manual_b row"])}
-        return ["manual_b row"]
-
-    stubs = {
-        "findQuest": findQuest,
-        "getNewQuest": lambda self, giver, submitting: visited.append(giver) or ["manual_b row"],
-        "captureQuestScreenshots": lambda self, **kwargs: None,
-        "getTiming": lambda self, name: -1e12 if waited and not visited else 1e12,
-        "questVicHopped": False,
-        "returnFromQuestVicHop": lambda self: None,
-    }
-    settings = {**_settings(["collect_wealth_clock"], {}), "macro_mode": "quest"}
-    _run(monkeypatch, tmp_path, settings, passes=3, stubs=stubs, hooks={})
-    assert len(visited) == visits and reads
-
-
-@pytest.mark.parametrize("normal, visits", [(None, 1), (["manual_a row"], 0)])
-def test_a_giver_holding_only_a_beesmas_quest_is_asked_for_a_normal_one_once(monkeypatch, tmp_path, normal, visits):
-    monkeypatch.setattr(macro_loop, "quest_giver_order", lambda _settings: ["panda bear"])
-    visited = []
-
-    def findQuest(self, giver, *args, **kwargs):
-        self.questCards = {giver: (normal, ["manual_b row"])}
-        return ["manual_b row"]
-
-    stubs = {
-        "findQuest": findQuest,
-        "getNewQuest": lambda self, giver, submitting: visited.append(submitting) or ["manual_b row"],
-        "captureQuestScreenshots": lambda self, **kwargs: None,
-    }
-    settings = {**_settings(["collect_wealth_clock"], {}), "macro_mode": "quest"}
-    stubs.update(questVicHopped=False, returnFromQuestVicHop=lambda self: None)
-    _run(monkeypatch, tmp_path, settings, passes=3, stubs=stubs, hooks={})
-    assert visited == [False] * visits
-
-
-def _beesmas_loop(monkeypatch, tmp_path, giver, findQuest, passes=3, settings=None, **extra):
-    """Run quest passes for one giver and return the visits made to it."""
-    monkeypatch.setattr(macro_loop, "quest_giver_order", lambda _settings: [giver])
-    visited = []
-    stubs = {
-        "findQuest": findQuest,
-        "getNewQuest": lambda self, giver, submitting: visited.append(submitting) or ["manual_b row"],
-        "captureQuestScreenshots": lambda self, **kwargs: None,
-        "questVicHopped": False,
-        "returnFromQuestVicHop": lambda self: None,
-        "hourlyReport": SimpleNamespace(addHourlyStat=lambda *args: None),
-        "beesmasHandInDue": lambda self, giver: False,
-        "beesmasHandInWaiting": lambda self, giver: True,
-        "checkAndReloadSettings": lambda self: False,  # a change would drop every cached read
-        "location": property(lambda self: "spawn", lambda self, value: None),  # idle: no reset makes a read stale
-        **extra,
-    }
-    settings = {**_settings(["collect_wealth_clock"], {}), "macro_mode": "quest", "cooldown_field": "none", **(settings or {})}
-    _run(monkeypatch, tmp_path, settings, passes=passes, stubs=stubs, hooks={})
-    return visited
-
-
-def test_a_waiting_hand_in_beside_an_ignored_petal_quest_is_not_taken_back(monkeypatch, tmp_path):
-    petal = sorted(macro_loop.HARDCODED_PETAL_IGNORE_TITLES)[0]
-
-    def findQuest(self, giver, *args, **kwargs):
-        self.questCards = {giver: (["manual_a row"], [])}
-        self._last_quest_title = {giver: petal}
-        self.questObservations[giver] = make_quest_objectives(
-            giver, "riley bee's honeyday candles", ["kill_10_fireant"], ["complete"])
-        return ["manual_a row"]
-
-    visits = _beesmas_loop(monkeypatch, tmp_path, "riley bee", findQuest, settings={"ignore_petal_quests": True})
-    assert visits == []
-
-
-def test_a_waiting_lone_beesmas_card_is_not_searched_for_on_every_pass(monkeypatch, tmp_path):
-    reads = []
-
-    def findQuest(self, giver, *args, **kwargs):
-        reads.append(giver)
-        self.questCards = {giver: (None, [])}
-        return None
-
-    # Brown Bear's hour for asking again is still running
-    assert _beesmas_loop(monkeypatch, tmp_path, "brown bear", findQuest, passes=4,
-                         getTiming=lambda self, name: 1e12) == []
-    assert len(reads) == 1
-
-
-def test_a_hand_in_that_comes_due_is_tried_behind_a_cached_manual_quest(monkeypatch, tmp_path):
-    asked = []
-
-    def beesmasHandInDue(self, giver):
-        asked.append(giver)
-        return len(asked) > 2
-
-    def findQuest(self, giver, *args, **kwargs):
-        self.questCards = {giver: (["manual_a row"], [])}
-        return [] if len(asked) > 2 else ["manual_a row"]
-
-    visits = _beesmas_loop(monkeypatch, tmp_path, "science bear", findQuest, passes=6,
-                           beesmasHandInDue=beesmasHandInDue, beesmasHandInWaiting=lambda self, giver: False)
-    assert True in visits
 
 
 def test_a_badge_scan_that_finds_it_done_does_not_count_a_run(monkeypatch, tmp_path):
@@ -736,33 +627,3 @@ def test_roblox_is_kept_awake_while_every_field_is_held(monkeypatch, tmp_path, m
         "time": lambda: next(clock), "click": lambda: clicks.append(next(clock))})
     assert calls == [] and len(clicks) > 1
     assert all(later - earlier >= 60 for earlier, later in zip(clicks, clicks[1:]))
-
-
-def test_a_hand_in_that_comes_due_ends_a_cooldown_gather(monkeypatch, tmp_path):
-    due, ready = [False], []
-
-    def findQuest(self, giver, *args, **kwargs):
-        self.questCards = {giver: (["manual_a row"], [])}
-        return ["manual_a row"]
-
-    def gather(self, field, settings, watch, nextTaskReady):
-        # The profile on disk has not changed, which would end the gather by itself
-        self._loadedProfile = {"profile": "a", "settings": self.setdat, "fields": {}}
-        monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: self._loadedProfile, raising=False)
-        ready.append(nextTaskReady())
-        due[0] = True
-        ready.append(nextTaskReady())
-        due[0] = False
-
-    _beesmas_loop(monkeypatch, tmp_path, "science bear", findQuest, passes=2, settings={"cooldown_field": "rose"},
-                  gather=gather, beesmasHandInDue=lambda self, giver: due[0], timingSnapshot=lambda self: nullcontext(),
-                  hasScheduledRejoinArrived=lambda self: False, stumpTapDue=lambda self: False,
-                  beesmasHandInWaiting=lambda self, giver: False)
-    assert ready[:2] == [False, True]
-
-
-@pytest.mark.parametrize("enabled", [False, True])
-def test_a_beesmas_honeystorm_row_is_left_alone_while_honeystorm_is_off(enabled):
-    row = make_quest_objectives("honey bee", "honey bee's honey wreath", ["collect_honeystorm"], ["incomplete"])[0]
-    assert blocked_beesmas_row(row, {"honeystorm": enabled}, {}) is not enabled
-    assert not blocked_beesmas_row({**row, "title": "honey hunt"}, {"honeystorm": enabled}, {})

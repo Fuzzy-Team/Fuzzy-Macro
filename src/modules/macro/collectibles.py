@@ -193,7 +193,7 @@ class CollectiblesMixin:
             item = questDonation["action"].partition("_")[2].partition("_")[2]
             itemAliases = getShrineItemAliases(item)
             # A long row is donated over several visits; the quest log is read again before the next one.
-            quantity = min(self.questItemsLeft(questDonation), 500)
+            quantity = min(self.questItemsLeft(questDonation), int(questDonation["action"].split("_")[1]), 500)
         time.sleep(2)
 
         # Open the shrine item selector from the initial dialog.
@@ -221,6 +221,15 @@ class CollectiblesMixin:
         nextY = selectorCenterY - shrineScaleY(45)
         for _ in range(80):
             selectedItemText = readSelectedShrineItem(nameX, nameY, nameW, nameH)
+            if questDonation and item == "star jelly":
+                # A partial "star" or "jelly" could select another offering.
+                if selectedItemText in itemAliases:
+                    foundItem = True
+                    break
+                mouse.moveTo(nextX, nextY)
+                mouse.click()
+                time.sleep(0.15)
+                continue
             knownNames = [normalizeShrineItemName(known) for known in windShrineDonationItems]
             # "treat" is not the selected item when the shrine shows "star treat".
             if len(selectedItemText) >= 3 and any(

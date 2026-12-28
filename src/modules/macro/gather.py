@@ -3,7 +3,6 @@ import os
 import threading
 import modules.controls.mouse as mouse
 from modules.logging import terminal
-from modules.quest_planning import BEESMAS_QUESTS
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
 from modules.misc.docs import guide
@@ -12,7 +11,7 @@ from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_sto
 from modules.gather_session import (
     pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
 )
-from modules.quest_planning import quest_check_due, kill_objective_mob
+from modules.quest_planning import BEESMAS_QUESTS, quest_check_due, kill_objective_mob
 from modules.reports import pattern_trips
 from modules.screen import virtual_display
 from modules.submacros import patternSync
