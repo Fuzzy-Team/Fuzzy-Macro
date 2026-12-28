@@ -286,37 +286,73 @@ class CollectiblesMixin:
         with self._fieldBoosterGlitterLock:
             self._fieldBoosterGlitterGeneration += 1
             generation = self._fieldBoosterGlitterGeneration
+            boost = self.fieldBoost
+            mainBoost = self.mainBoost
 
-        def useGlitter():
+        def stillCurrent():
+            # An Auto Field Boost roll replaces fieldBoost but doesn't end this booster, so only the generation counts.
+            return generation == self._fieldBoosterGlitterGeneration and (self.run is None or self.run.value != 0)
+
+        def extendLater():
             # Leave enough time for an inventory search before the 15-minute boost expires.
             time.sleep(14 * 60 + 30)
+            # The game can refresh the boost's icon before the inventory is closed and the use is recorded, or a
+            # pause can come in between. Until then the buff bar scan must not take it for a new boost.
+            with self._fieldBoosterGlitterLock:
+                if not stillCurrent():
+                    return
+                self.fieldBoostExtending = boost
+            try:
+                useGlitter()
+            except InterruptRequested:
+                # A task request can end this while the inventory closes, after the Glitter was used. The alts then
+                # stay away from this boost for as long as an extension would last.
+                with self._fieldBoosterGlitterLock:
+                    if stillCurrent():
+                        self.fieldBoostExtendedAt = time.time()
+                raise
+            finally:
+                if self.fieldBoostExtending is boost:
+                    self.fieldBoostExtending = None
+
+        def useGlitter():
             # This runs beside the macro, and the inventory can fail to open while it is travelling,
             # so try a few times in the 30s the boost has left. A search takes several seconds, so none
             # starts in the last 10: Glitter used after the boost has ended extends nothing.
             lastStart = time.time() + 20
             for attempt in range(3):
                 with self._fieldBoosterGlitterLock:
-                    if generation != self._fieldBoosterGlitterGeneration:
+                    if not stillCurrent():
                         return
-                if self.run is not None and self.run.value == 0:
-                    return
                 try:
                     self.useGlitterFromSlot(glitterSlot)
-                    extended.set()
                     break
                 except RuntimeError as error:
                     if is_stopped():
                         return
                     if attempt == 2 or time.time() + 7 > lastStart:
+                        with self._fieldBoosterGlitterLock:
+                            if not stillCurrent():
+                                return
                         self.logger.webhook("", f"Could not extend field booster: {error}", "red")
                         return
                     time.sleep(7)
+            usedAt = time.time()
+            # Inventory search can outlive the roll or profile. Keep the original timestamp for hotbar use.
+            with self._fieldBoosterGlitterLock:
+                if not stillCurrent():
+                    return
+                self.fieldBoostExtendedAt = usedAt
+                followed = mainBoost and self.mainBoost == mainBoost
+                if followed:
+                    self.mainBoost = (mainBoost[0], usedAt)
+                settings = self.setdat
+                extended.set()
+            if followed:
+                broadcast_to_field_alts(settings, f"{STAY_IN}{mainBoost[0]}{STAY_IN_END}")
             self.logger.webhook("", f"Used Glitter from {glitter_slot_label(glitterSlot)}; extending field booster", "bright green")
-            if self.mainBoost:
-                self.mainBoost = (self.mainBoost[0], time.time())
-                broadcast_to_field_alts(self.setdat, f"{STAY_IN}{self.mainBoost[0]}{STAY_IN_END}")
 
-        threading.Thread(target=useGlitter, name="field-booster-glitter-extension", daemon=True).start()
+        threading.Thread(target=extendLater, name="field-booster-glitter-extension", daemon=True).start()
         return extended
 
     def useGlitterFromSlot(self, slot):
@@ -770,7 +806,10 @@ class CollectiblesMixin:
                 returnVal = boostedField
                 self.logger.webhook("", f"Collected: {displayName}, Boosted Field: {boostedField.title()}", "bright green", "screen")
                 if boostedField:
-                    boost = self.fieldBoost = (boostedField, time.time())
+                    with self._fieldBoosterGlitterLock:
+                        boost = self.fieldBoost = (boostedField, time.time())
+                        self.fieldBoostExtendedAt = None
+                        self._fieldBoosterGlitterGeneration += 1 #a search for the last booster can't mark this one
                     #field alts follow the main only into a boosted field it gathers in
                     if self.setdat.get("gather_boosted", False):
                         self.mainBoost = (boostedField, time.time())

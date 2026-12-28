@@ -688,10 +688,8 @@ class TadAltSync:
             return self.sync_to_boost(field, **kwargs)
 
         def extra_seconds():
-            if extended is not None and extended.is_set():
-                return extension_duration
             self.finished_field_boost = boost
-            return 0
+            return extension_duration if extended is not None and extended.is_set() else 0
 
         return self.sync_to_boost(field, extend_with_glitter=False, extension_duration=extra_seconds, **kwargs)
 

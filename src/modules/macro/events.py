@@ -358,8 +358,11 @@ class EventDetectionMixin:
                 return
             # A short assignment can end while its booster icon is still visible. A new roll has a new timestamp.
             finished = self.tadAltSync.finished_field_boost
-            if finished and finished == self.fieldBoost and field == finished[0] and time.time() - finished[1] < BOOST_OVER_SECONDS:
-                continue
+            newer = self.fieldBoost != finished and self.fieldBoost and self.fieldBoost[0] == field
+            if finished and field == finished[0] and not newer:
+                # Glitter can refresh the icon after the alts have already returned.
+                if self.fieldBoostExtending == finished or time.time() - (self.fieldBoostExtendedAt or finished[1]) < BOOST_OVER_SECONDS:
+                    continue
             #on a thread because moving the alts waits over 10s, which would stall the rest of the background tick.
             #The time left on the boost is unknown, so no Glitter extending.
             threading.Thread(target=self.tadAltSync.sync_to_boost, args=(field,), kwargs={"extend_with_glitter": False}, daemon=True).start()

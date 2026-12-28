@@ -157,6 +157,8 @@ class macro(
         self.mainBoost = None #(field, time) the main last sent the field alts to
         self.mainBoostEndSent = None
         self.fieldBoost = None #(field, time) of the last field boost from a booster or Auto Field Boost
+        self.fieldBoostExtendedAt = None #when Glitter extended that boost
+        self.fieldBoostExtending = None #the boost Glitter is being used on, until the result is in
         self.hotbarBoostFired = {} #hotbar slot -> the fieldBoost time it already fired for
         self.patternSyncHold = None #the Pattern Sync wait this main is holding its Boost Start slots for
         self._fieldBoosterGlitterGeneration = 0

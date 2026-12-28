@@ -1,8 +1,10 @@
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from modules.controls.sleep import InterruptRequested
 from modules.macro import collectibles, events
 from modules.submacros import tadAltSync
 
@@ -18,6 +20,12 @@ from modules.submacros import tadAltSync
     ("cancelled restore", 1, None),
     ("short scan", 0, 600),
     ("short manual scan", 0, None),
+    ("short extended scan", 0, 600),
+    ("short extended manual scan", 0, None),
+    ("short failed scan", 0, 600),
+    ("short paused scan", 0, 600),
+    ("short extended rolled scan", 0, 600),
+    ("short interrupted scan", 0, 600),
 ])
 def test_alt_restore_follows_this_boosters_glitter(monkeypatch, tmp_path, scenario, searches, delay):
     jobs, sent, status = {}, [], {}
@@ -44,7 +52,7 @@ def test_alt_restore_follows_this_boosters_glitter(monkeypatch, tmp_path, scenar
     macro._fieldBoosterGlitterGeneration = 0
     macro.isBesideE.return_value = "use blue field booster"
     macro._extractAFBBoostedFields.return_value = ["pine tree"]
-    inventory = {"missing": [False] * 3, "retry": [False, True]}
+    inventory = {"missing": [False] * 3, "short failed scan": [False] * 3, "retry": [False, True]}
     macro.useItemInInventory.side_effect = inventory.get(scenario, [True])
     macro.scheduleFieldBoosterGlitterExtension = lambda: collectibles.CollectiblesMixin.scheduleFieldBoosterGlitterExtension(macro)
     macro.useGlitterFromSlot = lambda slot: collectibles.CollectiblesMixin.useGlitterFromSlot(macro, slot)
@@ -75,7 +83,7 @@ def test_alt_restore_follows_this_boosters_glitter(monkeypatch, tmp_path, scenar
     monkeypatch.setattr(tadAltSync, "time", SimpleNamespace(time=lambda: now, monotonic=lambda: now, sleep=advance))
     collectibles.CollectiblesMixin.collect(macro, "blue_booster")
     jobs["tad-alt-sync-boost"]()
-    if scenario == "short manual scan":
+    if scenario.endswith("manual scan"):
         monkeypatch.setattr(tadAltSync.settingsManager, "loadFields", lambda: {"sunflower": {}})
         assert sync.send_to_field(1, "sunflower") is None
         jobs.pop("tad-alt-sync-send")()
@@ -111,9 +119,91 @@ def test_alt_restore_follows_this_boosters_glitter(monkeypatch, tmp_path, scenar
             return sync.current_field
 
         assert scan("bamboo") is None
+        if "paused" in scenario:
+            # Pausing while the inventory closes keeps the result back until after the 15 minutes are over.
+            def use(item):
+                nonlocal now
+                now = 1901
+                assert scan("bamboo") is None
+                assert scan("bamboo", "pine tree") == "pine tree"
+                sync.current_field = None
+                return True
+
+            macro.useItemInInventory.side_effect = use
+        if "interrupted" in scenario:
+            macro.useItemInInventory.side_effect = InterruptRequested(1)
+        if "rolled" in scenario:
+            macro.fieldBoost = ("clover", now)  # Auto Field Boost rolled another field while the icon is still up.
+            assert scan("bamboo") is None
+        if any(word in scenario for word in ("extended", "failed", "paused", "interrupted")):
+            sent.clear()
+            with pytest.raises(InterruptRequested) if "interrupted" in scenario else nullcontext():
+                advance(1870 - now)
+            assert macro.useItemInInventory.call_count == (3 if "failed" in scenario else 1)
+            assert macro.fieldBoost[0] == ("clover" if "rolled" in scenario else "bamboo")
+            assert macro.fieldBoostExtending is None
+            now = 1902
+            if "failed" in scenario:
+                assert scan("bamboo") == "bamboo"
+                return
+            assert scan("bamboo") is None
+            assert not any("Bamboo" in text for _, text in sent)
+        if any(word in scenario for word in ("paused", "interrupted", "rolled")):
+            return
+        if scenario == "short extended scan":
+            now = 2769
+            assert scan("bamboo") is None
+            now = 2770
+            assert scan("bamboo") == "bamboo"
+            return
         assert scan("bamboo", "pine tree") == "pine tree"
         if scenario == "short scan":
             now = 1900
         else:
             macro.fieldBoost = ("bamboo", now)  # Auto Field Boost can roll the same field again.
         assert scan("bamboo") == "bamboo"
+
+
+@pytest.mark.parametrize("change", ["generation", "stop"])
+def test_superseded_glitter_search_does_not_publish(monkeypatch, change):
+    jobs, messages = [], []
+    monkeypatch.setattr(collectibles.threading, "Thread", lambda target, **_: SimpleNamespace(start=lambda: jobs.append(target)))
+    monkeypatch.setattr(collectibles, "time", SimpleNamespace(time=lambda: 1870, sleep=lambda _: None))
+    monkeypatch.setattr(collectibles, "broadcast_to_field_alts", lambda _, text: messages.append(text))
+    macro = MagicMock(setdat={"field_booster_glitter_extend_enabled": True, "glitter_slot": 0},
+                      fieldBoost=("bamboo", 1000), mainBoost=("bamboo", 1000), run=SimpleNamespace(value=1))
+    macro._fieldBoosterGlitterGeneration = 0
+
+    def search(item):
+        if change == "generation":
+            macro._fieldBoosterGlitterGeneration += 1
+        else:
+            macro.run.value = 0
+        return True
+
+    macro.useItemInInventory.side_effect = search
+    macro.useGlitterFromSlot = lambda slot: collectibles.CollectiblesMixin.useGlitterFromSlot(macro, slot)
+    extended = collectibles.CollectiblesMixin.scheduleFieldBoosterGlitterExtension(macro)
+    jobs.pop()()
+    macro.useItemInInventory.assert_called_once_with("glitter")
+    assert not extended.is_set()
+    assert macro.mainBoost == ("bamboo", 1000)
+    assert not messages
+    macro.logger.webhook.assert_not_called()
+
+
+@pytest.mark.parametrize("field", ["clover", "bamboo"])
+def test_an_auto_field_boost_roll_does_not_cancel_the_boosters_glitter(monkeypatch, field):
+    jobs, messages = [], []
+    monkeypatch.setattr(collectibles.threading, "Thread", lambda target, **_: SimpleNamespace(start=lambda: jobs.append(target)))
+    monkeypatch.setattr(collectibles, "time", SimpleNamespace(time=lambda: 1870, sleep=lambda _: None))
+    monkeypatch.setattr(collectibles, "broadcast_to_field_alts", lambda _, text: messages.append(text))
+    macro = MagicMock(setdat={"field_booster_glitter_extend_enabled": True, "glitter_slot": 0},
+                      fieldBoost=("bamboo", 1000), mainBoost=("bamboo", 1000), run=SimpleNamespace(value=1))
+    macro._fieldBoosterGlitterGeneration = 0
+    extended = collectibles.CollectiblesMixin.scheduleFieldBoosterGlitterExtension(macro)
+    macro.fieldBoost = (field, 1500)
+    jobs.pop()()
+    macro.useGlitterFromSlot.assert_called_once()
+    assert extended.is_set() and macro.fieldBoostExtending is None
+    assert macro.mainBoost == ("bamboo", 1870) and any("bamboo" in text for text in messages)
