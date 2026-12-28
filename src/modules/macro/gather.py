@@ -14,6 +14,7 @@ from modules.gather_session import (
 from modules.quest_planning import quest_check_due, kill_objective_mob
 from modules.reports import pattern_trips
 from modules.screen import virtual_display
+from modules.screen.screenshot import mssScreenshot
 from modules.submacros import patternSync
 from modules.submacros.focus_pause import FocusPauseWatcher
 from modules.submacros.tadAltSync import field_alt_leave_reason, is_field_alt, main_field_for_alt
@@ -1234,33 +1235,58 @@ class GatherMixin:
                 self.canDetectNight = True
             if pathResult is False or is_stopped():
                 return False
-            #find hive and convert
+            #where the route ended, saved if the hive isn't found from here so the route can be corrected
             try:
-                self.keyboard.keyDown("a")
-                st = time.time()
-                while time.time()-st < 10:
-                    pausedBefore = paused_seconds()
-                    checkStart = time.time()
-                    if self.checkPauseAndWait():
-                        return False
-                    wasPaused = paused_seconds() > pausedBefore
-                    if wasPaused:
-                        st += time.time() - checkStart
-                    if self.isBesideEImage("makehoney"):
-                        break
-                    if time.time() - st >= 10:
-                        break
-                    if wasPaused:
-                        if is_stopped():
+                window = self.robloxWindow
+                walkEnd = mssScreenshot(window.mx, window.my, window.mw, window.mh, hide_notifications=True)
+            except Exception:
+                walkEnd = None
+
+            def sweep(key, seconds):
+                """Hold key until Make Honey shows or the time is up. False if the macro was stopped while paused."""
+                try:
+                    self.keyboard.keyDown(key)
+                    st = time.time()
+                    while time.time()-st < seconds:
+                        pausedBefore = paused_seconds()
+                        checkStart = time.time()
+                        if self.checkPauseAndWait():
+                            return False
+                        wasPaused = paused_seconds() > pausedBefore
+                        if wasPaused:
+                            st += time.time() - checkStart
+                        if self.isBesideEImage("makehoney"):
                             break
-                        self.keyboard.keyDown("a")
-            finally:
-                self.keyboard.keyUp("a")
-            #in case we overrun
-            time.sleep(0.4)
-            if is_stopped():
+                        if time.time() - st >= seconds:
+                            break
+                        if wasPaused:
+                            if is_stopped():
+                                break
+                            self.keyboard.keyDown(key)
+                finally:
+                    self.keyboard.keyUp(key)
+                #in case we overrun
+                time.sleep(0.4)
+                return True
+
+            #find hive and convert
+            if not sweep("a", 10) or is_stopped():
                 return False
-            if self.isBesideEImage("makehoney"):
+            backTowardsHive = "d" #the way to nudge after overrunning
+            atHive = self.isBesideEImage("makehoney")
+            if not atHive and not is_stopped():
+                if walkEnd:
+                    try:
+                        walkEnd.save(settingsManager.getUserDataPath(f"missed_walk_home_{field}.png"))
+                    except Exception:
+                        terminal.exception("Could not save where the walk home ended")
+                self.logger.webhook("", "No hive to the left, sweeping back to the right", "orange", "screen")
+                #twice as long, to get back to where the walk ended and search as far the other side
+                if not sweep("d", 20) or is_stopped():
+                    return False
+                backTowardsHive = "a"
+                atHive = self.isBesideEImage("makehoney")
+            if atHive:
                 if walkCheck:
                     walkCheck.arrived()
                 if is_stopped():
@@ -1282,7 +1308,7 @@ class GatherMixin:
                     return False
                 if converted:
                     return True
-                self.keyboard.walk("d",0.1)
+                self.keyboard.walk(backTowardsHive,0.1)
                 time.sleep(0.2) #add a delay so that the E can popup
             if is_stopped():
                 return False
