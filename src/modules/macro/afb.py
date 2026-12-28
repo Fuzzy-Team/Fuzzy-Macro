@@ -2,7 +2,7 @@ import re
 import threading
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
-from modules.controls.sleep import InterruptRequested, is_stopped, paused_seconds, pause_aware_time as time
+from modules.controls.sleep import InterruptRequested, is_paused, is_stopped, paused_seconds, pause_aware_time as time
 from modules.logging import terminal
 from modules.macro.game_data import startLocationDimensions
 
@@ -42,8 +42,8 @@ AFB_LOOT_LINE = re.compile(
 
 
 class AFBMixin:
-    def saveAFB(self, name):
-        return settingsManager.saveSettingFile(name, time.time(), settingsManager.getUserDataPath("AFB.txt"))
+    def saveAFB(self, name, when=None):
+        return settingsManager.saveSettingFile(name, time.time() if when is None else when, settingsManager.getUserDataPath("AFB.txt"))
 
     def resetAFBSessionTimings(self):
         try:
@@ -82,43 +82,80 @@ class AFBMixin:
             timing = 0 #treat a corrupted entry as never done
         return self.hasRespawned(name, cooldown, applyMobRespawnBonus, timing)
 
-    def _AFBGlitterBoostMessageUp(self):
-        # A read that fails after the press proves nothing, and the Glitter is already spent, so it
-        # counts as no message and the wait decides instead of taking the rebuff down with it.
-        try:
-            return self.blueTextImageSearch("boosted")
-        except Exception:
-            return False
+    def _AFBSaveCooldown(self, name, pressTime):
+        """Write a cooldown. The hotbar path passes the moment the slot was pressed; every other
+        path has no such moment and keeps the one-argument call that all its callers and test
+        doubles expect."""
+        if pressTime is None:
+            return self.saveAFB(name)
+        return self.saveAFB(name, pressTime)
 
-    def _AFBConfirmGlitterBoost(self, messageAlreadyUp):
+    def _AFBGlitterBoostMessageUp(self):
+        """True or False when the blue feed was read, None when the read itself failed.
+
+        A read that fails says nothing about the feed: the message that was up before the press
+        may still be there, so an unknown can neither confirm a boost nor clear that guard.
+        """
+        try:
+            return bool(self.blueTextImageSearch("boosted"))
+        except Exception:
+            return None
+
+    def _AFBMayAct(self):
+        """Wait a pause out, then report whether the macro may still send input or write a cooldown.
+
+        A paused macro has to hold everything back, and after Stop nothing at all goes out.
+        """
+        while is_paused():
+            if is_stopped():
+                return False
+            time.sleep(0.05)
+        return not is_stopped()
+
+    def _AFBConfirmGlitterBoost(self, messageAlreadyUp, pressedAt):
         """True when the hotbar press itself brought up a boost message.
 
         Pressing the slot proves nothing on its own: an empty slot, another item or the game's own
         Glitter cooldown all leave the field unboosted. A message that was already up before the
-        press has to clear first, so a stale one is not credited to the press. Only time the macro
-        was running counts against the wait, so a pause cannot spend it.
+        press has to clear first, so a stale one is not credited to the press, and only a
+        successful read of an empty feed clears it. Only time the macro was running counts against
+        the wait, so a pause cannot spend it, and a sample that only comes back once the wait is
+        over is not taken as the answer.
 
-        An error that ends the wait is raised on, after one last look has been recorded in
-        self._afbGlitterBoostSeen, so the caller can still record a rebuff that already happened.
+        An error that ends the wait out of the sleep between polls is raised on after one last
+        look has been recorded in self._afbGlitterBoostSeen, so the caller can still record a
+        rebuff that already happened. An error out of the stop and pause waits above skips that
+        look: the caller then reads the False set right after the press and credits no rebuff.
         """
-        waitingForClear = messageAlreadyUp
-        deadline = time.monotonic() - paused_seconds() + 15
+        # None means the read before the press failed, so a message may already be up.
+        waitingForClear = messageAlreadyUp is not False
+        deadline = pressedAt + 15
         while True:
-            if is_stopped():
+            if not self._AFBMayAct():
                 return False
             messageUp = self._AFBGlitterBoostMessageUp()
-            if waitingForClear:
-                waitingForClear = messageUp
-            elif messageUp:
-                return True
+            # Defensive: the caller checks Stop and pause again before it acts on what this read
+            # saw, so nothing is sent or written on it either way. This one waits a pause out
+            # before the answer is acted on; under Stop the caller's own check refuses anyway.
+            if not self._AFBMayAct():
+                return False
             if time.monotonic() - paused_seconds() >= deadline:
                 return False
+            if waitingForClear:
+                if messageUp is False:
+                    waitingForClear = False
+            elif messageUp:
+                return True
             try:
                 time.sleep(0.05)
             except Exception:
                 # The message may have come up while the macro slept, and the Glitter is already
                 # spent, so look once more before letting the error out.
-                self._afbGlitterBoostSeen = False if waitingForClear else self._AFBGlitterBoostMessageUp()
+                self._afbGlitterBoostSeen = False
+                if not waitingForClear and self._AFBMayAct():
+                    messageUp = self._AFBGlitterBoostMessageUp()
+                    if messageUp is True and self._AFBMayAct() and time.monotonic() - paused_seconds() < deadline:
+                        self._afbGlitterBoostSeen = True
                 raise
 
     def _AFBApplyGlitter(self, targetField, glitterslot):
@@ -129,6 +166,7 @@ class AFBMixin:
         glitterCoords = None
         boostConfirmed = True
         waitError = None
+        pressTime = None
         if glitterslot == 0:
             try:
                 glitterCoords = self.findItemInInventory("glitter")
@@ -213,26 +251,31 @@ class AFBMixin:
             time.sleep(0.5)
             if is_stopped():
                 return False
-            messageAlreadyUp = self.blueTextImageSearch("boosted")
+            messageAlreadyUp = self._AFBGlitterBoostMessageUp()
+            if not self._AFBMayAct():
+                return False
+            pressedAt = time.monotonic() - paused_seconds()
+            pressTime = time.time()
             self.keyboard.press(str(glitterslot))
             self._afbGlitterBoostSeen = False
             try:
-                boostConfirmed = self._AFBConfirmGlitterBoost(messageAlreadyUp)
+                boostConfirmed = self._AFBConfirmGlitterBoost(messageAlreadyUp, pressedAt)
             except Exception as error:
                 # Whatever ended the wait early (an interrupt request, a blocked walk) must not
                 # throw away a Glitter that was already used: record what the last look saw, then
-                # let the error out once the rebuff, or the fail-open outcome, is on record.
+                # let the error out once the outcome is on record.
                 boostConfirmed = self._afbGlitterBoostSeen
                 waitError = error
-            # A wait cut short by Stop also returns unconfirmed, so check before reading it as one.
-            if is_stopped():
-                return False
 
-        if is_stopped():
+        # A wait cut short by Stop also returns unconfirmed, so check before reading it as one.
+        if not self._AFBMayAct():
             return False
         if boostConfirmed:
             self.logger.webhook("", "Rebuffed: Glitter", "pink")
-            self.saveAFB("AFB_dice_cd")
+            # The webhook can take a moment, so a pause that starts inside it is waited out here.
+            if not self._AFBMayAct():
+                return False
+            self._AFBSaveCooldown("AFB_dice_cd", pressTime)
         else:
             # The press may have boosted the field anyway, so the gather, the hive reset and the
             # Glitter cooldown stay as they are for a rebuff. Only the dice cooldown is left
@@ -242,7 +285,9 @@ class AFBMixin:
                 f"Glitter: Pressed hotbar slot {glitterslot}, no boost message seen, boost not confirmed",
                 "red",
             )
-        self.saveAFB("AFB_glitter_cd")
+        if not self._AFBMayAct():
+            return False
+        self._AFBSaveCooldown("AFB_glitter_cd", pressTime)
         self.AFBglitter = False
         self.cAFBglitter = False
         # Keep self.afb held across reset(): the convert() it starts must not trigger AFB again.
