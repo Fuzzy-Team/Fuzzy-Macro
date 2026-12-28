@@ -289,6 +289,17 @@ kill_3_scorpion
 -honey hunt
 token_honey
 
+-honey bee's honey wreath
+manual_make 999,999,999 honey
+manual_complete 99,999 honey conversion links
+token_honey
+collect_honeystorm
+manual_catch 999 yellow bloom petals
+manual_collect 999 honey tokens in the hub field
+manual_collect 999 honey gift lobs
+manual_discover the handsome hive combo
+manual_give honey bee a honey bee bear sticker
+
 ==brown bear==
 
 -brown bear's stockings

@@ -945,7 +945,7 @@ class QuestMixin:
             "polar bear": ["beesmas", "feast", "beesmas feast"],
             "bucko bee": ["snow machine"],
             "riley bee": ["honeyday", "honeyday candles"],
-            "honey bee": ["honey wreath"],
+            "honey bee": ["honey wr", "sticker"],
             "brown bear": ["stockings"],
             "black bear": ["honey wreath"],
             "panda bear": ["ornament"],
@@ -1331,11 +1331,15 @@ class QuestMixin:
                     observations = [observation for observation in observations if observation not in halves]
             # Whole rows first: "Bucko Bee:" on its own scores as well as "Bucko Bee: Medley" but names no quest.
             for bbox, line in lines + observations:
-                if (questGiver in FIXED_LINE_GIVERS or questGiver == "black bear") and questGiver not in line:
+                shortTitles = quest_data[questGiver] if questGiver in FIXED_LINE_GIVERS or questGiver == "black bear" else []
+                # Honey Bee's Beesmas title may show without their name; Black Bear's cut off does not start with "h"
+                if questGiver == "honey bee" and beesmas is not None and line.startswith("h"):
+                    shortTitles = ["honey wreath", "honey bee's honey wreath"]
+                if shortTitles and questGiver not in line:
                     # A short title loses too much to one misread character, so it may have one.
                     score = 0.0
                     accepted = False
-                    for title in quest_data[questGiver]:
+                    for title in shortTitles:
                         if beesmas is None and title in BEESMAS_QUESTS and title not in seasonal:
                             continue  # not read out of season, so it must not pick the line either
                         ratio = SequenceMatcher(None, line, title).ratio()
@@ -1344,7 +1348,8 @@ class QuestMixin:
                             accepted = True
                     if score > titleSearch["score"]:
                         titleSearch.update(score=score, text=line)
-                    if accepted:
+                    # Too cut off to be told, Honey Bee's line would pass for their Honey Hunt
+                    if accepted and (questGiver != "honey bee" or isBeesmasTitle(line)):
                         keepMatch(score, line, bbox)
                         continue
                 if isExcludedTitle(line):

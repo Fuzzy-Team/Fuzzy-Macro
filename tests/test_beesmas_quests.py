@@ -70,6 +70,17 @@ CARDS = {
         "collect 100 gumdrops. 50/100",
         "collect 10 moon charms. complete!",
     ],
+    ("honey bee", "honey bee's honey wreath"): [
+        "make 999,999,999 honey. 0/999,999,999",
+        "complete 99,999 honey conversion links. 0/99,999",
+        "collect 99,999 honey tokens. 0/99,999",
+        "collect 9,999 tokens from honeystorms. 0/9,999",
+        "catch 999 yellow bloom petals. 0/999",
+        "collect 999 honey tokens in the hub field. 0/999",
+        "collect 999 honey gift lobs. 0/999",
+        "discover the handsome hive combo. 0/1",
+        "give honey bee a honey bee bear sticker. 0/1",
+    ],
     ("bucko bee", "bucko bee's snow machine"): [
         "collect 500,000,000 pollen from the bamboo field. 0/500,000,000",
         "collect 1,000 snowflakes. 656/1,000",
@@ -191,6 +202,7 @@ BOTH_CARDS = [
     ("brown bear", "brown bear: straw-spide", "brown bear's stockings"),
     ("black bear", "black bear: just blue", "black bear's honey wreath"),
     ("mother bear", "treat tutorial", "mother bear's gingerbread house"),
+    ("honey bee", "honey bee: honey hunt", "honey bee's honey wreath"),
     ("bucko bee", "bucko bee: medley", "bucko bee's snow machine"),
     ("riley bee", "riley bee: rampage", "riley bee's honeyday candles"),
     ("spirit bear", "spirit's starter", "spirit bear's galentine's shrine"),
@@ -549,3 +561,36 @@ def test_one_missed_normal_title_after_a_visit_is_looked_for_again(monkeypatch):
     macro.findQuest = findQuest
     macro.getNewQuest("black bear", False)
     assert "black_bear_normal_quest_cd" not in saved
+
+
+@pytest.mark.parametrize("title", ["Honey Wreath?", "Honey Bee's Honey Wreath?", "HoneyWreath?", "Honey Wreatn",
+                                   "Honey Beo's Honey Wreath"])
+def test_the_honey_wreath_is_read_with_or_without_the_bees_name(monkeypatch, title):
+    screens = [logScreen(title)]
+    macro = questReader(monkeypatch, screens)
+    assert titleRead(macro, "honey bee", screens, beesmas=True) == "honey bee's honey wreath"
+    assert titleRead(macro, "honey bee", screens, beesmas=False) is None
+
+
+@pytest.mark.parametrize("title", ["Black Bear's Honey Wreath", "Black Bear's Honey Wreatn", "Black Bears Honey Wreath",
+                                   "Black Bear's Honey", "Bear's Honey Wreath", "'s Honey Wreath", "s Honey Wreath",
+                                   "Honey Hunt", "Honey Bee: Honey Hunt", "Honey Bee Bear sticker"])
+def test_other_titles_are_not_the_honey_wreath(monkeypatch, title):
+    screens = [logScreen(title)]
+    macro = questReader(monkeypatch, screens)
+    assert titleRead(macro, "honey bee", screens, beesmas=True) is None
+
+
+@pytest.mark.parametrize("title", ["Honey Wrea", "Honey Wreath?", "Honey Bee Bear sticker"])
+def test_the_honey_wreath_card_is_not_read_as_honey_hunt(monkeypatch, title):
+    screens = [logScreen(title)]
+    macro = questReader(monkeypatch, screens)
+    assert titleRead(macro, "honey bee", screens, beesmas=False) is None
+
+
+@pytest.mark.parametrize("title", ["Honey Wreath?", "Honey Bee's Honey Wreath?", "Honey Bee's Honey"])
+def test_honey_bees_wreath_is_not_black_bears(monkeypatch, title):
+    screens = [logScreen(title)]
+    macro = questReader(monkeypatch, screens)
+    for beesmas in (False, True):
+        assert titleRead(macro, "black bear", screens, beesmas=beesmas) is None

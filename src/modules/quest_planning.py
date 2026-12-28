@@ -13,7 +13,7 @@ FIXED_LINE_GIVERS = ("panda bear", "science bear", "mother bear", "onett", "spir
 # Held beside a giver's normal quest, so finishing one says nothing about where their line is
 BEESMAS_QUESTS = ("onett's yard art on the lid", "panda bear's snowbear", "science bear's beesmas lights",
                   "polar bear's beesmas feast", "brown bear's stockings", "black bear's honey wreath",
-                  "mother bear's gingerbread house", "bucko bee's snow machine", "riley bee's honeyday candles",
+                  "honey bee's honey wreath", "mother bear's gingerbread house", "bucko bee's snow machine", "riley bee's honeyday candles",
                   "spirit bear's galentine's shrine")
 
 
@@ -192,6 +192,8 @@ def blocked_beesmas_row(objective, settings, field_settings):
         if choice != "auto":
             return choice != "on"
         return not (field_settings.get(objective["field"]) or {}).get("goo")
+    if objective["action"] == "collect_honeystorm":
+        return not settings.get("honeystorm")
     mob = kill_objective_mob(objective["action"]) if objective["kind"] == "kill" else ""
     return "ant" in mob and mob != "mantis" and not settings.get("ant_challenge")
 
@@ -266,6 +268,8 @@ def objective_matches_text(action, text):
     if kind == "token":
         if target == "honey" and not words & {"token", "from"}:
             return False  # "Make 5,000 Honey" is not about Honey Tokens
+        if target == "honey" and "hub" in words:
+            return False  # tokens from the Hub Field are their own row
         names = {"blueboost": ("blue", "boost"), "redboost": ("red", "boost"),
                  "blueability": ("blue", "ability"), "redability": ("red", "ability")}
         return set(names.get(target, (target,))).issubset(words)

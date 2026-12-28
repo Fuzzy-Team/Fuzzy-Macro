@@ -759,3 +759,10 @@ def test_a_hand_in_that_comes_due_ends_a_cooldown_gather(monkeypatch, tmp_path):
                   hasScheduledRejoinArrived=lambda self: False, stumpTapDue=lambda self: False,
                   beesmasHandInWaiting=lambda self, giver: False)
     assert ready[:2] == [False, True]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_a_beesmas_honeystorm_row_is_left_alone_while_honeystorm_is_off(enabled):
+    row = make_quest_objectives("honey bee", "honey bee's honey wreath", ["collect_honeystorm"], ["incomplete"])[0]
+    assert blocked_beesmas_row(row, {"honeystorm": enabled}, {}) is not enabled
+    assert not blocked_beesmas_row({**row, "title": "honey hunt"}, {"honeystorm": enabled}, {})
