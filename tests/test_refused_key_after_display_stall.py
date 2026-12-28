@@ -42,7 +42,7 @@ def inputs(monkeypatch, session):
     monkeypatch.setattr(sleepModule, "_run_state", fake.run)
     monkeypatch.setattr(sleepModule, "walkCheck", None)
     monkeypatch.setattr(keyboardModule, "_held", [])
-    monkeypatch.setattr(keyboardModule, "_withheld", [], raising=False)
+    monkeypatch.setattr(keyboardModule, "_withheld", keyboardModule._Withheld())
     monkeypatch.setattr(keyboardModule, "keys", SimpleNamespace(
         keyDown=lambda key, **k: fake.sent.append("down " + key),
         keyUp=lambda key, **k: fake.sent.append("up " + key) if key != "fn" else None,
@@ -88,7 +88,7 @@ def route(monkeypatch, session, inputs, tmp_path):
     def learn(amount, times=2, looks=5):
         """Walks that arrived, standing still for a moment, so the check may call a longer stand still stuck."""
         for _ in range(times):
-            keyboardModule._held.append("w")
+            keyboardModule._held.append(keyboardModule._Hold("w"))
             try:
                 with walk_check.WalkCheck(ROUTE, None, look=view) as check:
                     check.begin(amount)
@@ -172,7 +172,7 @@ def test_a_held_back_key_is_still_released(monkeypatch, session, inputs):
     heldBack(monkeypatch, session, inputs)
     inputs.keyboard().walk("w", 0.5)
     assert inputs.sent == ["up w"]
-    assert keyboardModule._withheld == []
+    assert keyboardModule._withheld.keys == set()
 
 
 def test_the_distance_walk_reports_the_move_that_never_started(monkeypatch, session, inputs):
@@ -185,7 +185,7 @@ def test_the_distance_walk_reports_the_move_that_never_started(monkeypatch, sess
         keyboardModule.keyboard.keyUp("w", False)
     assert finished is False
     assert kbd.walkLeft == pytest.approx(4 * 4 - 1 / 8)
-    assert keyboardModule._withheld == []
+    assert keyboardModule._withheld.keys == set()
 
 
 def test_a_multi_key_walk_is_charged_nothing_when_every_key_is_held_back(monkeypatch, session, inputs):
@@ -194,7 +194,7 @@ def test_a_multi_key_walk_is_charged_nothing_when_every_key_is_held_back(monkeyp
     inputs.keyboard().multiWalk(["w", "d"], 0.5)
     assert downs(inputs) == []
     assert time.perf_counter() - started < 0.4
-    assert keyboardModule._withheld == []
+    assert keyboardModule._withheld.keys == set()
 
 
 def test_the_original_time_wait_is_charged_nothing_for_held_back_keys(monkeypatch, session, inputs):
@@ -267,7 +267,7 @@ def test_a_key_refused_while_stopped_is_not_recorded(monkeypatch, session, input
         keyboardModule.keyboard.keyDown("w", False)
         assert inputs.sent == []
         assert keyboardModule._held == []
-        assert keyboardModule._withheld == []
+        assert keyboardModule._withheld.keys == set()
     finally:
         keyboardModule.keyboard.keyUp("w", False)
 
@@ -281,9 +281,9 @@ def test_a_move_cut_off_at_a_pause_point_ends_early(monkeypatch, session, inputs
     finally:
         timer.cancel()
     assert downs(inputs) == ["down w"]  # let go at the pause point and never pressed again
-    assert elapsed < 1.2
+    assert 0.1 <= elapsed < 1.2  # the stall starts 0.1 s in, so the move was under way
     assert keyboardModule._held == []
-    assert keyboardModule._withheld == []
+    assert keyboardModule._withheld.keys == set()
 
 
 def test_a_distance_walk_cut_off_at_a_pause_point_reports_what_it_still_had(monkeypatch, session, inputs):
@@ -296,10 +296,10 @@ def test_a_distance_walk_cut_off_at_a_pause_point_reports_what_it_still_had(monk
         timer.cancel()
         keyboardModule.keyboard.keyUp("w", False)
     assert finished is False
-    assert kbd.walkLeft > 1
+    assert 1 < kbd.walkLeft < 6 * 4 - 1 / 8 - 1  # the stall starts 0.1 s in, so part of it was walked
     assert downs(inputs) == ["down w"]
     assert keyboardModule._held == []
-    assert keyboardModule._withheld == []
+    assert keyboardModule._withheld.keys == set()
 
 
 def test_a_stop_at_a_pause_point_ends_the_move_at_once(session, inputs):
@@ -309,14 +309,14 @@ def test_a_stop_at_a_pause_point_ends_the_move_at_once(session, inputs):
         inputs.run.value = 0
         keyboardModule._pausePoint()
         assert keyboardModule._held == []
-        assert keyboardModule._withheld == ["w"]
+        assert keyboardModule._withheld.keys == {"w"}
         started = time.perf_counter()
         keyboardModule._holdFor(5)
         assert time.perf_counter() - started < 0.1
         assert downs(inputs) == ["down w"]
     finally:
         keyboardModule.keyboard.keyUp("w", False)
-    assert keyboardModule._withheld == []
+    assert keyboardModule._withheld.keys == set()
 
 
 def test_a_two_key_move_with_one_key_held_back_ends_early(monkeypatch, session, inputs):
@@ -327,7 +327,7 @@ def test_a_two_key_move_with_one_key_held_back_ends_early(monkeypatch, session, 
     assert downs(inputs) == ["down d"]
     assert time.perf_counter() - started < 0.7
     assert keyboardModule._held == []
-    assert keyboardModule._withheld == []
+    assert keyboardModule._withheld.keys == set()
 
 
 def test_a_tile_walk_with_one_key_held_back_reports_what_it_still_had(monkeypatch, session, inputs):
@@ -345,7 +345,7 @@ def test_a_tile_walk_with_one_key_held_back_reports_what_it_still_had(monkeypatc
     assert finished is False
     assert kbd.walkLeft == pytest.approx(4 * 4 - 1 / 8)
     assert keyboardModule._held == []
-    assert keyboardModule._withheld == []
+    assert keyboardModule._withheld.keys == set()
 
 
 def test_the_gather_walk_reports_a_move_with_a_key_held_back_as_interrupted(monkeypatch, session, inputs):
@@ -354,17 +354,17 @@ def test_the_gather_walk_reports_a_move_with_a_key_held_back_as_interrupted(monk
     kbd = inputs.keyboard()
     tiles, interrupted = agc.interruptible_tile_walk(kbd, ["w", "d"], 2)
     assert interrupted is True
-    assert tiles == pytest.approx(1 / 32)  # the head start of a walk that never covered a tile
+    assert tiles == 0  # the head start isn't progress when the walk never started
     assert downs(inputs) == ["down d"]
     assert keyboardModule._held == []
-    assert keyboardModule._withheld == []
+    assert keyboardModule._withheld.keys == set()
 
 
 def test_a_finished_move_leaves_no_key_recorded(monkeypatch, session, inputs):
     heldBack(monkeypatch, session, inputs)
     inputs.keyboard().walk("w", 0.3)
     assert keyboardModule._held == []
-    assert keyboardModule._withheld == []
+    assert keyboardModule._withheld.keys == set()
 
 
 def test_a_walk_without_a_stall_is_unchanged(session, inputs):
@@ -410,7 +410,7 @@ def test_a_move_cut_off_at_a_pause_point_is_not_seen_as_a_stuck_walk(monkeypatch
             assert downs(inputs) == ["down w"]  # let go at the pause point and never pressed again
             assert elapsed < 2.5
             assert keyboardModule._held == []
-            assert keyboardModule._withheld == []
+            assert keyboardModule._withheld.keys == set()
             assert check._stuckFor is None
     finally:
         stop.set()
@@ -445,53 +445,27 @@ def test_a_blocked_walk_still_raises_out_of_the_distance_walk(session, inputs, r
     assert sleepModule.walkCheck is None
 
 
-def test_a_move_with_a_key_held_back_does_not_raise_a_blocked_walk(monkeypatch, session, inputs, route):
-    """The check's answer belongs to the move it watched, so a move that lost a key to the display ends
-    without it. The move's own release then clears the answer."""
-    route.learn(1.0)
-    with route.module.WalkCheck(ROUTE, None, look=route.view) as check:
-        try:
-            keyboardModule.keyboard.keyDown("w", False)
-            route.stuck(check, 1.0)
-            assert check._stuckFor is not None
-            heldBack(monkeypatch, session, inputs)
-            keyboardModule.keyboard.keyDown("d", False)  # a second key of the move, which the display keeps
-            assert keyboardModule._withheld == ["d"]
-            started = time.perf_counter()
-            keyboardModule._holdFor(1.0)
-            assert time.perf_counter() - started < 0.4
-            assert downs(inputs) == ["down w"]
-        finally:
-            keyboardModule.keyboard.keyUp("w", False)
-            keyboardModule.keyboard.keyUp("d", False)
-        assert keyboardModule._held == []
-        assert keyboardModule._withheld == []
-        assert check._stuckFor is None
-
-
-def test_a_distance_walk_with_a_key_held_back_does_not_raise_a_blocked_walk(monkeypatch, session, inputs, route):
-    route.learn(1 * 4 - 1 / 8)
+@pytest.mark.parametrize("wait", ["time", "distance"])
+def test_a_blocked_walk_is_reported_before_a_key_held_back(monkeypatch, session, inputs, route, wait):
+    """The route was already stuck, so its recovery has to run even if the display then keeps the next key."""
+    amount = 1.0 if wait == "time" else 1 * 4 - 1 / 8
+    route.learn(amount)
     kbd = inputs.keyboard()
     with route.module.WalkCheck(ROUTE, None, look=route.view) as check:
         try:
             keyboardModule.keyboard.keyDown("w", False)
-            route.stuck(check, 1 * 4 - 1 / 8)
+            route.stuck(check, amount)
             assert check._stuckFor is not None
             heldBack(monkeypatch, session, inputs)
             keyboardModule.keyboard.keyDown("d", False)  # a second key of the move, which the display keeps
-            assert keyboardModule._withheld == ["d"]
-            started = time.perf_counter()
-            finished = kbd.tileWait(1)
-            assert finished is False
-            assert time.perf_counter() - started < 0.4
-            assert kbd.walkLeft == pytest.approx(1 * 4 - 1 / 8)
-            assert downs(inputs) == ["down w"]
+            assert keyboardModule._withheld.keys == {"d"}
+            with pytest.raises(route.module.WalkBlocked):
+                keyboardModule._holdFor(1.0) if wait == "time" else kbd.tileWait(1)
         finally:
             keyboardModule.keyboard.keyUp("w", False)
             keyboardModule.keyboard.keyUp("d", False)
         assert keyboardModule._held == []
-        assert keyboardModule._withheld == []
-        assert check._stuckFor is None
+        assert keyboardModule._withheld.keys == set()
 
 
 def test_a_key_held_back_before_is_not_recorded_once_it_reaches_the_game(monkeypatch, session, inputs):
@@ -499,11 +473,11 @@ def test_a_key_held_back_before_is_not_recorded_once_it_reaches_the_game(monkeyp
     heldBack(monkeypatch, session, inputs)
     try:
         keyboardModule.keyboard.keyDown("w", False)
-        assert keyboardModule._withheld == ["w"]
+        assert keyboardModule._withheld.keys == {"w"}
         write(session)  # the helper answered again
         inputs.inFront = True  # and Roblox is in front
         keyboardModule.keyboard.keyDown("w", False)
-        assert keyboardModule._withheld == []
+        assert keyboardModule._withheld.keys == set()
         assert downs(inputs) == ["down w"]
         started = time.perf_counter()
         keyboardModule._holdFor(0.3)
@@ -511,7 +485,7 @@ def test_a_key_held_back_before_is_not_recorded_once_it_reaches_the_game(monkeyp
         keyboardModule.keyboard.keyUp("w", False)
     assert 0.29 <= time.perf_counter() - started < 0.5
     assert keyboardModule._held == []
-    assert keyboardModule._withheld == []
+    assert keyboardModule._withheld.keys == set()
 
 
 def test_a_held_back_move_reports_no_progress_to_its_caller(monkeypatch, session, inputs):
@@ -526,3 +500,287 @@ def test_a_held_back_move_reports_no_progress_to_its_caller(monkeypatch, session
         keyboardModule.keyboard.keyUp("w", False)
     assert seen == []
     assert kbd.walkLeft == pytest.approx(2 * 4 - 1 / 8)
+
+
+def on_thread(work):
+    """Run work on its own thread and hand back what it returned."""
+    result = []
+    thread = threading.Thread(target=lambda: result.append(work()), daemon=True)
+    thread.start()
+    return thread, result
+
+
+def wait_for(inputs, event):
+    deadline = time.perf_counter() + 5
+    while event not in inputs.sent:
+        assert time.perf_counter() < deadline, event
+        time.sleep(0.001)
+
+
+def test_another_threads_refused_key_does_not_end_this_threads_move(monkeypatch, session, inputs):
+    refused, walked = threading.Event(), threading.Event()
+
+    def goo():
+        try:
+            keyboardModule.keyboard.keyDown("3", False)
+            refused.set()
+            walked.wait(5)
+            return set(keyboardModule._withheld.keys)
+        finally:
+            keyboardModule.keyboard.keyUp("3", False)
+
+    try:
+        keyboardModule.keyboard.keyDown("w", False)
+        heldBack(monkeypatch, session, inputs)
+        thread, withheld = on_thread(goo)
+        assert refused.wait(5)
+        write(session)
+        assert keyboardModule._holdFor(0.05)
+        walked.set()
+        thread.join(5)
+        assert withheld == [{"3"}]  # the other thread's refusal was there all along
+    finally:
+        walked.set()
+        keyboardModule.keyboard.keyUp("w", False)
+    assert inputs.sent == ["down w", "up 3", "up w"]
+
+
+@pytest.mark.parametrize("walking", [True, False])
+def test_a_late_refusal_of_another_threads_press_leaves_this_threads_keys_alone(monkeypatch, session, inputs, walking):
+    """The goo timer's press and the walk both ask to go on after a pause. The timer's answer is older and says no,
+    but comes after the walk already got a yes and pressed its key."""
+    asked, walked = threading.Event(), threading.Event()
+    main = threading.current_thread()
+
+    def input_allowed(kind):
+        if threading.current_thread() is not main and "up 3" in inputs.sent:
+            asked.set()
+            assert walked.wait(5)
+            return False
+        return True
+
+    monkeypatch.setattr(virtual_display, "input_allowed", input_allowed)
+    monkeypatch.setattr(virtual_display, "stalled", lambda: False)
+    try:
+        if walking:
+            keyboardModule.keyboard.keyDown("d", False)
+        goo, pressed = on_thread(lambda: inputs.keyboard().press("3", 0.3))
+        wait_for(inputs, "down 3")
+        inputs.run.value = 6
+        wait_for(inputs, "up 3")
+        assert "up d" not in inputs.sent  # the walk lets go of its own key, once it gets to its next tick
+        if walking:
+            threading.Timer(0.1, lambda: setattr(inputs.run, "value", 2)).start()
+        else:
+            inputs.run.value = 2
+            keyboardModule.keyboard.keyDown("d", False)
+        assert keyboardModule._holdFor(0.05)
+        assert asked.wait(5)
+        walked.set()
+        goo.join(5)
+        assert pressed == [False]
+        assert keyboardModule._holdFor(0.05)
+        assert [event for event in inputs.sent if event.endswith("d")] == (["down d", "up d"] if walking else []) + ["down d"]
+        assert downs(inputs).count("down 3") == 1
+    finally:
+        walked.set()
+        keyboardModule.keyboard.keyUp("d", False)
+    assert keyboardModule._held == []
+
+
+def test_another_threads_pause_does_not_let_go_of_a_walks_key_between_its_ticks(monkeypatch, session, inputs):
+    """The walk would be charged for the time its key was up, because it never saw the pause."""
+    paused = threading.Event()
+
+    def slow_tick():
+        if not paused.is_set():
+            goo, _ = on_thread(lambda: inputs.keyboard().press("3", 0.02))
+            wait_for(inputs, "down 3")
+            inputs.run.value = 6
+            wait_for(inputs, "up 3")
+            inputs.run.value = 2
+            goo.join(5)
+            paused.set()
+        return False
+
+    try:
+        keyboardModule.keyboard.keyDown("w", False)
+        assert keyboardModule._holdFor(0.05, slow_tick)
+        assert "up w" not in inputs.sent
+    finally:
+        keyboardModule.keyboard.keyUp("w", False)
+
+
+@pytest.mark.parametrize("wait", [
+    lambda kbd: keyboardModule._holdFor(0.05), lambda kbd: kbd.tileWait(0.3), lambda kbd: kbd.timeWait(0.05)])
+def test_a_key_asked_for_during_a_pause_goes_down_before_its_wait_starts(session, inputs, wait):
+    try:
+        inputs.run.value = 6
+        keyboardModule.keyboard.keyDown("w", False)
+        inputs.run.value = 2
+        assert inputs.sent == []
+        assert wait(inputs.keyboard(haste=True))
+        assert downs(inputs) == ["down w"]
+    finally:
+        keyboardModule.keyboard.keyUp("w", False)
+
+
+def test_a_refused_repeat_of_a_key_that_is_down_does_not_end_the_move(monkeypatch, session, inputs):
+    try:
+        keyboardModule.keyboard.keyDown("w", False)
+        heldBack(monkeypatch, session, inputs)
+        keyboardModule.keyboard.keyDown("w", False)
+        write(session)
+        assert keyboardModule._holdFor(0.05)
+    finally:
+        keyboardModule.keyboard.keyUp("w", False)
+    assert inputs.sent == ["down w", "up w"]
+
+
+def test_a_refused_press_in_the_middle_of_a_walk_does_not_end_the_walk(monkeypatch, session, inputs):
+    try:
+        keyboardModule.keyboard.keyDown("w", False)
+        heldBack(monkeypatch, session, inputs)
+        assert inputs.keyboard().press("space") is False
+        write(session)
+        assert keyboardModule._holdFor(0.05)
+    finally:
+        keyboardModule.keyboard.keyUp("w", False)
+    assert inputs.sent == ["down w", "up space", "up w"]
+
+
+def test_the_accepted_key_of_a_refused_move_is_let_go_of_before_the_settle(monkeypatch, session, inputs):
+    kbd = inputs.keyboard()
+    stall(monkeypatch, session)
+    inputs.front = [False, True]
+    settling = []
+    sleep = time.sleep
+    monkeypatch.setattr(keyboardModule, "time", SimpleNamespace(
+        perf_counter=time.perf_counter, monotonic=time.monotonic,
+        sleep=lambda seconds: (settling.append(list(inputs.sent)), sleep(seconds))))
+    try:
+        keyboardModule.keyboard.keyDown("w", False)
+        keyboardModule.keyboard.keyDown("d", False)
+        keyboardModule.keyboard.keyDown("shift", False)
+        assert kbd.tileWait(4) is False
+        assert settling[0] == ["down d", "down shift", "up d"]  # only what walks is let go of
+        assert kbd.press("space") is True  # a key of its own, which reached the game
+        # nothing is down, so the next leg of the same move isn't walked either
+        assert kbd.tileWait(2) is False
+        assert kbd.walkLeft == pytest.approx(2 * 4 - 1 / 8)
+        keyboardModule.keyboard.releaseMovement()
+        write(session)
+        keyboardModule.keyboard.keyDown("w", False)
+        assert kbd.tileWait(0.2) is True
+    finally:
+        keyboardModule.keyboard.releaseMovement()
+        keyboardModule.keyboard.keyUp("shift", False)
+
+
+def test_a_short_refused_press_settles_no_longer_than_the_press(monkeypatch, session, inputs):
+    heldBack(monkeypatch, session, inputs)
+    try:
+        keyboardModule.keyboard.keyDown("e", False)
+        started = time.perf_counter()
+        assert keyboardModule._holdFor(0.02, walkStep=False, key="e") is False
+        assert time.perf_counter() - started < 0.2
+    finally:
+        keyboardModule.keyboard.keyUp("e", False)
+
+
+def test_stop_ends_the_settle(monkeypatch, session, inputs):
+    heldBack(monkeypatch, session, inputs)
+    monkeypatch.setattr(keyboardModule, "REFUSED_SETTLE_SECONDS", 5)
+    try:
+        keyboardModule.keyboard.keyDown("w", False)
+        threading.Timer(0.1, lambda: setattr(inputs.run, "value", 0)).start()
+        started = time.perf_counter()
+        assert keyboardModule._holdFor(10) is False
+        assert 0.1 <= time.perf_counter() - started < 2
+    finally:
+        keyboardModule.keyboard.keyUp("w", False)
+
+
+def test_a_second_pause_while_the_keys_go_back_down_does_not_end_the_move(monkeypatch, session, inputs):
+    answers = iter([True, False])
+
+    def input_allowed(kind):
+        if next(answers, True):
+            return True
+        inputs.run.value = 6  # paused again just before the press
+        return False
+
+    monkeypatch.setattr(virtual_display, "input_allowed", input_allowed)
+    try:
+        keyboardModule.keyboard.keyDown("w", False)
+        keyboardModule._pausePoint()
+        assert downs(inputs) == ["down w"]
+        inputs.run.value = 2  # resumed before the move looks again
+        assert keyboardModule._holdFor(0.1) is True
+    finally:
+        keyboardModule.keyboard.keyUp("w", False)
+    assert inputs.sent == ["down w", "up w", "up w", "down w", "up w"]
+
+
+@pytest.mark.parametrize("haste", [True, False])
+@pytest.mark.parametrize("walk", [
+    lambda kbd, haste: kbd.walk("w", 0.1, applyHaste=haste),
+    lambda kbd, haste: kbd.walk("w", 0.1, applyHaste=haste, method="original"),
+    lambda kbd, haste: kbd.multiWalk(["w", "d"], 0.1, applyHaste=haste),
+    lambda kbd, haste: kbd.tileWalk("w", 0.5, applyHaste=haste),
+    lambda kbd, haste: kbd.multiTileWalk(["w", "d"], 0.5, applyHaste=haste),
+])
+def test_a_walk_says_whether_it_finished(monkeypatch, session, inputs, walk, haste):
+    kbd = inputs.keyboard(haste=True)
+    assert walk(kbd, haste) is True
+    heldBack(monkeypatch, session, inputs)
+    assert walk(kbd, haste) is False
+
+
+def test_a_stop_just_before_the_keys_go_back_down_keeps_them_up(monkeypatch, session, inputs):
+    monkeypatch.setattr(virtual_display, "input_allowed", lambda kind: True)
+    try:
+        keyboardModule.keyboard.keyDown("w", False)
+        keyboardModule._pausePoint(lambda: setattr(inputs.run, "value", 0))
+        assert inputs.sent == ["down w", "up w"]
+    finally:
+        keyboardModule.keyboard.keyUp("w", False)
+
+
+def test_a_release_during_a_pause_point_is_not_pressed_again(session, inputs):
+    try:
+        keyboardModule.keyboard.keyDown("w", False)
+        keyboardModule._pausePoint(lambda: keyboardModule.keyboard.releaseMovement())
+    finally:
+        keyboardModule.keyboard.keyUp("w", False)
+    assert downs(inputs) == ["down w"]
+    assert keyboardModule._held == []
+
+
+def test_a_key_another_thread_releases_while_keys_go_back_down_ends_up_released(monkeypatch, session, inputs):
+    """Stop's cleanup can run on another thread. Its release must not land before the press it undoes."""
+    releases = []
+
+    def key_down(key, **_):
+        if downs(inputs).count("down w") == 1 and key == "w":  # the press after the pause
+            releases.append(on_thread(lambda: keyboardModule.keyboard.keyUp("d", False))[0])
+            time.sleep(0.05)
+        inputs.sent.append("down " + key)
+
+    monkeypatch.setattr(keyboardModule.keys, "keyDown", key_down)
+    try:
+        keyboardModule.keyboard.keyDown("w", False)
+        keyboardModule.keyboard.keyDown("d", False)
+        keyboardModule._pausePoint()
+        releases[0].join(5)
+        assert [event for event in inputs.sent if event.endswith(" d")][-1] == "up d"
+        assert "d" not in keyboardModule._held
+    finally:
+        keyboardModule.keyboard.releaseMovement()
+
+
+def test_no_patrol_step_is_counted_for_a_walk_that_never_started(monkeypatch, session, inputs):
+    heldBack(monkeypatch, session, inputs)
+    move = agc.interruptible_movement(inputs.keyboard(), 2.0, 1.0, "w", "s", "a", "d")
+    assert move[0] == move[1] == 0 and move[2] is True
+    assert downs(inputs) == []
