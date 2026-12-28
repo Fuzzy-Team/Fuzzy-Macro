@@ -49,6 +49,9 @@ class HasteCompensationRevamped():
         self._lastSteadyHaste = 0
         self._lastSteadyIcons = 0
         self._lastSteadyTime = 0.0
+        # Coconut Haste Surge lasts 2s and now uses the same buff icon as Haste, so a second
+        # haste icon is the signal. Hold the +10 for the full surge even if that icon is missed.
+        self._coconutHasteUntil = 0.0
         if sys.platform == "win32" and not self.robloxWindow.isRetina:
             self.hasteFigure = self._loadHasteFigure()
             self.windowsDigitTemplates = self._loadWindowsDigitTemplates()
@@ -318,12 +321,14 @@ class HasteCompensationRevamped():
                 count = self.readHasteCount(screen, hasteX)
             haste = max(haste, count)
         hasteIcons = len(icons)
+        # Two haste icons means Coconut Haste Surge is up. Remember that before the brief
+        # miss-hold below, which can restore an older icon count for stack reading only.
+        seenCoconutHaste = hasteIcons >= 2
 
         if self.hasteFigure is not None:
             now = time.monotonic()
             if haste < self._lastSteadyHaste and now - self._lastSteadyTime < 0.3:
                 haste = self._lastSteadyHaste
-                # With one icon left, haste may have really ended, so Coconut Haste is only held when both are missing.
                 # Remember the last icon count actually seen, so a later miss does not go back to an older count.
                 self._lastSteadyIcons = hasteIcons or self._lastSteadyIcons
                 hasteIcons = self._lastSteadyIcons
@@ -341,8 +346,12 @@ class HasteCompensationRevamped():
                 bearmorphSpeed = 4
                 break
 
-        #a second haste icon is Coconut Haste, which adds 10 flat movespeed
-        coconutHasteSpeed = 10 if hasteIcons >= 2 else 0
+        # Coconut Haste Surge adds +10 flat for 2s and uses the same icon as Haste. Hold the
+        # bonus for the surge's full length after we actually see the second icon.
+        now = time.monotonic()
+        if seenCoconutHaste:
+            self._coconutHasteUntil = now + 2.0
+        coconutHasteSpeed = 10 if seenCoconutHaste or now < self._coconutHasteUntil else 0
 
         #search for haste+
         hastePlus = bool(bitmap_matcher.find_bitmap_cython(screen, self.hastePlus, variance=20 if self.robloxWindow.isRetina else 2))
