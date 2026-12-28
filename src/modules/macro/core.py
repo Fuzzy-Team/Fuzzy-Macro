@@ -211,7 +211,7 @@ class macro(
         self.stickerSproutLastAnnounced = 0
         self.stickerSproutInterruptRequested = False
         self.sproutBeansUsed = 0
-        self.lastSproutBeanLimitLog = 0
+        self.sproutLimitLoggedAt = 0 #sproutBeansUsed when the limit was last announced
 
         self.isGathering = False
         self.hiveClaimMisses = 0
