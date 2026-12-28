@@ -1077,7 +1077,8 @@ select:focus {
   box-shadow: 0 10px 30px rgba(0,0,0,0.6);
 }
 
-#update-notification-modal {
+#update-notification-modal,
+#preset-modal {
   display: flex;
 }
 
@@ -1116,7 +1117,8 @@ select:focus {
   margin: 0;
 }
 
-#update-notification-modal .purple-button {
+#update-notification-modal .purple-button,
+#preset-modal .purple-button {
   box-sizing: border-box;
   height: 2.25rem;
   margin: 0;

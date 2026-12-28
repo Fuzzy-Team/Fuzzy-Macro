@@ -1280,7 +1280,8 @@
   min-width: 0;
 }
 
-#session-summary .item-icon {
+#session-summary .item-icon,
+.preset-fields .item-icon {
   flex-shrink: 0;
   width: 2.1rem;
   height: 2.1rem;
@@ -1538,6 +1539,94 @@
 .planter-row {
   display: flex;
   justify-content: space-between;
+}
+
+.preset-controls {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.75rem;
+}
+
+.narrow .preset-controls {
+  flex-direction: column-reverse;
+  align-items: flex-end;
+}
+
+.preset-controls .bar-button {
+  width: auto !important;
+}
+
+.preset-controls .custom-select {
+  width: 9rem !important;
+  margin: 0 !important;
+}
+
+#auto_preset_note {
+  color: var(--text-main);
+  font-size: 0.82rem;
+}
+
+#preset-modal .modal-dialog {
+  box-sizing: border-box;
+  max-width: 38rem;
+}
+
+.preset-nectars {
+  display: grid;
+  grid-template-columns: 3.5rem repeat(5, minmax(0, 1fr));
+  gap: 0.6rem 0.4rem;
+  align-items: center;
+  margin-bottom: 1.1rem;
+  color: var(--text-dim);
+  font-size: 0.85rem;
+}
+
+.preset-nectars > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.5rem 0.2rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+}
+
+.preset-nectars > .changed {
+  border-color: var(--primary);
+}
+
+.preset-nectars img {
+  width: 1.9rem;
+  height: 1.9rem;
+  object-fit: contain;
+}
+
+.preset-nectars b {
+  color: var(--text-main);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+
+.preset-nectars small,
+.preset-fields small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+}
+
+.preset-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: 0.6rem 0.75rem;
+}
+
+.preset-fields > div {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--text-main);
+  font-size: 0.88rem;
 }
 
 .planters-page .switch input:disabled ~ .checkmark {

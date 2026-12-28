@@ -130,7 +130,7 @@ function planterNectarsHTML(){
             <small></small>
             <div class="planter-nectar-min"><span class="long-label">Keep above</span><span class="short-label">Min</span><span>${planterTextboxHTML(`auto_priority_${i}_min`, "int", 3, `Nectar ${i + 1} minimum percent`)} %</span></div>
         </div>`).join("")}</div>
-        ${planterRowHTML("auto_preset", "Presets", "Recommended nectar priority and fields for your hive color", planterDropdownHTML("auto_preset", ["Blue", "Red", "White", "Custom"], "changePreset(this)"))}
+        ${planterRowHTML("auto_preset", "Presets", "Recommended nectar priority and fields for your hive color", `<div class="preset-controls">${planterResetHTML("auto_preset_reset", "changePreset(document.getElementById('auto_preset'))")}${planterDropdownHTML("auto_preset", ["Blue", "Red", "White", "Custom"], "changePreset(this)")}</div>`, `<small id="auto_preset_note" aria-live="polite" hidden></small>`)}
         ${planterRowHTML("auto_upkeep_nectars", "Nectars to Upkeep", "How many nectars from the top of the list get planters (1-5). Lower it if you can't keep all 5 up", planterTextboxHTML("auto_upkeep_nectars", "int", 1, "Nectars to Upkeep"))}`)
         + planterSection(`<h2>Nectar Types</h2>${planterSheetHTML("nectar", "Nectar Types Cheat Sheet")}`)
 }
@@ -274,6 +274,7 @@ function updatePlanterPage(){
     showPlanterCells()
     showAllowedPlanters()
     showPlanterNectars()
+    showPlanterPreset()
     updatePlanterDropToggles()
     updatePlanterCards()
 }
@@ -415,11 +416,14 @@ const readPlanterNectars = () => nectars.map((_, i) => ({
     min: planterNumber(`auto_priority_${i}_min`),
 }))
 
-async function savePlanterNectars(order){
-    const values = Object.assign({}, ...order.map(({ nectar, min }, i) => ({
+function savePlanterNectars(order){
+    return savePlanterValues(Object.assign({}, ...order.map(({ nectar, min }, i) => ({
         [`auto_priority_${i}_nectar`]: nectar,
         [`auto_priority_${i}_min`]: min,
-    })))
+    }))), "The nectar order")
+}
+
+async function savePlanterValues(values, name){
     loadInputs(values)
     const save = eel.saveDictProfileSettings(values)()
     settingSaves = Promise.allSettled([settingSaves, save])
@@ -428,7 +432,7 @@ async function savePlanterNectars(order){
     } catch (error) {
         const saved = await loadSettings()
         loadInputs(Object.fromEntries(Object.keys(values).map((id) => [id, saved[id]])))
-        alert(`The nectar order was not saved: ${error?.errorText || error}`)
+        alert(`${name} was not saved: ${error?.errorText || error}`)
     }
 }
 
@@ -633,6 +637,7 @@ let planterLoadVersion = 0
 async function loadPlanters({ saveDefaults = true } = {}){
     const version = ++planterLoadVersion
     planterDropsReady = false
+    closePresetDialog()
     if (!document.getElementById("planter-grid")) buildPlanterPages()
 
     const settings = await loadAllSettings()
@@ -684,7 +689,8 @@ function resetAutoPlantersTimersAll(){
     flashButton(document.getElementById("auto-planters-reset-btn"), () => eel.resetAutoPlanterTimer('all'))
 }
 
-function changePreset(ele){
+//the nectar order, minimums and fields each preset sets
+const planterPresets = (() => {
     const presetMins = {
         auto_priority_0_min: 70,
         auto_priority_1_min: 80,
@@ -744,12 +750,96 @@ function changePreset(ele){
             auto_field_pumpkin: false,
         },
     };
-    saveSetting(ele, "profile")
-    const preset = getInputValue(ele.id)
-    if (preset in presetData){
-        const data = presetData[preset]
-        loadInputs(data, save="profile")
+    return presetData
+})()
+
+const presetNectars = (preset) => nectars.map((_, i) => ({
+    nectar: planterPresets[preset][`auto_priority_${i}_nectar`],
+    min: planterPresets[preset][`auto_priority_${i}_min`],
+}))
+const samePlanterNectar = (a, b) => a.nectar === b.nectar && a.min === b.min
+
+//how the page's nectars and fields differ from a preset's
+function presetChanges(preset){
+    const now = readPlanterNectars()
+    return {
+        nectars: presetNectars(preset).filter((x, i) => !samePlanterNectar(x, now[i])).length,
+        fields: fields.filter((field) => planterChecked(`auto_field_${field}`) !== planterPresets[preset][`auto_field_${field}`]),
     }
+}
+
+//say when the settings are no longer the preset's
+function showPlanterPreset(){
+    const preset = planterValue("auto_preset")
+    const note = document.getElementById("auto_preset_note")
+    const changes = preset in planterPresets ? presetChanges(preset) : { nectars: 0, fields: [] }
+    const count = (number, name) => (number ? `${number} ${name}${number === 1 ? "" : "s"}` : "")
+    const parts = [count(changes.nectars, "nectar"), count(changes.fields.length, "field")].filter(Boolean)
+    note.hidden = document.getElementById("auto_preset_reset").hidden = !parts.length
+    if (!(preset in planterPresets)) return
+    const name = planterName(preset)
+    note.textContent = `${parts.join(" and ")} ${changes.nectars + changes.fields.length === 1 ? "differs" : "differ"} from ${name}`
+    document.getElementById("auto_preset_reset").textContent = `Reset to ${name}`
+    document.querySelector("#auto_preset .select-area").firstElementChild.textContent = parts.length ? `${name}, edited` : name
+}
+
+//a preset replaces the nectar order, minimums and fields, so show what changes first
+async function changePreset(ele){
+    const preset = getInputValue(ele.id)
+    if (!(preset in planterPresets)){
+        showPlanterPreset()
+        return saveSetting(ele, "profile")
+    }
+    const changes = presetChanges(preset)
+    if (!changes.nectars && !changes.fields.length){
+        showPlanterPreset()
+        return saveSetting(ele, "profile")
+    }
+    const saved = (await loadSettings()).auto_preset
+    const name = planterName(preset)
+    const now = readPlanterNectars()
+    const nectarRow = (label, order, isChanged) => `<span>${label}</span>${order.map((x, i) =>
+        `<div class="${isChanged(x, i) ? "changed" : ""}">${planterPicture(nectarIcons[x.nectar])}<b>${planterName(x.nectar)}</b><small>${x.min}%</small></div>`).join("")}`
+    closePresetDialog()
+    document.body.insertAdjacentHTML("beforeend", `<div id="preset-modal" class="modal-overlay">
+        <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="preset-title">
+            <h3 id="preset-title">${preset === saved ? "Reset" : "Switch"} to the ${name} preset?</h3>
+            <p>This replaces your nectar order, minimums and fields.${changes.nectars ? " Outlined nectars change." : ""}</p>
+            ${changes.nectars ? `<div class="preset-nectars">
+                ${nectarRow("Now", now, () => false)}
+                ${nectarRow(name, presetNectars(preset), (x, i) => !samePlanterNectar(x, now[i]))}
+            </div>` : ""}
+            ${changes.fields.length ? `<div class="preset-fields">${changes.fields.map((field) => `<div>${fieldPicture(field)}<span>${planterName(field)}<small>Turns ${planterPresets[preset][`auto_field_${field}`] ? "on" : "off"}</small></span></div>`).join("")}</div>` : ""}
+            <div class="modal-actions">
+                <button type="button" class="bar-button">Keep mine</button>
+                <button type="button" class="purple-button">${preset === saved ? "Reset" : "Switch"} to ${name}</button>
+            </div>
+        </div>
+    </div>`)
+    const modal = document.getElementById("preset-modal")
+    const [keep, apply] = modal.querySelectorAll(".modal-actions button")
+    const cancel = () => {
+        closePresetDialog()
+        loadInputs({ auto_preset: saved })
+    }
+    keep.onclick = cancel
+    apply.onclick = () => {
+        closePresetDialog()
+        savePlanterValues({ auto_preset: preset, ...planterPresets[preset] }, "The preset")
+    }
+    modal.onkeydown = (event) => {
+        if (event.key === "Escape") cancel()
+        //Tab stays on the dialog's two buttons
+        if (event.key === "Tab"){
+            event.preventDefault()
+            ;(document.activeElement === keep ? apply : keep).focus()
+        }
+    }
+    apply.focus()
+}
+
+function closePresetDialog(){
+    document.getElementById("preset-modal")?.remove()
 }
 
 $("#planters-placeholder")
