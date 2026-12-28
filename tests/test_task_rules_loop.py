@@ -535,6 +535,7 @@ def test_a_beesmas_ant_row_runs_the_challenge_only_when_it_is_on(monkeypatch, tm
     stubs = {
         "findQuest": findQuest,
         "antChallenge": lambda self: fought.append(1),
+        "questCollectBackoff": {},
         "captureQuestScreenshots": lambda self, **kwargs: None,
         "questVicHopped": False,
         "returnFromQuestVicHop": lambda self: None,

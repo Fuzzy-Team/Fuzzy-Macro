@@ -867,7 +867,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         nonlocal questScanScreens, questScanOcrCache, taskCompleted
         cached = questGiver in questCache and questCache[questGiver] is not None and not taskCompleted
         if cached:
-            objectives = questCache[questGiver]
+            # The hour a finished quest was set aside for may have ended since the read.
+            objectives = macro.pendingQuestRows(questGiver) if macro.questCards.get(questGiver) else questCache[questGiver]
         elif not executeQuest or questGiver not in macro.questCards:
             if questScanScreens is None:
                 questScanScreens = macro.captureQuestScreenshots(keepOpen=keepMenuOpen)
@@ -1021,8 +1022,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         nonlocal taskCompleted
         for taskName in dict.fromkeys(requiredTasks):
             if taskName == "ant_challenge":
-                runTask(macro.antChallenge, resetAfter=False)
-                taskCompleted = True
+                # Out of passes a moment ago: leave the loop free to wait or gather.
+                if time.time() - macro.questCollectBackoff.get(taskName, float("-inf")) >= 30 * 60:
+                    runTask(macro.antChallenge, resetAfter=False)
+                    taskCompleted = True
                 continue
 
             if taskName in macroModule.collectData or taskName in macroModule.fieldBoosterData:
@@ -1421,7 +1424,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     # Sprouts can end a cooldown gather, but shouldn't hold spare-time planters until the bean limit.
                     if item == "sprouts" and planters and macro.sproutBeansReady():
                         return True
-                    if not (macro.setdat.get(item, False) or macro.questWantsCollect(item)) or macro.beesmasSkips(item):
+                    # Quest mode only donates while a quest row can still use the item.
+                    enabled = macro.setdat.get(item, False) and not (mode == "quest" and item == "wind_shrine")
+                    if not (enabled or macro.questWantsCollect(item)) or macro.beesmasSkips(item):
                         continue
                     if item == "sticker_stack":
                         if macro.hasStickerStackRespawned():
@@ -1672,12 +1677,14 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             claimed = [handleQuest(giver, executeQuest=not hopping) for giver in questGivers()
                        if canClaimTimedBearQuest(giver)]
             returnFromQuestVicHop()
+            supported = set()  # two givers can want the same task; the quest log is only read again next pass
             for requiredTasks, feeds in claimed:
                 if macro.questVicHopped:
                     requiredTasks, feeds = [task for task in requiredTasks if task == "vicious_quest_hop"], []
                 for task in requiredTasks:
                     macro.setdat[task] = True
-                runQuestSupportTasks(requiredTasks)
+                runQuestSupportTasks([task for task in requiredTasks if task not in supported])
+                supported.update(requiredTasks)
                 for item, quantity in feeds:
                     runTask(macro.feedBee, args=(item, quantity), resetAfter=False)
             if macro.questVicHopped:
@@ -1923,11 +1930,14 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     for task in requiredTasks:
                         macro.setdat[task] = True
                     rememberQuestTasks(requiredTasks)
+                supported = set()
                 for requiredTasks, feeds in claimed:
                     for item, quantity in feeds:
                         runTask(macro.feedBee, args=(item, quantity), resetAfter=False)
                     runQuestSupportTasks([task for task in requiredTasks
-                                          if task in ("jelly_beans", "field_booster", "vicious_quest_hop", "blender_quest_craft")])
+                                          if task in ("jelly_beans", "field_booster", "vicious_quest_hop", "blender_quest_craft")
+                                          and task not in supported])
+                    supported.update(requiredTasks)
                 returnFromQuestVicHop()
                 return True
 

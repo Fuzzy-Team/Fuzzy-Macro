@@ -458,6 +458,7 @@ def test_only_honey_bees_wreath_matches(monkeypatch, title, match):
     ("loot_5_micro-converter", {"coconut_crab": True}, ["kill_coconut_crab"]),
     ("loot_5_micro-converter", {"mondo_buff": True, "mondo_buff_loot": True}, ["mondo_buff"]),
     ("loot_5_micro-converter", {"mondo_buff": True}, []),
+    ("loot_5_micro-converter", {"mondo_buff": True, "mondo_buff_loot": True, "mondo_buff_damage": True}, []),
     ("loot_100_soft wax", {"quest_blender_item": "soft wax", "winter_memory_match": True},
      ["blender_quest_craft", "collect_winter_memory_match"]),
     ("loot_100_gumdrops", {"quest_blender_item": "field dice", "memory_match": True,

@@ -395,7 +395,7 @@ def _run_brown_bear_row(monkeypatch, tmp_path, action, mode, settings, title="br
         return [action]
 
     def start(self):
-        self.manualQuestNotices, self.questItemShort = {}, {}
+        self.manualQuestNotices, self.questItemShort, self.questCollectBackoff = {}, {}, {}
         self.questVicHopped = self.questMenuOpen = False
         self.buffDetector = SimpleNamespace(nectars=list(planter_plan.nectarNames), screenshotBuffArea=lambda: None,
                                             getNectar=lambda *_args: 0.0, getNectars=lambda: [0.0] * 5)
@@ -473,3 +473,63 @@ def test_quest_mode_gathers_while_there_is_no_sprout_to_plant(monkeypatch, tmp_p
         gather=lambda self, *_args: ran.append("gather"),
         captureQuestScreenshots=lambda self, **_kwargs: self.fieldSettings.update(rose={}) or [])
     assert set(ran) == ({"sprouts"} if beans else {"gather"})
+
+
+def test_two_givers_wanting_sprouts_get_one_trip_a_pass(monkeypatch, tmp_path):
+    trips, passes = [], []
+
+    def findQuest(self, name, **_kwargs):
+        if name == "brown bear":
+            passes.append(1)
+        self.questCards[name] = {True: ["collect_sprouts"]}
+        self.questObservations[name] = make_quest_objectives(
+            name, "brown bear's stockings", ["collect_sprouts"], ["incomplete"], [5])
+        return ["collect_sprouts"]
+
+    _run_brown_bear_row(monkeypatch, tmp_path, "collect_sprouts", "quest", {
+        "task_priority_order": [], "sprouts_enable": True, "polar_bear_quest": True,
+    }, findQuest=findQuest, sproutBeansReady=lambda self: 1, collectSprouts=lambda self: trips.append(len(passes)))
+    assert len(trips) == len(set(trips)) > 0
+
+
+def test_quest_mode_leaves_the_ant_challenge_alone_while_out_of_passes(monkeypatch, tmp_path):
+    trips = []
+
+    def antChallenge(self):
+        trips.append(1)
+        self.questCollectBackoff["ant_challenge"] = real_time.time()
+
+    _run_brown_bear_row(monkeypatch, tmp_path, "kill_10_fireant", "quest", {
+        "task_priority_order": [], "ant_challenge": True}, title="rampage", antChallenge=antChallenge)
+    assert trips == [1]
+
+
+def test_a_quest_set_aside_for_an_hour_is_handed_in_after_it(monkeypatch, tmp_path):
+    visits = []
+    _run_brown_bear_row(monkeypatch, tmp_path, "collect_sprouts", "quest", {"task_priority_order": []},
+                        pendingQuestRows=lambda self, _name: [],  # the hour ended after the first read
+                        sproutBeansReady=lambda self: 0,
+                        hourlyReport=SimpleNamespace(addHourlyStat=lambda *_args: None),
+                        getNewQuest=lambda self, _name, submitting: visits.append(submitting) or ["collect_sprouts"],
+                        location=property(lambda self: "spawn", lambda self, _value: None))  # idle, so the read is kept
+    assert True in visits
+
+
+@pytest.mark.parametrize("wanted", [True, False])
+def test_the_wind_shrine_only_ends_a_quest_cooldown_gather_while_a_row_can_donate(monkeypatch, tmp_path, wanted):
+    profile = {"profile": "p", "settings": {}, "fields": {}}
+    monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: profile)
+    ended = []
+
+    def gather(self, _field, _settings, _objective, stopWhen):
+        self._loadedProfile = profile
+        self.collectCooldowns = {"wind_shrine": 1}
+        self.questWantsCollect = lambda name: wanted and name == "wind_shrine"
+        ended.append(stopWhen())
+        self.questWantsCollect = lambda _name: False
+
+    _run_brown_bear_row(monkeypatch, tmp_path, "donate_*", "quest", {
+        "task_priority_order": [], "wind_shrine": True, "quest_donate_wind_shrine": True, "cooldown_field": "rose",
+    }, now=[real_time.time()], gather=gather, timingSnapshot=lambda self: nullcontext(), beesmasSkips=lambda self, _name: False,
+        captureQuestScreenshots=lambda self, **_kwargs: self.fieldSettings.update(rose={}) or [])
+    assert set(ended) == {wanted}

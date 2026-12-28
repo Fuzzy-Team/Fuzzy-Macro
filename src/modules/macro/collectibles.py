@@ -353,6 +353,7 @@ class CollectiblesMixin:
         if "need" in beside_text.lower():
             if not self.setdat.get("ant_pass_dispenser"):
                 self.logger.webhook("", "No Ant Pass and the free dispenser is off", "orange", "screen")
+                self.questCollectBackoff["ant_challenge"] = time.time()
                 return False
             self.logger.webhook("", "No ant passes detected — fetching free ant pass","dark brown")
             try:

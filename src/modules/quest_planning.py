@@ -231,7 +231,7 @@ def loot_tasks(row, settings):
         tasks.append("planters")
     if item == "micro-converter":
         tasks += ["kill_" + boss for boss in ("coconut_crab", "tunnel_bear") if settings.get(boss)]
-        if settings.get("mondo_buff") and settings.get("mondo_buff_loot"):
+        if settings.get("mondo_buff") and settings.get("mondo_buff_loot") and not settings.get("mondo_buff_damage"):
             tasks.append("mondo_buff")
     if item == settings.get(QUEST_BLENDER_SETTING):
         tasks.append("blender_quest_craft")

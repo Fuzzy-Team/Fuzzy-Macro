@@ -15,11 +15,12 @@ SRC = Path(__file__).parents[1] / "src"
 @pytest.mark.parametrize("enabled", [False, True])
 def test_ant_challenge_respects_free_dispenser_setting(monkeypatch, enabled):
     monkeypatch.setattr(collectibles.time, "sleep", lambda _: None)
-    macro = MagicMock(setdat={"ant_pass_dispenser": enabled})
+    macro = MagicMock(setdat={"ant_pass_dispenser": enabled}, questCollectBackoff={})
     macro.getTextBesideE.return_value = "Need 1 Ant Pass"
     macro.isBesideE.return_value = False
     collectibles.CollectiblesMixin.antChallenge(macro)
     assert macro.collect.call_args_list == ([call("ant_pass_dispenser")] if enabled else [])
+    assert ("ant_challenge" in macro.questCollectBackoff) is not enabled
     macro.keyboard.press.assert_not_called()
 
 
