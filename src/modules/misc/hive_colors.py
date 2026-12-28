@@ -177,12 +177,6 @@ def preset_ranking(color):
     }
 
 
-def hives_for_token(name):
-    if name.startswith("Duped "):
-        return DUPED_HIVES
-    return TOKEN_HIVES.get(name, HIVE_COLORS)
-
-
 def other_hive_tokens(color):
     """Token labels, including duped copies, that a hive of this colour doesn't use."""
     if color not in HIVE_COLORS:

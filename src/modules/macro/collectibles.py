@@ -13,7 +13,9 @@ from modules.submacros import patternSync
 from modules.submacros.tadAltSync import GO_TO, GO_TO_END, REVERT_DISLIKED, REVERT_UNSEEN, STAY_IN, STAY_IN_END, broadcast_to_field_alts
 import modules.screen.ocr as ocr
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, paused_seconds, sleep
+from modules.logging import terminal
 from modules.macro.game_data import (
+    BEESMAS_COLLECTS,
     blenderItems,
     fieldBoosterData,
     fieldTripFields,
@@ -26,7 +28,7 @@ from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, lo
 from modules.screen.screenshot import mssScreenshot
 
 
-#the fields each booster can boost, mirroring the `fields` global in its collect path
+#the fields each booster can boost
 fieldBoosterCandidateFields = {
     "blue_booster": ["pine tree", "blue flower", "bamboo", "stump"],
     "red_booster": ["rose", "strawberry", "mushroom", "pepper"],
@@ -86,9 +88,6 @@ class CollectiblesMixin:
             # A full item name must not also accept longer ones containing it ("treat" and "star treat").
             isKnownItem = any(normalizeShrineItemName(knownItem) == normalizedValue for knownItem in windShrineDonationItems)
             for knownItem in windShrineDonationItems:
-                if normalizeShrineItemName(knownItem) == normalizedValue:
-                    aliases.add(normalizeShrineItemName(knownItem))
-                    continue
                 if normalizedValue and not isKnownItem and normalizedValue in normalizeShrineItemName(knownItem):
                     aliases.add(normalizeShrineItemName(knownItem))
             if normalizedValue.endswith("y"):
@@ -290,17 +289,26 @@ class CollectiblesMixin:
         def useGlitter():
             # Leave enough time for an inventory search before the 15-minute boost expires.
             time.sleep(14 * 60 + 30)
-            with self._fieldBoosterGlitterLock:
-                if generation != self._fieldBoosterGlitterGeneration:
+            # This runs beside the macro, and the inventory can fail to open while it is travelling,
+            # so try a few times in the 30s the boost has left. A search takes several seconds, so none
+            # starts in the last 10: Glitter used after the boost has ended extends nothing.
+            lastStart = time.time() + 20
+            for attempt in range(3):
+                with self._fieldBoosterGlitterLock:
+                    if generation != self._fieldBoosterGlitterGeneration:
+                        return
+                if self.run is not None and self.run.value == 0:
                     return
-            if self.run is not None and self.run.value == 0:
-                return
-            try:
-                self.useGlitterFromSlot(glitterSlot)
-            except RuntimeError as error:
-                if not is_stopped():
-                    self.logger.webhook("", f"Could not extend field booster: {error}", "red")
-                return
+                try:
+                    self.useGlitterFromSlot(glitterSlot)
+                    break
+                except RuntimeError as error:
+                    if is_stopped():
+                        return
+                    if attempt == 2 or time.time() + 7 > lastStart:
+                        self.logger.webhook("", f"Could not extend field booster: {error}", "red")
+                        return
+                    time.sleep(7)
             self.logger.webhook("", f"Used Glitter from {glitter_slot_label(glitterSlot)}; extending field booster", "bright green")
             if self.mainBoost:
                 self.mainBoost = (self.mainBoost[0], time.time())
@@ -313,7 +321,7 @@ class CollectiblesMixin:
         Raises RuntimeError if Glitter isn't in the inventory."""
         if int(slot) == 0:
             if not self.useItemInInventory("glitter"):
-                raise RuntimeError("Glitter was not found in the inventory")
+                raise RuntimeError("Glitter could not be used from the inventory")
         else:
             self.keyboard.press(str(slot))
 
@@ -459,7 +467,6 @@ class CollectiblesMixin:
         if is_stopped():
             return
         self.keyboard.press("e")
-        #claim sticker
         eggPosData = {
             "basic": -95, 
             "silver": -40,
@@ -467,7 +474,6 @@ class CollectiblesMixin:
             "diamond": 70,
             "mythic": 125
         }
-        #click egg
         time.sleep(2)
         eggPos = eggPosData[self.setdat["sticker_printer_egg"]]
         mouse.moveTo(self.robloxWindow.mx+(self.robloxWindow.mw//2+eggPos), self.robloxWindow.my+(4*self.robloxWindow.mh//10-20))
@@ -491,7 +497,16 @@ class CollectiblesMixin:
         time.sleep(0.2)
         if is_stopped():
             return
-        if not self.clickYes(detect=True):
+        answered = self.clickYes(detect=True)
+        if answered is None:
+            if is_stopped():
+                return
+            self.clickNo()
+            self.logger.webhook("", "Sticker Printer: couldn't confirm the question, answered No and left it on", "orange", "screen")
+            self.keyboard.press("e")
+            self.saveTiming("sticker_printer")
+            return
+        if not answered:
             if is_stopped():
                 return
             egg = self.setdat["sticker_printer_egg"]
@@ -518,8 +533,9 @@ class CollectiblesMixin:
         st = time.time()
         def updateHourlyTime():
             self.hourlyReport.addHourlyStat("misc_time", time.time()-st)
-        #go to collect and check that player has reached
-        for i in range(3):
+        # A Coconut Dispenser that has not been reached since it was backed off gets one try, not three.
+        tries = 1 if getattr(self, "unreachedDispenser", None) == objective else 3
+        for i in range(tries):
             if is_stopped():
                 updateHourlyTime()
                 return
@@ -614,22 +630,26 @@ class CollectiblesMixin:
             if is_stopped():
                 updateHourlyTime()
                 return
-            if objectiveData[1] is None:
+            reached = self.isBesideE(objectiveData[0])
+            steps = [] if objectiveData[1] is None else [objectiveData[1]] * 6
+            # A long glide lands between the Stockings circle and the fireplace, and the steps left pass behind
+            # the circle. Step back level with it and return across it. From against the fireplace that takes two steps.
+            if objective == "stockings": steps += ["s", "s"] + ["d"] * 6
+            for key in steps:
+                if reached: break
+                if is_stopped():
+                    updateHourlyTime()
+                    return
+                self.keyboard.walk(key, 0.2)
                 reached = self.isBesideE(objectiveData[0])
-            else:
-                reached = self.isBesideE(objectiveData[0])
-                for _ in range(6):
-                    if reached: break
-                    if is_stopped():
-                        updateHourlyTime()
-                        return
-                    self.keyboard.walk(objectiveData[1], 0.2)
-                    reached = self.isBesideE(objectiveData[0])
             if reached: break
             self.logger.webhook("", f"Failed to reach {displayName}", "orange", "screen")
             if objective == "buy_ant_pass":
                 self.logger.webhook("", "Maybe you have maxed out ant passes?", "orange")
-            if i != 2: self.reset(convert=False)
+            # The wreath is claimed with a full backpack, which the first reset already loses. Don't go again;
+            # the caller resets.
+            if objective == "wreath": break
+            if i != tries - 1: self.reset(convert=False)
         
         if not reached:
             # The Coconut Crab stays until it is beaten and kills whoever walks past, so trying again right away fails too.
@@ -637,10 +657,31 @@ class CollectiblesMixin:
                 self.logger.webhook("", "The Coconut Crab may be in the way; leaving it for at least an hour", "orange")
                 self.saveTiming(objective, remaining=60*60)
                 self.collectBackedOff = objective
+                self.unreachedDispenser = objective
+            elif objective == "wreath" and not is_stopped():
+                self.saveTiming(objective) # or the next full backpack goes straight back
+                self.collectBackedOff = objective
             updateHourlyTime()
             return
         # Only a trip that arrives clears this: a Reset runs collect again within the same task, and that try can fail too.
         self.collectBackedOff = None
+        if getattr(self, "unreachedDispenser", None) == objective:
+            self.unreachedDispenser = None
+        # A locked Beesmas item shows a message where the prompt goes, naming the item but with no E key.
+        # A cooldown has no E key either, and is read off its timer below.
+        # The Gummy Beacon's messages are told apart below.
+        def showsEKey():
+            if self.isBesideEImage("ebutton"):
+                return True
+            time.sleep(0.5)  # one missed look must not cost a whole cooldown
+            return bool(self.isBesideEImage("ebutton"))
+        if objective in BEESMAS_COLLECTS and objective != "gummy_beacon" and "(" not in reached and not showsEKey():
+            self.logger.webhook("", f"{displayName} is not unlocked", "orange", "screen")
+            if not is_stopped():
+                self.saveTiming(objective)
+                self.collectBackedOff = objective
+            updateHourlyTime()
+            return
         if objective in ("ant_pass_dispenser", "robo_pass_dispenser"):
             reachedText = str(reached).lower()
             kind = objective.split("_")[0]
@@ -675,8 +716,6 @@ class CollectiblesMixin:
                     self.saveTiming(objective, remaining=cd)
                     updateHourlyTime()
                     return
-        #player has reached, get cooldown info
-        #check if on cooldown
         cooldownSeconds = objectiveData[2]
         remaining = None
         returnVal = None
@@ -704,7 +743,6 @@ class CollectiblesMixin:
                     mmType = "normal"
                 else:
                     mmType = objective.split("_")[0]
-                self.latestMM = mmType
                 time.sleep(2)
                 self.logger.webhook("", f"Solving: {displayName}", "dark brown", "screen")
                 self.canDetectNight = False
@@ -720,7 +758,7 @@ class CollectiblesMixin:
                 bluetexts = ""
                 #get the blue texts 4 times to avoid missing the field
                 for _ in range(4):
-                    bluetexts += ocr.readBlueText().lower() + "\n"
+                    bluetexts += ocr.readBlueText(self.robloxWindow).lower() + "\n"
                 # Reuse AFB parsing logic to robustly detect boosted field names, but only let it
                 # match fields this booster can boost so another field name in the feed can't win.
                 candidateFields = fieldBoosterCandidateFields.get(objective, list(startLocationDimensions.keys()))
@@ -777,7 +815,6 @@ class CollectiblesMixin:
             else:
                 time.sleep(0.1)
                 self.logger.webhook("", f"Collected: {displayName}", "bright green", "screen")
-        #update the internal cooldown
         if is_stopped():
             updateHourlyTime()
             return
@@ -947,15 +984,14 @@ class CollectiblesMixin:
         res = locateImageInScreen(doneImg, screen, 0.75)
         collected = bool(res)
         if res:
-            print("done")
+            terminal.info("Blender: crafting is done")
             clickOnBlenderElement(*res[1])
             screen = captureRegionBGR(x, y, 560, 480)
 
-        #check for cancel button
         cancelImg = self.adjustImage("images/menu", "blendercancel")
         res = locateImageInScreen(cancelImg, screen, 0.75)
         if res:
-            print("cancel")
+            terminal.info("Blender: cancelling the current craft")
             clickOnBlenderElement(*res[1])
             screen = captureRegionBGR(x, y, 560, 480)
 
@@ -986,7 +1022,6 @@ class CollectiblesMixin:
             else: #cant detect cd, just cancel craft
                 cancelCraft()
         
-        #time to craft
         if questCraft and collected:
             # Read the quest log again before crafting more, so a batch it already counts is not crafted twice.
             self.closeBlenderGUI()
@@ -1033,11 +1068,6 @@ class CollectiblesMixin:
         mouse.moveTo(self.robloxWindow.mx+(self.robloxWindow.mw/2-60), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48))+140)
         #check if max
         if not questCraft and self.setdat[f"blender_quantity_max_{itemNo}"]:
-            #get a screenshot of the quantity
-            #add more
-            #get another screenshot
-            #if both screenshots are the same, break
-
             def quantityScreenshot(save = False):
                 return average_hash(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-60-140), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)+140-20), 110, 20*2, save))
             quantity1Img = quantityScreenshot()
@@ -1085,7 +1115,6 @@ class CollectiblesMixin:
                 self.setdat = {**self.setdat, **settingsManager.incrementProfileSetting(f"blender_repeat_{itemNo}", -1)}
                 self.updateGUI.value = 1
             blenderData["item"] = getNextItem()
-        #calculate the time to collect the blender
         craftTime = quantity*5*60 #5mins per item
         blenderData["collectTime"] = time.time() + craftTime
         time.sleep(1) #add a delay here before taking a screenshot, since bss displays the crafting screen with default values for a bit
@@ -1167,7 +1196,6 @@ class CollectiblesMixin:
         else:
             cantDetectTime()
         stickerUsed = False
-        #use sticker
         if "sticker" in self.setdat["sticker_stack_item"]:
             regularSticker = self.adjustImage("images/sticker_stack", "regularsticker")
             batches = [(regularSticker, False)]
@@ -1249,13 +1277,24 @@ class CollectiblesMixin:
         for _ in range(4):
             if is_stopped():
                 return False
-            if not self.clickYes(detect=True, clickOnce=True):
+            answered = self.clickYes(detect=True, clickOnce=True)
+            if answered is None:
+                if is_stopped():
+                    return False
+                if yesPopup and not self._noButton():
+                    break  # the confirms are answered; this was only green scenery behind them
+                self.clickNo()
+                self.logger.webhook("", "Sticker Stack: couldn't confirm the question, answered No and left it on", "orange", "screen")
+                self.keyboard.press("e")
+                self.stickerStackRetryAt = time.time() + 15*60
+                return False
+            if not answered:
                 break
             yesPopup = True
             # Second confirm can take a beat to replace the first; wait before re-scanning
             time.sleep(0.7)
 
-        if "ticket" in self.setdat["sticker_stack_item"] and not yesPopup: #if no popup appears, ran out of tickets
+        if "ticket" in self.setdat["sticker_stack_item"] and not stickerUsed and not yesPopup: #if no popup appears, ran out of tickets
             if is_stopped():
                 return False
             self.logger.webhook("", "No Tickets left, Sticker Stack has been disabled", "red", "screen", ping_category="ping_critical_errors")
@@ -1271,7 +1310,6 @@ class CollectiblesMixin:
         else:
             with open(settingsManager.ensureUserFile("sticker_stack.txt"), "r") as f: #get the cooldown from the prev detection
                 stickerStackCD = int(f.read())
-            f.close()
             if stickerStackCD > 15*60: #make sure the time is valid
                 finalTime = min(stickerStackCD + 10, 60*60)
             else:
@@ -1318,7 +1356,6 @@ class CollectiblesMixin:
 
         frx, fry = [x//self.robloxWindow.multi for x in fres[1]]
 
-        #change quantity
         mouse.moveTo(fx+frx+150, fy+fry+8)
         time.sleep(0.1)
         for _ in range(2):
@@ -1326,7 +1363,6 @@ class CollectiblesMixin:
             time.sleep(0.02)
         self.keyboard.write(str(quantity))
 
-        #click feed button
         mouse.moveTo(fx+frx, fy+fry)
         time.sleep(0.1)
         for _ in range(2):

@@ -16,6 +16,7 @@ import threading
 import time
 import types
 
+from modules.logging import terminal
 from modules.screen import linux_screen
 
 UINPUT = "/dev/uinput"
@@ -216,7 +217,7 @@ def type_text(text, interval=0.1):
     for char in text:
         key = linux_screen.x_key(char) or KEY_CODES.get(char)
         if key is None:
-            print(f"No key types {char!r} on this keyboard layout.")
+            terminal.warn(f"No key types {char!r} on this keyboard layout.")
             continue
         _press(*key)
         _release(*key)
@@ -358,7 +359,7 @@ def _keyboard_paths():
     return found
 
 
-class HotkeyListener(threading.Thread):
+class Listener(threading.Thread):
     """Calls on_press and on_release with the hotkey name of each key pressed on a real keyboard."""
     RESCAN_SECONDS = 3
 

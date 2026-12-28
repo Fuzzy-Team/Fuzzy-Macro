@@ -96,7 +96,7 @@ def _placeHasteTile(
 
 def _toRgbaImage(strip):
     alpha = np.full((strip.shape[0], strip.shape[1], 1), 255, dtype=np.uint8)
-    return Image.fromarray(np.concatenate([strip, alpha], axis=2), mode="RGBA")
+    return Image.fromarray(np.concatenate([strip, alpha], axis=2))
 
 
 def _makePartialBodyIcon(comp, keepFraction=0.6):

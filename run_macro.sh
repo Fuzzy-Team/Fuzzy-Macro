@@ -23,8 +23,8 @@ stop_fuzzy_macro() {
     printf "Stopping existing Fuzzy Macro process(es): %s\n" "${fuzzy_pids[*]}"
     kill "${fuzzy_pids[@]}" 2>/dev/null || true
 
-    # The app stops the macro and releases held keys before it exits, so give it time.
-    for ((attempt = 0; attempt < 100; attempt++)); do
+    # The app stops the macro, releases held keys and sends the session report before it exits, so give it time.
+    for ((attempt = 0; attempt < 450; attempt++)); do
         still_running=""
         for pid in "${fuzzy_pids[@]}"; do
             kill -0 "$pid" 2>/dev/null && still_running=1

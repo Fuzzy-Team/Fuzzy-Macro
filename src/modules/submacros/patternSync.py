@@ -18,6 +18,7 @@ import time
 import urllib.error
 import uuid
 
+from modules.logging import terminal
 from modules.misc import settingsManager
 from modules.misc.macro_profile import fileLock, readFile, replaceFile
 
@@ -162,7 +163,7 @@ def arm(settings, field, count, now=None):
     try:
         _update(change)
     except OSError as error:
-        print(f"Could not save the pattern sync wait: {error}")
+        terminal.warn(f"Could not save the pattern sync wait: {error}")
 
 
 def pending(field, now=None):
@@ -217,7 +218,7 @@ def post(settings, message):
             return True
         except urllib.error.HTTPError as error:
             if error.code != 429 or attempt:
-                print(f"Could not post to the pattern sync webhook: {error}")
+                terminal.warn(f"Could not post to the pattern sync webhook: {error}")
                 return False
             try:
                 retry = float(error.headers.get("Retry-After", 1))
@@ -225,7 +226,7 @@ def post(settings, message):
                 retry = 1
             time.sleep(min(5.0, max(0.1, retry)))
         except Exception as error:
-            print(f"Could not post to the pattern sync webhook: {error}")
+            terminal.warn(f"Could not post to the pattern sync webhook: {error}")
             return False
     return False
 

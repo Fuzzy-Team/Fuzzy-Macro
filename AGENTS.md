@@ -14,6 +14,11 @@ Keep shared features working on Windows 10+, macOS 10.12+ and Linux (Roblox thro
 - Give new settings defaults. For new tasks, migrate a temporary copy of an older profile. Verify the new task appears in `task_priority_order` and existing tasks retain their custom order.
 - For new `eel.expose` calls, choose a script matched by `allowed_extensions` in `src/gui.py` or update that list. Eel skips other scripts.
 
+## UI
+
+- Before building or changing UI, read [DESIGN.md](DESIGN.md).
+- Show UI work as screenshots inside the full macro window, never as a panel on its own, so the user can judge whether it fits its surroundings. Show reports as the full image or browser page they open as. Treat drafts as ideas only until the user picks one to build.
+
 ## Searching history
 
 - When searching history with `git log -S` or `-G`, use `--branches --remotes --tags` instead of `--all`, and add a path such as `-- '*.py'` when you can. `--all` also walks thousands of tool checkpoint refs and can take over a minute.
@@ -21,6 +26,11 @@ Keep shared features working on Windows 10+, macOS 10.12+ and Linux (Roblox thro
 ## Releases
 
 - Releases ship every tracked file except those in `.fuzzignore`. When you add a file or folder that users don't need, such as tests, tooling, docs or dev assets, add it to `.fuzzignore`. Never list anything the macro reads at runtime.
+
+## Pull requests
+
+- Label every PR when you open it, and update the labels if the change grows: one type (`bug`, `enhancement`, `performance`, `maintenance`, `documentation` or `dependencies`), up to two `area:` labels, one `size:` label for the lines added plus removed, and any platform, event or status label that fits, such as `needs live test`. `gh label list --limit 100` describes them all.
+- When a PR makes the docs at fuzzymacro.com/docs out of date, also open a PR updating them in [Fuzzy-Macro-Docs](https://github.com/Fuzzy-Team/Fuzzy-Macro-Docs).
 
 ## Verification
 

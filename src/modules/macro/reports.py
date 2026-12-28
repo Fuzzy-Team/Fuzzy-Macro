@@ -6,10 +6,12 @@ from PIL import Image
 import modules.logging.log as logModule
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
+from modules.logging import app_log, terminal
 from modules.controls.sleep import is_stopped, pause_aware_time as time
 from modules.screen.imageSearch import captureRegionBGR, locateMaskedImage
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.macro.events import BUFF_BAND_HEIGHT
+from modules.misc.formatting import millify
 from modules.reports import statistics
 from modules.reports.buffs import BUFF_RENDER_CONFIG, FIELD_BOOST_BUFFS, ICON_UPTIME_BUFFS, TILE_FILL_COLORS
 from modules.reports.live_gather import LiveGatherReport, LiveQuestProgressReport, LiveBadgeProgressReport
@@ -24,11 +26,16 @@ def fieldBoostIcon(key):
     return cv2.imread(f"hourly_report/assets/{BUFF_RENDER_CONFIG[key][3]}.png", cv2.IMREAD_UNCHANGED)
 
 
+def hourStart(seconds):
+    """When the clock hour of a time.time() value began."""
+    return datetime.fromtimestamp(seconds).replace(minute=0, second=0, microsecond=0).timestamp()
+
+
 class ReportMixin:
     def liveGatherReportEnabled(self):
         return (
             (logModule.delivery_uses_webhook(self.setdat) or logModule.delivery_uses_bot_messages(self.setdat))
-            and self.setdat.get("live_gather_report", self.setdat.get("live_honey_report", False))
+            and self.setdat.get("live_gather_report", False)
             and not self.setdat.get("only_send_hourly_report", False)
         )
 
@@ -61,15 +68,24 @@ class ReportMixin:
         )
 
     def getHoney(self):
+        """The honey in the bar, or 0 when it can't be read."""
+        return self.readHoney() or 0
+
+    def readHoney(self):
+        """The honey in the bar, which can be 0, or None when it can't be read."""
         # the bar starts about 270 points left of centre and the Pollen bar begins to the right of centre;
         # a 14-digit number is ~145 points wide in the new font, so a narrow crop cuts off the leading digits
         cap = mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw//2-275), self.robloxWindow.my+self.robloxWindow.yOffset+5, 245, 36)
         # the same picture at another size usually reads right
-        return self._readHoneyNumber(cap) or self._readHoneyNumber(cap.resize((cap.width*2, cap.height*2), Image.BICUBIC))
+        first = self._readHoneyNumber(cap)
+        if first:
+            return first
+        second = self._readHoneyNumber(cap.resize((cap.width*2, cap.height*2), Image.BICUBIC))
+        return first if second is None else second
 
     @staticmethod
     def _readHoneyNumber(cap):
-        """The honey number in the picture, or 0 when it can't be read or a comma group is short of digits.
+        """The honey number in the picture, or None when it can't be read or a comma group is short of digits.
         macOS can read the last digit as letters ("5,038,974,954,12îš"), which made the number ten times too small."""
         ocrres = ocr.ocrFunc(cap)
         honeyText = ""
@@ -87,7 +103,19 @@ class ReportMixin:
                 return int(honeyText.replace(",", ""))
         except Exception:
             pass
-        return 0
+        return None
+
+    def getAgreedHoney(self):
+        """Honey that two reads in a row agree on, which can be 0, or None without agreement in four reads."""
+        last = None
+        for _ in range(4):
+            honey = self.readHoney()
+            if None not in (honey, last) and abs(honey - last) <= honey * 0.005:
+                return honey
+            if is_stopped():
+                return None
+            last = honey
+        return None
 
     def getSettledHoney(self, agreedOnly=False):
         """Honey that two reads in a row agree on, so one misread digit is not recorded. Without agreement in
@@ -111,31 +139,44 @@ class ReportMixin:
             currMin = datetime.now().minute
             currSec = datetime.now().second
 
-            #check if its time to send hourly report
-            if currMin == 0 and time.time() - self.lastHourlyReport > 120:
+            #check if its time to send hourly report. A pause can cover the start of the hour, so compare hours, not minutes
+            hour = hourStart(time.time())
+            stats = self.hourlyReport.hourlyReportStats
+            if not stats["start_time"] and not stats.get("vic_servers"):
+                # the session is still starting, so the hour before has nothing to report. Vic Hop starts it at its first night server
+                self.hourlyReport.reportHour = hour
+            elif hour != self.hourlyReport.reportHour and time.time() - self.lastHourlyReport > 120:
                 # mark first so a failing report is not retried every second
                 self.lastHourlyReport = time.time()
+                endedHour = self.hourlyReport.reportHour
+                lastHoney = 0
                 try:
                     itemSnapshot = self.itemMonitor.get_snapshot() if self.setdat.get("item_monitor", True) else None
                     try:
                         from modules.reports.vicious import send_report
                         send_report(self.logger, self.hourlyReport)
                     except Exception:
-                        self.logger.webhook("Vic Hop Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors")
-                    hourlyReportData = self.hourlyReport.generateHourlyReport(self.setdat)
+                        self.logger.webhook("Vic Hop Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors",
+                                            appLog=("Vic Hop report", f"It could not be made. The macro keeps running. The reason is in {app_log.detailsPlace()}."))
+                    hourlyReportData = self.hourlyReport.generateHourlyReport(self.setdat, hourStart=endedHour)
+                    if any(self.hourlyReport.hourlyReportStats["honey_per_min"]):
+                        lastHoney = hourlyReportData["current_honey"]
                     self.logger.hourlyReport("Hourly Report", "", "purple", fields=getattr(self.hourlyReport, "lastEmbedFields", None))
+                    hourHoney = max(0, hourlyReportData["honey_per_min"][-1] - hourlyReportData["honey_per_min"][0])
+                    app_log.tell("Hourly report", f"{millify(hourHoney)} honey this hour", "purple")
 
                     if itemSnapshot and itemSnapshot.get("collected_items"):
                         try:
                             from modules.reports.item_monitor import generate_item_report
-                            path, fields = generate_item_report(itemSnapshot, self.setdat, report_type="hourly")
+                            path, fields = generate_item_report({**itemSnapshot, "hour_start": endedHour}, self.setdat, report_type="hourly")
                             if path:
                                 self.logger.itemReport("Item Monitor", "", "purple", fields=fields, imagePath=path)
                         except Exception:
-                            self.logger.webhook("Item Monitor Error", traceback.format_exc(), "red", ping_category="ping_critical_errors")
+                            self.logger.webhook("Item Monitor Error", traceback.format_exc(), "red", ping_category="ping_critical_errors",
+                                                appLog=("Item Monitor report", f"It could not be made. The macro keeps running. The reason is in {app_log.detailsPlace()}."))
 
                     from modules.reports.interactive import archiveHour
-                    archiveHour(self.hourlyReport, self.setdat)
+                    archiveHour(self.hourlyReport, self.setdat, endedHour)
 
                     #add to history
                     try:
@@ -158,8 +199,12 @@ class ReportMixin:
                     settingsManager.saveUserLiteral("hourly_report_history.txt", history)
                 finally:
                     #reset stats even if the report failed, so this hour's data is not carried forward
+                    self.hourlyReport.reportHour = hour
                     self.hourlyReport.resetHourlyStats()
                     self.itemMonitor.reset_hourly()
+                    # the next hour starts from this reading, or the honey made before its first one is in no hour
+                    if lastHoney:
+                        self.hourlyReport.hourlyReportStats["honey_per_min"].append(lastHoney)
 
             if virtual_display.active():
                 try:
@@ -173,12 +218,16 @@ class ReportMixin:
                 #instead of using time.sleep, we want to run the code at the start of the min
                 if currMin != self.prevMin:
                     honey = self.getSettledHoney()
-                    print(honey)
+                    terminal.debug(f"Honey reads: {honey}")
                     backpack = self.getBackpack()
 
                     self.prevMin = currMin
                     self.hourlyReport.addHourlyStat("honey_per_min", honey, save=False)
                     self.hourlyReport.addHourlyStat("backpack_per_min", backpack)
+                    if currMin in (15, 30, 45):
+                        progress = self.hourlyReport.sessionProgress()
+                        if progress:
+                            app_log.tell("Progress", progress, "purple")
 
             # Item monitor: loot toast detection
             if (
@@ -340,7 +389,8 @@ class ReportMixin:
             # The macro's display-error handler reports the failure and stops input.
             return
         except Exception:
-            self.logger.webhook("Hourly Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors")
+            self.logger.webhook("Hourly Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors",
+                                appLog=("Hourly report", f"It could not be made. The macro keeps running. The reason is in {app_log.detailsPlace()}."))
 
     def hourlyReportBackground(self):
         while True:

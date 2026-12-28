@@ -193,7 +193,7 @@ def test_hotkeys_get_the_names_settings_use(monkeypatch):
     monkeypatch.setattr(linux_screen, "x_key_char", lambda code: None)
     events = [(1, 59, 1), (0, 0, 0), (1, 59, 0), (1, 29, 1), (1, 34, 1), (1, 79, 1), (1, 104, 1), (1, 272, 1), (1, 57, 2)]
     names = []
-    listener = linux_input.HotkeyListener(lambda key: names.append("+" + listener_key_name(key)),
+    listener = linux_input.Listener(lambda key: names.append("+" + listener_key_name(key)),
                                           lambda key: names.append("-" + listener_key_name(key)))
     listener._read_events(b"".join(struct.pack("llHHi", 0, 0, *event) for event in events))
     assert names == ["+F1", "-F1", "+Ctrl", "+G", "+Numpad1", "+PageUp", "+Space"]

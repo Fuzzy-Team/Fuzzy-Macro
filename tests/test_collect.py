@@ -1,8 +1,14 @@
-from unittest.mock import MagicMock
+from pathlib import Path
+from unittest.mock import MagicMock, call
 
+import cv2
 import pytest
 
 from modules.macro import collectibles, game_data
+from modules.misc.imageManipulation import adjustImage
+from modules.screen.imageSearch import locateTransparentImage
+
+SRC = Path(__file__).parents[1] / "src"
 
 
 @pytest.mark.parametrize("objective, prompt, maxed", [
@@ -48,3 +54,168 @@ def test_the_coconut_dispenser_waits_an_hour_after_three_failed_trips(monkeypatc
     collectibles.CollectiblesMixin.collect(macro, "coconut_dispenser")
     assert macro.collectBackedOff == "coconut_dispenser"
     assert macro.collectCooldowns["coconut_dispenser"] == 4 * 60 * 60  # a later collect still waits the full time
+
+
+def test_stockings_steps_back_onto_the_circle_after_passing_behind_it(monkeypatch):
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    monkeypatch.setattr(collectibles.time, "sleep", lambda seconds: None)
+    macro = MagicMock()
+    macro.collectCooldowns = {"stockings": 60 * 60}
+    keys = []
+    macro.keyboard.walk.side_effect = lambda key, *_a, **_k: keys.append(key)
+    # Landed behind the circle: the prompt only shows after stepping back and returning across it.
+    macro.isBesideE.side_effect = lambda *_a, **_k: "check inside stocking" if keys.count("s") == 2 and keys[-1] == "d" else False
+    collectibles.CollectiblesMixin.collect(macro, "stockings")
+    assert macro.keyboard.walk.call_args_list == [call(key, 0.2) for key in "aaaaaassd"]
+    assert [c.args[0] for c in macro.runPath.call_args_list].count("collect/stockings") == 1  # no second trip
+    said = " ".join(str(c.args[1]) for c in macro.logger.webhook.call_args_list)
+    assert "Failed to reach" not in said
+
+
+@pytest.mark.parametrize("prompt_after, expected", ((0, ""), (2, "aa"), (10, "aaaaaassdd")))
+def test_stockings_stops_as_soon_as_the_prompt_shows(prompt_after, expected, monkeypatch):
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    monkeypatch.setattr(collectibles.time, "sleep", lambda seconds: None)
+    macro = MagicMock()
+    macro.collectCooldowns = {"stockings": 60 * 60}
+    keys = []
+    macro.keyboard.walk.side_effect = lambda key, *_a, **_k: keys.append(key)
+    macro.isBesideE.side_effect = lambda *_a, **_k: "check inside stocking" if len(keys) >= prompt_after else False
+    collectibles.CollectiblesMixin.collect(macro, "stockings")
+    assert "".join(keys) == expected
+
+
+def test_a_missed_wreath_is_not_tried_again(monkeypatch):
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    macro = MagicMock()
+    macro.collectCooldowns = {"wreath": 30 * 60}
+    macro.isBesideE.return_value = False
+    collectibles.CollectiblesMixin.collect(macro, "wreath")
+    assert macro.runPath.call_count == 1
+    macro.reset.assert_not_called()  # the caller resets
+    macro.saveTiming.assert_called_once_with("wreath")
+    assert macro.collectBackedOff == "wreath"
+
+
+@pytest.mark.parametrize("fixture, shown", (
+    ("prompt-make-honey.png", True),
+    ("message-locked-feast.png", False),
+    ("message-wealth-cooldown.png", False),
+))
+def test_only_a_real_prompt_shows_the_e_key(fixture, shown):
+    template = adjustImage(str(SRC / "images/menu"), "ebutton", "built-in")
+    crop = cv2.imread(str(Path(__file__).parent / fixture))
+    assert (locateTransparentImage(template, crop, 0.75) is not None) is shown
+
+
+def test_a_locked_beesmas_item_is_not_reported_as_collected(monkeypatch):
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    macro = MagicMock()
+    macro.collectCooldowns = {"feast": 90 * 60}
+    macro.isBesideE.return_value = "an empty plate... where's the beesmas feast, polar bear?"
+    macro.isBesideEImage.return_value = None
+    collectibles.CollectiblesMixin.collect(macro, "feast")
+    assert not any(call.args[:1] == ("e",) for call in macro.keyboard.press.call_args_list)
+    said = " ".join(str(call.args[1]) for call in macro.logger.webhook.call_args_list)
+    assert "not unlocked" in said and "Collected" not in said
+    macro.saveTiming.assert_called_once_with("feast")
+
+
+def test_one_missed_look_at_the_e_key_is_not_a_locked_item(monkeypatch):
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    monkeypatch.setattr(collectibles.time, "sleep", lambda seconds: None)
+    macro = MagicMock()
+    macro.collectCooldowns = {"feast": 90 * 60}
+    macro.isBesideE.return_value = "dig in to the beesmas feast"
+    macro.isBesideEImage.side_effect = [None] + [(1, 1)] * 20
+    collectibles.CollectiblesMixin.collect(macro, "feast")
+    said = " ".join(str(call.args[1]) for call in macro.logger.webhook.call_args_list)
+    assert "not unlocked" not in said
+
+
+def test_the_gummy_beacon_keeps_its_own_messages(monkeypatch):
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    macro = MagicMock()
+    macro.collectCooldowns = {"gummy_beacon": 8 * 60 * 60}
+    macro.isBesideE.return_value = "gummy siege in progress"
+    macro.isBesideEImage.return_value = None
+    collectibles.CollectiblesMixin.collect(macro, "gummy_beacon")
+    assert "already active" in macro.logger.webhook.call_args.args[1]
+
+
+@pytest.mark.parametrize("stickerFound", [True, False])
+def test_sticker_stack_only_runs_out_of_tickets_when_it_used_one(monkeypatch, stickerFound):
+    """With Sticker/Ticket, a sticker whose confirm box was missed turned Sticker Stack off with "No Tickets left"."""
+    host = MagicMock()
+    host.setdat = {"sticker_stack_item": "sticker/ticket", "sticker_stack": True, "sticker_stack_keep": ""}
+    host.robloxWindow = MagicMock(mx=0, my=0, mw=1000, mh=800, multi=1)
+    host.stickerOnKeepList.return_value = ""
+    host.clickYes.return_value = False
+    host.cdTextToSecs.return_value = 20 * 60
+    saved = {}
+    monkeypatch.setattr(collectibles, "mouse", MagicMock())
+    monkeypatch.setattr(collectibles, "time", MagicMock(time=lambda: 0))
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    monkeypatch.setattr(collectibles, "mssScreenshot", lambda *_args: None)
+    monkeypatch.setattr(collectibles.ocr, "ocrRead", lambda _screen: [(None, ("(0:20:00)", 1))])
+    monkeypatch.setattr(collectibles, "locateTransparentImagesOnScreen",
+                        lambda *_args: [(1, (50, 50))] if stickerFound else [])
+    monkeypatch.setattr(collectibles.settingsManager, "saveProfileSetting", saved.__setitem__)
+    monkeypatch.setattr(collectibles.settingsManager, "saveUserText", lambda *_args: None)
+
+    assert collectibles.CollectiblesMixin.claimStickerStack(host) is stickerFound
+    assert saved == ({} if stickerFound else {"sticker_stack": False})
+
+
+def _walker(monkeypatch):
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    macro = MagicMock()
+    macro.unreachedDispenser = None
+    macro.collectCooldowns = dict.fromkeys(["coconut_dispenser", "treat_dispenser"], 4 * 60 * 60)
+
+    def visit(objective="coconut_dispenser", arrives=False):
+        """Run one visit and return (trips, resets between them)."""
+        macro.reset_mock()
+        macro.isBesideE.return_value = "use dispenser" if arrives else False
+        collectibles.CollectiblesMixin.collect(macro, objective)
+        return macro.runPath.call_args_list.count(((f"collect/{objective}",), {"fileMustExist": False})), macro.reset.call_count
+
+    return macro, visit
+
+
+def test_a_backed_off_dispenser_gets_one_try_until_it_is_reached(monkeypatch):
+    macro, visit = _walker(monkeypatch)
+    assert visit() == (3, 2)
+    assert visit("treat_dispenser", arrives=True) == (1, 0)  # reaching another dispenser proves nothing about this one
+    for _ in range(2):
+        assert visit() == (1, 0)
+        macro.saveTiming.assert_called_once_with("coconut_dispenser", remaining=60 * 60)
+    assert visit(arrives=True) == (1, 0)
+    assert macro.unreachedDispenser is None
+    assert visit() == (3, 2)
+
+
+def test_other_dispensers_keep_three_tries(monkeypatch):
+    macro, visit = _walker(monkeypatch)
+    visit()
+    for _ in range(2):
+        assert visit("treat_dispenser") == (3, 2)
+        macro.saveTiming.assert_not_called()
+    assert macro.unreachedDispenser == "coconut_dispenser"
+
+
+def test_a_stop_during_the_one_try_saves_no_wait(monkeypatch):
+    macro, visit = _walker(monkeypatch)
+    visit()
+    macro.runPath.side_effect = lambda *_a, **_k: monkeypatch.setattr(collectibles, "is_stopped", lambda: True)
+    assert visit() == (1, 0)
+    macro.saveTiming.assert_not_called()
+
+
+def test_a_failed_wreath_does_not_give_the_dispenser_three_tries_again(monkeypatch):
+    macro, visit = _walker(monkeypatch)
+    macro.collectCooldowns["wreath"] = 30 * 60
+    visit()
+    visit("wreath")
+    assert macro.collectBackedOff == "wreath"
+    assert visit() == (1, 0)

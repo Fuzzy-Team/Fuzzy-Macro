@@ -4,6 +4,7 @@ import threading
 import time
 import urllib.request
 
+from modules.logging import terminal
 from modules.misc import settingsManager
 from modules.submacros import patternSync
 from modules.misc.macro_profile import fileLock, readFile, replaceFile
@@ -50,6 +51,30 @@ def record_alt_buff_state(state, active):
     settingsManager.saveUserLiteral(ALT_BUFF_STATES_FILE, {name: states for name, states in seen.items() if states})
 
 
+def record_material_request(settings, webhook_id, created):
+    if not webhook_id or str(webhook_id) != str(settings.get("alt_material_webhook_id", "")).strip():
+        return
+    if settings.get("macro_mode") != "alt" and not is_field_alt(settings):
+        return
+    now = time.time()
+    if not -30 <= now - created < 30:
+        terminal.warn(f"Ignored a material request that looks {now - created:.0f}s old. If it was just sent, check this computer's clock.")
+        return
+    created = min(now, created)  # Discord's time is in the future when this computer's clock runs behind
+    settingsManager.loadCurrentProfile()
+    seen = _load_alt_buff_states()
+    profile = settingsManager.getCurrentProfile()
+    mine = seen.get(profile)
+    if not isinstance(mine, dict):
+        mine = {}
+    previous = mine.get("materials")
+    if isinstance(previous, (int, float)) and previous >= created:
+        return
+    mine["materials"] = created
+    seen[profile] = mine
+    settingsManager.saveUserLiteral(ALT_BUFF_STATES_FILE, seen)
+
+
 def active_alt_buff_states():
     """Alt side: the host buff states the current profile heard about within the TTL. Another profile's states are never included."""
     settingsManager.loadCurrentProfile()
@@ -57,7 +82,7 @@ def active_alt_buff_states():
     if not isinstance(states, dict):
         return set()
     now = time.time()
-    return {state for state, at in states.items() if _fresh(at, now)}
+    return {state for state, at in states.items() if _fresh(at, now) and (state != "materials" or now - at < 30)}
 
 ALT_NUMBERS = (1, 2, 3)
 # The fixed hold a command block leaves between ?set and ?start, and the part of a restart after a cancelled
@@ -175,7 +200,6 @@ class TadAltSync:
                     entry = data.get(str(number))
                     data[str(number)] = {**(entry if isinstance(entry, dict) else {}), **change}
                 path = status_path()
-                os.makedirs(os.path.dirname(path), exist_ok=True)
                 temp = f"{path}.{os.getpid()}.tmp"
                 with open(temp, "w", encoding="utf-8") as file:
                     json.dump(data, file)
@@ -230,6 +254,15 @@ class TadAltSync:
         if self.settings.get("account_role") == "main" and url and url not in [u for _, u in webhooks]:
             webhooks.append(("field alts", url))
         return webhooks
+
+    def request_materials(self):
+        targets = self._buff_state_webhooks()
+        if not targets:
+            terminal.warn("No enabled Alt Sync or field alt webhooks for material requests.")
+            return
+        failures = self._send_all(targets, "?materials")
+        if failures:
+            terminal.warn(f"Could not request materials from alts: {failures}")
 
     def buff_states_enabled(self):
         return bool(self.settings.get("tad_alt_buff_state_sync", False)) and bool(self._buff_state_webhooks())
@@ -300,8 +333,6 @@ class TadAltSync:
         return {} if pattern.lower() == "default" else {"shape": pattern}
 
     def _generation_is_current(self, generation):
-        if generation is None:
-            return True
         with self._lock:
             return generation == self._generation
 
@@ -326,7 +357,7 @@ class TadAltSync:
         if failures:
             self._log("Alt Sync", f"Could not restart alt(s): {', '.join(map(str, failures))}", "red")
 
-    def restart_after_cancel(self, webhooks, restart_delay=None):
+    def restart_after_cancel(self, webhooks, restart_delay):
         """Start alts a cancelled Stop restart left stopped, without sending them to a field.
 
         Alt Mode never runs the initialize_alts that every other mode runs on Stop, and a replacement
@@ -336,8 +367,6 @@ class TadAltSync:
         """
         if not webhooks:
             return
-        if restart_delay is None:
-            restart_delay = max(0, float(self.settings.get("tad_alt_restart_delay", 10) or 0))
         wait = max(0.0, float(restart_delay)) + START_HOLD_SECONDS
         with self._lock:
             scheduled = self._generation
@@ -380,7 +409,7 @@ class TadAltSync:
 
         threading.Thread(target=start, name="tad-alt-sync-recover", daemon=True).start()
 
-    def _change_field(self, webhooks, field, apply_default_settings=False, generation=None, held_since=None, manual_alt=None, manual_held_at=None):
+    def _change_field(self, webhooks, field, generation, apply_default_settings=False, held_since=None, manual_alt=None, manual_held_at=None):
         """Send stop/set/start as one command block; return None if a newer generation takes over.
         The block runs under a lock shared with the other process, so a manual send and a boost or restore never
         interleave. With held_since, alts sent by hand since then are left out, checked once the lock is held.
@@ -419,8 +448,6 @@ class TadAltSync:
                 self._last_stop_at = stopped_at
                 if not self._wait_for_command_delay(restart_delay, generation):
                     return None
-                if not self._generation_is_current(generation):
-                    return None
                 failures.extend(self._send_all(webhooks, f"?set FieldName1 {field.title()}"))
                 if not self._generation_is_current(generation):
                     return None
@@ -434,8 +461,6 @@ class TadAltSync:
                     if not self._generation_is_current(generation):
                         return None
                 if not self._wait_for_command_delay(START_HOLD_SECONDS, generation):
-                    return None
-                if not self._generation_is_current(generation):
                     return None
                 restart_stopped = False  # this block starts the alts itself
                 failures.extend(self._send_all(webhooks, "?start"))
@@ -685,7 +710,7 @@ def broadcast_to_field_alts(settings, message):
         try:
             TadAltSync._post_command(url, message)
         except Exception as error:
-            print(f"Could not message the field alts: {error}")
+            terminal.warn(f"Could not message the field alts: {error}")
 
     threading.Thread(target=post, name="field-alt-broadcast", daemon=True).start()
 

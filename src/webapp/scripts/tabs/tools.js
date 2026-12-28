@@ -1,5 +1,4 @@
 async function runToolCall(methodName, messageId, refreshFn, errorLabel, args = []) {
-  if (!window.eel || typeof eel[methodName] !== "function") return;
   try {
     const result = await eel[methodName](...args)();
     const message = document.getElementById(messageId);
@@ -13,7 +12,6 @@ async function runToolCall(methodName, messageId, refreshFn, errorLabel, args = 
 }
 
 let autoClickerTimer = null;
-let toolSessionSynced = false;
 const TOOL_SESSION_ID = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 const AUTOCLICKER_MIN_INTERVAL = 10;
 const AUTOCLICKER_DEFAULT_INTERVAL = 100;
@@ -135,7 +133,7 @@ function buildBondBreakdownRows(startLevel, endLevel, bonusPercent, beeCount) {
   return rows;
 }
 
-function updateBondTreatCalculator() {
+function updateBondTreatCalculator(event) {
   const el = getBondCalcElements();
   if (!el.start || !el.end || !el.bonus || !el.beeCount || !el.breakdown) return;
 
@@ -146,11 +144,14 @@ function updateBondTreatCalculator() {
 
   if (Number.isNaN(bonusPercent) || bonusPercent < 0) bonusPercent = 0;
   if (bonusPercent > 300) bonusPercent = 300;
-  el.bonus.value = bonusPercent;
 
   if (Number.isNaN(beeCount) || beeCount < 1) beeCount = 1;
   if (beeCount > 50) beeCount = 50;
-  el.beeCount.value = beeCount;
+  // Not while typing: an empty box would get its minimum back before the first digit.
+  if (event?.type !== "input") {
+    el.bonus.value = bonusPercent;
+    el.beeCount.value = beeCount;
+  }
 
   if (el.totalTreatsLabel) {
     el.totalTreatsLabel.textContent = `Treats Needed (${beeCount} Bee${beeCount === 1 ? "" : "s"})`;
@@ -212,11 +213,6 @@ function updateBondTreatCalculator() {
 function initializeBondTreatCalculator() {
   const el = getBondCalcElements();
   if (!el.start || !el.end || !el.bonus || !el.beeCount) return;
-
-  if (!el.start.value) el.start.value = "1";
-  if (!el.end.value) el.end.value = "20";
-  if (!el.bonus.value) el.bonus.value = "20";
-  if (!el.beeCount.value) el.beeCount.value = "50";
 
   [el.start, el.end, el.bonus, el.beeCount].forEach((input) => {
     input.addEventListener("change", updateBondTreatCalculator);
@@ -282,37 +278,15 @@ function getTicketPriceAfterBought(ticketsBought) {
   return Math.ceil(Math.pow(ticketsBought, exponent) + 99) * 1000;
 }
 
-function calculateTicketPurchase(nextPrice, ticketCount) {
-  const ticketsToBuy = Math.max(0, Math.min(TICKET_CALC_MAX_TICKETS, Math.floor(Number(ticketCount) || 0)));
+// buys up to maxTickets, stopping before the total would pass the budget
+function calculateTicketPurchase(nextPrice, maxTickets, budget = Infinity) {
   const ticketsAlreadyBought = getTicketsBoughtFromNextPrice(nextPrice);
-  let totalCost = 0;
-  let finalTicketPrice = 0;
-
-  for (let index = 0; index < ticketsToBuy; index += 1) {
-    const ticketPrice = index === 0 ? nextPrice : getTicketPriceAfterBought(ticketsAlreadyBought + index);
-    totalCost += ticketPrice;
-    finalTicketPrice = ticketPrice;
-  }
-
-  return {
-    ticketsAlreadyBought,
-    ticketsToBuy,
-    totalCost,
-    averagePrice: ticketsToBuy > 0 ? totalCost / ticketsToBuy : 0,
-    finalTicketPrice,
-    nextPriceAfterPurchase: getTicketPriceAfterBought(ticketsAlreadyBought + ticketsToBuy),
-  };
-}
-
-function calculateTicketsForBudget(nextPrice, budget) {
-  const ticketsAlreadyBought = getTicketsBoughtFromNextPrice(nextPrice);
-  const honeyBudget = Math.max(0, Number(budget) || 0);
   let totalCost = 0;
   let tickets = 0;
 
-  while (tickets < TICKET_CALC_MAX_TICKETS) {
+  while (tickets < maxTickets) {
     const ticketPrice = tickets === 0 ? nextPrice : getTicketPriceAfterBought(ticketsAlreadyBought + tickets);
-    if (totalCost + ticketPrice > honeyBudget) break;
+    if (totalCost + ticketPrice > budget) break;
     totalCost += ticketPrice;
     tickets += 1;
   }
@@ -320,7 +294,7 @@ function calculateTicketsForBudget(nextPrice, budget) {
   return { tickets, totalCost };
 }
 
-function updateTicketPriceCalculator() {
+function updateTicketPriceCalculator(event) {
   const el = getTicketCalcElements();
   if (!el.nextPrice || !el.nextPriceUnit || !el.customAmount || !el.budget || !el.budgetUnit || !el.presetBreakdown) return;
 
@@ -331,7 +305,7 @@ function updateTicketPriceCalculator() {
 
   if (customAmount < 1) customAmount = 1;
   if (customAmount > TICKET_CALC_MAX_TICKETS) customAmount = TICKET_CALC_MAX_TICKETS;
-  el.customAmount.value = customAmount;
+  if (event?.type !== "input") el.customAmount.value = customAmount;
 
   if (el.warning) {
     const rawWholePrice = rawNextPrice * (Number(el.nextPriceUnit.value) || 1);
@@ -340,7 +314,7 @@ function updateTicketPriceCalculator() {
     el.warning.textContent = "Ticket prices below 100K are raised to 100K, and prices are rounded to the nearest 1,000 honey.";
   }
 
-  const budgetPurchase = calculateTicketsForBudget(nextPrice, budget);
+  const budgetPurchase = calculateTicketPurchase(nextPrice, TICKET_CALC_MAX_TICKETS, budget);
 
   const rows = [...TICKET_CALC_PRESETS, customAmount].filter(
     (amount, index, amounts) => amounts.indexOf(amount) === index
@@ -370,12 +344,6 @@ function updateTicketPriceCalculator() {
 function initializeTicketPriceCalculator() {
   const el = getTicketCalcElements();
   if (!el.nextPrice || !el.nextPriceUnit || !el.customAmount || !el.budget || !el.budgetUnit) return;
-
-  if (!el.nextPrice.value) el.nextPrice.value = "100";
-  if (!el.nextPriceUnit.value) el.nextPriceUnit.value = "1000000";
-  if (!el.customAmount.value) el.customAmount.value = "1";
-  if (!el.budget.value) el.budget.value = "0";
-  if (!el.budgetUnit.value) el.budgetUnit.value = "1000000";
 
   [el.nextPrice, el.nextPriceUnit, el.customAmount, el.budget, el.budgetUnit].forEach((input) => {
     input.addEventListener("change", updateTicketPriceCalculator);
@@ -410,53 +378,24 @@ function getAutoClickerStartDelay() {
 }
 
 async function refreshToolStopHotkey() {
-  if (typeof loadAllSettings !== "function") return;
-
   try {
     const settings = await loadAllSettings();
-    const stopKey = settings.stop_keybind || "F3";
+    const stopKey = (settings.stop_keybind ?? "F3") || "Not set";
     const autoClickerStartKey = settings.autoclicker_keybind || "Not set";
     const autoGiftedBasicBeeStartKey = settings.auto_gifted_basic_bee_start_keybind || "Not set";
 
-    const autoClickerStartHotkey = document.getElementById("autoclicker_start_hotkey");
-    if (autoClickerStartHotkey) {
-      autoClickerStartHotkey.textContent = autoClickerStartKey;
-    }
-
-    const autoClickerStopHotkey = document.getElementById("autoclicker_stop_hotkey");
-    if (autoClickerStopHotkey) {
-      autoClickerStopHotkey.textContent = stopKey;
-    }
-
-    const autoGiftedBasicBeeStopHotkey = document.getElementById("auto-gifted-basic-bee-stop-hotkey");
-    if (autoGiftedBasicBeeStopHotkey) {
-      autoGiftedBasicBeeStopHotkey.textContent = stopKey;
-    }
-
-    const ssaRollerStopHotkey = document.getElementById("ssa-roller-stop-hotkey");
-    if (ssaRollerStopHotkey) {
-      ssaRollerStopHotkey.textContent = stopKey;
-    }
-
-    const autoGiftedBasicBeeStartHotkey = document.getElementById("auto-gifted-basic-bee-start-hotkey");
-    if (autoGiftedBasicBeeStartHotkey) {
-      autoGiftedBasicBeeStartHotkey.textContent = autoGiftedBasicBeeStartKey;
-    }
-
-    const hotbarBuffStartHotkey = document.getElementById("hotbar-buff-start-hotkey");
-    if (hotbarBuffStartHotkey) {
-      hotbarBuffStartHotkey.textContent = settings.hotbar_buff_start_keybind || "F4";
-    }
-
-    const hotbarBuffPauseHotkey = document.getElementById("hotbar-buff-pause-hotkey");
-    if (hotbarBuffPauseHotkey) {
-      hotbarBuffPauseHotkey.textContent = settings.pause_keybind || "F2";
-    }
-
-    const hotbarBuffStopHotkey = document.getElementById("hotbar-buff-stop-hotkey");
-    if (hotbarBuffStopHotkey) {
-      hotbarBuffStopHotkey.textContent = stopKey;
-    }
+    const setText = (id, text) => {
+      const element = document.getElementById(id);
+      if (element) element.textContent = text;
+    };
+    setText("autoclicker_start_hotkey", autoClickerStartKey);
+    setText("autoclicker_stop_hotkey", stopKey);
+    setText("auto-gifted-basic-bee-stop-hotkey", stopKey);
+    setText("ssa-roller-stop-hotkey", stopKey);
+    setText("auto-gifted-basic-bee-start-hotkey", autoGiftedBasicBeeStartKey);
+    setText("hotbar-buff-start-hotkey", (settings.hotbar_buff_start_keybind ?? "F4") || "Not set");
+    setText("hotbar-buff-pause-hotkey", (settings.pause_keybind ?? "F2") || "Not set");
+    setText("hotbar-buff-stop-hotkey", stopKey);
   } catch (error) {
     console.error("Failed to load tool stop hotkey:", error);
   }
@@ -519,8 +458,6 @@ function renderAutoClickerStatus(status) {
 }
 
 async function refreshAutoClickerStatus() {
-  if (!window.eel || typeof eel.getAutoClickerStatus !== "function") return;
-
   try {
     const status = await eel.getAutoClickerStatus()();
     renderAutoClickerStatus(status);
@@ -530,12 +467,8 @@ async function refreshAutoClickerStatus() {
 }
 
 async function syncToolSessionState() {
-  if (toolSessionSynced) return;
-  if (!window.eel || typeof eel.syncToolSession !== "function") return;
-
   try {
     const result = await eel.syncToolSession(TOOL_SESSION_ID)();
-    toolSessionSynced = true;
 
     if (result?.status?.auto_clicker) {
       renderAutoClickerStatus(result.status.auto_clicker);
@@ -558,7 +491,6 @@ async function syncToolSessionState() {
 }
 
 async function startAutoClicker() {
-  if (!window.eel || typeof eel.startAutoClickerTool !== "function") return;
   if (autoClickerTimer) return;
 
   const startButton = document.getElementById("autoclicker_start");
@@ -584,8 +516,6 @@ async function startAutoClicker() {
 }
 
 async function stopAutoClicker() {
-  if (!window.eel || typeof eel.stopAutoClickerTool !== "function") return;
-
   try {
     const result = await eel.stopAutoClickerTool()();
     const statusElement = document.getElementById("autoclicker_status");
@@ -673,7 +603,6 @@ function renderAutoGiftedBasicBeeStatus(status) {
 }
 
 async function refreshAutoGiftedBasicBeeStatus() {
-  if (!window.eel || typeof eel.getAutoGiftedBasicBeeStatus !== "function") return;
   try {
     const status = await eel.getAutoGiftedBasicBeeStatus()();
     renderAutoGiftedBasicBeeStatus(status);
@@ -683,7 +612,6 @@ async function refreshAutoGiftedBasicBeeStatus() {
 }
 
 async function startAutoGiftedBasicBeeTool() {
-  if (!window.eel || typeof eel.startAutoGiftedBasicBeeTool !== "function") return;
   await runToolCall(
     "startAutoGiftedBasicBeeTool",
     "auto-gifted-basic-bee-message",
@@ -700,7 +628,6 @@ async function stopAutoGiftedBasicBeeTool() {
 function initializeAutoGiftedBasicBeeTool() {
   const delayInput = document.getElementById("auto-gifted-basic-bee-delay");
   if (delayInput) {
-    if (!delayInput.value) delayInput.value = AUTO_GIFTED_BASIC_BEE_DEFAULT_DELAY;
     delayInput.addEventListener("change", () => saveToolInput(delayInput.id, getAutoGiftedBasicBeeDelay()));
   }
   document.querySelectorAll("[id^='auto-gifted-basic-bee-pause-']").forEach((box) => {
@@ -749,7 +676,6 @@ function updateSsaMinPlaceholder(row) {
 
 // The tool page runs in an incognito browser, so the form is saved in the profile settings.
 function saveSsaRollerSettings() {
-  if (!window.eel || typeof eel.saveProfileSetting !== "function") return;
   eel.saveProfileSetting("ssa_roller_settings", getSsaRollerConfig())().catch((error) => {
     console.error("Failed to save SSA Roller settings:", error);
   });
@@ -847,7 +773,6 @@ function renderSsaRollerStatus(status) {
 }
 
 async function refreshSsaRollerStatus() {
-  if (!window.eel || typeof eel.getSsaRollerStatus !== "function") return;
   try {
     renderSsaRollerStatus(await eel.getSsaRollerStatus()());
   } catch (error) {
@@ -856,7 +781,6 @@ async function refreshSsaRollerStatus() {
 }
 
 async function startSsaRollerTool() {
-  if (!window.eel || typeof eel.startSsaRollerTool !== "function") return;
   try {
     const result = await eel.startSsaRollerTool(getSsaRollerConfig())();
     const message = document.getElementById("ssa-roller-message");
@@ -868,7 +792,6 @@ async function startSsaRollerTool() {
 }
 
 async function stopSsaRollerTool() {
-  if (!window.eel || typeof eel.stopSsaRollerTool !== "function") return;
   try {
     await eel.stopSsaRollerTool()();
     await refreshSsaRollerStatus();
@@ -916,9 +839,110 @@ function initializeSsaRollerTool() {
   refreshSsaRollerStatus();
 }
 
+function buffItem(slot) {
+  const field = document.getElementById(`hotbar_buff_tool_slot${slot}_item`);
+  return field && boostHotbarItems.find(item => item.every && item.value === getDropdownValue(field));
+}
+
+function refreshBuffItems() {
+  for (let slot = 1; slot <= 7; slot++) {
+    const button = document.getElementById(`apply-buff-${slot}`);
+    if (!button) continue;
+    const menu = document.querySelector(`#hotbar_buff_tool_slot${slot}_item .select-menu`);
+    if (menu && !menu.querySelector("input")) {
+      const search = document.createElement("input");
+      search.type = "search";
+      search.className = "textbox";
+      search.placeholder = "Search items";
+      search.setAttribute("aria-label", `Search items for slot ${slot}`);
+      search.style.width = "100%";
+      search.onclick = event => event.stopPropagation();
+      // Enter would submit the form, which reloads the page and stops the running tools
+      search.onkeydown = event => { if (event.key === "Enter") event.preventDefault(); };
+      search.oninput = () => {
+        for (const option of menu.querySelectorAll(".option")) {
+          option.style.display = option.dataset.value.includes(search.value.trim().toLowerCase()) ? "" : "none";
+        }
+      };
+      menu.prepend(search);
+      menu.closest(".custom-select").querySelector(".select-area").addEventListener("click", () => {
+        search.value = "";
+        search.oninput();
+        menu.scrollTop = 0;
+      });
+    }
+    const item = buffItem(slot);
+    button.disabled = !item;
+    button.textContent = item ? `Apply ${item.every} ${item.unit}` : "Apply";
+    const id = `hotbar-buff-tool-slot-${slot}`;
+    for (const icon of document.querySelectorAll(`#${id} .boost-hotbar-slot-frame, #${id}-panel .boost-hotbar-panel-icon`)) {
+      const art = document.createElement(item ? "img" : "span");
+      if (item) {
+        art.src = item.icon;
+        art.alt = item.name;
+      } else {
+        art.className = "boost-hotbar-slot-empty";
+      }
+      icon.replaceChildren(art);
+      if (icon.classList.contains("boost-hotbar-panel-icon")) icon.classList.toggle("boost-hotbar-panel-icon-empty", !item);
+    }
+  }
+}
+
+async function pickBuffItem(field) {
+  const row = field.closest("form");
+  row.inert = true;
+  try {
+    await saveSetting(field, "profile");
+    refreshBuffItems();
+  } finally {
+    row.inert = false;
+  }
+}
+
+async function applyBuffPreset(slot) {
+  const item = buffItem(slot);
+  const panel = document.getElementById(`hotbar-buff-tool-slot-${slot}-panel`);
+  if (!item || panel.inert || panel.querySelector("form[inert]")) return;
+  const prefix = `hotbar_buff_tool_slot${slot}_`;
+  panel.inert = true;
+  try {
+    const profile = await eel.getCurrentProfile()();
+    await eel.saveDictProfileSettings({
+      [prefix + "presses"]: 1,
+      [prefix + "use_every_format"]: item.unit,
+      [prefix + "use_every_value"]: item.every,
+    }, profile)();
+    if (profile === await eel.getCurrentProfile()()) {
+      document.getElementById(prefix + "presses").value = 1;
+      setDropdownValue(document.getElementById(prefix + "use_every_format"), item.unit);
+      document.getElementById(prefix + "use_every_value").value = item.every;
+    }
+  } catch (error) {
+    await rejectSettingChange(prefix + "item", error?.errorText || String(error));
+  } finally {
+    panel.inert = false;
+  }
+}
+
 function renderHotbarBuffStatus(status) {
   if (!status) return;
 
+  const live = document.getElementById("hotbar-buff-live");
+  if (live) {
+    live.replaceChildren(...(status.slots || []).map(row => {
+      const card = document.createElement("div");
+      card.className = "bond-calc-summary-item";
+      const label = document.createElement("span");
+      const item = boostHotbarItems.find(item => item.value === row.item);
+      label.textContent = item ? `Slot ${row.slot} · ${item.name}` : `Slot ${row.slot}`;
+      const value = document.createElement("strong");
+      const next = row.remaining > 0 ? `${Math.ceil(row.remaining)}s` : row.buffs ? "Waiting for buffs" : "Due";
+      value.textContent = `${next} · ${row.presses} ${row.presses === 1 ? "press" : "presses"}`;
+      card.append(label, value);
+      return card;
+    }));
+  }
   const state = document.getElementById("hotbar-buff-state");
   const lastSlot = document.getElementById("hotbar-buff-last-slot");
   const message = document.getElementById("hotbar-buff-message");
@@ -947,8 +971,6 @@ function renderHotbarBuffStatus(status) {
 }
 
 async function refreshHotbarBuffStatus() {
-  if (!window.eel || typeof eel.getHotbarBuffStatus !== "function") return;
-
   try {
     const status = await eel.getHotbarBuffStatus()();
     renderHotbarBuffStatus(status);
@@ -966,8 +988,6 @@ async function stopHotbarBuffTool() {
 }
 
 async function toggleHotbarBuffPause() {
-  if (!window.eel || typeof eel.toggleHotbarBuffPause !== "function") return;
-
   try {
     await eel.toggleHotbarBuffPause()();
     await refreshHotbarBuffStatus();
@@ -1022,15 +1042,11 @@ function formatAlarmTime(seconds) {
   return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 
-// For text and attribute values. A profile can be imported, so none of it is trusted.
-function escapeAlarmText(text) {
-  return String(text).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
 function alarmRow(id) {
   return Array.from(document.querySelectorAll("#alarm-rows > [data-alarm-id]")).find((row) => row.dataset.alarmId === id);
 }
 
+// Rows are built as HTML. A profile can be imported, so none of its text is trusted.
 function renderAlarmRows() {
   document.getElementById("alarm-rows").innerHTML = alarmList
     .map((alarm, index) => {
@@ -1043,8 +1059,8 @@ function renderAlarmRows() {
         .map((name) => `<option value="${name}"${name === alarm.alert ? " selected" : ""}>${name[0].toUpperCase() + name.slice(1)}</option>`)
         .join("");
       return `
-        <div data-alarm-id="${escapeAlarmText(alarm.id)}" style="display:flex; flex-wrap:wrap; gap:0.5rem 0.75rem; align-items:center; padding-bottom:0.75rem; border-bottom:1px solid rgba(128,128,128,0.25);">
-          <input class="textbox" data-field="name" type="text" maxlength="40" value="${escapeAlarmText(alarm.name ?? "Alarm")}" aria-label="Alarm name" style="width:11rem;" />
+        <div data-alarm-id="${escapeHtml(alarm.id)}" style="display:flex; flex-wrap:wrap; gap:0.5rem 0.75rem; align-items:center; padding-bottom:0.75rem; border-bottom:1px solid rgba(128,128,128,0.25);">
+          <input class="textbox" data-field="name" type="text" maxlength="40" value="${escapeHtml(alarm.name ?? "Alarm")}" aria-label="Alarm name" style="width:11rem;" />
           <input class="textbox" data-field="duration" type="number" min="1" step="any" value="${alarm.duration / size}" aria-label="Alarm time" style="width:5rem;" />
           <select class="textbox bond-calc-select" data-field="unit" aria-label="Alarm time unit" style="width:5.5rem;">${unitOptions}</select>
           <select class="textbox bond-calc-select" data-field="alert" aria-label="Alert" style="width:5.5rem;">${alertOptions}</select>
@@ -1112,7 +1128,6 @@ function onAlarmEdited(row) {
 }
 
 async function callAlarm(name, id) {
-  if (!window.eel || typeof eel[name] !== "function") return;
   try {
     await eel[name](id)();
     await refreshAlarmStatus();
@@ -1130,7 +1145,6 @@ function runAlarmAction(action, id) {
 }
 
 async function refreshAlarmStatus() {
-  if (!window.eel || typeof eel.getAlarmStatus !== "function") return;
   // A read that failed is tried again here, once a second while the page is open.
   if (!alarmsLoaded) {
     if (!alarmRestoring) restoreAlarms();
@@ -1214,19 +1228,7 @@ function initializeAlarms() {
 }
 
 function switchHotbarBuffToolSlot(slot) {
-  Array.from(document.getElementsByClassName("hotbar-buff-tool-slot")).forEach((button) => {
-    button.classList.remove("active");
-  });
-  Array.from(document.getElementsByClassName("hotbar-buff-tool-panel")).forEach((panel) => {
-    panel.classList.remove("active");
-  });
-
-  const button = document.getElementById(`hotbar-buff-tool-slot-${slot}`);
-  const panel = document.getElementById(`hotbar-buff-tool-slot-${slot}-panel`);
-  if (!button || !panel) return;
-
-  button.classList.add("active");
-  panel.classList.add("active");
+  switchHotbarSlot("hotbar-buff-tool", `hotbar-buff-tool-slot-${slot}`, `hotbar-buff-tool-slot-${slot}-panel`);
 }
 
 let serverListRequested = false;
@@ -1294,7 +1296,6 @@ function renderServerHopState(state) {
 }
 
 async function refreshServerHopStatus() {
-  if (!window.eel || typeof eel.getServerHopState !== "function") return;
   const keep = document.getElementById("server_hop_keep_hopping").checked;
   document.getElementById("server-hop-keep-options").style.display = keep ? "" : "none";
   try {
@@ -1311,10 +1312,6 @@ async function refreshServerHopStatus() {
 
 async function refreshServerListTool(more = false) {
   renderServerHopState(await eel.refreshServerList(serverListOrder(), more)());
-}
-
-function onServerListOrderChange() {
-  refreshServerListTool();
 }
 
 async function saveServerHopOption(element) {
@@ -1344,6 +1341,104 @@ async function stopServerHopTool() {
   await refreshServerHopStatus();
 }
 
+let patternResultsKey = "";
+let patternResultsRequest = 0;
+let comparePatternList = [];
+
+async function initializeComparePatterns() {
+  const settings = await loadAllSettings();
+  const field = (settings.fields || [])[0];
+  if (field) setDropdownValue(document.getElementById("compare-patterns-field"), field.replaceAll("_", " "));
+  await loadComparePatternChoices();
+  loadInputs({
+    compare_patterns: settings.compare_patterns,
+    compare_patterns_mode: settings.compare_patterns_mode,
+    compare_patterns_candidates: settings.compare_patterns_candidates,
+  });
+}
+
+//patterns hidden in Config are left out, except the ones already chosen
+async function loadComparePatternChoices() {
+  const settings = await loadAllSettings();
+  const chosen = settings.compare_patterns_candidates || [];
+  const hidden = settings.hidden_patterns || [];
+  comparePatternList = ((await eel.getPatterns()()) || []).filter((pattern) => pattern.type === "py");
+  setDropdownData("compare_patterns_candidates", comparePatternList.filter((pattern) => {
+    const value = pattern.value.toLowerCase();
+    return !hidden.includes(value) || chosen.includes(value);
+  }));
+  setDropdownValue(document.getElementById("compare_patterns_candidates"), chosen);
+}
+
+async function saveComparePatternsMode(element) {
+  updateComparePatternFields();
+  await saveSetting(element, "general");
+}
+
+async function refreshPatternResults() {
+  const field = getInputValue("compare-patterns-field");
+  const request = ++patternResultsRequest;
+  const box = document.getElementById("pattern-results");
+  let rows;
+  try {
+    rows = (await eel.getPatternResults(field)()) || [];
+  } catch (error) {
+    if (request !== patternResultsRequest || field !== getInputValue("compare-patterns-field")) return;
+    patternResultsKey = "";
+    const message = document.createElement("p");
+    message.textContent = `Could not load the pattern results: ${error?.errorText || error}`;
+    box.replaceChildren(message);
+    return;
+  }
+  //a newer request, or another field, replaced this one while it loaded
+  if (request !== patternResultsRequest || field !== getInputValue("compare-patterns-field")) return;
+  const labels = new Map(comparePatternList.map((pattern) => [pattern.value.toLowerCase(), pattern.label]));
+  const key = JSON.stringify([field, rows, [...labels]]);
+  if (key === patternResultsKey) return;
+  patternResultsKey = key;
+  if (!rows.length) {
+    const message = document.createElement("p");
+    message.textContent = "No trips recorded in this field yet. A trip counts when it starts at the hive with an empty bag, ends on its time or backpack limit and turns the pollen into honey. Resetting empties the bag without making honey, so trips that reset on the way home don't count.";
+    box.replaceChildren(message);
+    return;
+  }
+  const wrap = document.createElement("div");
+  wrap.className = "bond-calc-table-wrap";
+  const table = document.createElement("table");
+  table.className = "bond-calc-table";
+  const header = table.createTHead().insertRow();
+  for (const title of ["Pattern", "Size", "Width", "Honey per minute", "Trip length", "Trips"]) {
+    const cell = document.createElement("th");
+    cell.textContent = title;
+    header.appendChild(cell);
+  }
+  const body = table.createTBody();
+  for (const row of rows) {
+    const line = body.insertRow();
+    for (const value of [labels.get(row.pattern) || row.pattern, String(row.size).toUpperCase(), row.width,
+      formatCompactHoney(row.honey_per_minute), `${row.minutes} min`, row.trips]) {
+      line.insertCell().textContent = String(value);
+    }
+  }
+  wrap.appendChild(table);
+  const clear = document.createElement("button");
+  clear.id = "clear-pattern-results";
+  clear.className = "import-export-button";
+  clear.textContent = "Clear Results";
+  box.replaceChildren(wrap, clear);
+}
+
+async function clearPatternResults() {
+  const field = getInputValue("compare-patterns-field");
+  if (!confirm(`Clear every pattern result for ${field}?`)) return;
+  try {
+    await eel.clearPatternResults(field)();
+  } catch (error) {
+    alert(`The results were not cleared: ${error?.errorText || error}`);
+  }
+  refreshPatternResults();
+}
+
 function switchToolsTab(target) {
   switchSubtab("tools", target);
 }
@@ -1353,6 +1448,7 @@ const TOOL_STATUS_POLLERS = [
   ["tools-autoclicker-tab", refreshAutoClickerStatus],
   ["tools-hotbar-buff-tab", refreshHotbarBuffStatus],
   ["tools-alarms-tab", refreshAlarmStatus],
+  ["tools-compare-patterns-tab", refreshPatternResults],
   ["tools-auto-gifted-basic-bee-tab", refreshAutoGiftedBasicBeeStatus],
   ["tools-server-hop-tab", refreshServerHopStatus],
   ["tools-ssa-roller-tab", refreshSsaRollerStatus],
@@ -1383,6 +1479,7 @@ async function loadTools() {
   initializeSsaRollerTool();
   initializeHotbarBuffTool();
   initializeAlarms();
+  initializeComparePatterns().catch((error) => console.error("Failed to load Compare Patterns:", error));
 
   switchToolsTab(
     document.getElementById(getActiveSubtab("activeToolsSubtab", "tools-autoclicker"))
@@ -1397,6 +1494,12 @@ $("#tools-placeholder")
   .on("click", ".tools-tab-item", (event) => {
     switchToolsTab(event.currentTarget);
     syncToolStatusPollers();
+  })
+  //patterns may have been imported or hidden since the page loaded
+  .on("click", "#tools-compare-patterns", loadComparePatternChoices)
+  .on("click", "#clear-pattern-results", (event) => {
+    event.preventDefault();
+    clearPatternResults();
   });
 //runs after the sidebar's own switchTab handler, which tab.js registers first
 $("#tabs-placeholder").on("click", ".sidebar-item", syncToolStatusPollers);

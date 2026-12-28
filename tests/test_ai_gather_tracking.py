@@ -1,4 +1,5 @@
 import ast
+import contextlib
 import math
 import threading
 import time
@@ -63,6 +64,7 @@ class _FakeKeyboard:
         self.walked.append((tuple(self.held), tiles))
         if self.clock is not None and self.speed_tps > 0:
             self.clock.advance(tiles / self.speed_tps)
+        return True
 
 
 SLOW_READ = 0.25
@@ -92,7 +94,9 @@ def _walk_loop_keyboard(clock, speed_at, run_state, *, tick=0.01, oversleep=0.0,
     pause = [n for n in module if isinstance(n, ast.FunctionDef) and n.name == "_pausePoint"]
     ns = dict(time=SimpleNamespace(perf_counter=clock, sleep=lambda s: clock.advance(max(s, 1e-6) + oversleep)),
               WALK_TICK=tick, check_run_state=run_state, wait_while_paused=wait_while_paused, is_stopped=is_stopped,
-              keys=keys, _held=keys.held, virtual_display=SimpleNamespace(active=lambda: False))
+              begin_walk_step=lambda _amount: None, raise_if_walk_blocked=lambda: None, walk_on_hold=contextlib.nullcontext,
+              keys=keys, _held=keys.held, virtual_display=SimpleNamespace(
+                  active=lambda: False, stalled=lambda: False, input_allowed=lambda kind: True))
     exec(compile(ast.Module(body=pause + methods, type_ignores=[]), str(path), "exec"), ns)
     for method in methods:
         setattr(keys, method.name, ns[method.name].__get__(keys))
@@ -106,8 +110,6 @@ def _make_sprinkler_runtime(
     *,
     current_x=0.0,
     current_y=0.0,
-    field_dimensions=BLUE_FLOWER_DIMS,
-    field_center=(0.0, 0.0),
     sprinkler_spots=None,
     pose_tracking=True,
 ):
@@ -124,8 +126,8 @@ def _make_sprinkler_runtime(
         "homography": None,
         "current_x": float(current_x),
         "current_y": float(current_y),
-        "field_dimensions": field_dimensions,
-        "field_center": field_center,
+        "field_dimensions": BLUE_FLOWER_DIMS,
+        "field_center": (0.0, 0.0),
         "sprinkler_spots": list(sprinkler_spots) if sprinkler_spots is not None else [(0.0, 0.0)],
         "movement_count": 0,
         "scan_lock": threading.Lock(),
@@ -140,18 +142,18 @@ def _det(tx, ty, *, class_id=0, confidence=0.95):
     return ((tx, ty, tx, ty), class_id, confidence)
 
 
-def _find(runtime, *, frame_time=None, max_distance=12.0, confidence_threshold=0.6, target_label=None):
+def _find(runtime, *, frame_time=None, target_label=None):
     return agc.find_sprinkler(
         runtime,
         frame=object(),
-        confidence_threshold=confidence_threshold,
-        max_distance=max_distance,
+        confidence_threshold=0.6,
+        max_distance=12.0,
         target_label=target_label,
         frame_time=frame_time,
     )
 
 
-def _load_fuzzy_pattern(monkeypatch, *, pattern_overrides=None):
+def _load_fuzzy_pattern(monkeypatch):
     """Execute fuzzy_ai_gather.py with runtime startup stubbed so helpers can be tested."""
     monkeypatch.setattr(agc, "start_runtime", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(agc, "start_scanners", lambda *_args, **_kwargs: None)
@@ -177,8 +179,6 @@ def _load_fuzzy_pattern(monkeypatch, *, pattern_overrides=None):
         "pattern_field_dimensions": BLUE_FLOWER_DIMS,
         "pattern_field_center": (0.0, 0.0),
     }
-    if pattern_overrides:
-        ns.update(pattern_overrides)
     code = compile(PATTERN_PATH.read_text(encoding="utf-8"), str(PATTERN_PATH), "exec")
     exec(code, ns)
     return ns, fake_self
@@ -211,8 +211,8 @@ def test_sprinkler_outside_field_is_never_used(monkeypatch, player_x, tx):
         assert _find(runtime, frame_time=200.0 + step * 0.75) is None
 
 
-def _sightings(runtime, count, start=200.0, step=0.75):
-    return [_find(runtime, frame_time=start + index * step) for index in range(count)]
+def _sightings(runtime, count, start=200.0):
+    return [_find(runtime, frame_time=start + index * 0.75) for index in range(count)]
 
 
 @pytest.mark.parametrize("player_x,tx", [(-6.5, 0.0), (5.0, 1.0)])
@@ -263,9 +263,6 @@ def test_two_outside_sprinklers_with_one_placed_are_not_trusted(monkeypatch):
 
 def test_simulated_gather_recovers_a_position_six_tiles_off(monkeypatch):
     clock = _Clock()
-    monkeypatch.setattr(time, "time", clock)
-    monkeypatch.setattr(time, "monotonic", clock)
-    monkeypatch.setattr(time, "sleep", clock.advance)
     true = [0.0, 0.0]
     moves = {"w": (0, 1), "s": (0, -1), "d": (1, 0), "a": (-1, 0)}
 
@@ -274,7 +271,7 @@ def test_simulated_gather_recovers_a_position_six_tiles_off(monkeypatch):
             x, y = (sum(moves[key][axis] for key in self.held) for axis in (0, 1))
             true[0] += x / math.hypot(x, y) * tiles
             true[1] += y / math.hypot(x, y) * tiles
-            super().tileWait(tiles, on_progress)
+            return super().tileWait(tiles, on_progress)
 
     ns, owner = _load_fuzzy_pattern(monkeypatch)
     monkeypatch.undo()  # drop the loader's stubs, keep the real anchor refresh
@@ -572,6 +569,7 @@ def test_correction_for_the_first_leg_can_arrive_during_the_second(monkeypatch):
             else:
                 seen.append(True)
                 clock.advance(tiles / 14.0)
+            return True
 
     assert agc.walk_tracked(runtime, Keyboard(clock=clock), 6.0, 2.0, "w", "s", "a", "d")
     # Seen at (2, 1) when the path said (1, 1): one tile of real drift.
@@ -602,6 +600,59 @@ def test_diagonal_plus_cardinal_two_segment_interpolation(monkeypatch):
     x2, y2 = agc.pose_at(runtime, mid_seg2)
     assert x2 == pytest.approx(3.0, abs=1e-6)
     assert y2 == pytest.approx(2.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("stop", ["running", "paused", None])
+@pytest.mark.parametrize("track_pose", [True, False])
+def test_tracked_two_leg_walk_respects_stop(monkeypatch, stop, track_pose):
+    clock = _Clock()
+    state = 1
+    presses = []
+    monkeypatch.setattr(agc.time, "monotonic", clock)
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: [], pose_tracking=track_pose)
+
+    def is_stopped():
+        return state == 0
+
+    def run_state():
+        nonlocal state
+        if stop and state == 1 and clock() - start >= 0.065:
+            state = 6 if stop == "paused" else 0
+        return state == 0, state == 6
+
+    def stop_while_paused():
+        nonlocal state
+        assert not kb.held
+        clock.advance(0.2)
+        state = 0
+        return True
+
+    monkeypatch.setattr(agc, "is_stopped", is_stopped)
+    kb = _walk_loop_keyboard(clock, lambda _: 28, run_state, is_stopped=is_stopped,
+                             wait_while_paused=stop_while_paused)
+    kb.currentSpeed()
+    start = clock()
+    key_down = kb.keyDown
+
+    def press(key, *args, **kwargs):
+        presses.append((state, key))
+        key_down(key, *args, **kwargs)
+
+    kb.keyDown = press
+    result = agc.walk_tracked(runtime, kb, 3.0, 2.0, *"wsad")
+    assert not kb.held and not runtime["movement_active"]
+    if stop:
+        assert presses == [(1, "w"), (1, "d")]
+        assert result is False
+        # Seven 10 ms ticks at 28 studs/s against the diagonal's distance budget.
+        component = 2 * (0.07 * 28) / (2 * math.sqrt(2) * 4 - 0.125)
+        assert (runtime["current_x"], runtime["current_y"]) == pytest.approx((component, component))
+        assert runtime["movement_count"] == 0
+    else:
+        assert presses == [(1, "w"), (1, "d"), (1, "d")]
+        assert result is True
+        assert (runtime["current_x"], runtime["current_y"]) == (3.0, 2.0)
+        assert runtime["movement_count"] == 1
 
 
 def test_walk_tracked_exception_cancels_uncommitted_walk(monkeypatch):

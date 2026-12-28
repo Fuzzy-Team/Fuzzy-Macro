@@ -223,11 +223,12 @@ def test_windy_announcement(text, field):
     assert alerts == [f"Spawn detected in {field} Field"]
 
 
-def test_only_the_announcement_scan_reads_the_popup_area(monkeypatch):
-    """The larger area takes longer to read, and a popup's field could be taken for a dice result."""
+@pytest.mark.parametrize("left,top", [(0, 0), (1920, -200)], ids=["main-monitor", "second-monitor"])
+def test_only_the_announcement_scan_reads_the_popup_area(monkeypatch, left, top):
+    """The larger area takes longer to read, and a popup's field could be taken for a dice result.
+    Both areas follow the Roblox window, which can be on another monitor."""
     areas = []
-    monkeypatch.setattr(ocr, "mw", 1920)
-    monkeypatch.setattr(ocr, "mh", 1080)
+    window = SimpleNamespace(mx=left, my=top, mw=1920, mh=1080)
     monkeypatch.setattr(ocr, "mssScreenshot", lambda *area: areas.append(area))
     monkeypatch.setattr(ocr, "ocrFunc", lambda image: [])
 
@@ -236,14 +237,15 @@ def test_only_the_announcement_scan_reads_the_popup_area(monkeypatch):
         lastBlueTextScan = 0
         status = SimpleNamespace(value="")
         setdat = {"ping_windy_bee": True}
+        robloxWindow = window
 
         def detectWindyBeeAnnouncement(self, text, now):
             pass
 
-    ocr.readBlueText()
+    ocr.readBlueText(window)
     Macro().readBlueText()
     Macro().scanBlueTextAnnouncements()
-    assert areas == [(1440, 720, 480, 360)] * 2 + [(1440, 486, 480, 594)]
+    assert areas == [(left + 1440, top + 720, 480, 360)] * 2 + [(left + 1440, top + 486, 480, 594)]
 
 
 def test_popup_text_never_reaches_the_sprout_check(monkeypatch):
@@ -252,10 +254,11 @@ def test_popup_text_never_reaches_the_sprout_check(monkeypatch):
     corner = [""]
     monkeypatch.setattr("modules.macro.screen.time", SimpleNamespace(monotonic=lambda: clock[0], time=lambda: clock[0]))
     monkeypatch.setattr("modules.macro.sprouts.time", SimpleNamespace(monotonic=lambda: clock[0], time=lambda: clock[0]))
-    monkeypatch.setattr(ocr, "readBlueText", lambda popups=False: ("Vicious Bee is attackingSprout123 in the Rose Field!" if popups else "") + corner[0])
+    monkeypatch.setattr(ocr, "readBlueText", lambda window, popups=False: ("Vicious Bee is attackingSprout123 in the Rose Field!" if popups else "") + corner[0])
 
     class Macro(ScreenMixin, SproutMixin):
         serverGeneration = 0
+        robloxWindow = None
 
     macro = Macro()
     assert "sprout123" in macro.readBlueText(includePopups=True)
@@ -271,3 +274,34 @@ def test_popup_text_never_reaches_the_sprout_check(monkeypatch):
     assert macro.blueSproutMessageInfo()["text"] == "+5 honey (from sprout)"
     clock[0] += 0.4
     assert macro.blueSproutMessageInfo() is None
+
+
+def test_a_defeated_bee_is_not_travelled_to():
+    macro = ViciousMixin()
+    macro.viciousSearchesAllFields = lambda: True
+    # Both strings are the popup area as read in a live game, 32 seconds apart.
+    macro.detectViciousAnnouncement("65:09:38:17es₴a vicious bee is attacking luckyduckling56 in the pepper patch! a", 5)
+    assert macro._viciousAttackTarget == ("pepper", 5)
+    macro.detectViciousAnnouncement("65:09:37:46the hive balloon granted balloon blessing x21!• vicious bee has been defeated!", 37)
+    assert macro._viciousAttackTarget is None
+
+
+def test_only_a_defeat_after_the_attack_cancels_it():
+    macro = ViciousMixin()
+    macro.viciousSearchesAllFields = lambda: True
+    attack = "vicious bee is attacking bob in the rose field!"
+    macro.detectViciousAnnouncement("vicious bee has been defeated!" + attack, 5)
+    assert macro._viciousAttackTarget == ("rose", 5)
+    macro = ViciousMixin()
+    macro.viciousSearchesAllFields = lambda: True
+    macro.detectViciousAnnouncement(attack + "vicious bee has been defeated!", 5)
+    assert getattr(macro, "_viciousAttackTarget", None) is None
+
+
+def test_a_new_attack_above_an_old_defeat_is_kept():
+    macro = ViciousMixin()
+    macro.viciousSearchesAllFields = lambda: True
+    defeat = "vicious bee has been defeated!"
+    macro.detectViciousAnnouncement(defeat, 5)
+    macro.detectViciousAnnouncement("vicious bee is attacking bob in the rose field!" + defeat, 9)
+    assert macro._viciousAttackTarget == ("rose", 9)

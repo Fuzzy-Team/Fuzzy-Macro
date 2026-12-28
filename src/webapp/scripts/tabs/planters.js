@@ -1,14 +1,7 @@
-/*
-=============================================
-Planters Tab
-=============================================
-*/
-
 //when the planter slider changes
 function changePlanterMode(save = true){
     const ele = document.getElementById("planters_mode")
     if (save) saveSetting(ele, 'profile')
-    //show the corresponding tab
     const planterMode = {
         0: "off",
         1: "manual",
@@ -28,27 +21,11 @@ const fieldNectarArray = toImgArray(fieldNectarIcons, true)
 const nectars = Object.keys(nectarIcons)
 const nectarArray = toImgArray(nectarIcons)
 
-function fieldDropDownHTML(id){
+function planterDropDownHTML(id, data, triggerFunction = "saveSetting(this, 'profile')"){
     return buildInput(id,{
         name: "dropdown",
-        data: fieldNectarArray,
-        triggerFunction: "saveSetting(this, 'profile')",
-        length: 11.5    
-    })
-}
-function planterDropDownHTML(id){
-    return buildInput(id,{
-        name: "dropdown",
-        data: planterArray,
-        triggerFunction: "savePlanterSettingAndRefresh(this)",
-        length: 11.5
-    })
-}
-function nectarDropDownHTML(id){
-    return buildInput(id,{
-        name: "dropdown",
-        data: nectarArray,
-        triggerFunction: "saveSetting(this, 'profile')",
+        data,
+        triggerFunction,
         length: 11.5
     })
 }
@@ -133,10 +110,9 @@ async function savePlanterSettingAndRefresh(ele){
     loadInputsWithDuplicateSelects(settings)
 }
 
-async function saveAutoPlanterEnabledAndRefresh(ele, planter){
+async function saveAutoPlanterEnabledAndRefresh(ele){
     await saveSetting(ele, 'profile')
     updatePlanterRestrictionSummaries()
-    togglePlanterEnabledStyle(planter)
     const settings = await loadAllSettings()
     loadPlanterHotbarSections(settings)
     loadInputsWithDuplicateSelects(settings)
@@ -316,25 +292,15 @@ function loadInputsWithDuplicateSelects(settings){
 }
 
 
-let planterRestrictionInputsByPlanter = null
+function planterCycleRowHTML(cellHTML){
+    return [1, 2, 3].map(slot => `<td>${cellHTML(slot)}</td>`).join("")
+}
 
-function getPlanterRestrictionInputsByPlanter(){
-    if (planterRestrictionInputsByPlanter) return planterRestrictionInputsByPlanter
-    const grouped = new Map()
-    const inputs = document.querySelectorAll('input[id^="auto_planter_"][id*="_field_"]')
-    inputs.forEach(inp => {
-        const match = inp.id.match(/^auto_planter_(.+)_field_.+$/)
-        if (!match) return
-        const planter = match[1]
-        let list = grouped.get(planter)
-        if (!list){
-            list = []
-            grouped.set(planter, list)
-        }
-        list.push(inp)
-    })
-    planterRestrictionInputsByPlanter = grouped
-    return grouped
+function planterCycleCheckboxHTML(id, marginTop){
+    return `<label class="checkbox-container" style="margin-top:${marginTop}">
+                    <input type="checkbox" id = "${id}" onchange="saveSetting(this, 'profile')">
+                    <span class="checkmark"></span>
+                </label>`
 }
 
 let planterLoadVersion = 0
@@ -353,15 +319,11 @@ async function loadPlanters({ saveDefaults = true } = {}){
         <table style="margin-top: 1rem; row-gap: 1rem;">
             <tr>
                 <td><h4 class="poppins-regular">Planters:</h4></td>
-                <td>${planterDropDownHTML(`cycle${i}_1_planter`)}</td>
-                <td>${planterDropDownHTML(`cycle${i}_2_planter`)}</td>
-                <td>${planterDropDownHTML(`cycle${i}_3_planter`)}</td>
+                ${planterCycleRowHTML(slot => planterDropDownHTML(`cycle${i}_${slot}_planter`, planterArray, "savePlanterSettingAndRefresh(this)"))}
             </tr>
             <tr>
                 <td><h4 class="poppins-regular">Fields:</h4></td>
-                <td>${fieldDropDownHTML(`cycle${i}_1_field`)}</td>
-                <td>${fieldDropDownHTML(`cycle${i}_2_field`)}</td>
-                <td>${fieldDropDownHTML(`cycle${i}_3_field`)}</td>
+                ${planterCycleRowHTML(slot => planterDropDownHTML(`cycle${i}_${slot}_field`, fieldNectarArray))}
             </tr>
             <tr>
                 <td>
@@ -369,36 +331,14 @@ async function loadPlanters({ saveDefaults = true } = {}){
                     <div class="poppins-regular" style="font-size:0.9rem; color: #adb4bc">The field's gather settings match <br>those in the gather tab</div>
                 </td>
                 
-                <td><label class="checkbox-container" style="margin-top:-0.6rem">
-                    <input type="checkbox" id = "cycle${i}_1_gather" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label></td>
-                <td><label class="checkbox-container" style="margin-top:-0.6rem">
-                    <input type="checkbox" id = "cycle${i}_2_gather" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label></td>
-                <td><label class="checkbox-container" style="margin-top:-0.6rem">
-                    <input type="checkbox" id = "cycle${i}_3_gather" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label></td>
+                ${planterCycleRowHTML(slot => planterCycleCheckboxHTML(`cycle${i}_${slot}_gather`, "-0.6rem"))}
             </tr>
             <tr>
                 <td>
                     <h4 class="poppins-regular">Glitter:</h4>
                     <div class="poppins-regular" style="font-size:0.9rem; color: #adb4bc">Use Glitter when placing a planter. <br>Speeds up planter growth by 25%</div>
                 </td>
-                <td><label class="checkbox-container" style="margin-top:-1.2rem">
-                    <input type="checkbox" id = "cycle${i}_1_glitter" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label></td>
-                <td><label class="checkbox-container" style="margin-top:-1.2rem">
-                    <input type="checkbox" id = "cycle${i}_2_glitter" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label></td>
-                <td><label class="checkbox-container" style="margin-top:-1.2rem">
-                    <input type="checkbox" id = "cycle${i}_3_glitter" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label></td>
+                ${planterCycleRowHTML(slot => planterCycleCheckboxHTML(`cycle${i}_${slot}_glitter`, "-1.2rem"))}
             </tr>
         </table>
         `)
@@ -410,7 +350,7 @@ async function loadPlanters({ saveDefaults = true } = {}){
     for(let i = 0; i < nectars.length; i++){
         nectarParts.push(`
         <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem" ;="">
-            ${nectarDropDownHTML(`auto_priority_${i}_nectar`)}
+            ${planterDropDownHTML(`auto_priority_${i}_nectar`, nectarArray)}
             <input type="text" id="auto_priority_${i}_min" style="width: 10rem; margin-top: 0.6rem;" class="poppins-regular textbox" data-input-type="int" data-input-limit="3" onkeypress="return textboxRestriction(this, event)" onchange="saveSetting(this, 'profile')">
         </form>
         `)
@@ -444,7 +384,7 @@ async function loadPlanters({ saveDefaults = true } = {}){
             <summary title="Click to expand and view allowed fields" style="display:flex; align-items:center; justify-content:space-between; cursor:pointer;">
                 <div style="display:flex; align-items:center; gap:0.6rem;">
                     <label class="checkbox-container" style="margin:0;">
-                        <input type="checkbox" id="${enableId}" onchange="saveAutoPlanterEnabledAndRefresh(this, '${planters[i]}')">
+                        <input type="checkbox" id="${enableId}" onchange="saveAutoPlanterEnabledAndRefresh(this)">
                         <span class="checkmark"></span>
                     </label>
                     <div>${planterArray[i]}</div>
@@ -458,7 +398,6 @@ async function loadPlanters({ saveDefaults = true } = {}){
         `)
     }
     planterFieldRestrictionsElement.innerHTML = restrictionParts.join("")
-    planterRestrictionInputsByPlanter = null
 
     const allowedFieldsElement = document.getElementById("auto-allowed-fields")
     const allowedFieldParts = []
@@ -478,7 +417,6 @@ async function loadPlanters({ saveDefaults = true } = {}){
     }
     allowedFieldsElement.innerHTML = allowedFieldParts.join("")
 
-    //load inputs
     const settings = await loadAllSettings()
     if (version !== planterLoadVersion) return
     loadPlanterHotbarSections(settings)
@@ -489,12 +427,10 @@ async function loadPlanters({ saveDefaults = true } = {}){
     // Missing per-planter field settings default to allowed. Persist them together
     // without holding up the panel or retaining detached checkboxes across an await.
     const missingDefaults = {}
-    for (const inputs of getPlanterRestrictionInputsByPlanter().values()){
-        for (const inp of inputs){
-            if (!Object.prototype.hasOwnProperty.call(settings, inp.id)){
-                inp.checked = true
-                missingDefaults[inp.id] = true
-            }
+    for (const inp of document.querySelectorAll('input[id^="auto_planter_"][id*="_field_"]')){
+        if (!Object.prototype.hasOwnProperty.call(settings, inp.id)){
+            inp.checked = true
+            missingDefaults[inp.id] = true
         }
     }
     updatePlanterRestrictionSummaries()
@@ -512,7 +448,6 @@ async function loadPlanters({ saveDefaults = true } = {}){
     }catch(e){
         console.warn('Failed to load auto-planter data for gather flag', e)
     }
-    //show the planter tab
     if (version === planterLoadVersion) changePlanterMode(false)
 }
 
@@ -535,10 +470,9 @@ function resetAutoPlantersTimersAll(){
 
 // Update the displayed "Allowed fields: X" summary for each planter
 function updatePlanterRestrictionSummaries(){
-    const byPlanter = getPlanterRestrictionInputsByPlanter()
     for(let i = 0; i < planters.length; i++){
         if (planters[i] == "none") continue
-        const inputs = byPlanter.get(planters[i]) || []
+        const inputs = document.querySelectorAll(`input[id^="auto_planter_${planters[i]}_field_"]`)
         let count = 0
         for (let j = 0; j < inputs.length; j++){
             if (inputs[j].checked) count++
@@ -546,9 +480,7 @@ function updatePlanterRestrictionSummaries(){
         const summary = document.getElementById(`planter_restriction_summary_${planters[i]}`)
         if (summary) summary.innerText = `Allowed fields: ${count}`
         // Update visual style for enabled state
-        try{
-            togglePlanterEnabledStyle(planters[i])
-        }catch(e){ }
+        togglePlanterEnabledStyle(planters[i])
     }
 }
 
@@ -647,11 +579,7 @@ $("#planters-placeholder")
         const jsonSettings = await eel.exportPlanterSettings()()
 
         if (jsonSettings){
-            let metadata = {}
-            try{
-                const parsedData = JSON.parse(jsonSettings)
-                metadata = parsedData.metadata || {}
-            }catch(e){}
+            const metadata = JSON.parse(jsonSettings).metadata || {}
 
             await navigator.clipboard.writeText(jsonSettings)
 

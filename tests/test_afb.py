@@ -1,5 +1,6 @@
 from unittest import mock
 
+import pytest
 from hypothesis import example, given, strategies as st
 
 from modules.macro.afb import AFBMixin
@@ -31,30 +32,19 @@ def test_boost_field_extraction_never_crashes(text):
     assert set(result) <= set(startLocationDimensions.keys())
 
 
-def test_missing_glitter_goes_back_to_dice(monkeypatch):
-    """Glitter that ran out was reported as used, or kept interrupting every gather."""
+@pytest.mark.parametrize("converting", [False, True])
+def test_missing_glitter_goes_back_to_dice(monkeypatch, converting):
+    """Glitter that ran out was reported as used, or kept interrupting every gather.
+    When it runs out during convert(), return to the hive so convert() resumes there."""
     monkeypatch.setattr("modules.macro.afb.is_stopped", lambda: False)
-    host = mock.Mock(AFBglitter=True, cAFBglitter=True, converting=False)
+    host = mock.Mock(AFBglitter=True, cAFBglitter=True, converting=converting)
     host.findItemInInventory.return_value = None
     host.useItemInInventory.return_value = False
     assert AFBMixin._AFBApplyGlitter(host, "rose", 0) is False
     assert host.AFBglitter is False
     assert host.cAFBglitter is False
     host.saveAFB.assert_not_called()
-    host.reset.assert_called_once_with(convert=True)
-
-
-def test_missing_glitter_during_convert_returns_to_hive_without_nested_convert(monkeypatch):
-    """When Glitter runs out during convert(), return to the hive so convert() resumes there."""
-    monkeypatch.setattr("modules.macro.afb.is_stopped", lambda: False)
-    host = mock.Mock(AFBglitter=True, cAFBglitter=True, converting=True)
-    host.findItemInInventory.return_value = None
-    host.useItemInInventory.return_value = False
-    assert AFBMixin._AFBApplyGlitter(host, "rose", 0) is False
-    assert host.AFBglitter is False
-    assert host.cAFBglitter is False
-    host.saveAFB.assert_not_called()
-    host.reset.assert_called_once_with(convert=False)
+    host.reset.assert_called_once_with(convert=not converting)
 
 
 def test_convert_finished_after_a_midway_reset_still_counts_as_converted(monkeypatch):
@@ -94,3 +84,41 @@ def test_convert_finished_after_a_midway_reset_still_counts_as_converted(monkeyp
 
     assert host.convert() is True
     assert host.alreadyConverted is True
+
+
+@pytest.mark.parametrize("glitter, saved", [(True, {"AFB_dice_cd", "AFB_glitter_cd"}), (False, {"AFB_dice_cd"})])
+def test_a_dice_timeout_waits_for_the_rebuff_time(monkeypatch, glitter, saved):
+    """With Glitter on, its cooldown stayed due after a timeout, so AFB was called again after every task."""
+    from types import SimpleNamespace
+
+    now = [1000.0]
+    clock = SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0],
+                            sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+    monkeypatch.setattr("modules.macro.afb.time", clock)
+    monkeypatch.setattr("modules.macro.afb.is_stopped", lambda: False)
+
+    class Host(AFBMixin):
+        AFBglitter = cAFBglitter = cAFBDice = failed = AFBLIMIT = False
+        setdat = {"Auto_Field_Boost": True, "AFB_rebuff": 15, "AFB_glitter": glitter, "AFB_dice": "Field Dice",
+                  "AFB_field": "rose", "AFB_slotD": 1, "AFB_slotG": 2, "AFB_attempts": 1, "AFB_limit_on": False,
+                  "AFB_limit": 0, "AFB_wait": 0}
+        keyboard = mock.Mock()
+        logger = mock.Mock()
+        clear_task_status = lambda self: None
+
+        def __init__(self):
+            self.timings = {}
+
+        def saveAFB(self, name):
+            self.timings[name] = now[0]
+
+        def hasAFBRespawned(self, name, cooldown):
+            return now[0] - self.timings.get(name, 0) >= cooldown
+
+        def blueTextImageSearch(self, _text):
+            return False  # the boost message never shows
+
+    host = Host()
+    host.AFB()
+    assert "Auto Field Boost: Timeout" in [call.args[1] for call in host.logger.webhook.call_args_list]
+    assert set(host.timings) == saved

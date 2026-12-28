@@ -12,6 +12,7 @@ PYTHON = sys.executable
 # Find ShellCheck beside this Python even when its environment is not activated.
 os.environ["PATH"] = os.path.dirname(PYTHON) + os.pathsep + os.environ.get("PATH", "")
 PORTABLE_TESTS = [
+    "tests/test_ai_gather_sim.py",
     "tests/test_blas_threads.py",
     "tests/test_convertAhkPattern.py",
     "tests/test_desktop_duplication.py",
@@ -22,6 +23,7 @@ PORTABLE_TESTS = [
     "tests/test_natro_import.py",
     "tests/test_patternSync.py",
     "tests/test_ort_backend.py",
+    "tests/test_overlay.py",
     "tests/test_planter_clock.py",
     "tests/test_quest_planning.py",
     "tests/test_fast_capture.py",
@@ -31,6 +33,8 @@ PORTABLE_TESTS = [
     "tests/test_statistics.py",
     "tests/test_stream_tunnel.py",
     "tests/test_task_rules.py",
+    "tests/test_terminal.py",
+    "tests/test_terminal_log.py",
 ]
 
 
@@ -47,16 +51,6 @@ def check_js_syntax(script):
     return subprocess.run(["node", "--check", script], cwd=ROOT, capture_output=True)
 
 
-def write_output(stream, data):
-    # Preserve Node's UTF-8 diagnostics even when the Windows locale isn't UTF-8.
-    if isinstance(data, bytes):
-        if hasattr(stream, "buffer"):
-            stream.buffer.write(data)
-            return
-        data = data.decode("utf-8", errors="replace")
-    stream.write(data)
-
-
 def parallel_options():
     """Split the full suite over two to four processes, fewer when the machine is already busy."""
     if find_spec("xdist") is None:
@@ -69,7 +63,7 @@ def parallel_options():
 def lint():
     # Paths and patterns rely on names injected at runtime.
     run(PYTHON, "-m", "ruff", "check", "--select", "F,E9,FA102",
-        "--target-version", "py39", "src", ".github/scripts", "check.py")
+        "--target-version", "py39", "src", ".github/scripts", "tools", "check.py")
     run(PYTHON, ".github/scripts/check_eel_bridge.py")
     scripts = sorted((ROOT / "src/webapp").rglob("*.js"))
     if scripts:
@@ -80,10 +74,11 @@ def lint():
                 sys.exit("Could not find node. Follow the setup steps in CONTRIBUTING.md.")
         failed_code = 0
         for result in results:
+            # Node writes UTF-8, which the Windows locale may not be, so pass its bytes through unchanged.
             if result.stdout:
-                write_output(sys.stdout, result.stdout)
+                sys.stdout.buffer.write(result.stdout)
             if result.stderr:
-                write_output(sys.stderr, result.stderr)
+                sys.stderr.buffer.write(result.stderr)
             if result.returncode != 0 and failed_code == 0:
                 failed_code = result.returncode
         if failed_code:

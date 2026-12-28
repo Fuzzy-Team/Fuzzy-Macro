@@ -182,11 +182,7 @@ def _flushUntilOver(session):
     global _session
     while True:
         time.sleep(FLUSH_SECONDS)
-        try:
-            deadline = float(session.get("deadline", 0))
-        except (TypeError, ValueError):
-            deadline = 0
-        if time.time() >= deadline:
+        if time.time() >= float(session["deadline"]):
             with _lock:
                 if _session is session:
                     _session = None
@@ -197,10 +193,7 @@ def _flushUntilOver(session):
         if control is None:
             # A missing file means the session ended; a file that is still there but unreadable
             # (Windows sharing violation) is only a transient failure until the session deadline.
-            try:
-                running = os.path.exists(path)
-            except OSError:
-                running = False
+            running = os.path.exists(path)
         else:
             running = _isRunning(control) and control.get("id") == session["id"]
         if not running:

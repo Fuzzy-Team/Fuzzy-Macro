@@ -122,6 +122,7 @@ async function pollMiniTick() {
   // An outstanding Alt status request must not stall the run controls.
   refreshAltStatus().catch(() => {});
   await refreshMini();
+  fitMiniToContent();
   if (!miniPollTimer && !document.hidden) scheduleMiniPoll();
 }
 
@@ -294,13 +295,16 @@ function closeWindow() {
 
 // Keep the window as tall as what is showing
 let miniFitHeight = 0;
-new ResizeObserver(() => {
+function fitMiniToContent() {
   const height = Math.ceil(document.querySelector(".mini-panel").getBoundingClientRect().height);
-  if (height !== miniFitHeight) {
+  // a taller window the user chose is left alone; one that cuts the page off is grown
+  if (height !== miniFitHeight || window.innerHeight < height) {
     miniFitHeight = height;
-    eel.fitMiniWindow(height);
+    eel.fitMiniWindow(height, window.innerHeight);
   }
-}).observe(document.querySelector(".mini-panel"));
+}
+new ResizeObserver(fitMiniToContent).observe(document.querySelector(".mini-panel"));
+window.addEventListener("resize", fitMiniToContent);
 
 const reloadMiniSettings = () => loadMiniSettings().catch(() => {});
 if (!document.hidden) reloadMiniSettings();

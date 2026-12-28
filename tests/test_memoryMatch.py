@@ -1,5 +1,7 @@
+import pytest
 from hypothesis import example, given, strategies as st
 
+from modules.submacros import memoryMatch
 from modules.submacros.memoryMatch import MemoryMatch
 
 REWARDS = ["ticket", "honey", "royal jelly", "moon charm", None]
@@ -50,3 +52,11 @@ def test_known_pair_is_two_unclaimed_enabled_tiles_of_one_bucket(board, preferre
         assert any(a in indices and b in indices for indices in buckets)
     else:
         assert pair is None
+
+
+@pytest.mark.parametrize("text,seen", [("Winner! You got Honey", True), ("Better luck next time", True), ("+5 Honey", False)])
+def test_the_result_message_is_read_from_the_roblox_window(monkeypatch, text, seen):
+    game = _board([])
+    game.robloxWindow = object()
+    monkeypatch.setattr(memoryMatch, "readBlueText", lambda window: text if window is game.robloxWindow else "")
+    assert game._winnings_visible() is seen

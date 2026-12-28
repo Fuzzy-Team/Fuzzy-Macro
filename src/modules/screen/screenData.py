@@ -53,8 +53,6 @@ def setScreenData():
         shot=sct.grab(region)
     sw = shot.width
     if sw == 300: #check if retina (screenshot size is twice)
-        screenData["screen_width"] *= 2
-        screenData["screen_height"] *= 2
         screenData["display_type"] = "retina"
     # Determine the true (physical) screen resolution using mss monitors
     with new_mss() as sct:
@@ -71,9 +69,6 @@ def setScreenData():
         screenData["screen_width"] = physical_w
         screenData["screen_height"] = physical_h
         screenData["display_type"] = "retina"
-    else:
-        screenData["screen_width"] = wwd
-        screenData["screen_height"] = whd
 
     screenData["x_scale"], screenData["y_scale"] = _get_reference_scale(screenData)
     screenData["x_multiplier"] = BASE_SCREEN_WIDTH / screenData["screen_width"]

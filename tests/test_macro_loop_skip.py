@@ -36,11 +36,7 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
             self.collectCooldowns = {"blue_booster": 0, "red_booster": 0, "mountain_booster": 0}
             self.location = "field"
             self.night = False
-            self.AFBLIMIT = True
-            self.AFBglitter = False
-            self.cAFBglitter = False
-            self.cAFBDice = False
-            self.failed = False
+            self.vicFields = ["rose"]
             self.mondoHopped = False
             self.questObservations = {}
             self.questGatherInterruptMobs = {}
@@ -48,7 +44,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
             self.deferredQuestObjectives = set()
             self.completedQuestWatchTasks = set()
             self.completedQuestWatchObjectives = set()
-            self.manualQuestNotices = {}
             self.keyboard = mock.Mock()
             self.logger = mock.Mock()
             self.logger.webhook.side_effect = lambda title, desc="", *_a, **_k: webhooks.append((title, desc))
@@ -70,9 +65,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
 
         def reset(self, convert=True):
             calls.append(("reset", convert))
-            if "reset" in task_hooks:
-                return task_hooks["reset"](self, skip_task, clock, calls)
-            return None
 
         def collect(self, name):
             calls.append(("collect", name))
@@ -86,6 +78,9 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
                 return task_hooks["gather"](self, field, skip_task, clock, calls)
             clock[0] += 600.0
             return True
+
+        def stingerHuntDue(self):
+            return self.setdat["stinger_hunt"] and self.night
 
         def stingerHunt(self):
             calls.append(("stingerHunt",))
@@ -111,9 +106,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
         def pineTapDue(self, *_args, **_kwargs):
             return False
 
-        def hasMondoRespawned(self):
-            return False
-
         def stumpTapDue(self):
             return False
 
@@ -125,9 +117,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
 
         def closeQuestMenu(self):
             pass
-
-        def finishQuestTaskWatch(self, *_args, **_kwargs):
-            return False
 
         def startQuestTaskWatch(self, *_args, **_kwargs):
             return None
@@ -389,3 +378,50 @@ def test_skipped_mob_is_not_retried_in_same_pass_and_retries_next_pass(monkeypat
     assert [a for a in mob_attempts if a[0] == 1] == [(1, "rhino_beetle", "clover")]
     # Pass 2 clears skippedCalls, so the mob is retried.
     assert (2, "rhino_beetle", "clover") in mob_attempts
+
+
+def test_a_failed_hop_stays_rejoining_until_the_next_one(monkeypatch):
+    import modules.macro as real_macro_module
+    seen = []
+
+    def nightHop(self):
+        seen.append(self.shown)
+        if len(seen) == 3:
+            raise _StopAfterPasses()
+        self.shown = "rejoining"
+
+    run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(
+        monkeypatch, {**_booster_settings(), "macro_mode": "night"}, {})
+    monkeypatch.setattr(real_macro_module.macro, "shown", "", raising=False)
+    monkeypatch.setattr(real_macro_module.macro, "nightHop", nightHop, raising=False)
+    monkeypatch.setattr(real_macro_module.macro, "clear_task_status", lambda self: setattr(self, "shown", ""))
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+    except _StopAfterPasses:
+        pass
+    assert seen == ["", "rejoining", "rejoining"]
+
+
+def test_a_hop_joins_before_anything_looks_at_the_game(monkeypatch):
+    # With Fuzzy Display on and no game open, reading the screen raises and the hop never starts.
+    import modules.macro as real_macro_module
+
+    def hop(name):
+        def run_hop(self):
+            hopped.append(name)
+            raise _StopAfterPasses()
+        run_hop.__name__ = name
+        return run_hop
+
+    hopped = []
+    for mode, name in (("night", "nightHop"), ("vic", "viciousHop")):
+        run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(
+            monkeypatch, {**_booster_settings(), "macro_mode": mode}, {})
+        monkeypatch.setattr(real_macro_module.macro, name, hop(name), raising=False)
+        monkeypatch.setattr(real_macro_module.macro, "clearBlockingPopups",
+                            mock.Mock(side_effect=RuntimeError("no verified game area")))
+        try:
+            macro_loop._run_macro(status, None, update_gui, run, skip_task)
+        except _StopAfterPasses:
+            pass
+    assert hopped == ["nightHop", "viciousHop"]

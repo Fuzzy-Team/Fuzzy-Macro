@@ -1,4 +1,8 @@
+import asyncio
 import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 from hypothesis import given, example, strategies as st
 
@@ -141,6 +145,95 @@ def test_help_alt_sync_field_fits_a_discord_embed_field():
     assert 0 < len(TAD_ALT_SYNC_HELP_SUMMARY) <= 1024
 
 
+@pytest.fixture(name="tasklist_reply")
+def capture_tasklist_reply(monkeypatch):
+    from modules.discord_bot import discordBot
+
+    # Register the real commands without opening a connection or patching Discord's response classes.
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    bots = []
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    status = SimpleNamespace(value="")
+    discordBot.discordBot("offline", run=None, status=status, skipTask=None)
+    command = bots[0].tree.get_command("tasklist")
+
+    def reply(settings, current=""):
+        monkeypatch.setattr(discordBot, "get_cached_settings", lambda: settings)
+        status.value = current
+        send = AsyncMock()
+        asyncio.run(command.callback(SimpleNamespace(response=SimpleNamespace(send_message=send))))
+        send.assert_awaited_once()
+        assert "embed" in send.await_args.kwargs, send.await_args
+        return send.await_args.kwargs["embed"]
+
+    return reply
+
+
+@pytest.mark.parametrize("enabled", [[False, True], [True, False], [True, True]],
+                         ids=["later-enabled", "first-enabled", "both-enabled"])
+def test_tasklist_shows_a_repeated_field_once_if_any_slot_is_enabled(tasklist_reply, enabled):
+    embed = tasklist_reply({
+        "task_priority_order": ["gather_rose"],
+        "fields": ["rose", "rose"],
+        "fields_enabled": enabled,
+    })
+
+    assert embed.description == "⏭️ 1. Gather: Rose"
+    assert {field.name: field.value for field in embed.fields} == {
+        "Macro Mode": "Normal", "Enabled Tasks": "1", "Current": "None", "Next": "Gather: Rose",
+    }
+
+
+@pytest.mark.parametrize("enabled", [[False, False], [False], [False, False, True]],
+                         ids=["both-disabled", "flag-missing", "extra-flag"])
+def test_tasklist_omits_a_repeated_field_with_no_enabled_slot(tasklist_reply, enabled):
+    embed = tasklist_reply({
+        "task_list": ["gather_rose"], "fields": ["rose", "rose"], "fields_enabled": enabled,
+    })
+
+    assert embed.description == "No enabled tasks found for the current configuration."
+
+
+def test_tasklist_keeps_priority_order_and_current_next_markers(tasklist_reply):
+    settings = {
+        "task_list": ["gather_pine_tree", "collect_wealth_clock", "gather_rose", "gather_clover"],
+        "task_queue": ["gather_clover"],
+        "task_priority_order": ["gather_clover"],
+        "fields": ["rose", "clover", "rose", "pine tree"],
+        "fields_enabled": [False, True, True, True],
+        "wealth_clock": True,
+    }
+    embed = tasklist_reply(settings, current="collect_wealth_clock")
+
+    assert embed.description.splitlines() == [
+        "• 1. Gather: Pine Tree", "🟢 2. Collect: Wealth Clock", "⏭️ 3. Gather: Rose", "• 4. Gather: Clover",
+    ]
+
+
+@pytest.mark.parametrize(("mode", "order", "expected"), [
+    ("quest", ["gather_rose", "quest_science_bear", "quest_brown_bear"], "Quest: Science Bear"),
+    ("quest", ["gather_rose"], "Quest: Science Bear"),
+    ("field", ["collect_wealth_clock"], "Gather: Rose"),
+    ("boost", ["collect_wealth_clock", "gather_rose"], "Gather: Rose"),
+    ("bug", ["gather_rose"], "Kill: Ladybug"),
+    ("resources", ["gather_rose", "collect_wealth_clock"], "Collect: Wealth Clock"),
+    ("alt", ["gather_rose"], "Gather: Pine Tree"),
+    ("vic", ["gather_rose"], "Vic Hop"),
+])
+def test_tasklist_keeps_other_modes_selection(tasklist_reply, mode, order, expected):
+    embed = tasklist_reply({
+        "macro_mode": mode,
+        "task_queue": order,
+        "fields": ["rose"],
+        "fields_enabled": [True],
+        "science_bear_quest": True,
+        "ladybug": True,
+        "wealth_clock": True,
+    })
+
+    assert embed.description == f"⏭️ 1. {expected}"
+
+
 @pytest.fixture
 def profile(tmp_path, monkeypatch):
     """An empty profile in a temporary folder, so no test touches the real one."""
@@ -161,6 +254,262 @@ def test_changing_a_gather_slots_field_takes_the_new_fields_settings(profile):
     success, message = _set_gather_slot_field(0, "clover")
     assert success, message
     assert settingsManager.loadGatherEntry(0) == settingsManager.loadFields()["clover"]
+
+
+def switchInTheGatherTab(slot, current, field):
+    settingsManager.setGatherEntryField(slot, field)
+
+
+def switchWithTheDiscordForm(slot, current, field):
+    settingsManager.saveBasicGatherSlot(slot, current, field, True)
+
+
+@pytest.mark.parametrize("switch", [switchInTheGatherTab, switchWithTheDiscordForm])
+def test_a_slot_gets_its_settings_back_when_it_returns_to_a_field(profile, switch):
+    """Changing the field and back again put the slot on the field's defaults."""
+    settingsManager.saveProfileSetting("fields", ["sunflower", "sunflower"])
+    edited = {**settingsManager.loadGatherEntry(0), "shape": "bowl", "width": 3}
+    settingsManager.saveGatherEntry(0, "sunflower", edited)
+    edited = settingsManager.loadGatherEntry(0)
+    switch(0, "sunflower", "dandelion")
+    # a field the slot has no settings of its own for still starts from the defaults
+    assert settingsManager.loadGatherEntry(0) == settingsManager.loadFields()["dandelion"]
+    settingsManager.saveGatherEntry(0, "dandelion", {**settingsManager.loadGatherEntry(0), "mins": 12})
+    settingsManager._macro_profile_store = None  # as after a restart
+    switch(0, "dandelion", "sunflower")
+    assert settingsManager.loadGatherEntry(0) == edited
+    assert (edited["shape"], edited["width"]) == ("bowl", 3)
+    switch(0, "sunflower", "dandelion")
+    assert settingsManager.loadGatherEntry(0)["mins"] == 12
+    # each slot has its own, and the field's defaults are not touched
+    switch(1, "sunflower", "dandelion")
+    assert settingsManager.loadGatherEntry(1) == settingsManager.loadFields()["dandelion"]
+    switch(1, "dandelion", "sunflower")
+    assert settingsManager.loadGatherEntry(1) == settingsManager.loadFields()["sunflower"]
+
+
+def test_a_slot_that_was_never_edited_takes_the_fields_new_defaults(profile):
+    for field in ("rose", "clover"):
+        settingsManager.setGatherEntryField(0, field)
+    settingsManager.saveField("rose", {**settingsManager.loadFields()["rose"], "mins": 33})
+    settingsManager.setGatherEntryField(0, "rose")
+    assert settingsManager.loadGatherEntry(0)["mins"] == 33
+
+
+def switchWithoutChangingAnything(slot, current, field):
+    settingsManager.saveGatherEntry(slot, current, settingsManager.loadGatherEntry(slot))
+    settingsManager.setGatherEntryField(slot, field)
+
+
+@pytest.mark.parametrize("switch", [switchInTheGatherTab, switchWithTheDiscordForm, switchWithoutChangingAnything])
+def test_a_slot_that_was_never_edited_follows_defaults_changed_while_it_is_in_the_field(profile, switch):
+    settingsManager.setGatherEntryField(0, "clover")
+    settingsManager.updateGatherEntries("clover", {"goo": True})
+    settingsManager.saveField("clover", {**settingsManager.loadFields()["clover"], "mins": 33})
+    switch(0, "clover", "rose")
+    switch(0, "rose", "clover")
+    assert settingsManager.loadGatherEntry(0) == settingsManager.loadFields()["clover"]
+    assert settingsManager.loadGatherEntry(0)["mins"] == 33
+
+
+def test_an_edited_slot_keeps_its_settings_when_the_defaults_change(profile):
+    settingsManager.setGatherEntryField(0, "clover")
+    settingsManager.updateGatherEntrySetting(0, "clover", "mins", 12)
+    settingsManager.updateGatherEntries("clover", {"goo": True})
+    settingsManager.saveField("clover", {**settingsManager.loadFields()["clover"], "mins": 33})
+    for field in ("rose", "clover", "rose", "clover"):
+        settingsManager.setGatherEntryField(0, field)
+    entry = settingsManager.loadGatherEntry(0)
+    assert entry["mins"] == 12 and entry["goo"] is True
+    # setting it to the field's settings again undoes the edit
+    settingsManager.saveGatherEntry(0, "clover", settingsManager.loadFields()["clover"])
+    settingsManager.saveField("clover", {**settingsManager.loadFields()["clover"], "mins": 44})
+    for field in ("rose", "clover"):
+        settingsManager.setGatherEntryField(0, field)
+    assert settingsManager.loadGatherEntry(0)["mins"] == 44
+
+
+def test_edits_made_before_they_were_recorded_are_kept(profile, tmp_path):
+    settingsManager.saveProfileSetting("fields", ["rose", "rose"])
+    for slot in (0, 1):
+        settingsManager.resetGatherEntry(slot, "rose", settingsManager.loadFields()["rose"])
+    settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 77})
+    folder = tmp_path / "profiles" / "test"
+    lines = (folder / "settings.txt").read_text(encoding="utf-8").splitlines()
+    (folder / "settings.txt").write_text(
+        "\n".join(line for line in lines if not line.startswith("fields_remembered=")), encoding="utf-8")
+    (folder / ".migration_version").write_text("5", encoding="utf-8")
+    settingsManager._macro_profile_store = None
+    settingsManager.initializeMacroProfile("test")
+    settingsManager.saveField("rose", {**settingsManager.loadFields()["rose"], "mins": 33})
+    for slot, mins in ((0, 77), (1, 33)):
+        for field in ("clover", "rose"):
+            settingsManager.setGatherEntryField(slot, field)
+        assert settingsManager.loadGatherEntry(slot)["mins"] == mins
+
+
+def leaveAndReturn(slot, field):
+    settingsManager.setGatherEntryField(slot, "bamboo")
+    settingsManager.setGatherEntryField(slot, field)
+    return settingsManager.loadGatherEntry(slot)["mins"]
+
+
+def test_saving_an_unchanged_gather_form_is_not_an_edit(profile):
+    """The page sends pixel for the default Pixel."""
+    settingsManager.setGatherEntryField(0, "clover")
+    form = {**settingsManager.loadGatherEntry(0), "pine_dupe_detection": "pixel"}
+    settingsManager.saveGatherEntry(0, "clover", form)
+    settingsManager.saveField("clover", {**settingsManager.loadFields()["clover"], "mins": 33})
+    assert leaveAndReturn(0, "clover") == 33
+
+
+def test_a_leftover_key_the_page_does_not_send_is_not_an_edit(profile):
+    def save(**changes):
+        form = {**settingsManager.loadGatherEntry(0), **changes}
+        form.pop("leftover", None)
+        settingsManager.saveGatherEntry(0, "clover", form)
+
+    def setDefaults(mins):
+        settingsManager.saveField("clover", {**settingsManager.loadFields()["clover"], "mins": mins, "leftover": "light"})
+
+    setDefaults(8)
+    settingsManager.setGatherEntryField(0, "clover")
+    assert settingsManager.loadGatherEntry(0)["leftover"] == "light"
+    save()  # unchanged
+    setDefaults(33)
+    assert leaveAndReturn(0, "clover") == 33
+    save(mins=77)
+    assert leaveAndReturn(0, "clover") == 77
+    save(mins=33)  # changed back
+    setDefaults(44)
+    assert leaveAndReturn(0, "clover") == 44
+    save(new_setting="on")  # a key the slot did not have yet
+    setDefaults(55)
+    assert leaveAndReturn(0, "clover") == 44
+    assert settingsManager.loadGatherEntry(0)["new_setting"] == "on"
+
+
+def test_a_leftover_key_in_an_older_profile_is_not_an_edit(profile):
+    store = settingsManager._getMacroProfileStore()
+    clover = settingsManager.loadFields()["clover"]
+    settings = {"fields": ["clover", "clover"], "fields_settings": [clover, {**clover, "mins": 77}]}
+    store._migrate_edited_gather_entries(settings, {}, {"clover": {**clover, "leftover": "light"}})
+    assert settings["fields_remembered"] == [{}, {"clover": {}}]
+
+
+def test_a_pattern_that_differs_only_in_case_is_an_edit(profile):
+    settingsManager.saveField("pine tree", {**settingsManager.loadFields()["pine tree"], "shape": "pineskirt"})
+    settingsManager.setGatherEntryField(0, "rose")
+    settingsManager.setGatherEntryField(0, "pine tree")
+    settingsManager.updateGatherEntrySetting(0, "pine tree", "shape", "PineSkirt")
+    leaveAndReturn(0, "pine tree")
+    assert settingsManager.loadGatherEntry(0)["shape"] == "PineSkirt"
+
+
+def test_an_unchanged_save_keeps_what_the_slot_remembers(profile):
+    settingsManager.setGatherEntryField(0, "rose")
+    settingsManager.updateGatherEntrySetting(0, "rose", "mins", 77)
+    for field in ("clover", "rose"):  # Alt Sync puts the slot on the field's settings
+        settingsManager.setGatherEntryField(0, field, restore=False)
+    entry = settingsManager.loadGatherEntry(0)
+    settingsManager.saveBasicGatherSlot(0, "rose", "rose", False, shift_lock=entry["shift_lock"],
+                                        field_drift_compensation=entry["field_drift_compensation"])
+    assert leaveAndReturn(0, "rose") == 77
+
+
+def test_an_unchanged_save_after_save_as_field_defaults_keeps_the_edit(profile):
+    settingsManager.setGatherEntryField(0, "rose")
+    settingsManager.updateGatherEntrySetting(0, "rose", "mins", 77)
+    settingsManager.saveField("rose", settingsManager.loadGatherEntry(0))
+    settingsManager.saveGatherEntry(0, "rose", settingsManager.loadGatherEntry(0))
+    settingsManager.saveField("rose", {**settingsManager.loadFields()["rose"], "mins": 33})
+    assert leaveAndReturn(0, "rose") == 77
+
+
+def test_changing_a_setting_and_back_is_not_an_edit(profile):
+    settingsManager.setGatherEntryField(0, "clover")
+    mins = settingsManager.loadGatherEntry(0)["mins"]
+    for value in (77, mins):
+        settingsManager.saveGatherEntry(0, "clover", {**settingsManager.loadGatherEntry(0), "mins": value})
+    settingsManager.saveField("clover", {**settingsManager.loadFields()["clover"], "mins": 33})
+    assert leaveAndReturn(0, "clover") == 33
+
+
+@pytest.mark.parametrize("change", [lambda: settingsManager.addGatherEntry(),
+                                    lambda: settingsManager.removeGatherEntry(1, "clover")])
+def test_adding_or_removing_a_slot_keeps_an_edit_saved_at_the_same_moment(profile, monkeypatch, change):
+    settingsManager.saveProfileSetting("fields", ["clover", "clover", "rose", "rose"])
+    settingsManager.setGatherEntryField(2, "rose")
+    store = settingsManager._getMacroProfileStore()
+    apply_changes = store.apply_changes
+
+    def edit_first(*args):
+        monkeypatch.setattr(store, "apply_changes", apply_changes)
+        settingsManager.updateGatherEntrySetting(2, "rose", "mins", 77)
+        return apply_changes(*args)
+
+    monkeypatch.setattr(store, "apply_changes", edit_first)
+    count = change()
+    saved = settingsManager.loadSettings()
+    assert count == len(saved["fields"]) == len(saved["fields_enabled"]) == len(saved["fields_settings"])
+    slot = 2 if count == 5 else 1
+    assert settingsManager.loadGatherEntry(slot)["mins"] == 77
+    assert leaveAndReturn(slot, "rose") == 77
+
+
+def test_an_added_slot_starts_from_the_fields_settings(profile):
+    settingsManager.saveField("pine tree", {**settingsManager.loadFields()["pine tree"], "mins": 33})
+    index = settingsManager.addGatherEntry() - 1
+    assert settingsManager.loadGatherEntry(index) == settingsManager.loadFields()["pine tree"]
+    assert settingsManager.loadSettings()["fields_enabled"][index] is False
+
+
+def test_removing_a_slot_is_refused_if_it_moved_or_too_few_would_be_left(profile):
+    settingsManager.saveProfileSetting("fields", ["rose", "clover", "bamboo", "rose"])
+    with pytest.raises(settingsManager.MacroProfileError):
+        settingsManager.removeGatherEntry(0, "clover")
+    assert settingsManager.removeGatherEntry(0, "rose") == 3
+    with pytest.raises(settingsManager.MacroProfileError):
+        settingsManager.removeGatherEntry(0, "clover")
+    assert settingsManager.loadSettings()["fields"] == ["clover", "bamboo", "rose"]
+
+
+@pytest.mark.parametrize("remembered", ["[None]", "[{'clover': None}]", "[3]", "{'rose': 1}", "[{}]"])
+def test_a_damaged_or_short_remembered_list_is_repaired(profile, tmp_path, remembered):
+    settingsManager.saveProfileSetting("fields", ["rose", "rose"])
+    for slot in (0, 1):
+        settingsManager.resetGatherEntry(slot, "rose", {**settingsManager.loadFields()["rose"], "mins": 77})
+    folder = tmp_path / "profiles" / "test"
+    lines = (folder / "settings.txt").read_text(encoding="utf-8").splitlines()
+    (folder / "settings.txt").write_text("\n".join(
+        f"fields_remembered={remembered}" if line.startswith("fields_remembered=") else line for line in lines),
+        encoding="utf-8")
+    (folder / ".migration_version").unlink()  # an imported profile runs every migration
+    settingsManager._macro_profile_store = None
+    settingsManager.initializeMacroProfile("test")
+    assert leaveAndReturn(0, "clover") == settingsManager.loadFields()["clover"]["mins"]
+    assert leaveAndReturn(1, "rose") == 77
+
+
+def test_alt_sync_uses_the_fields_settings_and_keeps_the_slots_own(profile):
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 77})
+    for field in ("clover", "rose"):
+        settingsManager.setGatherEntryField(0, field, restore=False)
+        assert settingsManager.loadGatherEntry(0) == settingsManager.loadFields()[field]
+    settingsManager.setGatherEntryField(0, "clover")
+    settingsManager.setGatherEntryField(0, "rose")
+    assert settingsManager.loadGatherEntry(0)["mins"] == 77
+
+
+def test_a_change_to_every_slot_in_a_field_reaches_the_remembered_ones(profile):
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 77, "goo": False})
+    settingsManager.setGatherEntryField(0, "clover")
+    settingsManager.updateGatherEntries("rose", {"goo": True})
+    settingsManager.setGatherEntryField(0, "rose")
+    entry = settingsManager.loadGatherEntry(0)
+    assert entry["goo"] is True and entry["mins"] == 77
 
 
 def test_a_gather_slot_past_the_end_of_the_list_can_be_set(profile):
@@ -362,59 +711,108 @@ def test_field_picker_refuses_a_slot_that_moved_and_extends_placeholders_safely(
     assert len(saved["fields"]) == len(saved["fields_enabled"]) == len(saved["fields_settings"]) == 5
 
 
-def test_save_slot_field_setting_does_not_recreate_removed_slot(profile):
-    """Editing a slot that was removed on desktop must fail without appending a phantom sunflower slot."""
+def _save_slot_field_setting(get_cached_settings, get_field_slots):
+    """The bot's nested _save_slot_field_setting, with its neighbours replaced."""
     import ast
-    import os
     from pathlib import Path
     from typing import Optional, Tuple
 
+    from modules.discord_bot import discordBot
+
+    fn_node = next(n for n in ast.walk(ast.parse(Path(discordBot.__file__).read_text(encoding="utf-8")))
+                   if isinstance(n, ast.FunctionDef) and n.name == "_save_slot_field_setting")
+    ns = {
+        "Optional": Optional, "Tuple": Tuple, "settingsManager": settingsManager,
+        "get_cached_settings": get_cached_settings, "_get_field_slots": get_field_slots,
+        "clear_settings_cache": lambda: None, "_refresh_app": lambda: None,
+    }
+    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), discordBot.__file__, "exec"), ns)
+    return ns["_save_slot_field_setting"]
+
+
+def test_save_slot_field_setting_does_not_recreate_removed_slot(profile):
+    """Editing a slot that was removed on desktop must fail without appending a phantom sunflower slot."""
     settingsManager.saveProfileSetting("fields", ["rose", "clover"])
     settingsManager.saveProfileSetting("fields_enabled", [True, True])
     cached = {"fields": ["rose", "clover", "pine tree"], "fields_enabled": [True, True, True]}
 
-    bot_path = os.path.join(os.path.dirname(__file__), "..", "src", "modules", "discord_bot", "discordBot.py")
-    tree = ast.parse(Path(bot_path).read_text(encoding="utf-8"))
-    fn_node = next(
-        (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_save_slot_field_setting"),
-        None,
-    )
-    assert fn_node is not None
-    ns = {
-        "Optional": Optional,
-        "Tuple": Tuple,
-        "settingsManager": settingsManager,
-        "get_cached_settings": lambda: dict(cached),
-        "_get_field_slots": lambda s: (
-            list(s["fields"]) + ["sunflower"] * max(0, 3 - len(s["fields"])),
-            list(s["fields_enabled"]) + [False] * max(0, 3 - len(s["fields_enabled"])),
-        ),
-        "clear_settings_cache": lambda: None,
-    }
-    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), bot_path, "exec"), ns)
+    save = _save_slot_field_setting(
+        lambda: dict(cached),
+        lambda s: (list(s["fields"]) + ["sunflower"] * max(0, 3 - len(s["fields"])),
+                   list(s["fields_enabled"]) + [False] * max(0, 3 - len(s["fields_enabled"]))))
 
-    ok, msg = ns["_save_slot_field_setting"](2, "shift_lock", True)
+    ok, msg = save(2, "shift_lock", True)
     assert not ok and "no longer pine tree" in msg
     assert settingsManager.loadSettings()["fields"] == ["rose", "clover"]
 
     # An untouched placeholder slot beyond cached fields still extends cleanly.
     cached["fields"] = ["rose", "clover"]
     cached["fields_enabled"] = [True, True]
-    ok, _ = ns["_save_slot_field_setting"](2, "shift_lock", True)
+    ok, _ = save(2, "shift_lock", True)
     assert ok
     assert settingsManager.loadSettings()["fields"] == ["rose", "clover", "sunflower"]
     assert settingsManager.loadGatherEntry(2)["shift_lock"] is True
 
 
+@pytest.fixture
+def gather_panel(profile, monkeypatch):
+    """The real gather panel for slot 1, opened through /settings. No connection is made."""
+    from modules.discord_bot import discordBot
+
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    bots = []
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    settingsManager.saveProfileSetting("fields", ["rose", "rose", "rose"])
+    discordBot.clear_settings_cache()
+    discordBot.discordBot("offline", run=None, status=SimpleNamespace(value=""), skipTask=None)
+
+    def interact(callback):
+        response = SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock(), is_done=lambda: False)
+        discordBot.clear_settings_cache()
+        asyncio.run(callback(SimpleNamespace(user=SimpleNamespace(id=1), channel_id=None, message=None, response=response)))
+        return response
+
+    def choose(view, placeholder, value):
+        select = next(item for item in view.children if getattr(item, "placeholder", None) == placeholder)
+        monkeypatch.setattr(type(select), "values", [value])
+        return interact(select.callback).edit_message.await_args.kwargs["view"]
+
+    def panel(section):
+        # Views need a running loop to be made, so each step runs as its own interaction.
+        home = interact(bots[0].tree.get_command("settings").callback).send_message.await_args.kwargs["view"]
+        return choose(choose(home, "Choose a settings category", "fields"), "Choose field section", section)
+
+    yield SimpleNamespace(choose=choose, panel=panel)
+    discordBot.clear_settings_cache()
+
+
+SELECTS = [
+    ("until", "Return method", "rejoin", "return", "rejoin"),
+    ("start", "Start location", "upper right", "start_location", "upper right"),
+    ("start", "Start distance", "9", "distance", 9),
+    ("pattern", "Pattern dropdown value", "e_lol", "shape", "e_lol"),
+]
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["same-field", "field-changed"])
+@pytest.mark.parametrize("section,placeholder,picked,setting,saved", SELECTS, ids=[select[3] for select in SELECTS])
+def test_a_gather_dropdown_only_saves_to_the_field_it_was_opened_for(gather_panel, moved, section, placeholder, picked, setting, saved):
+    """Changing the slot's field in the GUI while the menu was open put the choice on the new field."""
+    view = gather_panel.panel(section)
+    if moved:
+        settingsManager.setGatherEntryField(0, "clover")
+    before = settingsManager.loadGatherEntry(0)
+    assert before[setting] != saved
+    gather_panel.choose(view, placeholder, picked)
+    after = settingsManager.loadGatherEntry(0)
+    assert after == before if moved else after[setting] == saved
+
+
 def test_placeholder_setting_update_leaves_nothing_behind_on_a_corrupt_fields_file(profile):
     """The sunflower placeholder was saved before the setting update was refused for an unreadable
     fields.txt, so a failed update left an extra slot behind. Both now land in one refused save."""
-    import ast
     import os
-    from pathlib import Path
-    from typing import Optional, Tuple
 
-    from modules.discord_bot import discordBot
     from modules.misc.macro_profile import MacroProfileError
 
     settingsManager.saveProfileSetting("fields", ["rose"])
@@ -434,17 +832,10 @@ def test_placeholder_setting_update_leaves_nothing_behind_on_a_corrupt_fields_fi
     assert settingsManager.loadSettings()["fields"] == ["rose"]
 
     # The Discord helper reports the refusal and leaves the list untouched as well.
-    bot_path = Path(discordBot.__file__)
-    fn_node = next(n for n in ast.walk(ast.parse(bot_path.read_text(encoding="utf-8")))
-                   if isinstance(n, ast.FunctionDef) and n.name == "_save_slot_field_setting")
-    ns = {
-        "Optional": Optional, "Tuple": Tuple, "settingsManager": settingsManager,
-        "get_cached_settings": lambda: {"fields": ["rose"], "fields_enabled": [True]},
-        "_get_field_slots": lambda s: (["rose", "sunflower", "sunflower"], [True, False, False]),
-        "clear_settings_cache": lambda: None,
-    }
-    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), str(bot_path), "exec"), ns)
-    ok, message = ns["_save_slot_field_setting"](2, "shift_lock", True)
+    save = _save_slot_field_setting(
+        lambda: {"fields": ["rose"], "fields_enabled": [True]},
+        lambda s: (["rose", "sunflower", "sunflower"], [True, False, False]))
+    ok, message = save(2, "shift_lock", True)
     assert not ok and "Cannot save" in message
     assert settingsManager.loadSettings()["fields"] == ["rose"]
 
@@ -700,6 +1091,7 @@ def _runBotMessage(monkeypatch, error, image, send):
     module.discordBot("token", None, None, None, discord_message_queue=queue)
     asyncio.run(drain())
     assert queue.empty()
+    return queue
 
 
 def test_a_refused_message_goes_through_the_webhook_without_holding_up_the_queue(monkeypatch, tmp_path):
@@ -735,3 +1127,105 @@ def test_a_timeout_is_not_resent(monkeypatch, tmp_path):
     sent = []
     _runBotMessage(monkeypatch, asyncio.TimeoutError(), tmp_path / "gone.png", lambda *args: sent.append(args))
     assert sent == []
+
+
+def test_macromode_refreshes_the_app(monkeypatch):
+    """The command called a web UI function from the bot's own process, where no page is connected."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from modules.discord_bot import discordBot
+
+    bots, saved = [], []
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda self, _token: bots.append(self))
+    monkeypatch.setattr(discordBot, "update_setting", lambda key, value: saved.append((key, value)) or (True, "ok"))
+    updateGUI = SimpleNamespace(value=0)
+    discordBot.discordBot("token", None, None, None, updateGUI=updateGUI)
+    interaction = MagicMock()
+    interaction.response.send_message = AsyncMock()
+
+    asyncio.run(bots[0].tree.get_command("macromode").callback(interaction, "field"))
+
+    assert saved == [("macro_mode", "field")]
+    assert updateGUI.value == 1
+
+
+def test_a_closing_app_waits_for_the_fallback_webhook(monkeypatch, tmp_path):
+    import threading
+    import discord
+
+    image = tmp_path / "report.png"
+    image.write_bytes(b"png")
+    release = threading.Event()
+    refusal = discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "Missing Access")
+    queue = _runBotMessage(monkeypatch, refusal, image, lambda *args: release.wait(10))
+    assert queue.unfinished_tasks == 1  # the app's join() is still waiting
+    release.set()
+    waiting = threading.Thread(target=queue.join, daemon=True)
+    waiting.start()
+    waiting.join(10)
+    assert queue.unfinished_tasks == 0
+
+
+@pytest.fixture
+def discord_app(profile, monkeypatch):
+    """The bot's commands and settings panel on a real profile, with the app's refresh request. No connection is made."""
+    from modules.discord_bot import discordBot
+
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    bots, updateGUI = [], SimpleNamespace(value=0)
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    discordBot.clear_settings_cache()
+    discordBot.discordBot("offline", run=None, status=SimpleNamespace(value=""), skipTask=None, updateGUI=updateGUI)
+
+    def interact(callback, *args):
+        response = SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock(), is_done=lambda: False)
+        asyncio.run(callback(SimpleNamespace(user=SimpleNamespace(id=1), channel_id=None, message=None, response=response), *args))
+        return response
+
+    def choose(view, placeholder, *values):
+        select = next(item for item in view.children if getattr(item, "placeholder", None) == placeholder)
+        monkeypatch.setattr(type(select), "values", list(values))
+        return interact(select.callback).edit_message.await_args.kwargs["view"]
+
+    yield SimpleNamespace(command=lambda name, *args: interact(bots[0].tree.get_command(name).callback, *args),
+                          choose=choose, interact=interact, updateGUI=updateGUI)
+    discordBot.clear_settings_cache()
+
+
+@pytest.mark.parametrize("command", [
+    ("quest", "polar_bear", "true"), ("collectible", "glue", "true"), ("mob", "ladybug", "true"),
+    ("field", "rose", "true"), ("swapfield", "rose", "clover"), ("enablegoo", "rose"), ("disablegoo", "rose"),
+    ("privateserver", "https://www.roblox.com/share?code=1&type=Server"),
+], ids=lambda command: command[0])
+@pytest.mark.parametrize("save_fails", [False, True], ids=["saved", "failed"])
+def test_a_setting_changed_from_discord_shows_in_the_app(discord_app, monkeypatch, command, save_fails):
+    """The app kept the old switch, because these commands never asked it to refresh."""
+    settingsManager.saveProfileSetting("fields", ["rose", "rose", "rose"])
+    if save_fails:
+        def fail(*args, **kwargs):
+            raise OSError("disk full")
+        monkeypatch.setattr(settingsManager, "saveGeneralSetting", fail)
+        monkeypatch.setattr(settingsManager, "setGatherEntryField", fail)
+        monkeypatch.setattr(settingsManager, "updateGatherEntries", fail)
+    discord_app.command(*command)
+    assert discord_app.updateGUI.value == (0 if save_fails else 1)
+
+
+def test_the_settings_panel_refreshes_the_app(discord_app):
+    home = discord_app.command("settings").send_message.await_args.kwargs["view"]
+    pages = {}
+    for page in ("fields", "quests", "utility"):
+        pages[page] = discord_app.choose(home, "Choose a settings category", page)
+    assert discord_app.updateGUI.value == 0
+    start = discord_app.choose(pages["fields"], "Choose field section", "start")
+    for view, choice in [
+        (pages["quests"], ("Select enabled quests", "polar_bear_quest")),
+        (pages["utility"], ("Select enabled utility tasks", "blender")),
+        (start, ("Start distance", "9")),
+        (pages["fields"], ("Set field", "clover")),
+    ]:
+        discord_app.updateGUI.value = 0
+        discord_app.choose(view, *choice)
+        assert discord_app.updateGUI.value == 1, choice

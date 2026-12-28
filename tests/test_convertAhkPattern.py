@@ -1,6 +1,8 @@
 import re
 import threading
+from pathlib import Path
 
+import pytest
 from hypothesis import example, given, strategies as st
 
 from modules.submacros.convertAhkPattern import ahkPatternToPython, convertSleep
@@ -56,3 +58,32 @@ def test_send_key_with_count_presses_that_many_times(key, n):
     """A Send key with a count must press exactly that many times."""
     out = _convert("Send {" + key + " " + str(n) + "}")
     assert out.count(f'self.keyboard.press("{key}")') == n
+
+
+@pytest.mark.parametrize("header, count", [
+    ("loop reps {", 4), ("Loop, %reps% {", 4), ("loop % reps * 2 {", 8), ("loop, %size2% {", 5),
+    ("Loop, % nsweeps {", 3), ("loop % (reps > 9) ? 1 : 2 {", 2), ("loop 3 {", 3), ("Loop(3) {", 3), ("loop 0 {", 0),
+])
+def test_a_loop_runs_its_count_with_a_index_from_one(header, count):
+    """Counts other than a number or reps became a wrong number or stayed as AHK, and A_Index started at 0."""
+    seen = []
+    code = _convert(header + "\nseen.append(A_Index)\n}")
+    exec(code, {"width": 4, "size2": 5.0, "nsweeps": 3, "seen": seen})
+    assert seen == list(range(1, count + 1))
+
+
+@pytest.mark.parametrize("line", ["loop := 3", "loopCount := 3"])
+def test_a_variable_named_loop_is_not_a_loop(line):
+    assert "for " not in _convert(line)
+
+
+def test_auryn_moves_at_width_one():
+    """The shipped copy counted from 0, so its first lap had no length."""
+    from unittest.mock import MagicMock
+
+    pattern = Path(__file__).parents[1] / "settings/defaults/patterns/auryn.py"
+    keys = {name: name for name in ("tcfbkey", "afcfbkey", "tclrkey", "afclrkey")}
+    macro = MagicMock()
+    exec(pattern.read_text(encoding="utf-8"), {"self": macro, "sleep": MagicMock(), "width": 1, "size": 1, **keys})
+    walks = [call.args[0] for call in macro.keyboard.tileWait.call_args_list]
+    assert walks and min(walks) > 0

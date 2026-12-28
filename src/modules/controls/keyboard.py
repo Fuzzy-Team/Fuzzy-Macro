@@ -6,7 +6,8 @@ import sys
 import threading
 import time
 from typing import TYPE_CHECKING
-from modules.controls.sleep import check_run_state, is_paused, is_stopped, wait_while_paused
+import modules.controls.sleep as sleepModule
+from modules.controls.sleep import begin_walk_step, check_run_state, is_paused, is_stopped, raise_if_walk_blocked, wait_while_paused, walk_on_hold
 
 if TYPE_CHECKING:
     from modules.submacros.hasteCompensation import HasteCompensationRevamped
@@ -46,6 +47,17 @@ if sys.platform.startswith("linux"):
 #keys currently held down through keyboard.keyDown, so a pause can let go of them and press them again
 _held = []
 
+#Shift presses that reached the game, so a cleanup after Stop knows whether there is one to undo
+_shiftPresses = 0
+
+def shiftPresses():
+    return _shiftPresses
+
+def _sendDown(k, pause):
+    global _shiftPresses
+    keys.keyDown(k, _pause=pause)
+    _shiftPresses += k == "shift"
+
 #walks re-plan the distance left this often, from the latest movespeed
 WALK_TICK = 0.01
 #the movespeed thread stops once no walk has asked for the speed for this long
@@ -53,34 +65,44 @@ SPEED_IDLE_SECONDS = 1
 SPEED_POLL_SECONDS = 0.1
 
 
+def _noteKeyChange(key):
+    check = sleepModule.walkCheck  # another thread may clear it in between
+    if check:
+        check.keysChanged(key)
+
+
 def _pausePoint(beforeResume=None):
     """Release the held keys, wait for resume, then press them again. beforeResume() runs just before the press.
     Returns the seconds spent paused so the caller can push its deadline back by that much."""
     start = time.perf_counter()
     held = list(_held)
-    for k in held:
-        keys.keyUp(k, _pause=False)
-    if not wait_while_paused():
-        if virtual_display.active(): virtual_display.state(require_window=True)
-        if beforeResume: beforeResume()
-        # Stop can arrive during window validation on resume.
-        if not is_stopped():
-            for k in held:
-                keys.keyDown(k, _pause=False)
+    with walk_on_hold():
+        for k in held:
+            keys.keyUp(k, _pause=False)
+        if not wait_while_paused():
+            if beforeResume: beforeResume()
+            # Stop can arrive during window validation on resume.
+            if virtual_display.input_allowed("key") and not is_stopped():
+                for k in list(_held): # as it is now, not as it was before the wait
+                    _sendDown(k, False)
     return time.perf_counter() - start
 
 
-def _holdFor(duration, until=None):
+def _holdFor(duration, until=None, walkStep=True):
     """Sleep while the keys stay held, pausing and stopping promptly. Time spent paused doesn't count.
-    until() is checked every 10 ms and ends the wait early when it returns True."""
+    until() is checked every 10 ms and ends the wait early when it returns True.
+    walkStep=False is for a key press, which can happen in the middle of a walk without being a step of it."""
     end = time.perf_counter() + duration
+    if walkStep:
+        begin_walk_step(duration)
     while True:
         stopped, paused = check_run_state()
         if stopped:
             return
-        if paused:
+        if paused or virtual_display.stalled():
             end += _pausePoint()
             continue  # Stop may have been requested while waiting; don't run until().
+        raise_if_walk_blocked()
         if until and until():
             return
         remaining = end - time.perf_counter()
@@ -134,16 +156,18 @@ class keyboard:
         last = time.perf_counter()
         speed = self.currentSpeed()
         total = distance
+        begin_walk_step(distance)
         while distance > 0:
             stopped, paused = check_run_state()
             if stopped:
                 return False
-            if paused:
+            if paused or virtual_display.stalled():
                 #a long pause ends the movespeed thread, so the next read waits on the screen: do that with the keys up
                 last += _pausePoint(self.currentSpeed)
                 if on_progress:
                     on_progress(1 - distance / total)
                 continue
+            raise_if_walk_blocked()
             if until and until():
                 return False
             #a speed of zero would never get there
@@ -194,42 +218,57 @@ class keyboard:
 
     @staticmethod
     # press through the platform key backend (pyautogui on macOS and Linux, pydirectinput on Windows)
-    def pagPress(k):
-        if virtual_display.active(): virtual_display.state(require_window=True)
-        keys.press(k)
+    def pagPress(k, allowed=None):
+        if not virtual_display.input_allowed("key") or (allowed is not None and not allowed()):
+            return False
+        if allowed is None:
+            keys.press(k)
+        else:
+            # keys.press adds about 0.3 s of pauses on Windows, which would stretch the caller's own spacing
+            try:
+                keys.keyDown(k, _pause=False)
+                time.sleep(0.03)
+            finally:
+                keys.keyUp(k, _pause=False)
+        return True
     @staticmethod
-    def keyDown(k, pause = True):
-        if virtual_display.active(): virtual_display.state(require_window=True)
+    def keyDown(k, pause = True, kind = "key"):
+        if not virtual_display.input_allowed(kind):
+            if is_paused() and k not in _held:
+                _held.append(k) #resume presses it with the other held keys
+            return
         #for some reason, the function key is sometimes held down, causing it to open the dock or enable dictation
         if sys.platform == "darwin":
             keyboard.keyUp('fn', False)
         if k not in _held:
             _held.append(k)
-        keys.keyDown(k, _pause = pause)
+            _noteKeyChange(k)
+        _sendDown(k, pause)
 
     @staticmethod
     def keyUp(k, pause = True):
         if k in _held:
             _held.remove(k)
+            _noteKeyChange(k)
         keys.keyUp(k, _pause = pause)
 
-    #pyautogui without the pause
-    def press(self,key, delay = 0.02):
+    def press(self,key, delay = 0.02, cleanup = False, walkStep = False):
         try:
-            keyboard.keyDown(key, False)
-            _holdFor(delay)
+            keyboard.keyDown(key, False, "cleanup" if cleanup else "key")
+            _holdFor(delay, walkStep=walkStep)
         finally:
             keyboard.keyUp(key, False)
 
     def write(self, text, interval = 0.1):
-        if virtual_display.active(): virtual_display.state(require_window=True)
+        if not virtual_display.input_allowed("key"):
+            return
         if sys.platform.startswith("linux"):
             linux_input.type_text(text, interval)
             return
         pag.typewrite(text, interval)
-    #pyautogui with the pause
     def slowPress(self,k):
-        if virtual_display.active(): virtual_display.state(require_window=True)
+        if not virtual_display.input_allowed("key"):
+            return
         keys.keyDown(k)
         time.sleep(0.08)
         keys.keyUp(k)
@@ -253,7 +292,7 @@ class keyboard:
             stopped, paused = check_run_state()
             if stopped:
                 break
-            if paused:
+            if paused or virtual_display.stalled():
                 elapsed = _pausePoint()
                 st += elapsed
                 prevTime += elapsed
@@ -286,7 +325,7 @@ class keyboard:
             finally:
                 self.keyUp(key, False)
         else:
-            self.press(key,(tiles/8.3)*28/self.ws)
+            self.press(key,(tiles/8.3)*28/self.ws, walkStep=True)
 
     def multiTileWalk(self, keys, tiles, applyHaste = True):
         key_list = list(keys)

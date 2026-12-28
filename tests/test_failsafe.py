@@ -16,13 +16,7 @@ def test_input_modules_turn_off_the_pyautogui_failsafe():
 
 
 def test_macos_close_forces_only_the_app_that_ignored_quit():
-    import ast
-    from pathlib import Path
     from types import SimpleNamespace
-
-    source = Path('modules/misc/appManager.py').read_text()
-    function = next(node for node in ast.parse(source).body
-                    if isinstance(node, ast.FunctionDef) and node.name == 'closeApp')
 
     class App:
         def __init__(self, name):
@@ -52,21 +46,21 @@ def test_macos_close_forces_only_the_app_that_ignored_quit():
                                       run=lambda *a, **k: None, DEVNULL=-3),
         'time': SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep),
     }
-    exec(compile(ast.Module(body=[function], type_ignores=[]), source, 'exec'), namespace)
-    namespace['closeApp']('Roblox')
+    closeApp = _app_manager_function('closeApp', **namespace)
+    closeApp('Roblox')
     assert roblox.forced
     assert not other.forced
     assert 10 <= clock[0] < 11
 
     roblox.forced = False
-    namespace['closeApp']('Roblox')
+    closeApp('Roblox')
     assert not roblox.forced
 
     import pytest
     roblox.terminated = False
     roblox.forceTerminate = lambda: False
     with pytest.raises(RuntimeError, match='did not exit'):
-        namespace['closeApp']('Roblox')
+        closeApp('Roblox')
     assert clock[0] < 27
 
 

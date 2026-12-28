@@ -8,9 +8,21 @@ import threading
 from datetime import datetime
 import re
 
-from .macro_profile import MacroProfileError, MacroProfileStore, MacroProfileValidationError, readFile, replaceFile
+from .macro_profile import (
+    MacroProfileError,
+    MacroProfileStore,
+    MacroProfileValidationError,
+    format_settings,
+    readFile,
+    replaceFile,
+    setting_problem,
+    switch_entry_field,
+    _parse_setting,
+)
 
+from modules.logging import terminal
 from modules.misc import hive_colors
+from .pattern_names import resolve_pattern_name
 from .settings_defaults import (
     DEFAULT_AFB,
     DEFAULT_AI_PATTERN_PRESETS,
@@ -22,15 +34,12 @@ from .settings_defaults import (
     DEFAULT_FUZZY_AI_TOKEN_RANKINGS,
     DEFAULT_GENERAL_SETTINGS,
     DEFAULT_HOTBAR_TIMINGS,
-    DEFAULT_HOURLY_REPORT_BG,
     DEFAULT_HOURLY_REPORT_HISTORY,
-    DEFAULT_HOURLY_REPORT_MAIN,
     DEFAULT_MANUAL_PLANTERS,
     DEFAULT_PROFILE_SETTINGS,
     DEFAULT_STICKER_STACK,
     DEFAULT_TIMINGS,
     FIELD_PATTERN_PRESETS_KEY,
-    deepcopy_default,
 )
 
 profileName = DEFAULT_CURRENT_PROFILE
@@ -53,9 +62,6 @@ def emptyAutoPlanterSlot():
         "scheduled": False,
     }
 
-# File to store current profile persistence (defined after getProjectRoot)
-CURRENT_PROFILE_FILE = None
-
 def loadCurrentProfile():
     """Load the current profile from persistent storage"""
     global profileName
@@ -66,16 +72,14 @@ def loadCurrentProfile():
                 if saved_profile and os.path.exists(getProfilePath(saved_profile)):
                     profileName = saved_profile
     except Exception as e:
-        print(f"Warning: Could not load current profile: {e}")
+        terminal.warn(f"Could not load current profile: {e}")
 
 def saveCurrentProfile():
     """Save the current profile to persistent storage"""
     try:
         _writeAtomic(CURRENT_PROFILE_FILE, profileName)
     except Exception as e:
-        print(f"Warning: Could not save current profile: {e}")
-
-# Load the current profile when the module is imported (called at the end of the file)
+        terminal.warn(f"Could not save current profile: {e}")
 
 # Get the project root directory (4 levels up from this file: src/modules/misc/settingsManager.py)
 def getProjectRoot():
@@ -109,6 +113,13 @@ def _isValidProfileName(name):
         return True
     except MacroProfileValidationError:
         return False
+
+def _newProfileNameError(name):
+    if not _isValidProfileName(name):
+        return "Invalid profile name"
+    if name.startswith("."):
+        return "Profile name cannot start with a dot"
+    return None
 
 def initializeMacroProfile(profile_name=None):
     """Create missing files and run pending migrations for a Macro Profile."""
@@ -162,11 +173,11 @@ def modeRunsTask(mode, taskId):
 
 def getDefaultProfileSettings():
     """Return a deep copy of hardcoded profile settings defaults."""
-    return deepcopy_default(DEFAULT_PROFILE_SETTINGS)
+    return copy.deepcopy(DEFAULT_PROFILE_SETTINGS)
 
 def getDefaultGeneralSettings():
     """Return a deep copy of hardcoded general settings defaults."""
-    return deepcopy_default(DEFAULT_GENERAL_SETTINGS)
+    return copy.deepcopy(DEFAULT_GENERAL_SETTINGS)
 
 def getSettingsDir():
     """Get the settings directory path"""
@@ -182,7 +193,7 @@ def getFuzzyAIModelPath(model_filename):
 
 def loadDefaultFields():
     """Load default field settings from hardcoded defaults."""
-    return deepcopy_default(DEFAULT_FIELDS)
+    return copy.deepcopy(DEFAULT_FIELDS)
 
 # Settings files are small but read constantly (timings.txt alone is read dozens of times per
 # gather cycle), so an unchanged file reuses its last parse. Saves drop the entry, and a file
@@ -219,12 +230,6 @@ def _writeLiteralFile(path, value):
 def _writeJsonFile(path, value):
     _writeAtomic(path, json.dumps(value, indent=3) + "\n")
 
-def _writeFieldsFile(path, fields_data):
-    content = str(fields_data)
-    if content and not content.endswith("\n"):
-        content += "\n"
-    _writeAtomic(path, content)
-
 def ensureProfileFiles(profile_name=None):
     """Create missing profile settings/general/fields files from hardcoded defaults."""
     if profile_name is None:
@@ -241,7 +246,7 @@ def ensureProfileFiles(profile_name=None):
     if not os.path.exists(general_path):
         saveDict(general_path, getDefaultGeneralSettings())
     if not os.path.exists(fields_path):
-        _writeFieldsFile(fields_path, loadDefaultFields())
+        _writeLiteralFile(fields_path, loadDefaultFields())
 
 def ensureUserFile(filename):
     """Create a single runtime user file from hardcoded defaults if missing."""
@@ -251,25 +256,21 @@ def ensureUserFile(filename):
 
     os.makedirs(getUserDataDir(), exist_ok=True)
     writers = {
-        "timings.txt": lambda: saveDict(path, deepcopy_default(DEFAULT_TIMINGS)),
-        "AFB.txt": lambda: saveDict(path, deepcopy_default(DEFAULT_AFB)),
-        "blender.txt": lambda: _writeLiteralFile(path, deepcopy_default(DEFAULT_BLENDER)),
+        "timings.txt": lambda: saveDict(path, copy.deepcopy(DEFAULT_TIMINGS)),
+        "AFB.txt": lambda: saveDict(path, copy.deepcopy(DEFAULT_AFB)),
+        "blender.txt": lambda: _writeLiteralFile(path, copy.deepcopy(DEFAULT_BLENDER)),
         "sticker_stack.txt": lambda: _writeTextFile(path, str(DEFAULT_STICKER_STACK)),
-        "hotbar_timings.txt": lambda: _writeLiteralFile(path, deepcopy_default(DEFAULT_HOTBAR_TIMINGS)),
+        "hotbar_timings.txt": lambda: _writeLiteralFile(path, copy.deepcopy(DEFAULT_HOTBAR_TIMINGS)),
         "manualplanters.txt": lambda: _writeTextFile(path, DEFAULT_MANUAL_PLANTERS),
-        "auto_planters.json": lambda: _writeJsonFile(path, deepcopy_default(DEFAULT_AUTO_PLANTERS)),
+        "auto_planters.json": lambda: _writeJsonFile(path, copy.deepcopy(DEFAULT_AUTO_PLANTERS)),
         "planter_bonus_loot.json": lambda: _writeJsonFile(path, {}),
         "planter_clock.json": lambda: _writeJsonFile(path, {}),
         "planter_schedule.json": lambda: _writeJsonFile(path, {}),
         "nectar_reading.json": lambda: _writeJsonFile(path, {}),
         "alt_buff_states.txt": lambda: _writeLiteralFile(path, {}),
-        "beesmas_off.txt": lambda: _writeTextFile(path, ""),
-        "current_profile.txt": lambda: _writeTextFile(path, DEFAULT_CURRENT_PROFILE),
-        "hourly_report_history.txt": lambda: _writeLiteralFile(path, deepcopy_default(DEFAULT_HOURLY_REPORT_HISTORY)),
-        "hourly_report_main.txt": lambda: saveDict(path, deepcopy_default(DEFAULT_HOURLY_REPORT_MAIN)),
-        "hourly_report_bg.txt": lambda: saveDict(path, deepcopy_default(DEFAULT_HOURLY_REPORT_BG)),
+        "hourly_report_history.txt": lambda: _writeLiteralFile(path, copy.deepcopy(DEFAULT_HOURLY_REPORT_HISTORY)),
         "last_roblox_player.txt": lambda: _writeTextFile(path, ""),
-        "fuzzy_ai_token_rankings.json": lambda: _writeJsonFile(path, deepcopy_default(DEFAULT_FUZZY_AI_TOKEN_RANKINGS)),
+        "fuzzy_ai_token_rankings.json": lambda: _writeJsonFile(path, copy.deepcopy(DEFAULT_FUZZY_AI_TOKEN_RANKINGS)),
     }
     writer = writers.get(filename)
     if writer is None:
@@ -310,19 +311,19 @@ def migrateProfilesToGeneralSettings():
             continue
         try:
             shutil.copy2(global_generalsettings, generalsettings_file)
-            print(f"Migrated generalsettings.txt for profile: {profile_name}")
+            terminal.info(f"Migrated generalsettings.txt for profile: {profile_name}")
             migrated = True
         except Exception as e:
             migration_failed = True
-            print(f"Warning: Failed to migrate generalsettings.txt for profile '{profile_name}': {e}")
+            terminal.warn(f"Failed to migrate generalsettings.txt for profile '{profile_name}': {e}")
 
     # Every profile has its own copy now, so the global file is no longer needed
     if migrated and not migration_failed:
         try:
             os.remove(global_generalsettings)
-            print("Removed old global generalsettings.txt file")
+            terminal.info("Removed old global generalsettings.txt file")
         except Exception as e:
-            print(f"Warning: Failed to remove old global generalsettings.txt file: {e}")
+            terminal.warn(f"Failed to remove old global generalsettings.txt file: {e}")
 
 def ensureRuntimeData():
     """Create user/profile runtime directories and missing seed files."""
@@ -340,8 +341,6 @@ def ensureRuntimeData():
         "manualplanters.txt",
         "auto_planters.json",
         "hourly_report_history.txt",
-        "hourly_report_main.txt",
-        "hourly_report_bg.txt",
         "fuzzy_ai_token_rankings.json",
     ):
         ensureUserFile(filename)
@@ -414,12 +413,7 @@ def loadUserLiteral(filename):
             return _cloneLiteral(cached[1])
     raw = readFile(path, "r").strip()
     if not raw:
-        if filename == "manualplanters.txt":
-            value = []
-        elif filename == "hourly_report_history.txt":
-            value = []
-        else:
-            value = None
+        value = [] if filename in ("manualplanters.txt", "hourly_report_history.txt") else None
     else:
         value = ast.literal_eval(raw)
     if stamp is not None:
@@ -443,33 +437,20 @@ def _defaultsForSettingsPath(path):
     if name == "generalsettings.txt":
         return getDefaultGeneralSettings()
     if name == "timings.txt":
-        return deepcopy_default(DEFAULT_TIMINGS)
+        return copy.deepcopy(DEFAULT_TIMINGS)
     if name == "AFB.txt":
-        return deepcopy_default(DEFAULT_AFB)
-    if name == "hourly_report_main.txt":
-        return deepcopy_default(DEFAULT_HOURLY_REPORT_MAIN)
-    if name == "hourly_report_bg.txt":
-        return deepcopy_default(DEFAULT_HOURLY_REPORT_BG)
+        return copy.deepcopy(DEFAULT_AFB)
     return None
 
 def _stripAIGatherFieldKeys(settings):
-    if not isinstance(settings, dict):
-        return {}
     return {key: value for key, value in settings.items() if not str(key).startswith("fuzzy_ai_")}
 
 def _buildDefaultAIPatternPreset(pattern, settings=None):
     """Build a starter AI pattern preset, keeping field-specific gather limits."""
-    defaults = DEFAULT_AI_PATTERN_PRESETS.get(pattern)
-    if not defaults:
-        return {}
-    base = _fieldSettingsWithoutPatternPresets(settings) if isinstance(settings, dict) else {}
-    return {**base, **defaults}
+    return {**_fieldSettingsWithoutPatternPresets(settings), **DEFAULT_AI_PATTERN_PRESETS[pattern]}
 
 def _ensureDefaultAIPatternPresets(settings):
     """Insert default AI Gathering / BloomsAI pattern presets when a field is missing them."""
-    if not isinstance(settings, dict):
-        return {}
-
     presets = _getFieldPatternPresets(settings)
     missing = [pattern for pattern in DEFAULT_AI_PATTERN_PRESETS if pattern not in presets]
     if not missing:
@@ -489,26 +470,21 @@ def normalizeFieldSettings(field_name, settings, default_fields=None):
     normalized = {}
 
     default_field_settings = default_fields.get(field_name)
-    if isinstance(default_field_settings, dict):
-        normalized.update(
-            _stripAIGatherFieldKeys(_fieldSettingsWithoutPatternPresets(default_field_settings))
-        )
-
-    if isinstance(settings, dict):
-        normalized.update(
-            _stripAIGatherFieldKeys(_fieldSettingsWithoutPatternPresets(settings))
-        )
+    normalized.update(
+        _stripAIGatherFieldKeys(_fieldSettingsWithoutPatternPresets(default_field_settings))
+    )
+    normalized.update(
+        _stripAIGatherFieldKeys(_fieldSettingsWithoutPatternPresets(settings))
+    )
 
     # Merge pattern presets. Settings win. Do not inherit bundled AI pattern presets
     # onto existing fields — ensure builds those from the field's current values.
     default_presets = {
         pattern: preset
-        for pattern, preset in _getFieldPatternPresets(
-            default_field_settings if isinstance(default_field_settings, dict) else {}
-        ).items()
+        for pattern, preset in _getFieldPatternPresets(default_field_settings).items()
         if pattern not in DEFAULT_AI_PATTERN_PRESETS
     }
-    settings_presets = _getFieldPatternPresets(settings if isinstance(settings, dict) else {})
+    settings_presets = _getFieldPatternPresets(settings)
     merged_presets = {**default_presets, **settings_presets}
     if merged_presets:
         normalized[FIELD_PATTERN_PRESETS_KEY] = merged_presets
@@ -556,16 +532,13 @@ def _saveFieldPatternPreset(presets, pattern, settings):
 
 def _applyFieldPatternPresets(existing_settings, incoming_settings):
     incoming_shape = incoming_settings.get("shape")
-    existing_shape = (
-        existing_settings.get("shape") if isinstance(existing_settings, dict) else None
-    )
+    existing_shape = existing_settings.get("shape")
 
     presets = _getFieldPatternPresets(existing_settings)
     presets.update(_getFieldPatternPresets(incoming_settings))
-    source_settings = incoming_settings if isinstance(incoming_settings, dict) else existing_settings
     for pattern in DEFAULT_AI_PATTERN_PRESETS:
         if pattern not in presets:
-            presets[pattern] = _buildDefaultAIPatternPreset(pattern, source_settings)
+            presets[pattern] = _buildDefaultAIPatternPreset(pattern, incoming_settings)
 
     if existing_shape and existing_shape != incoming_shape:
         _saveFieldPatternPreset(presets, existing_shape, existing_settings)
@@ -584,9 +557,6 @@ def _applyFieldPatternPresets(existing_settings, incoming_settings):
     return merged_settings
 
 def _fieldSettingsWithCurrentPatternPreset(settings):
-    if not isinstance(settings, dict):
-        return {}
-
     exported_settings = dict(settings)
     presets = _getFieldPatternPresets(exported_settings)
     current_shape = exported_settings.get("shape")
@@ -618,11 +588,10 @@ def loadFuzzyAITokenRankings(strict=False):
     except Exception as e:
         if strict:
             raise
-        print(f"Warning: Could not load AI token rankings: {e}")
-    return deepcopy_default(DEFAULT_FUZZY_AI_TOKEN_RANKINGS)
+        terminal.warn(f"Could not load AI token rankings: {e}")
+    return copy.deepcopy(DEFAULT_FUZZY_AI_TOKEN_RANKINGS)
 
 def saveFuzzyAITokenRankings(data):
-    os.makedirs(os.path.dirname(FUZZY_AI_TOKEN_RANKINGS_FILE), exist_ok=True)
     _writeAtomic(FUZZY_AI_TOKEN_RANKINGS_FILE, json.dumps(data, indent=2))
 
 def _extractFuzzyAITokenRanking(rankings, field_name, color="all"):
@@ -693,7 +662,7 @@ def getMacroVersion():
                 version = f.read().strip()
                 return version if version else "1.0"
     except Exception as e:
-        print(f"Warning: Could not read version.txt: {e}")
+        terminal.warn(f"Could not read version.txt: {e}")
     return "1.0"
 
 def listProfiles():
@@ -784,15 +753,15 @@ def createProfile(name):
     name = name.strip().replace(' ', '_').lower()
     if not name:
         return False, "Profile name cannot be empty"
-    if not _isValidProfileName(name):
-        return False, "Invalid profile name"
+    error = _newProfileNameError(name)
+    if error:
+        return False, error
 
     new_profile_path = os.path.join(profiles_dir, name)
     if os.path.exists(new_profile_path):
         return False, f"Profile '{name}' already exists"
 
     try:
-        os.makedirs(new_profile_path, exist_ok=True)
         ensureProfileFiles(name)
         return True, f"Created profile: {name}"
     except Exception as e:
@@ -831,8 +800,11 @@ def duplicateProfile(source_name, new_name):
     new_name = new_name.strip().replace(' ', '_').lower()
     if not new_name:
         return False, "New profile name cannot be empty"
-    if not _isValidProfileName(source_name) or not _isValidProfileName(new_name):
+    if not _isValidProfileName(source_name):
         return False, "Invalid profile name"
+    error = _newProfileNameError(new_name)
+    if error:
+        return False, error
 
     source_path = os.path.join(profiles_dir, source_name)
     new_path = os.path.join(profiles_dir, new_name)
@@ -861,17 +833,14 @@ def readSettingsFile(path, defaults=None):
     if cached is None or cached[0] != stamp:
         cached = (stamp, _readSettingsFileUncached(path, defaults))
         _READ_CACHE[key] = cached
-    return {name: deepcopy_default(value) if isinstance(value, (list, dict, set)) else value
+    return {name: copy.deepcopy(value) if isinstance(value, (list, dict, set)) else value
             for name, value in cached[1].items()}
 
 def _readSettingsFileUncached(path, defaults=None):
-    #get each line
-    #read the file, format it to:
-    #[[key, value], [key, value]]
     if not os.path.exists(path):
         resolved = defaults if defaults is not None else _defaultsForSettingsPath(path)
         if resolved is not None:
-            data = deepcopy_default(resolved)
+            data = copy.deepcopy(resolved)
             saveDict(path, data)
             return data
         raise FileNotFoundError(f"[Errno 2] No such file or directory: {path!r}")
@@ -891,7 +860,6 @@ def _readSettingsFileUncached(path, defaults=None):
         if not key.strip():
             continue
         data.append([key.strip(), value.strip()])
-    #convert to a dict
     resolved_defaults = defaults if defaults is not None else _defaultsForSettingsPath(path)
     out = {}
     for k, v in data:
@@ -910,9 +878,9 @@ def _parseSettingValue(value):
     try:
         return ast.literal_eval(value)
     except Exception:
-        if value.isdigit():
+        if value.isdecimal():  # isdigit() also accepts "²", which int() can't read
             return int(value)
-        if value.replace(".", "", 1).isdigit():
+        if value.replace(".", "", 1).isdecimal():
             return float(value)
         return value
 
@@ -930,7 +898,7 @@ def _coerceNestedValues(value):
     return _coerceScalarValue(value)
 
 def saveDict(path, data):
-    out = "\n".join([f"{k}={v}" for k,v in data.items()])
+    out = format_settings(data)
     # Ensure file ends with a newline to avoid accidental concatenation
     if not out.endswith("\n"):
         out = out + "\n"
@@ -939,11 +907,7 @@ def saveDict(path, data):
 #update one property of a setting
 def saveSettingFile(setting,value, path):
     #get the dictionary, creating from defaults when possible
-    if os.path.exists(path):
-        data = readSettingsFile(path)
-    else:
-        defaults = _defaultsForSettingsPath(path)
-        data = deepcopy_default(defaults) if defaults is not None else {}
+    data = readSettingsFile(path) if os.path.exists(path) else (_defaultsForSettingsPath(path) or {})
     data[setting] = value
     saveDict(path, data)
 
@@ -952,7 +916,6 @@ def loadFields():
     return _getMacroProfileStore().load(profileName)["fields"]
 
 def saveField(field, settings):
-    loadCurrentProfile()
     existingSettings = loadFields().get(field, {})
     normalizedSettings = normalizeFieldSettings(field, settings)
     mergedSettings = _applyFieldPatternPresets(existingSettings, normalizedSettings)
@@ -971,7 +934,6 @@ def loadGatherEntry(index):
     return {**profile["fields"].get(field, {}), **own}
 
 def saveGatherEntry(index, field, settings):
-    loadCurrentProfile()
     existing = loadGatherEntry(index)
     merged = _applyFieldPatternPresets(existing, normalizeFieldSettings(field, settings))
     _getMacroProfileStore().save_gather_entry(profileName, index, field, merged)
@@ -1012,8 +974,11 @@ def saveBasicGatherSlot(
         allow_extend=allow_extend,
     )
 
-def setGatherEntryField(index, field, current=None, allow_extend=False):
-    """Point a gather-list entry at another field. It starts from that field's settings.
+MIN_GATHER_ENTRIES = 3  # as in gather.js
+
+def setGatherEntryField(index, field, current=None, allow_extend=False, restore=True):
+    """Point a gather-list entry at another field. It gets back the settings it last had there, or
+    starts from that field's settings if it had none or restore is off.
     Refused if current is given and the entry is no longer in that field."""
     if not isinstance(index, int) or isinstance(index, bool) or index < 0:
         raise MacroProfileValidationError("fields", "invalid gather slot index")
@@ -1041,9 +1006,12 @@ def setGatherEntryField(index, field, current=None, allow_extend=False):
             enabled.extend([False] * (size - len(enabled)))
             result["fields_enabled"] = enabled[:size]
         entries.extend({} for _ in range(size - len(entries)))
+        remembered = list(settings.get("fields_remembered") or [])
+        entries[index] = switch_entry_field(remembered, index, fields[index], entries[index], field,
+                                            profile["fields"], restore)
         fields[index] = field
-        entries[index] = profile["fields"][field]
         result["fields"] = fields
+        result["fields_remembered"] = remembered
         result["fields_settings"] = entries[:size]
         return result
 
@@ -1067,6 +1035,51 @@ def ensureGatherEntry(index):
     loadCurrentProfile()
     _getMacroProfileStore().apply_changes(profileName, "profile", changes)
 
+def addGatherEntry():
+    """Add a gather-list entry in pine tree, turned off. Returns how many entries there are."""
+    loadCurrentProfile()
+    pine_tree = _getMacroProfileStore().load(profileName)["fields"]["pine tree"]
+    count = 0
+
+    def changes(settings):
+        nonlocal count
+        fields = list(settings.get("fields") or [])
+        count = len(fields) + 1
+
+        def padded(setting, filler, new):
+            values = list(settings.get(setting) or [])[:len(fields)]
+            return values + [copy.deepcopy(filler) for _ in range(len(fields) - len(values))] + [new]
+
+        return {
+            "fields": fields + ["pine tree"],
+            "fields_enabled": padded("fields_enabled", False, False),
+            "fields_settings": padded("fields_settings", {}, pine_tree),
+            "fields_remembered": padded("fields_remembered", {}, {}),
+        }
+
+    _getMacroProfileStore().apply_changes(profileName, "profile", changes)
+    return count
+
+def removeGatherEntry(index, current):
+    """Remove a gather-list entry. Refused if it is no longer in the current field or too few would be left.
+    Returns how many entries there are."""
+    loadCurrentProfile()
+    count = 0
+
+    def changes(settings):
+        nonlocal count
+        fields = settings.get("fields") or []
+        if not isinstance(index, int) or not 0 <= index < len(fields) or fields[index] != current:
+            raise MacroProfileError(f"The field to remove is no longer {current}")
+        if len(fields) <= MIN_GATHER_ENTRIES:
+            raise MacroProfileError(f"The gather list needs at least {MIN_GATHER_ENTRIES} fields")
+        count = len(fields) - 1
+        return {setting: [value for i, value in enumerate((settings.get(setting) or [])[:len(fields)]) if i != index]
+                for setting in ("fields", "fields_enabled", "fields_settings", "fields_remembered")}
+
+    _getMacroProfileStore().apply_changes(profileName, "profile", changes)
+    return count
+
 def updateGatherEntries(field, changes):
     """Apply the same setting changes to every gather-list entry in a field, as well as its field settings."""
     loadCurrentProfile()
@@ -1077,7 +1090,9 @@ def updateGatherEntries(field, changes):
         for index, name in enumerate(settings["fields"]):
             if name == field and index < len(entries) and entries[index]:
                 entries[index] = {**entries[index], **changes}
-        return {"fields_settings": entries}
+        remembered = [{**kept, field: {**kept[field], **changes}} if kept.get(field) else kept
+                      for kept in settings.get("fields_remembered") or []]
+        return {"fields_settings": entries, "fields_remembered": remembered}
 
     _getMacroProfileStore().apply_changes(profileName, "profile", entryChanges)
     saveField(field, {**profile["fields"][field], **changes})
@@ -1099,6 +1114,35 @@ def exportFieldSettings(field_name, entry_index=None):
         return json.dumps(export_data, indent=2)
     else:
         raise ValueError(f"Field '{field_name}' not found in current profile")
+
+def _mergeGatherImport(existing, settings, supplied):
+    shape = settings.get("shape")
+    if "shape" not in supplied:
+        # Normalization filled in the field's default, which the import never asked for.
+        shape = existing.get("shape", shape)
+    presets = _getFieldPatternPresets(settings)
+    supplied_presets = _getFieldPatternPresets(supplied)
+    preset_name = shape
+    old_name = supplied.get("shape")
+    if shape not in supplied_presets and isinstance(old_name, str) and MacroProfileStore.PATTERN_RENAMES.get(old_name) == shape:
+        preset_name = old_name
+    supplied_preset = presets[preset_name] if preset_name in supplied_presets else {}
+
+    remembered = _getFieldPatternPresets(existing).get(shape, presets.get(shape, {}))
+    if existing.get("shape") == shape:
+        remembered = {**remembered, **_fieldSettingsWithoutPatternPresets(existing)}
+
+    # Normalization fills gaps; only keys present in the JSON should override a preset.
+    merged = {
+        **settings,
+        **remembered,
+        **supplied_preset,
+        **{key: value for key, value in settings.items() if key in supplied},
+        "shape": shape,
+        FIELD_PATTERN_PRESETS_KEY: presets,
+    }
+    _saveFieldPatternPreset(presets, shape, merged)
+    return _applyFieldPatternPresets(existing, merged)
 
 def importFieldSettings(field_name, json_settings, entry_index=None):
     """Import field settings (or one gather-list entry's) from JSON string with backward compatibility"""
@@ -1127,7 +1171,8 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
                 "ignored_tokens": settings.get("fuzzy_ai_ignored_tokens"),
             }
 
-        settings = normalizeFieldSettings(field_name, settings)
+        supplied = settings
+        settings = normalizeFieldSettings(field_name, supplied)
 
         # Check for missing patterns and replace with defaults
         missing_patterns = []
@@ -1139,7 +1184,11 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
             if isinstance(requested_pattern, str):
                 requested_pattern = MacroProfileStore.PATTERN_RENAMES.get(requested_pattern, requested_pattern)
             settings["shape"] = requested_pattern
-            if requested_pattern not in available_patterns:
+            installed_pattern = resolve_pattern_name(requested_pattern, available_patterns)
+            # Gather recognises the AI patterns by their exact ID.
+            if installed_pattern is not None and installed_pattern.lower() in ("fuzzy_ai_gather", "blooms_ai"):
+                settings["shape"] = installed_pattern.lower()
+            if installed_pattern is None:
                 # Replace with first available pattern (default)
                 default_pattern = available_patterns[0] if available_patterns else "cornerxe_lol"
                 settings["shape"] = default_pattern
@@ -1153,24 +1202,10 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
             if settings.get("shape") == "fuzzy_ai_gather" and not os.path.exists(token_model) and not os.path.exists(token_model_onnx):
                 warnings.append("Missing token model: src/data/models/token_detection_standard.mlmodelc or src/data/models/token_detection_standard.onnx")
             if settings.get("shape") == "blooms_ai":
-                blooms_model_names = {
-                    "standard": (
-                        "bloom_detection_standard.mlmodelc",
-                        "bloom_detection_standard.onnx",
-                    ),
-                    "light": (
-                        "bloom_detection_light.mlmodelc",
-                        "bloom_detection_light.onnx",
-                    ),
-                    "mini": (
-                        "bloom_detection_mini.mlmodelc",
-                        "bloom_detection_mini.onnx",
-                    ),
-                }
                 selected_blooms_model = str(loadAllSettings().get("blooms_ai_model", "Standard")).strip().lower()
-                blooms_coreml, blooms_onnx = blooms_model_names.get(
-                    selected_blooms_model, blooms_model_names["standard"]
-                )
+                size = selected_blooms_model if selected_blooms_model in ("standard", "light", "mini") else "standard"
+                blooms_coreml = f"bloom_detection_{size}.mlmodelc"
+                blooms_onnx = f"bloom_detection_{size}.onnx"
                 if not os.path.exists(getFuzzyAIModelPath(blooms_coreml)) and not os.path.exists(
                     getFuzzyAIModelPath(blooms_onnx)
                 ):
@@ -1183,7 +1218,11 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
         if entry_index is None:
             saveField(field_name, settings)
         else:
-            saveGatherEntry(entry_index, field_name, settings)
+            loadCurrentProfile()
+            _getMacroProfileStore().update_gather_entry(
+                profileName, entry_index, field_name,
+                lambda existing: _mergeGatherImport(existing, settings, supplied),
+            )
         if imported_token_ranking is not None:
             saveFuzzyAITokenRanking(field_name, imported_token_ranking)
 
@@ -1236,12 +1275,9 @@ def _isPlanterSettingKey(key):
         or key.startswith("planter_hotbar_")
     )
 
-def _getAutoPlanterUserPath():
-    return os.path.join(getProjectRoot(), "src", "data", "user", "auto_planters.json")
-
 def _readAutoPlanterGatherFlag():
     try:
-        with open(_getAutoPlanterUserPath(), "r") as f:
+        with open(getUserDataPath("auto_planters.json"), "r") as f:
             data = json.load(f)
         if isinstance(data, dict):
             return bool(data.get("gather", False))
@@ -1250,7 +1286,7 @@ def _readAutoPlanterGatherFlag():
     return False
 
 def _writeAutoPlanterGatherFlag(value):
-    path = _getAutoPlanterUserPath()
+    path = getUserDataPath("auto_planters.json")
     try:
         with open(path, "r") as f:
             data = json.load(f)
@@ -1260,7 +1296,6 @@ def _writeAutoPlanterGatherFlag(value):
         data = {}
 
     data["gather"] = bool(value)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
     _writeAtomic(path, json.dumps(data, indent=3))
 
 def exportPlanterSettings():
@@ -1369,7 +1404,6 @@ def saveDictProfileSettings(dict, expected_profile=None):
 
 #increment a setting, and return all settings after the change
 def incrementProfileSetting(setting, incrValue):
-    loadCurrentProfile()
     current = loadSettings()
     if setting not in current:
         raise MacroProfileValidationError(setting, "unknown setting")
@@ -1394,7 +1428,7 @@ def isSensitiveSetting(key, value):
         key in ("discord_bot_token", "webhook_link", "field_alt_webhook", "pattern_sync_webhook")
         or (key.startswith("tad_alt_") and key.endswith("_webhook"))
         or "private_server_link" in key
-        or (key.startswith("route_") and str(value).startswith("https://"))
+        or (key.startswith("route_") and str(value).strip().startswith("https://"))
     )
 
 def exportProfile(profile_name):
@@ -1470,6 +1504,50 @@ def importNatroConfig(ini_content, new_profile_name=None):
     except Exception as e:
         return False, f"Failed to import the Natro settings: {str(e)}"
 
+def _hidesSettingSplit(value):
+    """Whether max_convert_time= (where the reader starts a new line) surfaces once nested text is decoded."""
+    for _ in range(10):
+        if "max_convert_time=" in str(value):
+            return True
+        decoded = _coerceNestedValues(value)
+        # text that decodes to a list or object prints the same but still has to be looked into
+        if type(decoded) is type(value) and str(decoded) == str(value):
+            return False
+        value = decoded
+    return True
+
+def _importedSettingProblem(key, value):
+    """(problem, private) for an imported entry, judged in every form it can be read back as.
+
+    Each rewrite of the file can strip another layer of quoting, so one parse is not enough."""
+    default = DEFAULT_GENERAL_SETTINGS.get(key, DEFAULT_PROFILE_SETTINGS.get(key))
+    if _hidesSettingSplit(value):
+        return "value cannot contain another setting", False
+    for _ in range(10):
+        problem = setting_problem(key, value)
+        if not problem and isinstance(value, str) and value.splitlines() not in ([], [value]):
+            problem = "value cannot contain line breaks"
+        if problem:
+            return problem, False
+        if isSensitiveSetting(key, value):
+            return None, True
+        parsed = _parse_setting(str(value).strip(), default)[0]
+        if str(parsed) == str(value):
+            return None, False
+        value = parsed
+    return "value is wrapped too many times", False
+
+def _checkImportedSettings(entries, skipped):
+    """The entries an imported profile may set. Unusable ones are added to skipped."""
+    accepted = {}
+    for key, value in entries.items():
+        problem, private = _importedSettingProblem(key, value)
+        if problem:
+            skipped.append(repr(key)[:40])
+        elif not private:
+            accepted[key] = value
+    return accepted
+
 def _importProfileData(import_data, new_profile_name=None):
     """Internal function to import profile data"""
     try:
@@ -1478,60 +1556,68 @@ def _importProfileData(import_data, new_profile_name=None):
             if key not in import_data:
                 return False, f"Invalid import file: missing '{key}' key"
 
-        # Determine new profile name
-        if new_profile_name is None:
-            original_name = import_data["profile_name"]
-            new_profile_name = original_name
-            counter = 1
-            while os.path.exists(os.path.join(getProfilesDir(), new_profile_name)):
-                new_profile_name = f"{original_name}_imported_{counter}"
-                counter += 1
-
         # Sanitize profile name
         new_profile_name = new_profile_name.strip().replace(' ', '_').lower()
         if not new_profile_name:
             return False, "Profile name cannot be empty"
-        if not _isValidProfileName(new_profile_name):
-            return False, "Invalid profile name"
+        error = _newProfileNameError(new_profile_name)
+        if error:
+            return False, error
 
         new_profile_path = os.path.join(getProfilesDir(), new_profile_name)
         if os.path.exists(new_profile_path):
             return False, f"Profile '{new_profile_name}' already exists"
 
         # Imported files never set webhooks, tokens, or server links; defaults fill them in
-        settings_data, generalsettings_data = (
-            {k: v for k, v in import_data[key].items() if not isSensitiveSetting(k, v)}
-            for key in ("settings", "generalsettings")
-        )
+        skipped = []
+        settings_data = _checkImportedSettings(import_data["settings"], skipped)
+        generalsettings_data = _checkImportedSettings(import_data["generalsettings"], skipped)
+        # field settings are copied into settings.txt, so they must survive being written there
+        fields_data = import_data["fields"]
+        if not isinstance(fields_data, dict):
+            skipped.append("'fields'")
+            fields_data = {}
+        bad = [name for name, value in fields_data.items() if _hidesSettingSplit({name: value})]
+        skipped.extend(repr(name)[:40] for name in bad)
+        fields_data = {name: value for name, value in fields_data.items() if name not in bad}
 
         # Write into a hidden temp folder, then rename it into place so a
         # failure never leaves a partial profile behind.
         temp_path = tempfile.mkdtemp(prefix=".import_", dir=getProfilesDir())
         try:
-            saveDict(os.path.join(temp_path, "settings.txt"), settings_data)
-            _writeAtomic(os.path.join(temp_path, "fields.txt"), str(import_data["fields"]))
-            saveDict(os.path.join(temp_path, "generalsettings.txt"), generalsettings_data)
+            # the store writes UTF-8, which is how it reads; the Windows default encoding is not
+            store = _getMacroProfileStore()
+            store._write_file(os.path.join(temp_path, "settings.txt"), settings_data)
+            store._write_file(os.path.join(temp_path, "fields.txt"), fields_data, fields=True)
+            store._write_file(os.path.join(temp_path, "generalsettings.txt"), generalsettings_data)
             os.rename(temp_path, new_profile_path)
         except Exception:
             shutil.rmtree(temp_path, ignore_errors=True)
             raise
 
         # the export may come from an older version, so migrate it now like an installed profile
-        _getMacroProfileStore().initialize(new_profile_name)
+        try:
+            _getMacroProfileStore().initialize(new_profile_name)
+        except Exception:
+            shutil.rmtree(new_profile_path, ignore_errors=True)  # or the name stays taken
+            raise
 
-        return True, f"Profile imported successfully as '{new_profile_name}'"
+        message = f"Profile imported successfully as '{new_profile_name}'"
+        if skipped:
+            more = f" and {len(skipped) - 5} more" if len(skipped) > 5 else ""
+            message += f". Left out invalid settings: {', '.join(skipped[:5])}{more}"
+        return True, message
 
     except Exception as e:
         return False, f"Failed to import profile: {str(e)}"
 
-# Seed runtime/profile files, then load the current profile when the module is imported
+# Seed runtime/profile files when the module is imported; initializing also loads the current profile
 ensureRuntimeData()
-loadCurrentProfile()
 # Create missing files and run pending migrations (once per profile after an update).
 try:
     initializeMacroProfile()
 except Exception as exc:
-    print(f"Warning: Could not initialize Macro Profile '{profileName}': {exc}")
+    terminal.warn(f"Could not initialize Macro Profile '{profileName}': {exc}")
 
 def clearFile(filePath):
     directory = os.path.dirname(os.path.abspath(filePath))

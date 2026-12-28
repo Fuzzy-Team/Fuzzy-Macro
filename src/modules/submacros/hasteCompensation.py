@@ -53,8 +53,6 @@ class HasteCompensationRevamped():
             self.hasteFigure = self._loadHasteFigure()
             self.windowsDigitTemplates = self._loadWindowsDigitTemplates()
 
-        self.endTime = 0
-
     def _loadWindowsDigitTemplates(self):
         kernel = np.ones((3, 3), np.uint8)
         templates = []
@@ -136,12 +134,8 @@ class HasteCompensationRevamped():
 
     def _loadNatroBuffBitmap(self, encoded):
         bitmap = bitmap_matcher.create_bitmap_from_base64(encoded)
-        scale = max(1, int(self.robloxWindow.multi)) if self.robloxWindow.isRetina else 1
-        if scale != 1:
-            bitmap = bitmap.resize(
-                (bitmap.width * scale, bitmap.height * scale),
-                Image.Resampling.NEAREST,
-            )
+        if self.robloxWindow.isRetina:
+            bitmap = bitmap.resize((bitmap.width * 2, bitmap.height * 2), Image.Resampling.NEAREST)
         return bitmap
 
     def _loadCountBitmaps(self):
@@ -155,14 +149,11 @@ class HasteCompensationRevamped():
             return digitMasks("-retina")
         self.digitMasks = digitMasks("-standard")
 
-        scale = max(1, int(round(getattr(self.robloxWindow, "multi", 1) or 1)))
         bitmaps = []
         for value in range(2, 11):
             templateDigit = 1 if value == 10 else value
             raw = base64.b64decode(NATRO_BUFF_CHARACTER_TEMPLATES[templateDigit])
             img = Image.open(BytesIO(raw)).convert("RGBA")
-            if scale != 1:
-                img = img.resize((img.width * scale, img.height * scale), Image.Resampling.NEAREST)
             bitmaps.append(img)
         return bitmaps
 
@@ -176,10 +167,9 @@ class HasteCompensationRevamped():
         """Stack count on the haste icon whose left edge is hasteX. An icon without a number is one stack."""
         if self.robloxWindow.isRetina:
             return self.readRetinaCount(screen, hasteX)
-        if self.robloxWindow.multi == 1:
-            count = self.readStandardCount(screen, hasteX)
-            if count != 1:
-                return count
+        count = self.readStandardCount(screen, hasteX)
+        if count != 1:
+            return count
         # The game's old number font. These bitmaps are only parts of digits, so they also match inside the new ones.
         iconWidth = 38*self.robloxWindow.multi
         for i, img in enumerate(self.countBitmaps):
@@ -302,9 +292,12 @@ class HasteCompensationRevamped():
         icons = self.findHasteIcons(screen) if self.hasteFigure is not None else []
 
         x = 0
+        # white hives, walls and name tags just above and below the icons match too, so only search the icons' own rows
+        scale = int(self.robloxWindow.multi)
+        iconRows = screen.crop((0, 4 * scale, screen.width, 42 * scale))
         #locate haste. It shares the same color as melody
         for _ in range(3 if self.hasteFigure is None else 0):
-            res = bitmap_matcher.find_bitmap_cython(screen, self.hasteBitmap, x=x, variance=0)
+            res = bitmap_matcher.find_bitmap_cython(iconRows, self.hasteBitmap, x=x, variance=0)
             if not res:
                 break
             x = res[0]

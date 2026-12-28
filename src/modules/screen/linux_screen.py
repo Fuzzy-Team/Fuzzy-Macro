@@ -5,7 +5,7 @@ screen sharing dialog, so linux_screen_share.py holds one share for the whole ap
 to shared memory. Every process reads frames from there through ScreenShareSession, which works like an mss
 session.
 
-Only the standard library is imported at the top: main.py starts the share before it knows whether the
+Only the standard library and the terminal log are imported at the top: main.py starts the share before it knows whether the
 macro's libraries are installed.
 """
 import atexit
@@ -17,6 +17,8 @@ import struct
 import subprocess
 import threading
 import time
+
+from modules.logging import terminal
 
 SOBER = "org.vinegarhq.Sober"
 # Inherited by every process the app starts, so they all read the same frames.
@@ -61,7 +63,7 @@ def x_display():
                 from Xlib import display
                 _x_display = display.Display()
             except Exception as error:
-                print(f"Could not connect to the X server: {error}")
+                terminal.warn(f"Could not connect to the X server: {error}")
                 _x_failed = True
         return _x_display
 
@@ -315,7 +317,7 @@ def _watch_helper(helper, path, ready):
             reason = message.get("reason", "error")
             detail = message.get("detail")
             if detail:
-                print(f"[screen share] {detail}")
+                terminal.warn(f"Screen share: {detail}")
     helper.wait()
     if helper is _helper:
         _helper_problem = SHARE_PROBLEMS.get(reason, "The screen could not be shared. Restart Fuzzy Macro to try again.")
@@ -339,13 +341,19 @@ atexit.register(_stop_helper)
 
 
 # ---- Sober ----
-def is_roblox_open():
+def roblox_instances():
+    """Flatpak's ids of the running copies of Sober."""
     try:
-        listing = subprocess.run(["flatpak", "ps", "--columns=application"], capture_output=True, text=True,
+        listing = subprocess.run(["flatpak", "ps", "--columns=application,instance"], capture_output=True, text=True,
                                  timeout=10, env=clean_environment())
     except (OSError, subprocess.SubprocessError):
-        return False
-    return SOBER in listing.stdout.split()
+        return set()
+    rows = (line.split() for line in listing.stdout.splitlines())
+    return {row[1] for row in rows if len(row) == 2 and row[0] == SOBER}
+
+
+def is_roblox_open():
+    return bool(roblox_instances())
 
 
 def _property(display, window, name):
@@ -459,7 +467,7 @@ def close_roblox():
         subprocess.run(["flatpak", "kill", SOBER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        timeout=20, env=clean_environment())
     except (OSError, subprocess.SubprocessError) as error:
-        print(f"Could not close Sober: {error}")
+        terminal.warn(f"Could not close Sober: {error}")
     deadline = time.monotonic() + 10
     while is_roblox_open():
         if time.monotonic() >= deadline:

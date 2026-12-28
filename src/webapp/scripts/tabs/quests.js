@@ -1,9 +1,3 @@
-
-
-function switchQuestsTab(target){
-    switchSubtab("quests", target)
-}
-
 let questObjectiveTypes = [];
 let questPatterns = [];
 let questObjectiveSettingsRequest = 0;
@@ -140,7 +134,7 @@ function updateQuestProgressFields() {
 
 async function loadQuests(){
     const request = ++questObjectiveSettingsRequest;
-    switchQuestsTab(document.getElementById(getActiveSubtab("activeQuestsSubtab", "quests-quests")));
+    switchSubtab("quests", document.getElementById(getActiveSubtab("activeQuestsSubtab", "quests-quests")));
     document.getElementById("objective-gather-settings").parentElement.style.display = "none";
     const [patterns, objectives, settings] = await Promise.all([
         eel.getPatterns()(), eel.getQuestObjectiveTypes()(), loadAllSettings(),
@@ -155,15 +149,11 @@ async function loadQuests(){
     const selector = document.getElementById("quest_mapping_objective");
     const current = getDropdownValue(selector);
     const key = objectives.some(item => item.value === current) ? current : (objectives.find(item => item.value === "pollen_red") || objectives[0])?.value;
-    if (key) {
-        const group = questObjectiveGroup(key).value;
-        setDropdownValue(document.getElementById("quest_mapping_group"), group);
-        await showQuestObjectiveGroup(group, key, settings);
-    } else {
-        loadInputs(settings);
-    }
+    const group = questObjectiveGroup(key).value;
+    setDropdownValue(document.getElementById("quest_mapping_group"), group);
+    await showQuestObjectiveGroup(group, key, settings);
 }
 
 $("#quests-placeholder")
 .load("../htmlImports/tabs/quests.html", loadQuests) //load quests tab
-.on("click", ".quests-tab-item", (event) => switchQuestsTab(event.currentTarget)) //navigate between tabs
+.on("click", ".quests-tab-item", (event) => switchSubtab("quests", event.currentTarget)) //navigate between tabs
