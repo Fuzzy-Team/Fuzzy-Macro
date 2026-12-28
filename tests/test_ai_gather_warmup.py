@@ -185,6 +185,27 @@ def test_a_leftover_core_ml_model_does_not_stop_the_onnx_download(tmp_path, monk
     assert requested == ["token_detection_standard.onnx"]
 
 
+def test_the_warmup_fetches_a_sprinkler_model_that_is_still_downloading(tmp_path, monkeypatch):
+    """A Mac that stops using Core ML can have its token ONNX model before its sprinkler one."""
+    models = _install_usable_models(monkeypatch, tmp_path / "models")
+    (models / "sprinkler_detection_standard.onnx").unlink()
+    (models / "sprinkler_detection_standard.mlmodelc").mkdir()
+
+    def download(names):
+        for name in names:
+            (models / name).write_bytes(b"")
+        return {"downloaded": list(names), "failures": {}}
+
+    monkeypatch.setattr(modelManager, "ensure_missing_models", download)
+    owner, runner, namespace = _failed_warmup(tmp_path, [])
+
+    assert runner.warmup(namespace) == "fuzzy_ai_gather"
+
+    state = owner._fuzzy_ai_gather_state
+    assert state["sprinkler_model_kind"] == "opencv_onnx"
+    assert state["sprinkler_session"].path == str(models / "sprinkler_detection_standard.onnx")
+
+
 def test_a_later_gather_warms_up_again_after_a_transient_failure(tmp_path, monkeypatch, no_models):
     alerts = []
     root = _project(tmp_path)
