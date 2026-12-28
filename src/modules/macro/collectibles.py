@@ -206,6 +206,8 @@ class CollectiblesMixin:
         except Exception:
             itemImg = None
 
+        # Part of "star jelly", or its picture, could pick another offering for a quest
+        wholeName = questDonation and item == "star jelly"
         foundItem = False
         selectorCenterX = self.robloxWindow.mx + math.floor(0.515 * self.robloxWindow.mw)
         selectorCenterY = self.robloxWindow.my + math.floor(0.535 * self.robloxWindow.mh)
@@ -221,25 +223,16 @@ class CollectiblesMixin:
         nextY = selectorCenterY - shrineScaleY(45)
         for _ in range(80):
             selectedItemText = readSelectedShrineItem(nameX, nameY, nameW, nameH)
-            if questDonation and item == "star jelly":
-                # A partial "star" or "jelly" could select another offering.
-                if selectedItemText in itemAliases:
-                    foundItem = True
-                    break
-                mouse.moveTo(nextX, nextY)
-                mouse.click()
-                time.sleep(0.15)
-                continue
             knownNames = [normalizeShrineItemName(known) for known in windShrineDonationItems]
             # "treat" is not the selected item when the shrine shows "star treat".
-            if len(selectedItemText) >= 3 and any(
+            if selectedItemText in itemAliases or not wholeName and len(selectedItemText) >= 3 and any(
                 (alias in selectedItemText or selectedItemText in alias)
                 and not any(alias in known and known != alias and known in selectedItemText for known in knownNames)
                 for alias in itemAliases
             ):
                 foundItem = True
                 break
-            if itemImg is not None:
+            if itemImg is not None and not wholeName:
                 itemMatch = locateImageOnScreen(itemImg, searchX, searchY, searchW, searchH, 0.62)
                 if itemMatch and itemMatch[0] > 0.62:
                     foundItem = True

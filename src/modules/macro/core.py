@@ -179,6 +179,8 @@ class macro(
         self.moonSproutsStart = 0 #sproutBeansUsed when the current night was detected
         self.location = "spawn"
 
+        self.questCards = {} # {giver: {is the Beesmas quest: rows left, or None when the giver has none}}
+        self.questSetAside = {} # {(giver, is the Beesmas quest): when a finished quest may be handed in again}
         self.questItemUses = {}
         self.questHotbarUses = {} # {objective id: count before its item was used from the hotbar}
         self.questItemShort = {}

@@ -29,7 +29,7 @@ def giver(monkeypatch, popupAfterDialog):
     macro.clickNo = clickNo
     macro.reset = lambda: events.append("reset")
     macro.setdat = {}
-    macro.findQuest = lambda questGiver, **kwargs: ["gather_clover"]
+    macro.findQuest = lambda questGiver: ["gather_clover"]
     return macro, events
 
 
@@ -230,7 +230,7 @@ def test_the_reset_after_a_visit_may_use_items_again(monkeypatch):
     for popupAfterDialog in (0, 1, 2, None):
         macro, events = giver(monkeypatch, popupAfterDialog)
         del macro.goToQuestGiver  # the real one starts the visit
-        monkeypatch.setattr(quests, "time", SimpleNamespace(sleep=lambda seconds: None))
+        monkeypatch.setattr(quests, "time", SimpleNamespace(sleep=lambda seconds: None, time=lambda: 0.0))
         macro.travelToField = macro.isBesideE = lambda *args, **kwargs: True
         macro.runPath = lambda path: None
         duringVisit, duringReset = [], []

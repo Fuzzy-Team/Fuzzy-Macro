@@ -285,7 +285,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     
     taskCompleted = True
     questCache = {}
-    macro.questCards = {}
     # Slots a nectar rule is holding back, so a due planter there doesn't keep cutting gathers short
     planterWaitUntil = {}
     plantersAtLastReading = None
@@ -857,50 +856,36 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
     askedForQuest = set()
 
-    def retryDue(giver):
-        cards = macro.questCards.get(giver)
-        return bool(cards and cards[1] == [] and questCache.get(giver) != [] and macro.beesmasHandInDue(giver))
-
     def handleQuest(questGiver, executeQuest=True, keepMenuOpen=False):
         nonlocal questScanScreens, questScanOcrCache, taskCompleted
-        answer = questCache.get(questGiver)
-        cached = questGiver in questCache and not taskCompleted and not retryDue(questGiver)
+        cached = questGiver in questCache and questCache[questGiver] is not None and not taskCompleted
         if cached:
-            objectives = answer
-        elif not executeQuest or macro.needsQuestScan(questGiver):
+            objectives = questCache[questGiver]
+        elif not executeQuest or questGiver not in macro.questCards:
             if questScanScreens is None:
                 questScanScreens = macro.captureQuestScreenshots(keepOpen=keepMenuOpen)
                 questScanOcrCache = {}
             objectives = macro.findQuest(questGiver, questScreens=questScanScreens, ocrCache=questScanOcrCache)
-            if executeQuest and questGiver not in macro.questCards:
+            if executeQuest and objectives is None:
                 objectives = macro.findQuest(questGiver)
         else:
             objectives = macro.findQuest(questGiver)
-        if objectives is not None or macro.beesmasHandInWaiting(questGiver):
-            questCache[questGiver] = objectives
-        else:
-            questCache.pop(questGiver, None)
+        questCache[questGiver] = objectives
         title = (getattr(macro, "_last_quest_title", {}) or {}).get(questGiver, "")
-        cards = macro.questCards.get(questGiver)
+        cards = macro.questCards.get(questGiver, {})
         if macro.setdat.get("ignore_petal_quests", False) and title in HARDCODED_PETAL_IGNORE_TITLES:
-            # Only the normal quest is the petal one; a Beesmas quest beside it is still worked on
-            rows = [row for row in (macro.questObservations.get(questGiver) or []) if row["title"] in BEESMAS_QUESTS]
-            macro.questObservations[questGiver] = rows or None
-            if not rows:
+            # Only a Beesmas quest beside the petal one is still worked on
+            cards.pop(False, None)
+            macro.questObservations[questGiver] = [row for row in (macro.questObservations.get(questGiver) or [])
+                                                   if row["title"] in BEESMAS_QUESTS] or None
+            if not macro.questObservations[questGiver]:
                 return [], []
-            objectives = (cards[1] if cards else None) or []
-            if cards and cards[1] == [] and not macro.beesmasHandInDue(questGiver):
-                objectives = None  # finished, but not to be taken back yet
-            normalMissing = False
-        else:
-            # A Beesmas quest with no normal one beside it: ask the giver for one, once per run.
-            # Brown and Black Bear are asked again when their hour is up.
-            timed = questGiver in ("brown bear", "black bear")
-            normalMissing = bool(cards and cards[0] is None and cards[1] is not None
-                                 and (time.time() - macro.getTiming(f"{questGiver.replace(' ', '_')}_normal_quest_cd") >= 60 * 60
-                                      if timed else questGiver not in askedForQuest))
-        # A finished Beesmas quest that just failed to hand in is not taken straight back
-        waiting = objectives is None and macro.beesmasHandInWaiting(questGiver)
+            objectives = macro.pendingQuestRows(questGiver)
+        # Ask for the normal quest missing beside a Beesmas one: once per run, or when a timed bear's hour is up
+        normalMissing = cards.get(False, True) is None and cards.get(True) is not None and (
+            time.time() - macro.getTiming(f"{questGiver.replace(' ', '_')}_quest_cd") >= 60 * 60
+            if questGiver in ("brown bear", "black bear") else questGiver not in askedForQuest)
+        waiting = objectives is None and [] in cards.values()  # finished, but set aside for now
         if executeQuest and ((not objectives and not waiting) or normalMissing) and canClaimTimedBearQuest(questGiver):
             if normalMissing:
                 askedForQuest.add(questGiver)
@@ -913,22 +898,23 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # Stop or an unreachable giver aborted before the hand-in; keep
                 # the cached quest and do not count it as completed.
                 return [], []
-            if objectives == HAND_IN_DECLINED and macro.setAsideDeclinedQuest(questGiver):
-                objectives = macro.pendingQuestRows(questGiver)
-            elif objectives == HAND_IN_DECLINED:
+            declined = objectives == HAND_IN_DECLINED
+            if declined:
+                objectives = macro.setAsideDeclinedQuest(questGiver)
+            if declined and not objectives:
                 # The quest stays complete, so going back would only bring the same question.
                 # Carry on with no objectives, which drops everything watched for this giver.
                 skippedQuestGivers.add(questGiver)
                 macro.questObservations[questGiver] = None
                 objectives = []
-            elif submitting:
+            elif submitting and not declined:
                 macro.hourlyReport.addHourlyStat("quests_completed", 1)
             # A fixed list of quests ended: the giver was reached and has nothing more to hand out.
             # Off in the profile after the last quest of its list. A Beesmas hand-in, or three hand-ins in a row,
             # that brought nothing only skips the giver for this run (a read can miss, a quest can be locked).
             if (objectives is None and questGiver in FIXED_LINE_GIVERS and not is_stopped()
                     and macro.findQuest(questGiver) is None and not is_stopped()
-                    and not macro.beesmasHandInWaiting(questGiver)):
+                    and [] not in macro.questCards.get(questGiver, {}).values()):
                 emptyHandIns[questGiver] = emptyHandIns.get(questGiver, 0) + 1
                 action = empty_hand_in_switch_off(title, list(quest_data[questGiver])[-1], submitting,
                                                   emptyHandIns[questGiver])
@@ -944,13 +930,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         macro.questGatherInterruptMobs.pop(questGiver, None)
         for task, watchers in macro.questTaskWatchers.items():
             macro.questTaskWatchers[task] = [watcher for watcher in watchers if watcher[0] != questGiver]
-        # A completed normal row cannot authorize spending on a seasonal row.
-        pending = [row for row in macro.questObservations.get(questGiver) or [] if row["status"] != "complete"]
-        normal = {row["action"] for row in pending if row["title"] not in BEESMAS_QUESTS}
-        seasonal = {row["action"]: row for row in pending if row["title"] in BEESMAS_QUESTS}
+        # Where both quests want the same thing, the normal one decides
+        rowFor = {row["action"]: row for row in reversed(macro.questObservations.get(questGiver) or []) if row["status"] != "complete"}
         for objective in objectives or []:
-            seasonalOnly = objective in seasonal and objective not in normal
-            if seasonalOnly and leftToPlayer(seasonal[objective]):
+            row = rowFor.get(objective)
+            if row and leftToPlayer(row):
                 continue
             kind, _, target = objective.partition("_")
             tasks = []
@@ -1000,7 +984,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 continue
             else:
                 continue
-            if seasonalOnly and "ant_challenge" in tasks:
+            if row and row["title"] in BEESMAS_QUESTS and "ant_challenge" in tasks:
                 tasks = [task for task in tasks if savedSettings().get(task)]
             requiredTasks.extend(tasks)
             if watchTask:
@@ -1142,19 +1126,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         return [taskId for taskId in task_list if modeRuns(taskId)]
 
     def completedQuestGivers():
-        """Hand in either finished card even while its neighbour has work left."""
-        ready = []
-        for giver in questGivers():
-            rows = macro.questObservations.get(giver) or []
-            if not rows or not canClaimTimedBearQuest(giver):
-                continue
-            for seasonal in (False, True):
-                card = [row for row in rows if (row["title"] in BEESMAS_QUESTS) == seasonal]
-                if card and all(row["status"] == "complete" for row in card):
-                    if not seasonal or macro.beesmasHandInDue(giver):
-                        ready.append(giver)
-                        break
-        return ready
+        """Givers whose last quest-menu read showed a quest with every objective complete, in giver order."""
+        return [giver for giver in questGivers()
+                if canClaimTimedBearQuest(giver) and macro.questObservations.get(giver) and macro.pendingQuestRows(giver) == []]
 
     def gatherObjectives():
         return [objective for giver in questGivers()
@@ -1165,9 +1139,16 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # Item rows only need a trip while there is something to use.
                 and (objective["kind"] != "use" or (objective["status"] == "incomplete" and macro.questItemsLeft(objective) > 0))]
 
+    def questGathersSkipped():
+        """Whether every quest gather left is in a field quests are keeping out of after a death."""
+        objectives = gatherObjectives()
+        return bool(objectives) and choose_quest_gather(objectives, macro.setdat, macro.questFieldSettings()) is None \
+            and choose_quest_gather(objectives, macro.setdat, macro.fieldSettings) is not None
+
     def runQuestGathers():
         nonlocal questScanScreens, questScanOcrCache, taskCompleted
-        if not gatherObjectives():
+        # Scanning the quests again counts as a task, so it would keep the idle wait and cooldown gather from running.
+        if not gatherObjectives() or questGathersSkipped():
             return []
         attempted = set()
         gathered = []
@@ -1207,7 +1188,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if giver not in completedQuestGivers():
                     turnedIn.discard(giver)
             pending = [obj for obj in gatherObjectives() if obj["id"] not in attempted]
-            selected = choose_quest_gather(pending, macro.setdat, macro.fieldSettings, currentField)
+            selected = choose_quest_gather(pending, macro.setdat, macro.questFieldSettings(), currentField)
             if selected is None:
                 break
             objective = selected["objective"]
@@ -1391,8 +1372,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if macro.stumpTapDue() and macro.status.value != "gather_stump":
                 return True
             if mode not in ("bug", "boost", "resources") and any(
-                (giver not in questCache or retryDue(giver))
-                and canClaimTimedBearQuest(giver, macro.getTiming)
+                giver not in questCache and canClaimTimedBearQuest(giver, macro.getTiming)
                 for giver in questGivers()
             ):
                 return True
@@ -1499,7 +1479,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     or (taskId.startswith("badge_") and macro.setdat.get(setting_key(badge_id_from_task(taskId))))
                     or (taskId == "ant_challenge" and macro.setdat.get("ant_challenge")))]
 
+            skipped = questGathersSkipped()
+
             def nextTaskReady():
+                if skipped and not questGathersSkipped():
+                    return True  # the field can be gathered in again
                 return any(not taskHeld(taskId) for taskId in held) or cooldownTaskReady()
 
             macro.logger.webhook("Cooldown gathering", f"Waiting for tasks in {field.title()}.", "light blue", route_category="gathering")
@@ -2057,7 +2041,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 questObjectives = gatherObjectives()
                 if any(obj["field"] == fieldName for obj in questObjectives):
                     return False
-                selectedQuestGather = choose_quest_gather(questObjectives, macro.setdat, macro.fieldSettings)
+                selectedQuestGather = choose_quest_gather(questObjectives, macro.setdat, macro.questFieldSettings())
                 if selectedQuestGather and selectedQuestGather["field"] == fieldName:
                     return False
 

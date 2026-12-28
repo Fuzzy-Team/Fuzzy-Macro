@@ -1,8 +1,10 @@
 import contextlib
 import threading
 from datetime import datetime, timedelta, timezone
+from PIL import Image
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
+import modules.screen.ocr as ocr
 from modules.controls.sleep import InterruptRequested, is_paused, is_stopped, pause_aware_time as time, paused_seconds, sleep, wait_while_paused
 from modules.misc.docs import guide
 from modules.reports import statistics
@@ -300,9 +302,36 @@ class MobMixin:
                     noteWork(f"kill_{m}")
         settingsManager.saveDict(settingsManager.getUserDataPath("timings.txt"), timings)
 
+    def defeatNamesOtherMob(self, mob, screen):
+        """Whether every Defeated message in this frame names a bug other than this one, such as a rhino beetle
+        beaten on the way to a werewolf. A message that names no bug may be this one's, so it counts."""
+        template = self.adjustImage("./images/blue", "defeated")
+        height = template.shape[0]
+        screen = screen.copy()
+        for _ in range(3):  # the feed can hold a few messages at once
+            match = self.blueTextImageSearch("defeated", screen=screen)
+            if not match:
+                break
+            y = match[1][1]
+            line = slice(max(0, y - height // 2), y + height * 3 // 2)
+            try:
+                # only this line is read, so other messages in the feed don't decide it
+                read = ocr.ocrRead(Image.fromarray(screen[line].copy()), bgr=True)
+                text = self.convertCyrillic("".join(item[1][0] for item in read).lower()).lower()  # it can add a capital B
+            except InterruptRequested:
+                raise
+            except Exception:
+                return False
+            text = "".join(filter(str.isalpha, text))
+            named = [name for name in mobRespawnTimes if name in text]
+            if mob in named or not named:
+                return False
+            screen[line] = 0  # look for the next message
+        return True
+
     #background thread function to determine if player has defeated the mob
     #time limit of 20/30/40s depending on bee count
-    def mobRunAttackingBackground(self):
+    def mobRunAttackingBackground(self, mob):
         st = time.time()
         pausedAtStart = paused_seconds()
         if self.setdat["bees"] > 40:
@@ -321,7 +350,7 @@ class MobMixin:
             if self.blueTextImageSearch("died", screen=screen):
                 self.mobRunStatus = "dead"
                 break
-            elif self.blueTextImageSearch("defeated", screen=screen):
+            elif self.blueTextImageSearch("defeated", screen=screen) and not self.defeatNamesOtherMob(mob, screen):
                 self.mobRunStatus = "looting"
                 break
             elif time.time() - st - (paused_seconds() - pausedAtStart) > timeout:
@@ -424,7 +453,7 @@ class MobMixin:
         self.set_task_status("bugrun", activity=mob, details=f"Attacking in {field.title()}")
         self.logger.webhook("","{}: {} ({})".format("Travelling" if walkPath is None else "Walking", mobName.title(),field.title()),"light blue")
         self.mobRunStatus = "attacking"
-        attackThread = threading.Thread(target=self.mobRunAttackingBackground)
+        attackThread = threading.Thread(target=self.mobRunAttackingBackground, args=(mob,))
         attackThread.daemon = True
         if walkPath is None:
             try:

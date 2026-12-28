@@ -10,9 +10,9 @@ QUEST_GIVERS = ("polar bear", "brown bear", "black bear", "honey bee", "bucko be
                 "panda bear", "science bear", "mother bear", "onett", "spirit bear")
 # Givers with a fixed list of quests that ends: they are switched off after the last one.
 FIXED_LINE_GIVERS = ("panda bear", "science bear", "mother bear", "onett", "spirit bear")
-# These three can also be read as a single quest outside the event.
-BEESMAS_LINE_QUESTS = ("onett's yard art on the lid", "panda bear's snowbear", "science bear's beesmas lights")
-BEESMAS_QUESTS = BEESMAS_LINE_QUESTS + (
+# Listed beside a giver's normal quest, so finishing one says nothing about where their line is
+BEESMAS_QUESTS = (
+    "onett's yard art on the lid", "panda bear's snowbear", "science bear's beesmas lights",
     "polar bear's beesmas feast", "brown bear's stockings", "black bear's honey wreath",
     "honey bee's honey wreath", "mother bear's gingerbread house", "bucko bee's snow machine",
     "riley bee's honeyday candles", "spirit bear's galentine's shrine",
@@ -58,6 +58,14 @@ GATHER_LABELS = {
     "fieldtoken_hub": "Collect Honey Tokens in the Hub Field", "fieldtoken_sunflowerseed": "Collect Sunflower Seeds",
     "collect_gingerbread": "Collect Gingerbread Bears", "collect_sprouts": "Collect Tokens from Sprouts",
     "collect_moon-sprouts": "Collect Moon Charms", "collect_honeystorm": "Collect Tokens from Honeystorms",
+    "gatherpetal_any": "Catch Bloom Petals",
+    **{f"gatherpetal_{color}": f"Catch {color.title()} Bloom Petals" for color in ("blue", "cyan", "white", "yellow")},
+}
+# Rows told by these words, where the action's own name isn't in the text
+ROW_WORDS = {
+    "pollen_honey": {"make", "honey"}, "pollen_conversion": {"honey", "conversion", "link"},
+    "fieldtoken_hub": {"honey", "token", "hub"}, "fieldtoken_sunflowerseed": {"sunflower", "seed"},
+    "collect_sprouts": {"sprout", "token"}, "collect_moon-sprouts": {"moon", "charm"}, "gatherpetal_any": {"petal"},
 }
 # Quest-only gather settings per objective: allowed values besides "auto", which keeps the field's value.
 OBJECTIVE_SETTING_CHOICES = {
@@ -116,12 +124,10 @@ def gather_objective_types(catalog):
                     continue
                 action = objective["action"]
                 key = objective_type(action)
-                kind, _, target = objective["action"].partition("_")
+                kind, _, target = action.partition("_")
                 name = target.replace("_", " ").title()
                 if action in GATHER_LABELS:
                     label = GATHER_LABELS[action]
-                elif kind == "gatherpetal" and target in PETAL_FIELDS:
-                    label = "Catch Bloom Petals" if target == "any" else f"Catch {name} Bloom Petals"
                 elif kind == "use":
                     label = "Use " + QUEST_ITEMS[target.partition("_")[2]][0].title()
                 elif kind in ("gather", "gathergoo", "gatherpetal"):
@@ -157,8 +163,6 @@ def manual_objective_name(action):
     if action in GATHER_LABELS:
         return GATHER_LABELS[action]
     kind, _, target = action.partition("_")
-    if kind == "gatherpetal":
-        return "Catch Bloom Petals" if target == "any" else f"Catch {target.title()} Bloom Petals"
     if kind == "gathergoo":
         return f"Collect Goo in {target.title()}"
     if kind == "kill" and target.endswith("_fireant"):
@@ -288,20 +292,8 @@ def objective_matches_text(action, text):
     tokens = [singular(word) for word in re.findall(r"[a-z]+", text.lower())]
     words = set(tokens)
     kind, _, target = action.partition("_")
-    if kind == "gatherpetal" and target in PETAL_FIELDS:
-        return "petal" in words and (target == "any" or target in words)
-    if action == "pollen_honey":
-        return {"make", "honey"} <= words
-    if action == "pollen_conversion":
-        return {"honey", "conversion", "link"} <= words
-    if action == "fieldtoken_sunflowerseed":
-        return {"sunflower", "seed"} <= words
-    if action == "fieldtoken_hub":
-        return {"honey", "token", "hub"} <= words
-    if action == "collect_moon-sprouts":
-        return {"moon", "charm"} <= words
-    if action == "collect_sprouts":
-        return {"sprout", "token"} <= words
+    if action in ROW_WORDS:
+        return ROW_WORDS[action] <= words
     if kind in ("gather", "gathergoo", "gatherpetal"):
         field_words = {singular(word) for word in target.replace("_", " ").split()}
         required = {"gathergoo": "goo", "gatherpetal": "petal"}.get(kind, "pollen")
