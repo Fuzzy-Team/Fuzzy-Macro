@@ -105,7 +105,7 @@ def dialogMacro(monkeypatch, screens, multi=1):
     monkeypatch.setattr(quests, "average_hash", lambda img: 0 if screens[0] else 100)
     monkeypatch.setattr(quests, "locateImageOnScreen", lambda *args, **kwargs: None)
     monkeypatch.setattr(quests, "is_stopped", lambda: False)
-    monkeypatch.setattr(quests, "time", SimpleNamespace(sleep=lambda seconds: None))
+    monkeypatch.setattr(quests, "time", SimpleNamespace(sleep=lambda seconds: None, time=lambda: 0.0))
     monkeypatch.setattr(quests.mouse, "moveTo", lambda x, y: position.__setitem__(0, (x, y)))
     monkeypatch.setattr(quests.mouse, "moveBy", lambda *args: None)
     monkeypatch.setattr(quests.mouse, "click", click)

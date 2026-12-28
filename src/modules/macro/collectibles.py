@@ -8,7 +8,7 @@ from datetime import timedelta
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.gather_session import gather_entries
-from modules.misc.settings_defaults import glitter_slot, glitter_slot_label
+from modules.misc.settings_defaults import glitter_slot, glitter_slot_label, hotbar_slot_for
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import GO_TO, GO_TO_END, REVERT_DISLIKED, REVERT_UNSEEN, STAY_IN, STAY_IN_END, broadcast_to_field_alts
 import modules.screen.ocr as ocr
@@ -235,9 +235,13 @@ class CollectiblesMixin:
                 if itemMatch and itemMatch[0] > 0.62:
                     foundItem = True
                     break
+            if is_stopped():
+                return None
             mouse.moveTo(nextX, nextY)
             mouse.click()
             time.sleep(0.15)
+        if is_stopped():
+            return None
 
         if not foundItem:
             self.logger.webhook("", f"Wind Shrine offering failed: could not find {item.title()} in shrine selector", "red", "screen")
@@ -251,6 +255,9 @@ class CollectiblesMixin:
                 self.keyboard.press("e")
             if questDonation:
                 self.questItemShort[questDonation["id"]] = time.time()
+            else:
+                self.saveTiming("wind_shrine", remaining=30*60) # or every pass goes back for an item that has run out
+                self.collectBackedOff = "wind_shrine"
             return None
 
         addX = selectorCenterX + shrineScaleX(157)
@@ -325,7 +332,7 @@ class CollectiblesMixin:
                     if not stillCurrent():
                         return
                 try:
-                    self.useGlitterFromSlot(glitterSlot)
+                    usedSlot = self.useGlitterFromSlot(glitterSlot)
                     break
                 except RuntimeError as error:
                     if is_stopped():
@@ -350,19 +357,21 @@ class CollectiblesMixin:
                 extended.set()
             if followed:
                 broadcast_to_field_alts(settings, f"{STAY_IN}{mainBoost[0]}{STAY_IN_END}")
-            self.logger.webhook("", f"Used Glitter from {glitter_slot_label(glitterSlot)}; extending field booster", "bright green")
+            self.logger.webhook("", f"Used Glitter from {glitter_slot_label(usedSlot)}; extending field booster", "bright green")
 
         threading.Thread(target=extendLater, name="field-booster-glitter-extension", daemon=True).start()
         return extended
 
     def useGlitterFromSlot(self, slot):
-        """Use a Glitter hotbar slot, or locate Glitter in the inventory for slot 0.
-        Raises RuntimeError if Glitter isn't in the inventory."""
-        if int(slot) == 0:
+        """Use a Glitter hotbar slot. For slot 0, use the slot Glitter is set in, else the inventory.
+        Returns the slot used, 0 for the inventory. Raises RuntimeError if Glitter wasn't used."""
+        slot = int(slot) or hotbar_slot_for(self.setdat, "glitter")
+        if slot == 0:
             if not self.useItemInInventory("glitter"):
                 raise RuntimeError("Glitter could not be used from the inventory")
-        else:
-            self.keyboard.press(str(slot))
+        elif not self.pressHotbarSlot(slot):
+            raise RuntimeError("the macro was stopped")
+        return slot
 
 
     def antChallenge(self):
@@ -793,6 +802,7 @@ class CollectiblesMixin:
                 if completed:
                     self.logger.webhook("", f"Completed: {displayName}", "bright green", "blue")
             elif objective in fieldBoosterData:
+                claimedAt = time.time()
                 sleep(3)
                 bluetexts = ""
                 #get the blue texts 4 times to avoid missing the field
@@ -828,6 +838,7 @@ class CollectiblesMixin:
                         kwargs={
                             "extended": self.scheduleFieldBoosterGlitterExtension() if extendFieldBooster else None,
                             "extension_duration": 15 * 60 if extendFieldBooster else 0,
+                            "claimed_at": claimedAt,
                         },
                         name="tad-alt-sync-boost",
                         daemon=True,

@@ -33,7 +33,9 @@ def test_a_bonus_planter_in_a_set_time_slot_grows_in_full(monkeypatch, tmp_path,
         "fields": ["sunflower"], "fields_enabled": [False], "planters_mode": 2,
         "auto_max_planters": 1, "auto_planter_candy": True, "auto_planter_paper": True,
         "auto_field_stump": True, "auto_field_sunflower": True, "auto_field_dandelion": True,
-        "auto_priority_0_nectar": "motivating", "auto_priority_0_min": 90,
+        # the first planter goes in another field, so the bonus one isn't slowed by a used field
+        "auto_priority_0_nectar": "satisfying", "auto_priority_0_min": 90,
+        "auto_priority_2_nectar": "motivating",
         "auto_planters_collect_auto": False, "auto_planters_collect_full": True,
         "planter_slot1_schedule": schedule, "planter_slot1_times": "12:00",
         "planter_bonus_loot": False,
@@ -115,6 +117,41 @@ def _run_passes(monkeypatch, tmp_path, settings, count, detector, now=None, **me
 
     with pytest.raises(_StopAfterPasses):
         macro_loop._run_macro(status, None, update_gui, run, skip_task)
+
+
+@pytest.mark.parametrize("due", [False, True], ids=["empty", "harvest-and-replace"])
+def test_ready_sprouts_leave_spare_time_for_planters(monkeypatch, tmp_path, due):
+    from modules.macro import macro, planters, sprouts
+
+    now = [real_time.time()]
+    settings = {
+        **settingsManager.getDefaultProfileSettings(),
+        "task_list": ["planters", "collect_sprouts"], "planters_mode": 1,
+        "planter_slot1_rule": "leftover", "cycle1_1_planter": "paper", "cycle1_1_field": "clover",
+        "manual_planters_collect_full": False, "manual_planters_collect_every": 1,
+    }
+    actions = []
+    monkeypatch.setattr(planters, "is_stopped", lambda: False)
+    methods = {name: method for name, method in vars(sprouts.SproutMixin).items() if not name.startswith("__")}
+
+    def run():
+        _run_passes(monkeypatch, tmp_path, settings, 1, {"getNectars": lambda: [0.0] * 5}, now=now,
+                    timingSnapshot=macro.timingSnapshot, questWantsCollect=lambda self, item: False,
+                    placePlanterInCycle=macro.placePlanterInCycle, directPath=lambda self, field: False,
+                    sproutBeansUsed=0,
+                    placePlanter=lambda self, planter, field, glitter: actions.append(("place", field)) or True,
+                    collectPlanter=lambda self, planter, field: actions.append(("harvest", field)) or True,
+                    gather=lambda self, field, override: actions.append(("gather", field)), **methods)
+
+    if due:
+        run()
+        now[0] = settingsManager.loadUserLiteral("manualplanters.txt")["harvestTimes"][0] + 1
+        actions.clear()
+    settings["sprouts_enable"] = True
+    run()
+    expected = [("harvest", "clover")] if due else []
+    assert actions == expected + [("place", "clover"), ("gather", "sunflower")]
+    assert settingsManager.loadUserLiteral("manualplanters.txt")["harvestTimes"][0] == now[0] + HOUR
 
 
 def test_a_short_planter_file_does_not_stop_a_protect_nectar_slot(monkeypatch, tmp_path):

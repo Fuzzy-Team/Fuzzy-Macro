@@ -1012,7 +1012,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 continue
 
             if taskName in ("king_beetle", "tunnel_bear"):
-                if macro.hasRespawned(taskName, bossCooldowns[taskName], applyMobRespawnBonus=True):
+                if not macro.bossHeld(taskName) and macro.hasRespawned(taskName, bossCooldowns[taskName], applyMobRespawnBonus=True):
                     runTask(macro.kingBeetle if taskName == "king_beetle" else macro.tunnelBear)
                     taskCompleted = True
                 continue
@@ -1090,9 +1090,16 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # Item rows only need a trip while there is something to use.
                 and (objective["kind"] != "use" or (objective["status"] == "incomplete" and macro.questItemsLeft(objective) > 0))]
 
+    def questGathersSkipped():
+        """Whether every quest gather left is in a field quests are keeping out of after a death."""
+        objectives = gatherObjectives()
+        return bool(objectives) and choose_quest_gather(objectives, macro.setdat, macro.questFieldSettings()) is None \
+            and choose_quest_gather(objectives, macro.setdat, macro.fieldSettings) is not None
+
     def runQuestGathers():
         nonlocal questScanScreens, questScanOcrCache, taskCompleted
-        if not gatherObjectives():
+        # Scanning the quests again counts as a task, so it would keep the idle wait and cooldown gather from running.
+        if not gatherObjectives() or questGathersSkipped():
             return []
         attempted = set()
         gathered = []
@@ -1132,7 +1139,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if giver not in completedQuestGivers():
                     turnedIn.discard(giver)
             pending = [obj for obj in gatherObjectives() if obj["id"] not in attempted]
-            selected = choose_quest_gather(pending, macro.setdat, macro.fieldSettings, currentField)
+            selected = choose_quest_gather(pending, macro.setdat, macro.questFieldSettings(), currentField)
             if selected is None:
                 break
             objective = selected["objective"]
@@ -1338,10 +1345,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             return True
                     elif mob == "stump_snail" and macro.stumpSnailHeld():
                         continue
-                    elif mob in bossCooldowns and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    elif mob in bossCooldowns and not macro.bossHeld(mob) and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         return True
                 elif task.startswith("collect_") and mode != "bug":
                     item = task[8:]
+                    # Sprouts can end a cooldown gather, but shouldn't hold spare-time planters until the bean limit.
+                    if item == "sprouts" and planters and macro.sproutBeansReady():
+                        return True
                     if not (macro.setdat.get(item, False) or macro.questWantsCollect(item)) or macro.beesmasSkips(item):
                         continue
                     if item == "sticker_stack":
@@ -1423,7 +1433,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     or (taskId.startswith("badge_") and macro.setdat.get(setting_key(badge_id_from_task(taskId))))
                     or (taskId == "ant_challenge" and macro.setdat.get("ant_challenge")))]
 
+            skipped = questGathersSkipped()
+
             def nextTaskReady():
+                if skipped and not questGathersSkipped():
+                    return True  # the field can be gathered in again
                 return any(not taskHeld(taskId) for taskId in held) or cooldownTaskReady()
 
             macro.logger.webhook("Cooldown gathering", f"Waiting for tasks in {field.title()}.", "light blue", route_category="gathering")
@@ -1645,19 +1659,19 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 mob = taskId.replace("kill_", "")
 
                 if mob == "coconut_crab":
-                    if macro.setdat["coconut_crab"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["coconut_crab"] and not macro.bossHeld(mob) and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.coconutCrab)
                         executedTasks.add(taskId)
                     continue
 
                 if mob == "king_beetle":
-                    if macro.setdat["king_beetle"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["king_beetle"] and not macro.bossHeld(mob) and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.kingBeetle)
                         executedTasks.add(taskId)
                     continue
 
                 if mob == "tunnel_bear":
-                    if macro.setdat["tunnel_bear"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["tunnel_bear"] and not macro.bossHeld(mob) and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.tunnelBear)
                         executedTasks.add(taskId)
                     continue
@@ -1861,7 +1875,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 collectName = taskId.replace("collect_", "")
 
                 if collectName == "sprouts":
-                    if macro.setdat.get("sprouts_enable", False):
+                    # A task run with nothing to plant still counts as work, which would keep the cooldown field waiting.
+                    if macro.sproutBeansReady():
                         if runTask(macro.collectSprouts, resetAfter=False):
                             executedTasks.add(taskId)
                             return True
@@ -1922,7 +1937,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 mob = taskId.replace("kill_", "")
                 
                 if mob == "coconut_crab":
-                    if macro.setdat["coconut_crab"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["coconut_crab"] and not macro.bossHeld(mob) and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.coconutCrab)
                         executedTasks.add(taskId)
                         return True
@@ -1931,7 +1946,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
                 # King Beetle respawns every 24 hours (20 hours 24 minutes with Gifted Vicious Bee)
                 if mob == "king_beetle":
-                    if macro.setdat["king_beetle"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["king_beetle"] and not macro.bossHeld(mob) and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.kingBeetle)
                         executedTasks.add(taskId)
                         return True
@@ -1939,7 +1954,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
                 # Tunnel Bear respawns every 48 hours (40 hours 48 minutes with Gifted Vicious Bee)
                 if mob == "tunnel_bear":
-                    if macro.setdat["tunnel_bear"] and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                    if macro.setdat["tunnel_bear"] and not macro.bossHeld(mob) and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
                         runTask(macro.tunnelBear)
                         executedTasks.add(taskId)
                         return True
@@ -1979,7 +1994,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 questObjectives = gatherObjectives()
                 if any(obj["field"] == fieldName for obj in questObjectives):
                     return False
-                selectedQuestGather = choose_quest_gather(questObjectives, macro.setdat, macro.fieldSettings)
+                selectedQuestGather = choose_quest_gather(questObjectives, macro.setdat, macro.questFieldSettings())
                 if selectedQuestGather and selectedQuestGather["field"] == fieldName:
                     return False
 

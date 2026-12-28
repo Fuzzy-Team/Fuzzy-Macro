@@ -182,6 +182,7 @@ class macro(
         self.location = "spawn"
 
         self.questItemUses = {}
+        self.questHotbarUses = {} # {objective id: count before its item was used from the hotbar}
         self.questItemShort = {}
         self.questCollectBackoff = {}
         # Away from the user's own server hunting vicious bees for a quest.
@@ -198,6 +199,7 @@ class macro(
         self.tappedAt = {}
         self.tapTriedAt = {}
         self.hotbarLock = threading.Lock()
+        self.hotbarPressWaiting = False # pressHotbarSlot() is waiting for the lock
         self.atMondo = False
         self.inventoryTimersCheckedAt = 0
         self.inventoryRetryAt = {} #item -> when to search the inventory for it again
@@ -211,7 +213,7 @@ class macro(
         self.stickerSproutLastAnnounced = 0
         self.stickerSproutInterruptRequested = False
         self.sproutBeansUsed = 0
-        self.lastSproutBeanLimitLog = 0
+        self.sproutLimitLoggedAt = 0 #sproutBeansUsed when the limit was last announced
 
         self.isGathering = False
         self.hiveClaimMisses = 0
@@ -624,6 +626,8 @@ class macro(
         hotbarSlotTimings = self._loadHotbarTimings()
         mainBuffs = self._altBuffStates()
         for i in range(1,8):
+            if self.hotbarPressWaiting and not tapping:
+                return
             # Inventory items are used by useInventoryTimers on the main thread
             if self.hotbarInventoryItem(i) or not self._hotbarSlotDue(i, hotbarSlotTimings, mainBuffs, tapping):
                 continue

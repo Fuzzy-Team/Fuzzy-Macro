@@ -591,7 +591,7 @@ class TadAltSync:
         else:
             self._log("Alt Sync", f"Alt {number} sent to {field.title()}", "bright green")
 
-    def sync_to_boost(self, field, extend_with_glitter=None, extension_duration=0):
+    def sync_to_boost(self, field, extend_with_glitter=None, extension_duration=0, claimed_at=None):
         webhooks = self._enabled_webhooks()
         field = str(field or "").strip().lower()
         if not webhooks or not field:
@@ -621,28 +621,30 @@ class TadAltSync:
         lead = max(0.0, float(self.settings.get("tad_alt_glitter_lead_seconds", 5) or 0))
         thread = threading.Thread(
             target=self._restore_after_boost,
-            args=(generation, duration, extend_with_glitter, slot, extension_duration, lead, boost_at),
+            args=(generation, duration, extend_with_glitter, slot, extension_duration, lead, boost_at, claimed_at),
             name="tad-alt-sync-restore",
             daemon=True,
         )
         thread.start()
         return True
 
-    def _restore_after_boost(self, generation, duration, extend_with_glitter=False, glitter_slot=1, extension_duration=0, lead=5, boost_at=0):
+    def _restore_after_boost(self, generation, duration, extend_with_glitter=False, glitter_slot=1, extension_duration=0, lead=5, boost_at=0, claimed_at=None):
         glitter_used = False
         if extend_with_glitter and self.use_glitter is not None:
             # Glitter goes on `lead` seconds before the boost ends and restarts the boost, so the alts stay for a second duration.
+            # Moving the alts took over 10 seconds of the boost, so count from the claim.
             lead = min(lead, duration)
-            if not self._wait_for_command_delay(duration - lead, generation):
+            left = (claimed_at or boost_at) + duration - lead - time.time()
+            if not self._wait_for_command_delay(left, generation):
                 return
             # an alt boost nobody is on is not worth a Glitter, so skip it when every alt was moved by hand
             if self._unheld(self._enabled_webhooks(), boost_at):
                 try:
-                    self.use_glitter(glitter_slot)
+                    used_slot = self.use_glitter(glitter_slot)
                     glitter_used = True
                     self._log(
                         "Alt Sync",
-                        f"Used Glitter from {glitter_slot_label(glitter_slot)}; extending the alt boost assignment",
+                        f"Used Glitter from {glitter_slot_label(used_slot)}; extending the alt boost assignment",
                         "bright green",
                     )
                 except Exception:
