@@ -1338,7 +1338,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         return True
                 elif task.startswith("collect_") and mode != "bug":
                     item = task[8:]
-                    if item == "sprouts" and macro.sproutBeansReady():
+                    # Sprouts can end a cooldown gather, but shouldn't hold spare-time planters until the bean limit.
+                    if item == "sprouts" and planters and macro.sproutBeansReady():
                         return True
                     if not (macro.setdat.get(item, False) or macro.questWantsCollect(item)) or macro.beesmasSkips(item):
                         continue
