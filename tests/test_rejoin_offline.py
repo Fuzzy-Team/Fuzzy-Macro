@@ -605,3 +605,147 @@ def test_the_check_sends_no_netrc_login(monkeypatch, tmp_path):
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
     assert rejoin.robloxReachable()
     assert sent and "Authorization" not in sent[0]
+
+
+SAVE_ERROR_SENTENCE = "This file is still saving on the previous server. Please rejoin in a few minutes."
+SAVE_ERROR_KICK = ("Disconnected You have been kicked by this experience or its moderators. Moderation message: "
+                   f"{SAVE_ERROR_SENTENCE} (Error Code: 267) Leave")
+
+
+KICKS = 12  # more than the ten tries a rejoin with no private server has
+
+
+@pytest.mark.parametrize("ending", ["the join works", "a real ban"])
+def test_a_save_error_is_waited_out_two_minutes_and_tried_again_as_often_as_it_comes(monkeypatch, ending):
+    macro, now = rejoining(monkeypatch, online=lambda t: True)
+    macro.run = SimpleNamespace(value=2)
+    macro._applyJoinError.side_effect = lambda *args: rejoin.RejoinMixin._applyJoinError(macro, *args)
+    monkeypatch.setattr(rejoin, "finishMessages", lambda *args, **kwargs: None)
+    kick = rejoin.RejoinMixin._joinErrorFromText(SAVE_ERROR_KICK)
+    banned = rejoin.RejoinMixin._joinErrorFromText(SAVE_ERROR_KICK.replace(SAVE_ERROR_SENTENCE, "You have been banned."))
+    # the same dialog every time, until what decides how the retries end
+    macro._detectJoinError.side_effect = itertools.chain(itertools.repeat(kick, KICKS), itertools.repeat(
+        None if ending == "the join works" else banned))
+    # no loading screen while the dialog is up, so each try is still running when it is read
+    loading = itertools.cycle([True, False, False])
+    macro._loadingScreenShowing.side_effect = lambda: (
+        ending == "the join works" and rejoin.appManager.openDeeplink.call_count > KICKS and next(loading))
+
+    opened = []
+    rejoin.appManager.openDeeplink.side_effect = lambda *a, **k: opened.append(now[0])
+    assert bool(rejoin_once(macro)) is (ending == "the join works")
+    assert macro.run.value == (2 if ending == "the join works" else 0)
+    # Each try needs five seconds to start scanning for the dialog.
+    assert opened == [i * (5 + 120) for i in range(KICKS + 1)]
+
+
+@pytest.mark.parametrize("nextCode", ["279", "429"])
+def test_saving_still_rotates_servers_and_only_extends_the_rejoin_until_another_error(monkeypatch, nextCode):
+    macro, now = rejoining(monkeypatch, online=lambda t: True)
+    macro.setdat["rejoin_attempts"] = 2
+    macro._getRejoinServerLinks.return_value = [("private_server_link", "primary"), ("fallback_private_server_link_1", "backup")]
+    macro._privateServerDeeplink.side_effect = lambda place, link: link
+    macro._applyJoinError.side_effect = lambda *args: rejoin.RejoinMixin._applyJoinError(macro, *args)
+    macro._loadingScreenShowing.side_effect = itertools.repeat(False)
+    kick = rejoin.RejoinMixin._joinErrorFromText(SAVE_ERROR_KICK)
+    other = rejoin.RejoinMixin._joinErrorFromText(f"Join Error (Error Code: {nextCode})")
+    macro._detectJoinError.side_effect = itertools.chain(itertools.repeat(kick, KICKS), itertools.repeat(other))
+    opened = rejoin.appManager.openDeeplink
+    monkeypatch.setattr(rejoin, "is_stopped", lambda: opened.call_count > KICKS + 1)
+
+    assert not rejoin_once(macro)
+    public = f"roblox://placeID={rejoin.MAIN_GAME_PLACE_ID}"
+    assert [call.args[0] for call in opened.call_args_list] == ["primary"] * 2 + ["backup"] * 2 + [public] * (KICKS - 3)
+    assert sum("falling back" in line for line in messages(macro)) == 1
+    assert sum("waiting 2 minutes" in line for line in messages(macro)) == KICKS
+    assert now[0] == KICKS * (5 + 120) + 5 + (30 if nextCode == "429" else 0)
+
+
+def saving_rejoin(monkeypatch, budget, online=True):
+    macro, now = rejoining(monkeypatch, online=lambda t: online)
+    macro.run = SimpleNamespace(value=2)
+    for name in ("rejoin", "_rejoin", "_applyJoinError", "_getRejoinServerLinks", "_privateServerDeeplink"):
+        setattr(macro, name, getattr(rejoin.RejoinMixin, name).__get__(macro))
+    macro._loadingScreenShowing.side_effect = itertools.repeat(False)
+    macro._detectJoinError.return_value = rejoin.RejoinMixin._joinErrorFromText(SAVE_ERROR_KICK)
+    opened = []
+    rejoin.appManager.openDeeplink.side_effect = lambda link, **kwargs: opened.append((now[0], link))
+    monkeypatch.setattr(rejoin, "is_stopped", lambda: len(opened) > budget)
+    return macro, now, opened
+
+
+@pytest.mark.parametrize("mode, budget", [("mondo", 1), ("night", 10), ("finditem", 10)])
+def test_saving_returns_control_to_the_caller(monkeypatch, mode, budget):
+    from modules.macro import mobs
+    macro, now, opened = saving_rejoin(monkeypatch, budget)
+    if mode == "mondo":
+        monkeypatch.setattr(mobs, "is_stopped", rejoin.is_stopped)
+        clock = SimpleNamespace(now=lambda zone: SimpleNamespace(minute=13 + now[0] // 60, second=now[0] % 60))
+        monkeypatch.setattr(mobs, "datetime", clock)
+        assert not mobs.MobMixin.mondoHop(macro)
+    elif mode == "night":
+        assert not macro.rejoin(usePrivateServer=False, nightOnly=True, claimHive=False)
+    else:
+        macro.run = None
+        assert not macro.rejoin(claimHive=False)
+    assert len(opened) == budget and macro.joinWasSaving is True
+
+
+@pytest.mark.parametrize("tries, skip, backup", [(1, False, True), (5, False, True), (2, True, True), (1, True, False)])
+def test_mondo_return_uses_the_private_budget_even_when_saving(monkeypatch, tries, skip, backup):
+    from modules.macro import mobs
+    macro, now, opened = saving_rejoin(monkeypatch, tries * 2)
+    macro.mondoHopped = True
+    macro.setdat.update(rejoin_attempts=tries, private_server_link="https://www.roblox.com/games/1/?privateServerLinkCode=primary")
+    if backup:
+        macro.setdat["fallback_private_server_link_1"] = "https://www.roblox.com/games/1/?privateServerLinkCode=backup"
+    macro.skipServer = SimpleNamespace(value=0)
+    if skip:
+        sleep = rejoin.time.sleep
+
+        def skip_primary(seconds):
+            sleep(seconds)
+            if now[0] == 20:
+                assert macro.skipServer.value == -1
+                macro.skipServer.value = 1
+
+        monkeypatch.setattr(rejoin.time, "sleep", skip_primary)
+
+    assert not mobs.MobMixin.mondoHopReturn(macro)
+    link = f"roblox://placeID={rejoin.MAIN_GAME_PLACE_ID}&linkCode="
+    expected = [(i * 125, link + "primary") for i in range(1 if skip else tries)]
+    if backup:
+        start = 20 if skip else tries * 125
+        expected.extend((start + i * 125, link + "backup") for i in range(tries))
+    assert opened == expected
+    assert macro.skipServer.value == 0 and macro.mondoHopped
+    if skip and not backup:
+        assert macro.joinFailedSaving is False
+
+
+def test_server_hop_hands_saving_back_even_if_the_internet_check_is_blocked(monkeypatch):
+    macro, now, opened = saving_rejoin(monkeypatch, 1, online=False)
+    assert not macro.rejoin(usePrivateServer=False, claimHive=False, serverId="target")
+    assert opened == [(0, f"roblox://placeId={rejoin.MAIN_GAME_PLACE_ID}&gameInstanceId=target")]
+    assert now[0] == 125 and macro.joinWasSaving and not macro.offline
+
+
+def test_join_targets_still_accepts_the_original_arguments(monkeypatch):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    target = ("public", "")
+    assert list(rejoin.joinTargets(macro, [target])) == [(0, target, False)]
+
+
+def test_stopping_during_the_save_error_wait_ends_the_wait_and_the_rejoin(monkeypatch):
+    macro, now = rejoining(monkeypatch, online=lambda t: True)
+    macro._applyJoinError.side_effect = lambda *args: rejoin.RejoinMixin._applyJoinError(macro, *args)
+    monkeypatch.setattr(rejoin, "finishMessages", lambda *args, **kwargs: None)
+    macro._loadingScreenShowing.side_effect = itertools.repeat(False)  # the dialog is up before any loading
+    # a reading the old rule took for a ban, so this waits instead of stopping straight away
+    kick = rejoin.RejoinMixin._joinErrorFromText(SAVE_ERROR_KICK.replace("previous", "prevlous"))
+    macro._detectJoinError.side_effect = itertools.chain([kick], itertools.repeat(None))
+    monkeypatch.setattr(rejoin, "is_stopped", lambda: now[0] >= 20)
+
+    assert not rejoin_once(macro)
+    assert not any("stopping rejoin attempts" in text for text in messages(macro))
+    assert now[0] < 60 and rejoin.appManager.openDeeplink.call_count == 1
