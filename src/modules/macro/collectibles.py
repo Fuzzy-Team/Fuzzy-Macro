@@ -8,6 +8,7 @@ from datetime import timedelta
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.gather_session import gather_entries
+from modules.misc import hotbar_limit
 from modules.misc.settings_defaults import glitter_slot, glitter_slot_label, hotbar_slot_for
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import GO_TO, GO_TO_END, REVERT_DISLIKED, REVERT_UNSEEN, STAY_IN, STAY_IN_END, broadcast_to_field_alts
@@ -372,7 +373,9 @@ class CollectiblesMixin:
             if not self.useItemInInventory("glitter"):
                 raise RuntimeError("Glitter could not be used from the inventory")
         elif not self.pressHotbarSlot(slot):
-            raise RuntimeError("the macro was stopped")
+            if not hotbar_limit.available(self.setdat, slot):
+                raise RuntimeError(f"hotbar slot {slot} is at its daily limit")
+            raise RuntimeError("the macro was stopped" if is_stopped() else "the key was not sent")
         return slot
 
 

@@ -80,7 +80,7 @@ def test_holding_the_materials_key_asks_once(monkeypatch):
     assert len(sent) == 3
 
 
-def hotbarTool(monkeypatch, tmp_path, onPress):
+def hotbarTool(monkeypatch, tmp_path, onPress, **settings):
     import gui
     from types import SimpleNamespace
 
@@ -91,13 +91,14 @@ def hotbarTool(monkeypatch, tmp_path, onPress):
     monkeypatch.setattr(gui, "_clear_tool_presence", lambda name: None)
     monkeypatch.setattr(gui.settingsManager, "loadAllSettings", lambda: {
         "hotbar_buff_tool_slot1_enabled": True, "hotbar_buff_tool_slot1_presses": 5, "hotbar_buff_tool_slot1_gap_ms": 50,
-        "hotbar_buff_tool_slot1_use_every_value": 600})
+        "hotbar_buff_tool_slot1_use_every_value": 600, **settings})
     monkeypatch.setattr(runner, "_timings_path", lambda: str(tmp_path / "timings.txt"))
     monkeypatch.setattr(runner.input, "waiting_for", lambda: None)
 
     def press(key, allowed):
         if not allowed():
             return False
+        runner.keys = getattr(runner, "keys", []) + [key]
         presses.append(gui.time.time())
         onPress(runner, run, presses)
         return True
@@ -128,3 +129,19 @@ def test_cooldown_starts_at_the_last_press(monkeypatch, tmp_path):
     runner, presses = hotbarTool(monkeypatch, tmp_path, cut)
     assert len(presses) == 2
     assert 0 <= runner._load_timings()[1] - presses[-1] < 0.04
+
+
+def test_tool_stops_pressing_at_the_slots_daily_limit(monkeypatch, tmp_path):
+    from modules.misc import hotbar_limit
+    monkeypatch.setattr(hotbar_limit.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(hotbar_limit.settingsManager, "saveUserLiteral",
+                        lambda name, value: (tmp_path / name).write_text(str(value)))
+
+    def endAfterTheLimit(runner, run, presses):
+        if len(presses) == 3:
+            stop = runner._stop_event.set
+            runner._stop_event.wait = lambda seconds: stop() if seconds == 1 else None  # end after this pass
+
+    runner, presses = hotbarTool(monkeypatch, tmp_path, endAfterTheLimit, hotbar1_daily_limit=3)
+    assert runner.keys == ["1", "1", "1"]
+    assert not hotbar_limit.available({"hotbar1_daily_limit": 3}, 1)

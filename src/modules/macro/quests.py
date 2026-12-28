@@ -3,6 +3,7 @@ import sys
 import cv2
 import re
 import fuzzywuzzy.process
+from modules.misc import hotbar_limit
 from modules.misc.imageManipulation import average_hash
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor
@@ -351,6 +352,10 @@ class QuestMixin:
         """One trip to a public Hive Hub server for every Jelly Bean row, using beans until each row is done."""
         rows = self.pendingJellyBeanRows()
         if not rows:
+            return
+        if not hotbar_limit.available(self.setdat, hotbar_slot_for(self.setdat, QUEST_ITEMS["jellybean"][0])):
+            for objective in rows:
+                self.questItemShort[objective["id"]] = time.time()
             return
         # Always public: a private server has nobody to share with.
         if not self.goToField("hive hub", usePrivateServer=False):

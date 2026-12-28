@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
+from modules.misc import hotbar_limit
 from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
 from modules.logging import webhook as logWebhook
@@ -3855,19 +3856,29 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 except Exception:
                     hotbarSlotTimings = [0] * 8
 
-                # Press the hotbar key twice (same behaviour as macro.backgroundOnce)
+                # Press the hotbar key twice (same behaviour as macro.backgroundOnce), or once with one use left today
+                settings = settingsManager.loadAllSettings()
+                pressed = False
                 for _ in range(2):
-                    keyboard.pagPress(str(slot))
+                    if not hotbar_limit.press(settings, slot, lambda: keyboard.pagPress(str(slot))):
+                        break
+                    pressed = True
                     time.sleep(0.4)
 
-                hotbarSlotTimings[slot] = time.time()
-                settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
+                if pressed:
+                    hotbarSlotTimings[slot] = time.time()
+                    settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
+                if pressed:
+                    return None
+                return "is at its daily limit" if not hotbar_limit.available(settings, slot) else "could not be pressed"
 
             # the key presses sleep, so keep them off the event loop
             await interaction.response.defer()
-            await asyncio.get_running_loop().run_in_executor(None, use_slot)
-
-            await interaction.followup.send(f"✅ Activated hotbar slot {slot}")
+            problem = await asyncio.get_running_loop().run_in_executor(None, use_slot)
+            if problem:
+                await interaction.followup.send(f"❌ Hotbar slot {slot} {problem}")
+            else:
+                await interaction.followup.send(f"✅ Activated hotbar slot {slot}")
 
         except Exception as e:
             if interaction.response.is_done():
