@@ -272,7 +272,7 @@ def test_only_a_gather_that_ran_to_its_own_limit_counts(monkeypatch, ending, cou
     tree = ast.parse(Path(gather.__file__).read_text(encoding="utf-8"))
     function = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "gather")
     ifs = [node for node in ast.walk(function) if isinstance(node, ast.If)]
-    checks = next(node for node in ifs if ast.unparse(node.test) == "self.died")
+    checks = next(node for node in ifs if "isBalloonEveryDue" in ast.unparse(node.test))
     ended = next(node for node in ifs if ast.unparse(node.test) == "keepGathering")
     function.args = ast.parse("def f(self): pass").body[0].args
     function.body = [ast.parse(f"{name} = False").body[0] for name in ("endedForBalloon", "honeyWreathPending", "honeyWreathWaitLogged", "readyQuestMobs")]
