@@ -103,13 +103,15 @@ class macro(
     BadgeMixin,
     AFBMixin,
 ):
-    def __init__(self, status, logQueue, updateGUI, run=None, skipTask=None, presence=None, discordMessageQueue=None, skipServer=None):
+    def __init__(self, status, logQueue, updateGUI, run=None, skipTask=None, presence=None, discordMessageQueue=None, skipServer=None, signInPending=None):
         self.status = status
         self.presence = presence
         self.updateGUI = updateGUI
         self.run = run
         self.skipTask = skipTask
         self.skipServer = skipServer
+        if signInPending is not None:
+            self.signInPending = signInPending
         
         # Set the run state for pause-aware sleep functions
         if run is not None:
@@ -326,6 +328,10 @@ class macro(
         self.robloxWindow.setRobloxWindowBounds(setYOffset=setYOffset, cancelled=cancelled)
 
     def _redetect_y_offset_after_resume(self):
+        # Fullscreen can activate Roblox and send F11 while the user is reading a code.
+        # A successful rejoin restores fullscreen before any gameplay input.
+        if self.signInPending.value and not virtual_display.active() and not appManager.isRobloxPlayerFocused():
+            return
         # First, so a Pause during a stalled helper leaves all of this for the next resume.
         self.setRobloxWindowInfo(setYOffset=True, cancelled=is_paused)
         with self._gatherInputLock:
