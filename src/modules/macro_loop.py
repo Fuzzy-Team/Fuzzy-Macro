@@ -21,7 +21,7 @@ from modules.submacros.tadAltSync import PREP, PREP_BOOSTERS, broadcast_to_field
 from modules.quest_planning import (quest_giver_order, bee_locked_quest_givers, choose_quest_gather, is_gather_objective, allowed_fields,
                                     quest_uses_ant_challenge, kill_objective_mob, manual_objective_name, objective_allowed,
                                     FIXED_LINE_GIVERS, QUEST_BLENDER_SETTING, QUEST_VICIOUS_SETTING,
-                                    BEESMAS_QUESTS, empty_hand_in_switch_off)
+                                    BEESMAS_QUESTS, blocked_beesmas_row, empty_hand_in_switch_off)
 from modules.controls.sleep import (
     InterruptRequested,
     INTERRUPT_NONE,
@@ -829,10 +829,19 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                              "Switched this quest giver off." if persist else "Skipping this quest giver for this run.",
                              "light blue", ping_category="ping_quests", route_category="quests")
 
+    def savedSettings():
+        """The profile as saved: setdat also holds the tasks that quests have switched on."""
+        profile = getattr(macro, "_loadedProfile", None)
+        return profile["settings"] if isinstance(profile, dict) else macro.setdat
+
+    def leftToPlayer(row):
+        return blocked_beesmas_row(row, savedSettings(), getattr(macro, "fieldSettings", {}))
+
     def noticeManualObjectives(questGiver):
         """Tell the user once when everything left in a quest is theirs to do."""
         rows = [row for row in (macro.questObservations.get(questGiver) or []) if row["status"] != "complete"]
-        if not rows or any(objective_allowed(row, macro.setdat) and not macro.questItemIsShort(row["id"]) for row in rows) \
+        if not rows or any(objective_allowed(row, macro.setdat) and not macro.questItemIsShort(row["id"])
+                           and not leftToPlayer(row) for row in rows) \
                 or all(row["status"] == "unknown" for row in rows):
             return
         names = [manual_objective_name(row["action"]) for row in rows]
@@ -858,7 +867,18 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 questScanOcrCache = {}
             objectives = macro.findQuest(questGiver, questScreens=questScanScreens, ocrCache=questScanOcrCache)
         else:
-            objectives = macro.findQuest(questGiver)
+            # Givers whose whole list has to be searched share one trip down it
+            needsScan = getattr(macro, "needsQuestScan", None)
+            if needsScan and needsScan(questGiver):
+                if questScanScreens is None:
+                    questScanScreens = macro.captureQuestScreenshots()
+                    questScanOcrCache = {}
+                macro.forgetQuestCards(questGiver)
+                objectives = macro.findQuest(questGiver, questScreens=questScanScreens, ocrCache=questScanOcrCache)
+                if questGiver not in macro.questCardsKnown:
+                    objectives = macro.findQuest(questGiver)
+            else:
+                objectives = macro.findQuest(questGiver)
         questCache[questGiver] = objectives
         title = (getattr(macro, "_last_quest_title", {}) or {}).get(questGiver, "")
         cards = getattr(macro, "questCards", {}).get(questGiver)
@@ -873,20 +893,30 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         else:
             # A Beesmas quest with no normal one beside it: ask the giver for one, once per run.
             # Brown and Black Bear are asked again when their hour is up.
+            timed = questGiver in ("brown bear", "black bear")
             normalMissing = bool(cards and cards[0] is None and cards[1] is not None
-                                 and (questGiver in ("brown bear", "black bear") or questGiver not in askedForQuest))
-        if executeQuest and (not objectives or normalMissing) and canClaimTimedBearQuest(questGiver):
+                                 and (time.time() - macro.getTiming(f"{questGiver.replace(' ', '_')}_normal_quest_cd") >= 60 * 60
+                                      if timed else questGiver not in askedForQuest))
+        # A finished Beesmas quest that just failed to hand in is not taken straight back
+        waiting = getattr(macro, "beesmasHandInWaiting", None)
+        waiting = objectives is None and bool(waiting and waiting(questGiver))
+        if executeQuest and ((not objectives and not waiting) or normalMissing) and canClaimTimedBearQuest(questGiver):
             if normalMissing:
                 askedForQuest.add(questGiver)
             submitting = objectives == []
             taskCompleted = True
             freshQuestReads.clear()
             objectives = macro.getNewQuest(questGiver, submitting)
+            if getattr(macro, "readsBeesmasQuest", None) and macro.readsBeesmasQuest(questGiver):
+                questScanScreens = None  # the talk changed the log
             if objectives is False:
                 # Stop or an unreachable giver aborted before the hand-in; keep
                 # the cached quest and do not count it as completed.
                 return [], []
-            if objectives == HAND_IN_DECLINED:
+            setAside = getattr(macro, "setAsideDeclinedQuest", None)
+            if objectives == HAND_IN_DECLINED and setAside and setAside(questGiver):
+                objectives = macro.pendingQuestRows(questGiver)
+            elif objectives == HAND_IN_DECLINED:
                 # The quest stays complete, so going back would only bring the same question.
                 # Carry on with no objectives, which drops everything watched for this giver.
                 skippedQuestGivers.add(questGiver)
@@ -898,7 +928,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             # Off in the profile after the last quest of its list. A Beesmas hand-in, or three hand-ins in a row,
             # that brought nothing only skips the giver for this run (a read can miss, a quest can be locked).
             if (objectives is None and questGiver in FIXED_LINE_GIVERS and not is_stopped()
-                    and macro.findQuest(questGiver) is None and not is_stopped()):
+                    and macro.findQuest(questGiver) is None and not is_stopped()
+                    and not (getattr(macro, "beesmasHandInWaiting", None) and macro.beesmasHandInWaiting(questGiver))):
                 emptyHandIns[questGiver] = emptyHandIns.get(questGiver, 0) + 1
                 action = empty_hand_in_switch_off(title, list(quest_data[questGiver])[-1], submitting,
                                                   emptyHandIns[questGiver])
@@ -914,7 +945,14 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         macro.questGatherInterruptMobs.pop(questGiver, None)
         for task, watchers in macro.questTaskWatchers.items():
             macro.questTaskWatchers[task] = [watcher for watcher in watchers if watcher[0] != questGiver]
+        rows = macro.questObservations.get(questGiver) or []
+        # Rows only a Beesmas quest asks for switch nothing on that the player has off
+        seasonalOnly = {row["action"] for row in rows if row["title"] in BEESMAS_QUESTS} \
+            - {row["action"] for row in rows if row["title"] not in BEESMAS_QUESTS}
+        skipped = {row["action"] for row in rows if row["action"] in seasonalOnly and leftToPlayer(row)}
         for objective in objectives or []:
+            if objective in skipped:
+                continue
             kind, _, target = objective.partition("_")
             tasks = []
             if kind == "kill":
@@ -958,6 +996,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 continue
             else:
                 continue
+            if objective in seasonalOnly and "ant_challenge" in tasks:
+                tasks = [task for task in tasks if savedSettings().get(task)]
             requiredTasks.extend(tasks)
             if watchTask:
                 macro.questTaskWatchers.setdefault(watchTask, []).append((questGiver, objective))
@@ -1103,6 +1143,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 for objective in (getattr(macro, "questObservations", {}).get(giver) or [])
                 if is_gather_objective(objective, macro.setdat) and objective["status"] != "complete"
                 and objective["id"] not in macro.deferredQuestObjectives and not macro.questItemIsShort(objective["id"])
+                and not leftToPlayer(objective)
                 # Item rows only need a trip while there is something to use.
                 and (objective["kind"] != "use" or (objective["status"] == "incomplete" and macro.questItemsLeft(objective) > 0))]
 
@@ -1601,6 +1642,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             # Hand in every finished quest before starting work on any quest, new or old.
             # While hopping for Vicious Bees there is no hive to hand in at, so only read the quest log.
             hopping = macro.questVicHopped
+            questScanScreens = None
             claimed = [handleQuest(giver, executeQuest=not hopping) for giver in questGivers()
                        if canClaimTimedBearQuest(giver)]
             returnFromQuestVicHop()
@@ -1834,7 +1876,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             return result
 
         def dispatchTask(taskId):
-            nonlocal planterDataRaw
+            nonlocal planterDataRaw, questScanScreens
 
             if taskId.startswith("quest_"):
                 giver = taskId[6:].replace("_", " ")
@@ -1843,6 +1885,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # Other quests already known to be finished are handed in first, before any new quest's feeding.
                 givers = list(dict.fromkeys([giver] + completedQuestGivers()))
                 claimed = []
+                questScanScreens = None
                 for claimGiver in givers:
                     # A cache hit adds no read, so only a live read can be kept.
                     wasCached = questCache.get(claimGiver) is not None and not taskCompleted

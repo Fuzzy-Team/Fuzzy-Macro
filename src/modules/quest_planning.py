@@ -180,6 +180,22 @@ def objective_allowed(objective, settings):
     return kind != "manual"
 
 
+def blocked_beesmas_row(objective, settings, field_settings):
+    """A Beesmas row that would use up something the player hasn't turned on, so it is left to them.
+
+    settings: the saved profile, not one a quest has already switched tasks on in.
+    """
+    if objective["title"] not in BEESMAS_QUESTS:
+        return False
+    if objective["kind"] in ("gathergoo", "pollengoo"):
+        choice = str(settings.get(objective_setting_prefix(objective) + "goo", "auto"))
+        if choice != "auto":
+            return choice != "on"
+        return not (field_settings.get(objective["field"]) or {}).get("goo")
+    mob = kill_objective_mob(objective["action"]) if objective["kind"] == "kill" else ""
+    return "ant" in mob and mob != "mantis" and not settings.get("ant_challenge")
+
+
 def make_quest_objectives(giver, title, actions, statuses, remaining=None):
     """remaining: what the quest log still asks for per row (None where it couldn't be read)."""
     objectives = []

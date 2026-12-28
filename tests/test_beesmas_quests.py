@@ -292,14 +292,15 @@ def twoCards(normal, beesmas):
     cards = {False: normal, True: beesmas}
     titles = {False: "polar bear: beetle brew", True: "polar bear's beesmas feast"}
 
-    def readQuestCard(giver, questScreens=None, keepQuestMenuOpen=False, logDetection=True, ocrCache=None, beesmas=False):
-        if cards[beesmas] is None:
+    def readQuestCard(giver, questScreens=None, keepQuestMenuOpen=False, logDetection=True, ocrCache=None, beesmas=False,
+                      wholeList=True):
+        if cards[bool(beesmas)] is None:
             return None
-        macro._last_quest_title = {giver: titles[beesmas]}
-        macro.recordQuestObjectives(giver, titles[beesmas], ["gather_pumpkin", "kill_2_ant"],
-                                    ["incomplete" if action in cards[beesmas] else "complete"
+        macro._last_quest_title = {giver: titles[bool(beesmas)]}
+        macro.recordQuestObjectives(giver, titles[bool(beesmas)], ["gather_pumpkin", "kill_2_ant"],
+                                    ["incomplete" if action in cards[bool(beesmas)] else "complete"
                                      for action in ("gather_pumpkin", "kill_2_ant")])
-        return cards[beesmas]
+        return cards[bool(beesmas)]
     macro.readQuestCard = readQuestCard
     return macro, cards
 
@@ -326,7 +327,7 @@ def test_the_two_quests_of_a_giver_are_worked_as_one(normal, beesmas, expected):
 def test_a_finished_beesmas_quest_the_giver_would_not_take_does_not_bring_us_back():
     macro, _ = twoCards(["kill_2_ant"], [])
     assert macro.findQuest("polar bear", questScreens=[object()]) == []
-    macro.beesmasHandInTried.add("polar bear")
+    macro.beesmasHandInFails["polar bear"] = (1, quests.time.time())
     assert macro.findQuest("polar bear", questScreens=[object()]) == ["kill_2_ant"]
 
 
@@ -396,3 +397,85 @@ def test_a_beesmas_title_bar_is_cut_off_before_its_rows_are_read(monkeypatch):
         "complete!" if np.array(image)[..., 1].mean() > np.array(image)[..., 2].mean() else "0/1", 1.0)]])
     # the second row is off screen, and the title bar must not stand in for it
     assert macro.findQuest("science bear", questScreens=[screen[0]], logDetection=False) is None
+
+
+@pytest.mark.parametrize("title", sorted(BEESMAS_QUESTS))
+def test_a_cut_off_beesmas_title_is_never_read_as_a_normal_quest(monkeypatch, title):
+    giver = next(giver for giver in quest_data if title in quest_data[giver])
+    for cut in (title.rsplit(" ", 1)[0], title[:len(giver) + 3], title.rsplit(" ", 1)[0] + " " + title.split()[-1][:3]):
+        screens = [logScreen(cut)]
+        macro = questReader(monkeypatch, screens)
+        # Read as the Beesmas quest or not at all
+        assert titleRead(macro, giver, screens, beesmas=False) is None, cut
+
+
+@pytest.mark.parametrize("giver, cut", [("polar bear", "polar bear's beesmas"), ("riley bee", "riley bee's honeyday")])
+def test_the_titles_once_read_as_prickly_pears_and_medley_are_rejected(monkeypatch, giver, cut):
+    screens = [logScreen(cut)]
+    macro = questReader(monkeypatch, screens)
+    assert titleRead(macro, giver, screens) is None
+
+
+@pytest.mark.parametrize("title", ["polar bear's beesmas feast", "spirit bear's galentine's shrine"])
+def test_out_of_season_a_newer_beesmas_title_matches_no_quest(monkeypatch, title):
+    monkeypatch.setattr(quests.game_data, "BEESMAS_ON", False)
+    giver = title.split("'s ")[0]
+    screens = [logScreen(title)]
+    macro = questReader(monkeypatch, screens)
+    assert titleRead(macro, giver, screens) is None
+    assert quests.matchQuestTitle(giver, title, quests.LINE_BEESMAS_QUESTS) not in BEESMAS_QUESTS
+
+
+def test_a_finished_beesmas_quest_is_tried_a_few_times_with_a_wait_between(monkeypatch):
+    clock = [100000.0]
+    monkeypatch.setattr(quests, "time", SimpleNamespace(time=lambda: clock[0]))
+    macro, _ = twoCards(None, [])
+    visits = 0
+    for _ in range(12):
+        if macro.findQuest("polar bear", questScreens=[object()]) == []:
+            visits += 1
+            macro.noteBeesmasHandIn("polar bear")
+            assert macro.findQuest("polar bear", questScreens=[object()]) is None
+            assert macro.beesmasHandInWaiting("polar bear")
+        clock[0] += quests.BEESMAS_HAND_IN_WAIT / 2
+    assert visits == quests.BEESMAS_HAND_IN_TRIES
+
+
+@pytest.mark.parametrize("normal, beesmas, left", [
+    (["kill_2_ant"], [], ["kill_2_ant"]),
+    ([], ["gather_pumpkin"], ["gather_pumpkin"]),
+])
+def test_a_declined_hand_in_leaves_only_the_quest_that_asked(normal, beesmas, left):
+    macro, _ = twoCards(normal, beesmas)
+    macro.forgetQuestCards("polar bear")
+    macro.findQuest = lambda giver, **kwargs: quests.QuestMixin.findQuest(macro, giver, questScreens=[object()])
+    assert macro.setAsideDeclinedQuest("polar bear")
+    assert macro.pendingQuestRows("polar bear") == left
+    macro.findQuest("polar bear")
+    assert {row["title"] in BEESMAS_QUESTS for row in macro.questObservations["polar bear"]} == {normal == []}
+    # The same quest asks again on every talk, which no longer ends the visit
+    macro.giveHandIn, macro.declineHandIn = lambda giver: False, lambda giver: True
+    assert not macro.handInDeclined("polar bear")
+
+
+def test_known_cards_are_read_without_another_walk_down_the_list():
+    macro, _ = twoCards(["kill_2_ant"], ["gather_pumpkin"])
+    walks = []
+    macro.closeQuestMenu = lambda: None
+    macro.captureQuestScreenshots = lambda **kwargs: walks.append(1) or [object()]
+    macro.questMenuOpen = False
+    for _ in range(4):
+        assert macro.findQuest("polar bear") == ["kill_2_ant", "gather_pumpkin"]
+    assert len(walks) == 1
+
+
+@pytest.mark.parametrize("pressed", ["pause", "stop"])
+def test_no_extra_talk_is_started_once_paused_and_stopped(monkeypatch, pressed):
+    macro = quests.QuestMixin()
+    macro.setdat, presses = {}, []
+    macro.findQuest = lambda giver, **kwargs: macro.questCards.__setitem__(giver, ([], None))
+    macro.keyboard = SimpleNamespace(press=presses.append)
+    monkeypatch.setattr(quests, "is_stopped", lambda: False)
+    monkeypatch.setattr(quests, "wait_while_paused", lambda: True)  # paused, then stopped
+    assert macro.talkUntilBothQuestsSettled("polar bear")
+    assert presses == []

@@ -5,6 +5,7 @@ from copy import deepcopy
 import pytest
 
 import modules.macro_loop as macro_loop
+from modules.quest_planning import blocked_beesmas_row, make_quest_objectives
 from modules.controls.sleep import INTERRUPT_RESET, INTERRUPT_SKIP, InterruptRequested
 from test_macro_loop_skip import _make_stub_macro, _StopAfterPasses
 
@@ -419,6 +420,67 @@ def test_a_task_inserted_by_a_quest_ignores_its_rule_in_normal_mode(monkeypatch,
     settings = _settings(["collect_wealth_clock"], {"collect_wealth_clock": {"when": "night"}})
     calls, _, _ = _run(monkeypatch, tmp_path, settings, stubs=stubs)
     assert calls == ([CLOCK] if quest_tasks else [])
+
+
+@pytest.mark.parametrize("title, enabled, run", [
+    ("riley bee's honeyday candles", False, False),
+    ("riley bee's honeyday candles", True, True),
+    ("rampage", False, True),
+])
+def test_a_beesmas_ant_row_runs_the_challenge_only_when_it_is_on(monkeypatch, tmp_path, title, enabled, run):
+    monkeypatch.setattr(macro_loop, "quest_giver_order", lambda _settings: ["riley bee"])
+    fought = []
+
+    def findQuest(self, giver, *args, **kwargs):
+        self.questObservations[giver] = make_quest_objectives(giver, title, ["kill_10_fireant"], ["incomplete"])
+        return ["kill_10_fireant"]
+
+    stubs = {
+        "findQuest": findQuest,
+        "antChallenge": lambda self: fought.append(1),
+        "captureQuestScreenshots": lambda self, **kwargs: None,
+        "questVicHopped": False,
+        "returnFromQuestVicHop": lambda self: None,
+    }
+    settings = {**_settings(["collect_wealth_clock"], {}), "macro_mode": "quest", "ant_challenge": enabled,
+                "ant_pass_dispenser": False}
+    _run(monkeypatch, tmp_path, settings, stubs=stubs, hooks={})
+    assert bool(fought) is run
+
+
+@pytest.mark.parametrize("field, quest, blocked", [
+    ({}, "auto", True), ({"goo": True}, "auto", False), ({}, "on", False), ({"goo": True}, "off", True),
+])
+def test_a_beesmas_goo_row_uses_gumdrops_only_when_goo_is_on(field, quest, blocked):
+    row = make_quest_objectives("spirit bear", "spirit bear's galentine's shrine", ["gathergoo_rose"], ["incomplete"])[0]
+    settings = {"quest_objective_gathergoo_rose_goo": quest}
+    assert blocked_beesmas_row(row, settings, {"rose": field}) is blocked
+    normal = {**row, "title": "clean-up"}
+    assert not blocked_beesmas_row(normal, settings, {"rose": field})
+
+
+@pytest.mark.parametrize("waited, visits", [(False, 0), (True, 1)])
+def test_a_bear_waiting_for_a_normal_quest_still_works_its_beesmas_one(monkeypatch, tmp_path, waited, visits):
+    monkeypatch.setattr(macro_loop, "quest_giver_order", lambda _settings: ["brown bear"])
+    monkeypatch.setattr(macro_loop, "canClaimTimedBearQuest", lambda *_args: True)
+    visited, reads = [], []
+
+    def findQuest(self, giver, *args, **kwargs):
+        reads.append(giver)
+        self.questCards = {giver: (None, ["manual_b row"])}
+        return ["manual_b row"]
+
+    stubs = {
+        "findQuest": findQuest,
+        "getNewQuest": lambda self, giver, submitting: visited.append(giver) or ["manual_b row"],
+        "captureQuestScreenshots": lambda self, **kwargs: None,
+        "getTiming": lambda self, name: -1e12 if waited and not visited else 1e12,
+        "questVicHopped": False,
+        "returnFromQuestVicHop": lambda self: None,
+    }
+    settings = {**_settings(["collect_wealth_clock"], {}), "macro_mode": "quest"}
+    _run(monkeypatch, tmp_path, settings, passes=3, stubs=stubs, hooks={})
+    assert len(visited) == visits and reads
 
 
 @pytest.mark.parametrize("normal, visits", [(None, 1), (["manual_a row"], 0)])
