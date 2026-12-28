@@ -60,6 +60,8 @@ MARK_MEMORY = 3.0
 TOKEN_MEMORY = 0.5
 PRACTICE_TOKEN = "Target Practice Token"     # the three targets only show up once this is taken
 PRACTICE_MEMORY = 4.0       # one the camera has moved off is kept this long
+PRACTICE_SLACK = 2.0        # far tokens look up to a seventh further away than they are, so one this far past the field's limits is still on it
+PRACTICE_EDGE = 1.0         # it is walked to this much closer to the edge than other tokens
 PRACTICE_WAIT = 1.2         # after taking one, wait for its targets near the middle of the field this long
 MIDDLE_SLACK = 3.0
 HIT_REACH = 2.0             # a target can only have been hit if the player came this close, with room for position error
@@ -83,6 +85,8 @@ STAR_REACH = 4.5
 HOME_REACH = 5.5            # marks further from the start than this aren't worth leaving the sprinkler for, whatever the width
 NEAR_TOKEN = 3.0
 SAME_GOAL = 0.4
+ROUTE_TARGETS = 5           # how many of the closest targets a route is planned over
+ROUTE_SLACK = 1.0           # a route has to be this many tiles shorter to turn the player around
 
 PRECISION_FULL = 8          # stacks that count as built up
 PRECISION_SECONDS = 60.0
@@ -572,7 +576,8 @@ class RedBrain:
         self.targets = [t for t in self.targets if t not in gone]
         self.marks = [m for m in self.marks if now - m["seen"] <= MARK_MEMORY]
         self.tokens = [t for t in self.tokens if now - t["seen"] <= TOKEN_MEMORY]
-        self.taken = [t for t in self.taken if now - t[3] <= 1.0]
+        # one that wasn't picked up isn't tried over and over
+        self.taken = [t for t in self.taken if now - t[3] <= (PRACTICE_MEMORY if t[0] == PRACTICE_TOKEN else 1.0)]
 
     def shift(self, dx, dy):
         """The tracked position was off by this much, and so was everything placed from it."""
@@ -674,6 +679,23 @@ class RedBrain:
         left, bottom, right, top = self.token_area
         return left <= item["x"] <= right and bottom <= item["y"] <= top
 
+    def _token_spot(self, token):
+        """Where to walk for a token. A Target Practice token is wanted right up to the edge of the field, but the walk stays
+        on the flowers."""
+        spot = token["x"], token["y"]
+        if token["name"] != PRACTICE_TOKEN or self.token_area is None or self._in_token_area(token):
+            return spot
+        left, bottom, right, top = self.token_area
+        return (min(max(spot[0], left - PRACTICE_EDGE), right + PRACTICE_EDGE),
+                min(max(spot[1], bottom - PRACTICE_EDGE), top + PRACTICE_EDGE))
+
+    def _practice_in_reach(self, token):
+        if self.token_area is None or self.field is None:
+            return self._in_token_area(token)
+        left, bottom, right, top = self.field
+        return (left - PRACTICE_SLACK <= token["x"] <= right + PRACTICE_SLACK
+                and bottom - PRACTICE_SLACK <= token["y"] <= top + PRACTICE_SLACK)
+
     def _in_field(self, item):
         if self.field is None:
             return self._in_leash(item)
@@ -695,11 +717,13 @@ class RedBrain:
         elif goal.kind == "search":
             self.search = None
         elif goal.kind == "token":
+            reached = [t for t in self.tokens if t["name"] == goal.name
+                       and distance(self._token_spot(t), (goal.x, goal.y)) < SAME_TARGET]
             self.taken.append((goal.name, goal.x, goal.y, now))
+            self.taken += [(goal.name, t["x"], t["y"], now) for t in reached]
             if goal.name == PRACTICE_TOKEN and not self.precision_safe(now):
                 self.practice_until = now + PRACTICE_WAIT
-            self.tokens = [t for t in self.tokens
-                           if t["name"] != goal.name or distance((t["x"], t["y"]), (goal.x, goal.y)) >= SAME_TARGET]
+            self.tokens = [t for t in self.tokens if t not in reached]
 
     # --- buffs ---
 
@@ -770,9 +794,9 @@ class RedBrain:
             left, bottom, right, top = self.field
             middle = (left + right) / 2, (bottom + top) / 2
             return Goal("stay", "", *middle) if distance(position, middle) > MIDDLE_SLACK else None
-        tokens = [t for t in self.tokens if t["name"] == PRACTICE_TOKEN and self._in_token_area(t)]
-        nearest = min(tokens, key=lambda t: distance((t["x"], t["y"]), position), default=None)
-        return Goal("token", PRACTICE_TOKEN, nearest["x"], nearest["y"]) if nearest else None
+        tokens = [t for t in self.tokens if t["name"] == PRACTICE_TOKEN and self._practice_in_reach(t)]
+        spot = min(map(self._token_spot, tokens), key=lambda spot: distance(spot, position), default=None)
+        return Goal("token", PRACTICE_TOKEN, *spot) if spot else None
 
     def _shot_goal(self, position, wanted=lambda _target: True):
         hit = [t for t in self.targets if t["walked"] is not None and self._in_field(t) and wanted(t)]
@@ -809,17 +833,22 @@ class RedBrain:
         targets = [t for t in targets if self._sure(t)] or targets
         if not targets:
             return None
+        nearest = sorted(targets, key=lambda t: distance((t["x"], t["y"]), position))[:ROUTE_TARGETS]
         # a walk to the far one still picks up near ones that turn up or become wanted on the way
-        if current and current.kind == "target" and (current.name != "far" or all(t["kind"] == "far" for t in targets)):
-            same = [t for t in targets if distance((t["x"], t["y"]), (current.x, current.y)) < SAME_TARGET]
-            if same:
-                return self._as_target_goal(same[0])
-        nearest = sorted(targets, key=lambda t: distance((t["x"], t["y"]), position))[:3]
+        keep = current and current.kind == "target" and (current.name != "far" or all(t["kind"] == "far" for t in targets))
 
-        def length(order):
-            points = [position] + [(t["x"], t["y"]) for t in order]
-            return sum(distance(a, b) for a, b in zip(points, points[1:]))
-        return self._as_target_goal(min(itertools.permutations(nearest), key=length)[0])
+        def value(order):
+            """The targets still there when the player gets to them, then the length of the walk."""
+            at, walked, hits = position, 0.0, 0
+            for target in order:
+                spot = target["x"], target["y"]
+                walked += distance(at, spot)
+                at = spot
+                hits += now + walked / self.speed <= target["born"] + TARGET_SECONDS
+            if keep and distance((order[0]["x"], order[0]["y"]), (current.x, current.y)) < SAME_TARGET:
+                walked -= ROUTE_SLACK
+            return -hits, walked
+        return self._as_target_goal(min(itertools.permutations(nearest), key=value)[0])
 
     @staticmethod
     def _as_target_goal(target):

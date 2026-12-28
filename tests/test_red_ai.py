@@ -808,8 +808,40 @@ def test_a_far_target_practice_token_is_fetched_only_while_precision_is_needed()
         other.observe(seen, 0)
         assert other.choose((0, 0), 0) == Goal("token", "Token Link", 1, 1)
     past_the_edge = field_brain(False)
-    past_the_edge.observe([(PRACTICE, 9.5, 0)], 0)
+    past_the_edge.observe([(PRACTICE, 14.5, 0)], 0)
     assert past_the_edge.choose((0, 0), 0) is None or past_the_edge.choose((0, 0), 0).kind != "token"
+
+
+def test_a_target_practice_token_by_the_edge_is_fetched_without_leaving_the_flowers():
+    # far tokens look further away than they are, so one on the last flowers seems to be past them
+    red = field_brain(False)
+    red.observe([(PRACTICE, 12.4, 5)], 0)
+    goal = red.choose((0, 0), 0)
+    assert goal.kind == "token" and goal.y == 5 and 8.5 < goal.x < 9.77
+    red.arrived(goal, 1)
+    red.observe([(PRACTICE, 12.4, 5)], 3)       # not picked up: something else comes first now
+    goal = red.choose((8, 5), 3)
+    assert goal is None or goal.kind != "token"
+
+
+def test_a_target_close_by_is_not_left_for_the_one_being_walked_to():
+    red = field_brain(False)
+    red.speed = 7.0
+    red.observe([("Unactivated Target", 6, -6)], 0)
+    current = red.choose((0, 0), 0)
+    red.observe([("Unactivated Target", 6, -6), ("Precise Mark Target", -2, -3)], 0.4)
+    red.observe([("Unactivated Target", 6, -6), ("Precise Mark Target", -2, -3)], 0.5)
+    assert red.choose((0, -1), 0.5, current) == Goal("target", "far", -2, -3)
+
+
+def test_the_route_reaches_as_many_targets_as_it_can():
+    red = field_brain(False)
+    red.speed = 8.0
+    red.observe([("Unactivated Target", 0, 9)], 0)
+    red.observe([("Unactivated Target", 0, 9), ("Unactivated Target", 0, -4)], 1.4)
+    red.observe([("Unactivated Target", 0, 9), ("Unactivated Target", 0, -4)], 1.5)
+    # the close one is still there after the far one, but not the other way round
+    assert red.choose((0, 0), 1.5)[2:] == (0, 9)
 
 
 def test_targets_come_before_the_next_target_practice_token():
