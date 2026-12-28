@@ -206,6 +206,8 @@ class CollectiblesMixin:
         except Exception:
             itemImg = None
 
+        # Part of "star jelly", or its picture, could pick another offering for a quest
+        wholeName = questDonation and item == "star jelly"
         foundItem = False
         selectorCenterX = self.robloxWindow.mx + math.floor(0.515 * self.robloxWindow.mw)
         selectorCenterY = self.robloxWindow.my + math.floor(0.535 * self.robloxWindow.mh)
@@ -223,14 +225,14 @@ class CollectiblesMixin:
             selectedItemText = readSelectedShrineItem(nameX, nameY, nameW, nameH)
             knownNames = [normalizeShrineItemName(known) for known in windShrineDonationItems]
             # "treat" is not the selected item when the shrine shows "star treat".
-            if len(selectedItemText) >= 3 and any(
+            if selectedItemText in itemAliases or not wholeName and len(selectedItemText) >= 3 and any(
                 (alias in selectedItemText or selectedItemText in alias)
                 and not any(alias in known and known != alias and known in selectedItemText for known in knownNames)
                 for alias in itemAliases
             ):
                 foundItem = True
                 break
-            if itemImg is not None:
+            if itemImg is not None and not wholeName:
                 itemMatch = locateImageOnScreen(itemImg, searchX, searchY, searchW, searchH, 0.62)
                 if itemMatch and itemMatch[0] > 0.62:
                     foundItem = True
@@ -349,6 +351,10 @@ class CollectiblesMixin:
         # If the red box (where E would be) says 'need', fetch a free ant pass
         beside_text = self.getTextBesideE() or ""
         if "need" in beside_text.lower():
+            if not self.setdat.get("ant_pass_dispenser"):
+                self.logger.webhook("", "No Ant Pass and the free dispenser is off", "orange", "screen")
+                self.questCollectBackoff["ant_challenge"] = time.time()
+                return False
             self.logger.webhook("", "No ant passes detected — fetching free ant pass","dark brown")
             try:
                 self.reset(convert=False)
@@ -365,6 +371,10 @@ class CollectiblesMixin:
                 self.runPath("boss/ant_challenge")
                 self.location = "ant challenge"
             time.sleep(1)
+            if "need" in (self.getTextBesideE() or "").lower():
+                self.logger.webhook("", "Still no Ant Pass", "orange", "screen")
+                self.questCollectBackoff["ant_challenge"] = time.time()
+                return False
 
         if self.isBesideE(["spen","play"], ["need"]):
             self.logger.webhook("","Start Ant Challenge","bright green", "screen")

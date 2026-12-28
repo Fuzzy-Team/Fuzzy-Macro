@@ -11,7 +11,7 @@ from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_sto
 from modules.gather_session import (
     pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
 )
-from modules.quest_planning import quest_check_due, kill_objective_mob
+from modules.quest_planning import BEESMAS_QUESTS, quest_check_due, kill_objective_mob
 from modules.reports import pattern_trips
 from modules.screen import virtual_display
 from modules.submacros import patternSync
@@ -676,9 +676,10 @@ class GatherMixin:
         if questObjective and self.setdat.get("quest_progress_watch", False) and not isSproutGather:
             try:
                 questMenuKeptOpen = True
-                found = self.findQuest(questWatchGiver, keepQuestMenuOpen=True, logDetection=False)
+                beesmas = questObjective["title"] in BEESMAS_QUESTS
+                found = self.findQuest(questWatchGiver, keepQuestMenuOpen=True, logDetection=False, beesmas=beesmas)
                 if found is None:
-                    found = self.findQuest(questWatchGiver, keepQuestMenuOpen=True, logDetection=False)
+                    found = self.findQuest(questWatchGiver, keepQuestMenuOpen=True, logDetection=False, beesmas=beesmas)
                 if found is None:
                     questMenuKeptOpen = False
                     self.questGatherOutcome = "unreadable"
