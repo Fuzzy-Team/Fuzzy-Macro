@@ -9,7 +9,10 @@ from modules.screen.imageSearch import captureLogicalBGR
 HEALTH_RED = 0x6B131A
 HEALTH_GREEN = 0x1FE744
 SPRINKLER = 0x01D8FF
-LOST_AFTER_MISSES = 11      # health bar not seen this many times in a row: give up on this mondo
+LOST_AFTER = 60             # seconds without the health bar before giving up on this mondo
+# The search for a lost bar as (keys, tiles): a growing diamond, then straight back to where it began.
+# It stays within 5.7 tiles of there, and mountain top reaches 6.75 tiles each side of its middle.
+SEARCH_LEGS = ((("a", "s"), 2), (("s", "d"), 4), (("d", "w"), 6), (("w", "a"), 8), (("s",), 4 * 2 ** 0.5))
 RED_ONLY_AFTER = 10         # seconds of looking for red and green before only red is looked for
 # After the bar is seen, the walk aims this far (right, down) from it. At loop 200-202 it changes,
 # and at 202 the counter starts again.
@@ -96,7 +99,7 @@ class MondoMixin:
 
     def mondoFight(self, endTime=None):
         """Attack mondo until it is defeated. Mondo is found by its health bar and walked up to; when
-        the bar is lost a growing search runs around the spot. Returns why it ended: "defeated",
+        the bar is lost a small search runs around the spot, then again from the sprinkler. Returns why it ended: "defeated",
         "time" (minute 15 or endTime), "died", "lost" (the bar was not found for too long) or "stopped".
         self.mondoSeen says whether mondo or its message was seen."""
         window = self.robloxWindow
@@ -111,9 +114,8 @@ class MondoMixin:
             if anchored is False and not is_stopped():
                 self.keyboard.walk("a", 2.3)
                 anchored = self.placeSprinkler()
-            startedAt = time.monotonic()
-            loops = misses = 0
-            recentered = False
+            startedAt = lastSeen = time.monotonic()
+            loops = leg = 0
             offsetX, offsetY = AIM[202]
             while not is_stopped():
                 if self.checkPauseAndWait():
@@ -122,12 +124,8 @@ class MondoMixin:
                     pausedSeen = paused_seconds()
                     mouse.moveTo(window.mx + 350, window.my + 120)
                     mouse.mouseDown()
+                    lastSeen = time.monotonic()     # the pause doesn't count as time without the bar
                 loops += 1
-                if misses > 7 and not recentered and anchored:
-                    sprinkler = self.mondoSprinkler()
-                    if sprinkler:
-                        recentered = True
-                        self.mondoGoTo(*sprinkler)
                 screen = self.blueTextScreen()
                 if self.blueTextImageSearch("defeated", screen=screen) and self.blueTextImageSearch("mondo", screen=screen):
                     self.mondoSeen = True
@@ -135,7 +133,7 @@ class MondoMixin:
                 if self.blueTextImageSearch("died", screen=screen):
                     return "died"
                 now = datetime.now(timezone.utc)
-                if misses > LOST_AFTER_MISSES:
+                if time.monotonic() - lastSeen > LOST_AFTER:
                     return "lost"
                 if now.minute + now.second / 60 >= 15 or (endTime and now > endTime):
                     return "time"
@@ -143,21 +141,24 @@ class MondoMixin:
                 bar = self.mondoHealthBar(self.mondoFrame(), lookingForGreen)
                 if bar:
                     self.mondoSeen = True
-                    misses = 0
-                    recentered = False
+                    lastSeen = time.monotonic()
+                    leg = 0
                     if loops < 200:
                         offsetX, offsetY = AIM[202]
                     elif loops in AIM:
                         offsetX, offsetY = AIM[loops]
                     self.mondoGoTo(*bar, offsetX, offsetY)
                 else:
-                    misses += 1
-                    keys = {1: ("a", "s"), 2: ("s", "d"), 3: ("d", "w"), 0: ("w", "a")}[misses % 4]
-                    self.keyboard.multiWalk(keys, misses, False)
+                    self.keyboard.multiTileWalk(*SEARCH_LEGS[leg])
+                    leg = (leg + 1) % len(SEARCH_LEGS)
+                    if leg == 0 and anchored:   # nothing around here, so search from the sprinkler
+                        sprinkler = self.mondoSprinkler()
+                        if sprinkler:
+                            self.mondoGoTo(*sprinkler)
                 if loops >= 202:
                     loops = 0
-                if misses % 4 == 0 and now.minute + now.second / 60 < 0.1:
-                    misses = 0      # the hour has just started and mondo has not spawned yet
+                if now.minute + now.second / 60 < 0.1:
+                    lastSeen = time.monotonic()     # the hour has just started and mondo has not spawned yet
             return "stopped"
         finally:
             # Release before the camera nudge can raise (a fail-safe or display error
