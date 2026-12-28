@@ -359,8 +359,10 @@ class MobMixin:
 
     def lootBySight(self, field):
         """Collect a kill's drops by walking to the tokens Fuzzy AI Gather sees, until none are left. Returns False
-        (nothing walked or nothing seen) when the token model isn't installed or no token shows up, so the fixed
-        loot walk runs instead. Ends with mobRunStatus "done" once it has collected what it saw."""
+        (nothing walked or nothing seen) when AI loot is off, the token model isn't installed, or no token shows up,
+        so the fixed loot walk runs instead. Ends with mobRunStatus "done" once it has collected what it saw."""
+        if not self.setdat.get("bug_run_ai_loot", True):
+            return False
         from modules.misc import ai_gather_common as agc
         if not any((agc.MODEL_DIR / name).exists() for name in ("token_detection_standard.onnx", "token_detection_standard.mlmodelc")):
             return False
