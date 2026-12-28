@@ -327,3 +327,13 @@ def test_surge_after_a_break_in_readings_gets_its_own_hold(monkeypatch):
     assert read(160.0, "both") == pytest.approx(38 * 2.0)
     assert read(160.1, "haste") == pytest.approx(38 * 2.0)
     assert read(162.1, "haste") == pytest.approx(28 * 2.0)
+
+
+@pytest.mark.parametrize("offSlotX", [96, 97, 209])
+def test_an_off_slot_runner_is_not_a_second_haste_icon(monkeypatch, offSlotX):
+    comp = _makeWindowsComp(monkeypatch)
+    strip = _makeStrip(width=300)
+    _placeHasteTile(strip, 38, count=10, dim=0.9)  # the real one scores no higher than the other
+    _placeHasteTile(strip, offSlotX)
+
+    assert comp.findHasteIcons(_toRgbaImage(strip)) == [38]

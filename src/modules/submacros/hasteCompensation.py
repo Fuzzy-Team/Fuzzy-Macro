@@ -134,6 +134,10 @@ class HasteCompensationRevamped():
                 break
             if all(abs(int(xs[i]) - x) >= 20 for x in icons):
                 icons.append(int(xs[i]))
+        # A second icon means Coconut Haste Surge, so there they all have to be on a slot: parts of two
+        # neighbouring buffs can pass for a runner between them.
+        if len(icons) > 1:
+            icons = [x for x in icons if min(x % 38, -x % 38) <= 2]
         return sorted(icons)
 
     def _loadNatroBuffBitmap(self, encoded):
