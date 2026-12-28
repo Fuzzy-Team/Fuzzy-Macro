@@ -2359,8 +2359,14 @@ class QuestMixin:
             # One missed title read must not skip the bear for an hour, so read again
             # before treating the quest as absent.
             if normalQuest() is None:
-                self.questCards.pop(questGiver, None)
-                questObjective = self.findQuest(questGiver)
+                if self.questCards.get(questGiver, {}).get(True) is not None:
+                    # Keep the Beesmas quest just read: missing it now would leave it for an hour
+                    self.questCards[questGiver].pop(False, None)
+                    self.findQuest(questGiver, beesmas=False)
+                    questObjective = self.pendingQuestRows(questGiver)
+                else:
+                    self.questCards.pop(questGiver, None)
+                    questObjective = self.findQuest(questGiver)
                 if is_stopped(): return
             state_key = f"{questGiver.replace(' ', '_')}_quest_state"
             timing_key = f"{questGiver.replace(' ', '_')}_quest_cd"

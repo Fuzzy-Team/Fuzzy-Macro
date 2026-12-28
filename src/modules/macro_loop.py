@@ -358,6 +358,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
     macro.taskHeld = taskHeld
 
+    def questUsesOwnTask(taskId):
+        """Quest mode gets drops and nectar from the user's own tasks, with their rules and cooldowns."""
+        return any(action.startswith(("loot_", "nectar_")) for _, action in macro.questTaskWatchers.get(taskId, ()))
+
     def recordRuleRun(taskId):
         if not rulesFor(taskId):
             return
@@ -1398,7 +1402,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     return True
             tasks = macro.questTaskWatchers if mode == "quest" else get_task_list_order(macro.setdat)
             for task in tasks:
-                if mode != "quest" and taskHeld(task):
+                if ruleBlocked(task) and questUsesOwnTask(task) if mode == "quest" else taskHeld(task):
                     continue
                 if task.startswith("kill_"):
                     mob = task[5:]
@@ -2901,11 +2905,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             return False
 
         if currentMode == "quest":
-            # Drops and nectar come from the user's own tasks, with their rules and cooldowns
             runBeforeGather = lambda: None
             for taskId in priorityOrder:
-                if run.value != 0 and not ruleBlocked(taskId) and any(
-                        action.startswith(("loot_", "nectar_")) for _, action in macro.questTaskWatchers.get(taskId, ())):
+                if run.value != 0 and not ruleBlocked(taskId) and questUsesOwnTask(taskId):
                     runRuledTask(taskId)
                     # Harvesting leaves the player in the planter's field.
                     if taskId == "planters" and not is_stopped() and macro.location != "spawn":

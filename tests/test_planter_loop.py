@@ -3,6 +3,7 @@ import ast
 import datetime
 import json
 import time as real_time
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -379,6 +380,29 @@ def test_satisfying_nectar_uses_the_auto_planters(monkeypatch, tmp_path, mode):
         "task_priority_order": ["planters"], "planters_mode": 2, "auto_max_planters": 1, "auto_planter_paper": True,
     }, placePlanter=lambda self, name, field, *_args: placed.append((name, field)) or True)
     assert placed[0][1] in ("pumpkin", "sunflower", "pineapple")
+
+
+def test_a_planter_held_by_its_rules_does_not_end_a_quest_cooldown_gather(monkeypatch, tmp_path):
+    (tmp_path / "auto_planters.json").write_text(json.dumps({"planters": [
+        {"planter": "paper", "field": "clover", "harvest_time": 1, "nectar": "invigorating"}]}))
+    profile = {"profile": "p", "settings": {}, "fields": {}}
+    monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: profile)
+    ended = []
+
+    def gather(self, _field, _settings, _objective, stopWhen):
+        self._loadedProfile = profile
+        self.night = False
+        ended.append(stopWhen())
+        self.night = True
+        ended.append(stopWhen())
+        self.night = False
+
+    _run_brown_bear_row(monkeypatch, tmp_path, "nectar_satisfying", "quest", {
+        "task_priority_order": ["planters"], "planters_mode": 2, "auto_max_planters": 1, "auto_planter_paper": True,
+        "cooldown_field": "rose", "task_rules": {"planters": {"when": "night"}},
+    }, now=[real_time.time()], gather=gather, timingSnapshot=lambda self: nullcontext(),
+        captureQuestScreenshots=lambda self, **_kwargs: self.fieldSettings.update(rose={}) or [])
+    assert ended[:2] == [False, True]
 
 
 @pytest.mark.parametrize("mode", ["normal", "quest"])
