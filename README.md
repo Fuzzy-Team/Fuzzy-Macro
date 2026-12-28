@@ -70,6 +70,18 @@ Use the [command-line installer](https://www.fuzzymacro.com/docs/getting-started
 
 </details>
 
+## Start at login and restart after a crash (macOS only)
+
+The Discord bot only runs while the app is running, so after a restart or a crash nothing can start the macro from your phone. `install_keepalive.command` adds a launch agent, macOS's own scheduler entry for your user, that starts the macro when you log in and starts it again within a minute after it crashes. A normal close, such as Discord's `/close`, is not undone; the macro then starts again at your next login.
+
+1. Install the macro first, then double-click `install_keepalive.command`. The app starts right away. It opens stopped, so press Start or use `/start`.
+2. The Mac must stay on and awake: it keeps itself awake while the macro runs, and Discord's `/standby` keeps it awake while the macro is stopped.
+3. Output from these starts is saved to `~/Library/Logs/FuzzyMacro/keepalive.log`. macOS may ask again for Accessibility and Screen Recording permission the first time the macro starts this way.
+
+If you move the macro's folder, run `install_keepalive.command` again so the launch agent points at the new place. Starting the app by hand stops the copy the launch agent started, so the restart-after-crash protection is off until you log in again or run `install_keepalive.command` again.
+
+To remove it, open Terminal, drag `install_keepalive.command` into the window, type ` --uninstall` and press Return. Windows has no equivalent yet.
+
 ## What it can do
 
 | Area | What you get |
