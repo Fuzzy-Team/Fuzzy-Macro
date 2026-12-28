@@ -102,14 +102,14 @@ def offerFastCapture():
 _exitHandlers = []
 
 
-def warnAboutSettings(logger, setdat, fieldSettings, night_hop=False):
+def warnAboutSettings(logger, setdat, fieldSettings, hop_only=False):
     """Log one warning about the Roblox and display settings that will break this run. Start goes ahead."""
     try:
         window = None
         if sys.platform == "win32":
             from modules.misc import appManager
-            window = next(iter(appManager._robloxWindows()), None)
-        problems = roblox_settings.setting_problems(setdat, fieldSettings, night_hop=night_hop,
+            window = appManager.mainRobloxWindowWin()
+        problems = roblox_settings.setting_problems(setdat, fieldSettings, hop_only=hop_only,
                                                     scale=roblox_settings.windows_display_scale(window))
         if problems:
             logger.webhook("Check your settings", "\n".join(problems), "orange", route_category="system")
@@ -1006,7 +1006,7 @@ def runApp(macroTarget):
                         break
             if sys.platform == "win32":
                 appManager.noteOpenRoblox()
-            warnAboutSettings(logger, setdat, fieldSettings, night_hop=nightHopRun and not serverHopRun)
+            warnAboutSettings(logger, setdat, fieldSettings, hop_only=nightHopRun) #also Server Hop
             #check if blender is enabled but there are no items to craft
             validBlender = not setdat["blender_enable"] #valid blender set to false if blender is enabled, else its true since blender is disabled
             for i in range(1, setdat["blender_slots"] + 1):

@@ -607,14 +607,19 @@ def closeAppWin(app):
     subprocess.call(["taskkill", "/F"] + [arg for exe in ROBLOX_EXES for arg in ("/IM", exe)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     creationflags=subprocess.CREATE_NO_WINDOW)
 
-def getWindowSizeWin(windowName):
-    best = None
+def mainRobloxWindowWin():
+    """The Roblox window the macro captures, the largest one, or None when none is open or all are minimised."""
+    best, area = None, 0
     for hwnd in _robloxWindows():
-        x, y, w, h = _clientBounds(hwnd)
-        if w >= 200 and h >= 200 and (best is None or w * h > best[2] * best[3]):
-            best = (x, y, w, h)
+        _, _, w, h = _clientBounds(hwnd)
+        if w >= 200 and h >= 200 and w * h > area:
+            best, area = hwnd, w * h
+    return best
+
+def getWindowSizeWin(windowName):
+    hwnd = mainRobloxWindowWin()
     # Window not found or minimised, assume fullscreen
-    return best or (0, 0, mw, mh)
+    return _clientBounds(hwnd) if hwnd else (0, 0, mw, mh)
 
 _fullscreenRequested = None #the window F11 was last pressed for
 

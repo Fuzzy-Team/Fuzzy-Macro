@@ -9,6 +9,7 @@ import re
 import sys
 
 from modules.gather_session import gather_entries
+from modules.quest_planning import quest_giver_order
 
 
 def _settings_folders():
@@ -64,12 +65,35 @@ def _number(text):
         return None
 
 
-def setting_problems(setdat, field_settings, night_hop=False, settings=None, scale=None):
+def _camera_features(setdat, field_settings, hop_only):
+    """Whether this run can hunt Vicious Bees, and whether it can use Shift Lock."""
+    mode = str(setdat.get("macro_mode", "normal") or "normal").strip().lower()
+    if hop_only or mode == "night": #Night Hop and Server Hop only join servers
+        return False, False
+    quests = mode == "quest" or (mode == "normal" and bool(quest_giver_order(setdat)))
+    vic = (mode == "vic" or (mode not in ("quest", "alt", "boost") and bool(setdat.get("stinger_hunt")))
+           or (quests and bool(setdat.get("quest_hunt_vicious"))))
+    fields = []
+    if mode in ("normal", "field", "boost"):
+        fields += [field for _, field in gather_entries(setdat, field_settings)]
+    if mode == "alt" and setdat.get("alt_mode_field_pending"):
+        fields.append(field_settings.get(str(setdat.get("alt_mode_field") or "").strip().lower(), {}))
+    if mode not in ("alt", "vic", "field"):
+        fields.append(field_settings.get(setdat.get("cooldown_field"), {}))
+    shift_lock = vic or any(field.get("shift_lock") for field in fields)
+    if quests and not shift_lock:
+        # the quest log picks the field later; AI patterns gather without Shift Lock
+        shift_lock = (any(field.get("shift_lock") and field.get("shape") not in ("fuzzy_ai_gather", "blooms_ai")
+                          for field in field_settings.values())
+                      or any(key.startswith("quest_objective_") and key.endswith("_shift_lock") and value == "on"
+                             for key, value in setdat.items()))
+    return vic, shift_lock
+
+
+def setting_problems(setdat, field_settings, hop_only=False, settings=None, scale=None):
     """One sentence for each setting that will break this run, saying how to fix it."""
     settings = read_settings() if settings is None else settings
-    mode = str(setdat.get("macro_mode", "normal") or "normal").strip().lower()
-    vic = night_hop or mode in ("vic", "night") or (mode in ("normal", "resources") and bool(setdat.get("stinger_hunt")))
-    shift_lock = vic or (mode in ("normal", "field", "boost") and any(field.get("shift_lock") for _, field in gather_entries(setdat, field_settings)))
+    vic, shift_lock = _camera_features(setdat, field_settings, hop_only)
     problems = []
 
     if scale is not None and scale != 100:
@@ -93,6 +117,8 @@ def setting_problems(setdat, field_settings, night_hop=False, settings=None, sca
     if vic:
         sensitivity = _number(settings.get("MouseSensitivity"))
         wanted = _number(setdat.get("vicious_camera_sensitivity", 1))
-        if sensitivity is not None and wanted and abs(sensitivity - wanted) > 0.005:
+        if wanted is not None and wanted <= 0:
+            problems.append(f"vicious_camera_sensitivity in this profile is {wanted:g}, so Vic Hop and Stinger Hunt can't turn the camera. Set it to your Roblox Camera Sensitivity, normally 1.")
+        elif sensitivity is not None and wanted is not None and abs(sensitivity - wanted) > 0.005:
             problems.append(f"Camera Sensitivity is {sensitivity:g}, so Vic Hop and Stinger Hunt turn the camera too far or not far enough. Set it to {wanted:g} in Roblox's settings menu.")
     return problems
