@@ -1,9 +1,11 @@
+import queue
 from types import SimpleNamespace
 from unittest import mock
 
 import modules.macro_loop as macro_loop
 from modules.controls.sleep import (
     INTERRUPT_COLLECT_PLANTER,
+    INTERRUPT_FIND_ITEM,
     INTERRUPT_NONE,
     INTERRUPT_RESET,
     INTERRUPT_SKIP,
@@ -426,3 +428,46 @@ def test_a_hop_joins_before_anything_looks_at_the_game(monkeypatch):
         except _StopAfterPasses:
             pass
     assert hopped == ["nightHop", "viciousHop"]
+
+
+def test_players_requests_wait_for_the_task_and_survive_a_finditem_and_startup(monkeypatch):
+    """One queued before the macro started is served, and one that arrives during /finditem is served after it."""
+    commands, players = queue.Queue(), queue.Queue()
+    players.put(11)  # asked while the macro was still starting
+    events = []
+
+    def capture(_allowed):
+        events.append("captured")
+        return "Roblox isn't open", []
+
+    def collect(_self, _name, slot, _clock, calls):
+        if calls.count(("collect", "blue_booster")) == 1:
+            events.append("task")
+            commands.put({"action": "finditem", "item": "Cog"})
+            slot.value = INTERRUPT_FIND_ITEM
+            raise InterruptRequested(INTERRUPT_FIND_ITEM)
+        return "pine tree"
+
+    def find_item(_self, _query):
+        players.put(22)
+        events.append("searched")
+        return "No Cog", None
+
+    passes = [0]
+
+    def on_pass():
+        passes[0] += 1
+        if passes[0] > 2:
+            raise _StopAfterPasses()
+
+    run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(
+        monkeypatch, _booster_settings(), {"collect": collect, "on_pass": on_pass})
+    import modules.macro as real_macro_module
+    monkeypatch.setattr(real_macro_module.macro, "findItemReport", find_item, raising=False)
+    monkeypatch.setattr(macro_loop, "capturePlayerList", capture)
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task,
+                              planterCommandQueue=commands, playerListQueue=players)
+    except _StopAfterPasses:
+        pass  # the stub raised it to stop the loop once the passes under test have run
+    assert events == ["captured", "task", "searched", "captured"] and players.empty()

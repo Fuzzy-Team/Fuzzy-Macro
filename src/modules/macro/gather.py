@@ -2,6 +2,7 @@ import contextlib
 import os
 import threading
 import modules.controls.mouse as mouse
+from modules.misc import hotbar_limit
 from modules.logging import terminal
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
@@ -562,23 +563,27 @@ class GatherMixin:
         currentSproutRarity = None
         sproutCompletionMessageSeen = False
         sproutBeansUsedThisGather = 0
+        sproutSlotUsedUp = False
         try:
             sproutGatherBeanLimit = max(1, min(500, int(fieldSetting.get("sprout_max_beans_per_gather", self._sproutGatherBeanLimit()) or 500)))
         except Exception:
             sproutGatherBeanLimit = self._sproutGatherBeanLimit()
         def plantSproutBean():
-            nonlocal lastSproutPlantAttempt, currentSproutRarity, sproutCompletionMessageSeen, sproutBeansUsedThisGather
+            nonlocal lastSproutPlantAttempt, currentSproutRarity, sproutCompletionMessageSeen, sproutBeansUsedThisGather, sproutSlotUsedUp
             sproutSlot = str(fieldSetting.get("sprout_magic_bean_slot", self.setdat.get("sprouts_magic_bean_slot", 1)))
             if sproutBeansUsedThisGather >= sproutGatherBeanLimit:
                 return "gather_limit"
-            if not self.canUseSproutBeanSlot(sproutSlot):
+            sproutSlotUsedUp = not hotbar_limit.available(self.setdat, sproutSlot)
+            if sproutSlotUsedUp or not self.canUseSproutBeanSlot(sproutSlot):
                 return "limit"
             lastSproutPlantAttempt = time.time()
             previousSproutRarity = currentSproutRarity
             currentSproutRarity = None
             sproutCompletionMessageSeen = False
             self.logger.webhook("Sprouts", f"Planting sprout in {field.title()} ({self.sproutBeansUsed + 1}/{self._sproutBeanLimit()})", "light blue", "screen", route_category="activities")
-            self.keyboard.press(sproutSlot)
+            if not hotbar_limit.press(self.setdat, sproutSlot, lambda: self.keyboard.press(sproutSlot)):
+                sproutSlotUsedUp = not hotbar_limit.available(self.setdat, sproutSlot)
+                return "limit" if sproutSlotUsedUp else "unsent"
             self.markSproutBeanUsed()
             getattr(self, "noteWork", lambda _name: None)("gather") #a bean is spent, so the run counts
             sproutBeansUsedThisGather += 1
@@ -762,8 +767,9 @@ class GatherMixin:
             gooInterval = int(fieldSetting.get("goo_interval", 3))
             while gooTimerActive:
                 currentTime = time.time()
-                if not is_stopped() and not isGatherPaused() and (currentTime - lastGooTime) >= gooInterval:
-                    self.keyboard.press(str(self.setdat["goo_slot"]))
+                if not is_stopped() and not isGatherPaused() and (currentTime - lastGooTime) >= gooInterval \
+                        and hotbar_limit.press(self.setdat, self.setdat["goo_slot"],
+                                               lambda: self.keyboard.press(str(self.setdat["goo_slot"]))):
                     time.sleep(0.05)
                     lastGooTime = currentTime
                 time.sleep(0.5)
@@ -952,6 +958,8 @@ class GatherMixin:
                     stopGather()
                     return
                 try:
+                    # between patterns nothing is walking, and holding the lock keeps the inventory shut
+                    getattr(self, "servePlayerList", lambda: None)()
                     held = self.died or self.holdGatherClick()
                 finally:
                     self._inventoryInteractionLock.release()
@@ -1064,11 +1072,13 @@ class GatherMixin:
                                 plantSproutBean()
                     sproutGatherLimitReached = sproutBeansUsedThisGather >= sproutGatherBeanLimit
                     sproutSessionLimitReached = self.sproutBeansUsed >= self._sproutBeanLimit()
-                    if sproutFinalLootStart is None and (sproutSessionLimitReached or sproutGatherLimitReached):
+                    if sproutFinalLootStart is None and (sproutSessionLimitReached or sproutGatherLimitReached or sproutSlotUsedUp):
                         sproutFinalLootStart = time.time()
                         if not sproutLimitLogged:
                             if sproutSessionLimitReached:
                                 self.logSproutBeanLimitReached(f"Sprout session limit reached. Collecting remaining drops for {sproutFinalLootSeconds} seconds before resetting.")
+                            elif sproutSlotUsedUp:
+                                self.logger.webhook("Sprouts", f"The Magic Bean slot is at its daily limit. Collecting remaining drops for {sproutFinalLootSeconds} seconds before moving on.", "light blue", "screen", route_category="activities")
                             else:
                                 self.logger.webhook("Sprouts", f"Sprout gather limit reached ({sproutBeansUsedThisGather}/{sproutGatherBeanLimit}). Collecting remaining drops for {sproutFinalLootSeconds} seconds before moving on.", "light blue", "screen", route_category="activities")
                             sproutLimitLogged = True

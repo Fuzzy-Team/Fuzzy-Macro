@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
+from modules.misc import hotbar_limit
 from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
 from modules.logging import webhook as logWebhook
@@ -341,7 +342,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
     "observation": {
         "label": "Observation",
         "setting": "discord_permission_observation_ids",
-        "commands": ["battery", "cooldowns", "logs", "nectar", "performance", "plantertimers", "screenshot", "status", "tasklist"],
+        "commands": ["battery", "cooldowns", "logs", "nectar", "performance", "plantertimers", "players", "screenshot", "status", "tasklist"],
     },
     "macro_control": {
         "label": "Macro Control",
@@ -756,6 +757,23 @@ def _build_logger_embed(data):
     return embed
 
 
+async def answer_unserved_player_requests(bot, requests, state):
+    """The macro only takes /players requests while it runs, so answer the ones a stop or pause left waiting."""
+    if state not in (3, 6) or requests is None or requests.empty():
+        return
+    from modules.submacros.player_list import takeRequests
+    from modules.screen import virtual_display
+    status = "stopped" if state == 3 else "paused"
+    # /players is refused on the virtual display until the macro runs
+    again = "once the macro is running" if virtual_display.active() else "to get it now"
+    for channel_id in takeRequests(requests):
+        try:
+            channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+            await channel.send(f"❌ The macro {status} before it could send the player list. Use the players command again {again}.")
+        except Exception as e:
+            terminal.warn(f"Could not answer a players request in channel {channel_id}: {e}")
+
+
 # One worker, so a slow webhook doesn't hold up the bot's other messages and refused ones stay in order
 _fallbackExecutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="webhook-fallback")
 # The executor's queue has no limit, so a rate-limited webhook would pile up messages and their screenshots
@@ -793,7 +811,7 @@ def send_with_fallback_webhook(data):
                 pass
 
 
-def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None):
+def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, player_list_queue=None):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
     _patch_discord_response_footers(legacyCommands.InteractionResponse if prefixMode else None)
@@ -1017,6 +1035,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         while True:
             try:
                 await asyncio.sleep(1)
+                await answer_unserved_player_requests(bot, player_list_queue, getattr(run, "value", None))
                 while discord_message_queue and not discord_message_queue.empty():
                     try:
                         data = discord_message_queue.get_nowait()
@@ -2535,6 +2554,50 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             imageBinary.seek(0)
             await interaction.followup.send(file = discord.File(fp=imageBinary, filename="screenshot.jpg"))
 
+    @bot.tree.command(name="players", description="Send a picture of the player list in your server")
+    @requires_discord_permission("observation")
+    async def players(interaction: discord.Interaction):
+        """Running macro: queue it, the macro posts it at a safe point. Stopped or paused: capture here."""
+        busy = "Macro is starting, stopping or reconnecting. Try again in a moment."
+        if run.value not in (2, 3, 6):
+            await interaction.response.send_message(busy)
+            return
+        await interaction.response.defer()
+        try:
+            from modules.misc import appManager
+            loop = asyncio.get_running_loop()
+            if not await loop.run_in_executor(None, appManager.isAppOpen, "roblox"):
+                await interaction.followup.send("❌ Roblox isn't open, so there is no player list to show.")
+                return
+            state = run.value  # it can change while the two calls above wait
+            if state not in (2, 3, 6):
+                await interaction.followup.send(busy)
+                return
+            if state == 2:
+                player_list_queue.put(interaction.channel_id)
+                await interaction.followup.send("The macro will post the player list here once it is between tasks or gather patterns. This can take a few minutes.")
+                return
+            status = "stopped" if state == 3 else "paused"
+            from modules.screen import virtual_display
+            # Only the macro process knows when its keys may go to the virtual display
+            if virtual_display.active():
+                await interaction.followup.send(f"❌ Macro is {status}. With the virtual display on, the player list can only be sent while the macro is running.")
+                return
+            from modules.submacros.player_list import capturePlayerList
+            message, images = await loop.run_in_executor(None, capturePlayerList, lambda: run.value == state)
+            if not images:
+                await interaction.followup.send(f"❌ Macro was {status}. {message}")
+                return
+            files = []
+            for number, image in enumerate(images, 1):
+                imageBinary = io.BytesIO()
+                await loop.run_in_executor(None, lambda: image.convert("RGB").save(imageBinary, "JPEG", quality=90))
+                imageBinary.seek(0)
+                files.append(discord.File(fp=imageBinary, filename=f"players{number}.jpg"))
+            await interaction.followup.send(f"Macro is {status}. {message}", files=files)
+        except Exception as e:
+            await interaction.followup.send(f"❌ Error getting the player list: {str(e)}")
+
     @bot.tree.command(name = "start", description = "Start")
     @requires_discord_permission("macro_control")
     async def start(interaction: discord.Interaction):
@@ -3855,19 +3918,29 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 except Exception:
                     hotbarSlotTimings = [0] * 8
 
-                # Press the hotbar key twice (same behaviour as macro.backgroundOnce)
+                # Press the hotbar key twice (same behaviour as macro.backgroundOnce), or once with one use left today
+                settings = settingsManager.loadAllSettings()
+                pressed = False
                 for _ in range(2):
-                    keyboard.pagPress(str(slot))
+                    if not hotbar_limit.press(settings, slot, lambda: keyboard.pagPress(str(slot))):
+                        break
+                    pressed = True
                     time.sleep(0.4)
 
-                hotbarSlotTimings[slot] = time.time()
-                settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
+                if pressed:
+                    hotbarSlotTimings[slot] = time.time()
+                    settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
+                if pressed:
+                    return None
+                return "is at its daily limit" if not hotbar_limit.available(settings, slot) else "could not be pressed"
 
             # the key presses sleep, so keep them off the event loop
             await interaction.response.defer()
-            await asyncio.get_running_loop().run_in_executor(None, use_slot)
-
-            await interaction.followup.send(f"✅ Activated hotbar slot {slot}")
+            problem = await asyncio.get_running_loop().run_in_executor(None, use_slot)
+            if problem:
+                await interaction.followup.send(f"❌ Hotbar slot {slot} {problem}")
+            else:
+                await interaction.followup.send(f"✅ Activated hotbar slot {slot}")
 
         except Exception as e:
             if interaction.response.is_done():
@@ -3941,7 +4014,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Profile Management**", value="`/swapprofile <name>` - Switch to a different profile (macro must be stopped)", inline=False)
 
-        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/vicstats` - Show current Vic Hop statistics\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
+        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/vicstats` - Show current Vic Hop statistics\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
         
         embed.add_field(name="**Advanced**", value="`/amulet <keep/replace>` - Choose amulet action\n`/close <both/roblox/macro>` - Close both, Roblox only, or macro only", inline=False)
 

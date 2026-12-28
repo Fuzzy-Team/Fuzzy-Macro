@@ -1038,7 +1038,7 @@ def runGlitterTask(host, slot):
     factory.body[0].body.insert(1, task)
     scope = dict(vars(macro_loop), macro=host, skipTask=slot, status=types.SimpleNamespace(value="afb"),
                  mouse=types.SimpleNamespace(mouseUp=lambda: None), freshQuestReads=set(), skippedCalls=[],
-                 modeRuns=lambda mode: mode == "auto_field_boost")
+                 servePlayerList=lambda: None, modeRuns=lambda mode: mode == "auto_field_boost")
     exec(compile(factory, macro_loop.__file__, "exec"), scope)
     host.questTaskWatchers = {}
     host.mondoHopped = False

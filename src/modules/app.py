@@ -17,7 +17,7 @@ from modules.controls.sleep import HANG_FILE, summarize_hang
 from modules.discord_bot.richPresence import RichPresenceManager
 from modules.gather_session import gather_entries
 from modules.logging import app_log, terminal, terminal_log
-from modules.misc import messageBox
+from modules.misc import messageBox, roblox_settings
 from modules.misc.docs import docsUrl, guide
 from modules.misc.ColorProfile import DisplayColorProfile
 from modules.misc.appManager import getWindowSize, isRobloxPlayerRunningMac, missingPermissions
@@ -102,6 +102,21 @@ def offerFastCapture():
 _exitHandlers = []
 
 
+def warnAboutSettings(logger, setdat, fieldSettings, hop_only=False):
+    """Log one warning about the Roblox and display settings that will break this run. Start goes ahead."""
+    try:
+        window = None
+        if sys.platform == "win32":
+            from modules.misc import appManager
+            window = appManager.mainRobloxWindowWin()
+        problems = roblox_settings.setting_problems(setdat, fieldSettings, hop_only=hop_only,
+                                                    scale=roblox_settings.windows_display_scale(window))
+        if problems:
+            logger.webhook("Check your settings", "\n".join(problems), "orange", route_category="system")
+    except Exception as error:
+        terminal.warn(f"Couldn't check the Roblox settings: {error}")
+
+
 def shutDown():
     """Run the app's exit cleanup once. main.py calls it before the interpreter shuts down, because early
     Python 3.12 releases can't start the threads that send Discord messages after that; atexit covers any other way out."""
@@ -176,6 +191,7 @@ def runApp(macroTarget):
     app_log.setQueue(logQueue)
     discordMessageQueue = manager.Queue()
     planterCommandQueue = manager.Queue()
+    playerListQueue = manager.Queue()  # channels waiting for a /players picture
     streamControlQueue = manager.Queue()
     gui.remoteStreamControl = streamControlQueue
     gui.remoteProtocol = 2  # Launcher reads these for Fuzzy Remote: task, field and stream-link rotation
@@ -437,7 +453,7 @@ def runApp(macroTarget):
         robloxPlayingChecks = 0
         stoppingPid.value = signInPending.value = 0
         status.value = ""
-        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, signInPending), kwargs={"stoppingPid": stoppingPid}, daemon=True)
+        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, signInPending, playerListQueue), kwargs={"stoppingPid": stoppingPid}, daemon=True)
         proc.start()
         diagnostics.labelProcess(proc.pid, "macro")
         if sys.platform == "darwin":
@@ -854,7 +870,7 @@ def runApp(macroTarget):
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
-            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks), kwargs={"logQueue": logQueue}, daemon=True)
+            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks, playerListQueue), kwargs={"logQueue": logQueue}, daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
             prevDiscordCommandStyle = currentDiscordCommandStyle
             discordBotStartedAt = current_time
@@ -1035,10 +1051,8 @@ def runApp(macroTarget):
                                         or disable field drift compensation if you do not have the Supreme Saturator.")
                         break
             if sys.platform == "win32":
-                from modules.misc import roblox_launcher
                 appManager.noteOpenRoblox()
-                if roblox_launcher.performance_stats_visible():
-                    logger.webhook("Roblox Performance Stats is on", "It covers the Claim Hive prompt, so the macro can fail to claim a hive. Turn it off in Roblox's settings menu or with Ctrl+Alt+F7.", "orange", route_category="system")
+            warnAboutSettings(logger, setdat, fieldSettings, hop_only=nightHopRun) #also Server Hop
             #check if blender is enabled but there are no items to craft
             validBlender = not setdat["blender_enable"] #valid blender set to false if blender is enabled, else its true since blender is disabled
             for i in range(1, setdat["blender_slots"] + 1):
