@@ -616,7 +616,7 @@ KICKS = 12  # more than the ten tries a rejoin with no private server has
 
 
 @pytest.mark.parametrize("ending", ["the join works", "a real ban"])
-def test_a_save_error_is_waited_out_three_minutes_and_tried_again_as_often_as_it_comes(monkeypatch, ending):
+def test_a_save_error_is_waited_out_two_minutes_and_tried_again_as_often_as_it_comes(monkeypatch, ending):
     macro, now = rejoining(monkeypatch, online=lambda t: True)
     macro.run = SimpleNamespace(value=2)
     macro._applyJoinError.side_effect = lambda *args: rejoin.RejoinMixin._applyJoinError(macro, *args)
@@ -636,7 +636,7 @@ def test_a_save_error_is_waited_out_three_minutes_and_tried_again_as_often_as_it
     assert bool(rejoin_once(macro)) is (ending == "the join works")
     assert macro.run.value == (2 if ending == "the join works" else 0)
     # Each try needs five seconds to start scanning for the dialog.
-    assert opened == [i * (5 + 180) for i in range(KICKS + 1)]
+    assert opened == [i * (5 + 120) for i in range(KICKS + 1)]
 
 
 @pytest.mark.parametrize("nextCode", ["279", "429"])
@@ -657,8 +657,8 @@ def test_saving_still_rotates_servers_and_only_extends_the_rejoin_until_another_
     public = f"roblox://placeID={rejoin.MAIN_GAME_PLACE_ID}"
     assert [call.args[0] for call in opened.call_args_list] == ["primary"] * 2 + ["backup"] * 2 + [public] * (KICKS - 3)
     assert sum("falling back" in line for line in messages(macro)) == 1
-    assert sum("waiting 3 minutes" in line for line in messages(macro)) == KICKS
-    assert now[0] == KICKS * (5 + 180) + 5 + (30 if nextCode == "429" else 0)
+    assert sum("waiting 2 minutes" in line for line in messages(macro)) == KICKS
+    assert now[0] == KICKS * (5 + 120) + 5 + (30 if nextCode == "429" else 0)
 
 
 def saving_rejoin(monkeypatch, budget, online=True):
@@ -680,7 +680,7 @@ def test_saving_returns_control_to_the_caller(monkeypatch, mode, budget):
     macro, now, opened = saving_rejoin(monkeypatch, budget)
     if mode == "mondo":
         monkeypatch.setattr(mobs, "is_stopped", rejoin.is_stopped)
-        clock = SimpleNamespace(now=lambda zone: SimpleNamespace(minute=12 + now[0] // 60, second=now[0] % 60))
+        clock = SimpleNamespace(now=lambda zone: SimpleNamespace(minute=13 + now[0] // 60, second=now[0] % 60))
         monkeypatch.setattr(mobs, "datetime", clock)
         assert not mobs.MobMixin.mondoHop(macro)
     elif mode == "night":
@@ -713,10 +713,10 @@ def test_mondo_return_uses_the_private_budget_even_when_saving(monkeypatch, trie
 
     assert not mobs.MobMixin.mondoHopReturn(macro)
     link = f"roblox://placeID={rejoin.MAIN_GAME_PLACE_ID}&linkCode="
-    expected = [(i * 185, link + "primary") for i in range(1 if skip else tries)]
+    expected = [(i * 125, link + "primary") for i in range(1 if skip else tries)]
     if backup:
-        start = 20 if skip else tries * 185
-        expected.extend((start + i * 185, link + "backup") for i in range(tries))
+        start = 20 if skip else tries * 125
+        expected.extend((start + i * 125, link + "backup") for i in range(tries))
     assert opened == expected
     assert macro.skipServer.value == 0 and macro.mondoHopped
     if skip and not backup:
@@ -727,7 +727,7 @@ def test_server_hop_hands_saving_back_even_if_the_internet_check_is_blocked(monk
     macro, now, opened = saving_rejoin(monkeypatch, 1, online=False)
     assert not macro.rejoin(usePrivateServer=False, claimHive=False, serverId="target")
     assert opened == [(0, f"roblox://placeId={rejoin.MAIN_GAME_PLACE_ID}&gameInstanceId=target")]
-    assert now[0] == 185 and macro.joinWasSaving and not macro.offline
+    assert now[0] == 125 and macro.joinWasSaving and not macro.offline
 
 
 def test_join_targets_still_accepts_the_original_arguments(monkeypatch):

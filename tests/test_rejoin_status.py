@@ -56,8 +56,8 @@ def test_a_kick_while_the_last_server_saves_waits_and_rejoins(monkeypatch):
     macro = MagicMock(run=SimpleNamespace(value=2))
     joinError = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
     assert rejoin.RejoinMixin._applyJoinError(macro, joinError, False, "", set()) is False
-    assert macro.run.value == 2 and sum(waits) == 180
-    assert "waiting 3 minutes before retrying" in macro.logger.webhook.call_args.args[1]
+    assert macro.run.value == 2 and sum(waits) == 120
+    assert "waiting 2 minutes before retrying" in macro.logger.webhook.call_args.args[1]
 
 
 def test_any_other_kick_still_stops_the_macro():
@@ -112,6 +112,23 @@ def test_a_save_error_message_still_counts_however_the_reader_spells_it():
 ])
 def test_dropped_or_reordered_dialog_rows(reading):
     assert rejoin.RejoinMixin._joinErrorFromText(reading)["action"] == "saving"
+
+
+@pytest.mark.parametrize("stop, colon", [
+    ("server. ", "server: "), ("minutes. ", "minutes: "), ("moderators. ", "moderators: "),
+    ("its moderators. ", "is moderatora: "),
+    ("(Error", "[Error"), ("Leave", "[Leave"),
+])
+def test_punctuation_misread_in_the_dialog_is_not_a_speaker(stop, colon):
+    reading = STILL_SAVING.replace(stop, colon)
+    assert reading != STILL_SAVING
+    assert rejoin.RejoinMixin._joinErrorFromText(reading)["action"] == "saving"
+    everywhere = STILL_SAVING.replace(". ", ": ")
+    assert rejoin.RejoinMixin._joinErrorFromText(everywhere)["action"] == "saving"
+    # A name in front of the sentence is still a player quoting it, and a ban is still a ban.
+    for prefix in ("Alice: ", "[Alice] ", "Moderator: ", "You have been banned: "):
+        for text in (reading, everywhere):
+            assert rejoin.RejoinMixin._joinErrorFromText(text.replace("This file", prefix + "This file"))["action"] == "abort"
 
 
 @pytest.mark.parametrize("header, body, code", [
@@ -223,7 +240,7 @@ def test_a_kick_that_opens_after_the_error_read_is_read_before_retrying(monkeypa
     macro._detectJoinError.side_effect = itertools.chain([None, saving], itertools.repeat(None))
 
     rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, True, False, False, True)
-    assert 180 <= sum(waits) < 360
+    assert 120 <= sum(waits) < 240
     assert rejoin.appManager.openDeeplink.call_count > 1
 
 
@@ -254,7 +271,7 @@ def test_a_kick_seen_only_after_the_hive_claim_fails_still_waits(monkeypatch):
     macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
     macro._joinErrorFromDialog.return_value = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
     assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, True, False, False, True)
-    assert 180 <= sum(waits) < 360 and macro.hiveClaimMisses == 0
+    assert 120 <= sum(waits) < 240 and macro.hiveClaimMisses == 0
 
 
 def test_a_kick_that_opens_after_the_last_read_without_a_hive_claim_still_waits(monkeypatch):
@@ -271,7 +288,7 @@ def test_a_kick_that_opens_after_the_last_read_without_a_hive_claim_still_waits(
 
     assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, False, False, False, True)
     # The wait belongs to the first join, so it is over before the second one starts.
-    assert len(waitedBefore) == 2 and 180 <= waitedBefore[1] < 360 and macro.joinWasSaving
+    assert len(waitedBefore) == 2 and 120 <= waitedBefore[1] < 240 and macro.joinWasSaving
 
 
 def test_a_kick_on_a_vic_hop_is_not_taken_for_daytime(monkeypatch):

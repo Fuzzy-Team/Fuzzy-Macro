@@ -176,7 +176,9 @@ def _savingKick(text):
     # Vision can return the code between message rows and the marker after them.
     # Bound the message by the kick and Leave, not by the order of those rows.
     reading = _readingFold(text).rsplit(_readingFold("disconnected"), 1)[-1]
-    reading = reading.partition("leave")[0]
+    reading = reading.partition("leave")[0].rstrip("[")
+    # The full stop after one of the dialog's own sentences can be read as a colon. That isn't a speaker.
+    reading = re.sub(r"(orl[ts]{1,2}moderato[a-z]{0,2}|prevlousserver|fewmlnutes):", r"\1", reading)
     saving = _readingFold("still saving")
     # A quoted label can hide the speaker if we discard the header first.
     if saving not in reading or "ban" in reading or "removed" in reading or "[" in reading:
@@ -424,7 +426,7 @@ class RejoinMixin:
             "256": ("server data failure or active ban", "retry"),
             "429": ("too many requests", "cooldown"),
         }
-        if code == "267" and _savingKick(text[:codeMatch.start()] + text[codeMatch.end():]):
+        if code == "267" and _savingKick(text[:codeMatch.start()].rstrip("[ ") + text[codeMatch.end():]):
             return {"code": code, "reason": "your game still saving on the last server", "action": "saving"}
         if code in errors:
             reason, action = errors[code]
@@ -491,7 +493,7 @@ class RejoinMixin:
         elif action == "cooldown":
             nextStep = "waiting 30 seconds before retrying"
         elif action == "saving":
-            nextStep = "waiting 3 minutes before retrying"
+            nextStep = "waiting 2 minutes before retrying"
         elif action == "abort":
             nextStep = "stopping rejoin attempts"
         else:
@@ -514,7 +516,7 @@ class RejoinMixin:
             self.joinWasSaving = self.joinFailedSaving = action == "saving"
             if joinPS and self.skipServer is not None and self.skipServer.value == 0:
                 self.skipServer.value = -1  # a check after loading has already ended skipping
-            for _ in range(30 if action == "cooldown" else 180):
+            for _ in range(30 if action == "cooldown" else 120):
                 time.sleep(1)
                 if is_stopped():
                     return True
