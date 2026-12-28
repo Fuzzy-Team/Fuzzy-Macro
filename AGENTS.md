@@ -2,6 +2,8 @@
 
 Keep shared features working on Windows 10+ and macOS 10.12+ with Python 3.9 through 3.12. Apple Silicon requires macOS 13+.
 
+Make the smallest change that fully solves the problem. Leave unrelated cleanup, refactors and formatting out of the PR.
+
 ## Platform changes
 
 - Keep macro logic shared. Put native input in `src/modules/controls` and capture, OCR and window handling in `src/modules/screen`.
@@ -29,7 +31,9 @@ Keep shared features working on Windows 10+ and macOS 10.12+ with Python 3.9 thr
 
 ## Pull requests
 
-- Label every PR when you open it, and update the labels if the change grows: one type (`bug`, `enhancement`, `performance`, `maintenance`, `documentation` or `dependencies`), up to two `area:` labels, one `size:` label for the lines added plus removed, and any platform, event or status label that fits, such as `needs live test`. `gh label list --limit 100` describes them all.
+- Label every PR when you open it, and update the labels if the change grows: one type (`bug`, `enhancement`, `performance`, `maintenance`, `documentation` or `dependencies`), up to two `area:` labels, one `size:` label for the lines added plus removed, and any platform, event or status label that fits. `gh label list --limit 100` describes them all.
+- Leave `needs live test` off by default. Add it only when a specific behavior still needs verification in Bee Swarm Simulator, such as whether a route reaches its target or Roblox registers a timed input. State in the PR what to check in-game and why offline checks can't settle it.
+- Skip the label when tests, saved screenshots or an app preview can verify the change, even if nobody ran the macro. Examples include task ordering, OCR fixes verified against captured frames, UI layout and report formatting.
 - When a PR makes the docs at fuzzymacro.com/docs out of date, also open a PR updating them in [Fuzzy-Macro-Docs](https://github.com/Fuzzy-Team/Fuzzy-Macro-Docs).
 
 ## Verification

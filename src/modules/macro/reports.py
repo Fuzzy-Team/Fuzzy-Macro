@@ -193,8 +193,9 @@ class ReportMixin:
     def hourlyReportBackgroundOnce(self):
         from modules.screen import virtual_display
         try:
-            currMin = datetime.now().minute
-            currSec = datetime.now().second
+            sample = datetime.now()
+            currMin = sample.minute
+            currSec = sample.second
 
             #check if its time to send hourly report. A pause can cover the start of the hour, so compare hours, not minutes
             hour = hourStart(time.time())
@@ -279,6 +280,7 @@ class ReportMixin:
                     backpack = self.getBackpack()
 
                     self.prevMin = currMin
+                    self.hourlyReport.recordHourSlot(hourStart(sample.timestamp()), 60, currMin)
                     self.hourlyReport.addHourlyStat("honey_per_min", honey, save=False)
                     self.hourlyReport.addHourlyStat("backpack_per_min", backpack)
                     if currMin in (15, 30, 45):
@@ -441,6 +443,7 @@ class ReportMixin:
 
                 isGathering = "gather_" in self.status.value
                 self.hourlyReport.recordUptimeSample(i, sampleValues, isGathering=isGathering, monitoredBuffs=monitoredBuffs)
+                self.hourlyReport.recordHourSlot(hourStart(sample.timestamp()), 600, i)
                 self.hourlyReport.saveHourlyReportData()
         except virtual_display.DisplayError:
             # The macro's display-error handler reports the failure and stops input.

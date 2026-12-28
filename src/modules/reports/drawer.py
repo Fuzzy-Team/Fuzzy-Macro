@@ -1,7 +1,7 @@
 """Draw hourly, final, and item monitor report images."""
 import time
 from PIL import Image, ImageDraw, ImageFont
-from datetime import datetime, timedelta
+from datetime import datetime
 from modules.misc.formatting import formatHMS, millify
 from modules.misc.settingsManager import getCurrentProfile, getMacroVersion, loadUserLiteral
 from modules.reports.buffs import (
@@ -121,7 +121,7 @@ class HourlyReportDrawer(CardLayoutMixin):
         now = datetime.now()
         # a report sent in the first minute of an hour covers the hour that just ended
         if now.minute == 0:
-            now -= timedelta(hours=1)
+            now = datetime.fromtimestamp(now.timestamp() - 3600)
         return now.replace(minute=0, second=0, microsecond=0)
 
     def _timeLabels(self, count=7):
@@ -129,7 +129,7 @@ class HourlyReportDrawer(CardLayoutMixin):
         base = self._hourBase()
         for i in range(count):
             minute = i * 10
-            t = base.replace(hour=(base.hour + (minute // 60)) % 24, minute=minute % 60)
+            t = datetime.fromtimestamp(base.timestamp() + minute * 60)
             if self.time_format == 12:
                 labels.append(t.strftime("%I:%M %p"))
             else:
@@ -267,6 +267,33 @@ class HourlyReportDrawer(CardLayoutMixin):
                     harvestTimes = planterData.get("harvestTimes", [])
                     planters.append((name, fields[i] if i < len(fields) else "", (harvestTimes[i] if i < len(harvestTimes) else 0) - time.time()))
         return planters
+
+    sampleRanges = None
+
+    @staticmethod
+    def estimateHourSlots(base, startTime, savedAt, count):
+        step = 3600 // count
+        end = max(0, min(count, int((savedAt - base) // step) + 1))
+        first = max(0, int(((startTime or base) - base) // step))
+        return min(first, end), end
+
+    def _hourSlots(self, startTime, count):
+        """Where this hour's readings begin and end when the hour is split into count slots."""
+        if self.sampleRanges is not None:
+            return self.sampleRanges.get(count, (0, 0))
+        return self.estimateHourSlots(self._hourBase().timestamp(), startTime, time.time(), count)
+
+    def _hourSeries(self, values, startTime):
+        """One value per minute of the hour, 0 outside the sampled interval."""
+        first, end = self._hourSlots(startTime, 60)
+        if first == end:
+            return [0] * 60
+        values = list(values or [0])[first - end:]
+        if end - first == 60:
+            return values
+        # a rejoin takes no readings, so fewer values than minutes are spread over the time the macro ran
+        ran = [values[i * len(values) // (end - first)] for i in range(end - first)]
+        return [0] * first + ran + [0] * (60 - end)
 
     def _sessionHoneySeries(self, sessionSource, startHoney, onlyValidHourlyHoney, sessionTime, timeLabels):
         """Session honey over time with its axis labels; this hour's honey when no session samples were saved."""
@@ -434,6 +461,10 @@ class HourlyReportDrawer(CardLayoutMixin):
                                honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData,
                                uptimeBuffsValues, buffGatherIntervals, configuredUptimeBuffs=None,
                                configuredHourlyBuffs=None, sessionStats=None):
+        if reportTitle != "Session Report":
+            startTime = hourlyReportStats.get("start_time")
+            honeyPerSec = self._hourSeries(honeyPerSec, startTime)
+            hourlyReportStats = {**hourlyReportStats, "backpack_per_min": self._hourSeries(hourlyReportStats.get("backpack_per_min"), startTime)}
         if self.cardLayout:
             return self._drawCardReport(reportTitle, hourlyReportStats, sessionTime, honeyPerSec, sessionHoney,
                                         honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData,

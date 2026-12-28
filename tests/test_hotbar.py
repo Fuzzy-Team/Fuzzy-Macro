@@ -627,7 +627,7 @@ def test_a_quest_backs_off_when_its_hotbar_slot_did_nothing(itemHost, monkeypatc
     host = itemHost(quest_use_extracts=True, **settings)
     host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
     host.questItemUses, host.questItemShort, host.questHotbarUses = {}, {}, {}
-    quest = ("red bear", "title", ["use_redextract"], ["incomplete"])
+    quest = ("red bear", "title", ["use_10_redextract"], ["incomplete"])
     host.recordQuestObjectives(*quest, [10])
     [row] = host.questObservations["red bear"]
     monkeypatch.setattr(host, "pendingQuestObjectives", lambda kind: [row])

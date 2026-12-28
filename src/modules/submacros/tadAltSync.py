@@ -139,6 +139,7 @@ class TadAltSync:
         self.logger = logger
         self.use_glitter = use_glitter
         self._generation = 0
+        self.finished_field_boost = None
         self.current_field = None  # boosted field the alts were last sent to; None once they are back on the default field
         self._lock = threading.Lock()
         self._buff_lock = threading.Lock()
@@ -157,6 +158,7 @@ class TadAltSync:
         with self._lock:
             self._generation += 1
             self.current_field = None
+            self.finished_field_boost = None
             self._stop_init_pending = False
             self._manual_sends.clear()
 
@@ -649,6 +651,17 @@ class TadAltSync:
                     self._log("Alt Sync", "Could not use Glitter; using the normal boost duration", "red")
             if not self._wait_for_command_delay(duration + lead if glitter_used else lead, generation):
                 return
+        elif callable(extension_duration):
+            # The field booster tries Glitter independently. Don't wait past the assignment for a result.
+            deadline = time.monotonic() + duration
+            if not self._wait_for_command_delay(duration, generation):
+                return
+            with self._lock:
+                if generation != self._generation:
+                    return
+                remaining = deadline + extension_duration() - time.monotonic()
+            if remaining > 0 and not self._wait_for_command_delay(remaining, generation):
+                return
         elif not self._wait_for_command_delay(duration + max(0, extension_duration), generation):
             return
         with self._lock:
@@ -670,6 +683,17 @@ class TadAltSync:
             self._log("Alt Sync", f"Could not restore alt(s): {', '.join(map(str, failures))}", "red")
         else:
             self._log("Alt Sync", f"Alt(s) returned to {default_field.title()}", "bright green")
+
+    def sync_to_field_boost(self, boost, extended, extension_duration, **kwargs):
+        field, _ = boost
+        if not extension_duration:
+            return self.sync_to_boost(field, **kwargs)
+
+        def extra_seconds():
+            self.finished_field_boost = boost
+            return extension_duration if extended is not None and extended.is_set() else 0
+
+        return self.sync_to_boost(field, extend_with_glitter=False, extension_duration=extra_seconds, **kwargs)
 
 
 # Account roles. The main posts these messages to the field alt webhook, and each
