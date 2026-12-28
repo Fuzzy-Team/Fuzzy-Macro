@@ -208,6 +208,31 @@ class HasteCompensationRevamped():
         #the x in front of the number is lower
         return self._countFromDigits(self._findDigits(white, (20, 27), 22, 60), self.countBitmaps, 8)
 
+    def readStackCount(self, screen, tileLeft):
+        """A buff's stack count from the digits on its tile, or None when they don't settle it.
+        screen is the buff bar, and counts go up to 13."""
+        if self.robloxWindow.isRetina:
+            tile = np.asarray(screen, dtype=np.int16)[:, tileLeft:tileLeft + 76, :3]
+            white = (np.abs(tile - 243).max(axis=2) <= 1).astype(np.uint8)
+            digits, masks, oneWidth = self._findDigits(white, (20, 27), 22, 60), self.countBitmaps, 8
+        else:
+            tile = np.asarray(screen)[25:42, tileLeft:tileLeft + 38, :3]
+            white = (tile.min(axis=2) >= 190).astype(np.uint8)
+            digits, masks, oneWidth = self._findDigits(white, (11, 13), 10, 20), self.digitMasks, 4
+        if len(digits) == 1:
+            count = self._countFromDigits(digits, masks, oneWidth)
+            # a digit that looks most like a 0 is the end of an x10 whose 1 was missed, not the next closest digit
+            if count == 1 or (count != 8 and self._closestDigit(digits[0], masks) == 0):
+                return None
+            return count
+        # two digits are 10 to 13, and there is no 1 or 3 to tell 13 apart, so only 10, 11 and 12 are settled here
+        if len(digits) != 2 or digits[0].shape[1] > oneWidth:
+            return None
+        if digits[1].shape[1] <= oneWidth:
+            return 11
+        last = self._closestDigit(digits[1], masks)
+        return 10 + last if last in (0, 2) else None
+
     def _findDigits(self, white, heights, maxWidth, minArea):
         """Masks of the digits in white, left to right."""
         count, labels, stats, _ = cv2.connectedComponentsWithStats(white, connectivity=8)

@@ -170,6 +170,7 @@ def test_a_process_that_exits_finishes_its_screenshots_first():
 def _stop_on_join_error(botQueue, run):
     from modules.macro import rejoin
     rejoin.mouse = rejoin.keyboard = MagicMock()  # no real input
+    rejoin.appManager = MagicMock()  # Roblox is in front, so the message gets its picture
     logModule.mssScreenshot = lambda *a, **k: SlowImage(delay=1)
     macro = rejoin.RejoinMixin()
     macro.logger, macro.run = botLogger(botQueue), run
@@ -219,6 +220,7 @@ def test_the_reason_for_an_automatic_stop_comes_before_macro_stopped(stop, reaso
 def _stop_on_join_error_with_a_webhook(url, run):
     from modules.macro import rejoin
     rejoin.mouse = rejoin.keyboard = MagicMock()  # no real input
+    rejoin.appManager = MagicMock()  # Roblox is in front, so the message gets its picture
     logModule.mssScreenshot = lambda *a, **k: SlowImage()
     logModule.log._resolve_delivery = lambda *a, **k: (url, "default", "webhook")
     macro = rejoin.RejoinMixin()

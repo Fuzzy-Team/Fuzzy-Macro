@@ -144,7 +144,7 @@ def test_half_a_beesmas_title_is_not_the_givers_own_quest(monkeypatch, macro):
 ])
 def test_half_a_beesmas_card_title_does_not_name_a_normal_quest(monkeypatch, macro, giver, left, right, title):
     monkeypatch.setattr(quests.ocr, "ocrRead", splitTitle(left, right))
-    macro.findQuest(giver, questScreens=[screenAt(100)], logDetection=False)
+    macro.findQuest(giver, questScreens=[screenAt(100)], logDetection=False, beesmas=True)
     assert macro._last_quest_title[giver] == title
 
 

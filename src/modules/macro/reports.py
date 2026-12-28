@@ -1,4 +1,6 @@
 import cv2
+import re
+import numpy as np
 import traceback
 from datetime import datetime
 from functools import lru_cache
@@ -91,23 +93,74 @@ class ReportMixin:
     def _readHoneyNumber(cap):
         """The honey number in the picture, or None when it can't be read or a comma group is short of digits.
         macOS can read the last digit as letters ("5,038,974,954,12îš"), which made the number ten times too small."""
-        ocrres = ocr.ocrFunc(cap)
-        honeyText = ""
         try:
-            # boxes are joined with a space and the read stops at the first gap after the number, so
-            # a rate box ("(+533,110/sec)") that lost its "(+" cannot have its digits glued on
-            result = ' '.join([x[1][0] for x in ocrres])
-            for i in result:
-                if i == "(" or i == "+" or i == "/" or (i.isspace() and honeyText):
-                    break
-                elif i.isdigit() or (i == "," and honeyText):
-                    honeyText += i
+            honeyText = ReportMixin._readHoneyText(cap)
+            if honeyText and not ReportMixin._hasEveryComma(honeyText):
+                # the black outline around the digits can make a comma read as one ("349,315" as "3495315")
+                clean = ReportMixin._readHoneyText(ReportMixin._withoutOutline(cap))
+                if "," in clean and ReportMixin._hasEveryComma(clean) and ReportMixin._dropsOnlyCommas(honeyText, clean):
+                    honeyText = clean
             # some text readers miss commas, so a group can also hold six or more digits
             if honeyText and all(group and len(group) % 3 == 0 for group in honeyText.split(",")[1:]):
                 return int(honeyText.replace(",", ""))
         except Exception:
             pass
         return None
+
+    @staticmethod
+    def _hasEveryComma(honeyText):
+        digits = honeyText.replace(",", "")
+        return bool(digits) and f"{int(digits):,}" == honeyText
+
+    @staticmethod
+    def _dropsOnlyCommas(honeyText, clean):
+        """Whether clean is honeyText with only its comma misreads undone. A missing comma may have been read as a 5,
+        and a comma that was read can have a stray digit beside it. Any other difference is another misread, such as
+        a popup over the number."""
+        return re.fullmatch(clean.replace(",", r"(?:,\d?|\d,|5)?"), honeyText) is not None
+
+    @staticmethod
+    def _withoutOutline(cap):
+        """The picture's yellow text in black on white, which leaves out the black outline around it."""
+        red, green, blue = np.moveaxis(np.asarray(cap.convert("RGB"), dtype=np.int16), 2, 0)
+        yellow = np.clip((np.minimum(red, green) - blue - 20) * 3, 0, 255)
+        return Image.fromarray((255 - yellow).astype(np.uint8)).convert("RGB")
+
+    @staticmethod
+    def _readHoneyText(cap):
+        """The digits and commas of the honey number in the picture."""
+        boxes = []
+        for corners, (text, *_) in ocr.ocrFunc(cap) or []:
+            xs, ys = zip(*corners)
+            boxes.append((min(ys), max(ys), min(xs), max(xs), text))
+        lines = []
+        for box in sorted(boxes, key=lambda box: box[0]):
+            if lines and box[0] - lines[-1][0][0] < (lines[-1][0][1] - lines[-1][0][0]) * 0.4:
+                lines[-1].append(box)
+            else:
+                lines.append([box])
+        result = ""
+        for line in lines:
+            previous = None
+            for top, bottom, left, right, text in sorted(line, key=lambda box: box[2]):
+                # the reader can box the end of a number twice
+                if previous and left >= previous[2] and right < previous[3] + (previous[1] - previous[0]) / 4:
+                    continue
+                # one number can be split over two boxes that touch, while the rate is further off
+                split = previous and any(c.isdigit() for c in previous[4]) and left - previous[3] < (previous[1] - previous[0]) / 4
+                if result and not split:
+                    result += " "
+                result += text
+                previous = (top, bottom, left, right, text)
+        # the read stops at the first gap after the number, so a rate box ("(+533,110/sec)") that lost its "(+"
+        # cannot have its digits glued on
+        honeyText = ""
+        for i in result:
+            if i == "(" or i == "+" or i == "/" or (i.isspace() and honeyText):
+                break
+            elif i.isdigit() or (i == "," and honeyText):
+                honeyText += i
+        return honeyText
 
     def getAgreedHoney(self):
         """Honey that two reads in a row agree on, which can be 0, or None without agreement in four reads."""
@@ -140,8 +193,9 @@ class ReportMixin:
     def hourlyReportBackgroundOnce(self):
         from modules.screen import virtual_display
         try:
-            currMin = datetime.now().minute
-            currSec = datetime.now().second
+            sample = datetime.now()
+            currMin = sample.minute
+            currSec = sample.second
 
             #check if its time to send hourly report. A pause can cover the start of the hour, so compare hours, not minutes
             hour = hourStart(time.time())
@@ -226,6 +280,7 @@ class ReportMixin:
                     backpack = self.getBackpack()
 
                     self.prevMin = currMin
+                    self.hourlyReport.recordHourSlot(hourStart(sample.timestamp()), 60, currMin)
                     self.hourlyReport.addHourlyStat("honey_per_min", honey, save=False)
                     self.hourlyReport.addHourlyStat("backpack_per_min", backpack)
                     if currMin in (15, 30, 45):
@@ -388,6 +443,7 @@ class ReportMixin:
 
                 isGathering = "gather_" in self.status.value
                 self.hourlyReport.recordUptimeSample(i, sampleValues, isGathering=isGathering, monitoredBuffs=monitoredBuffs)
+                self.hourlyReport.recordHourSlot(hourStart(sample.timestamp()), 600, i)
                 self.hourlyReport.saveHourlyReportData()
         except virtual_display.DisplayError:
             # The macro's display-error handler reports the failure and stops input.

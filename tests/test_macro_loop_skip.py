@@ -39,6 +39,7 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
             self.vicFields = ["rose"]
             self.mondoHopped = False
             self.questObservations = {}
+            self.questCards = {}
             self.questGatherInterruptMobs = {}
             self.questTaskWatchers = {}
             self.deferredQuestObjectives = set()
