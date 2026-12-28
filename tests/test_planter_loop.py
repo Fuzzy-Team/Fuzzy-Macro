@@ -535,7 +535,10 @@ def test_the_wind_shrine_only_ends_a_quest_cooldown_gather_while_a_row_can_donat
     assert set(ended) == {wanted}
 
 
-def test_a_hand_in_that_becomes_due_ends_a_quest_cooldown_gather(monkeypatch, tmp_path):
+@pytest.mark.parametrize("mode, tasks, due", [
+    ("quest", ["planters"], True), ("normal", ["planters", "quest_brown_bear"], True), ("normal", ["planters"], False),
+])
+def test_a_due_hand_in_ends_a_cooldown_gather_only_if_it_can_be_made(monkeypatch, tmp_path, mode, tasks, due):
     profile = {"profile": "p", "settings": {}, "fields": {}}
     monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile", lambda: profile)
     ended = []
@@ -548,8 +551,8 @@ def test_a_hand_in_that_becomes_due_ends_a_quest_cooldown_gather(monkeypatch, tm
         ended.append(stopWhen())
         self.pendingQuestRows = lambda _name: ["collect_sprouts"]
 
-    _run_brown_bear_row(monkeypatch, tmp_path, "collect_sprouts", "quest", {
-        "task_priority_order": [], "cooldown_field": "rose",
+    _run_brown_bear_row(monkeypatch, tmp_path, "collect_sprouts", mode, {
+        "task_list": tasks, "task_priority_order": tasks, "cooldown_field": "rose",
     }, now=[real_time.time()], gather=gather, timingSnapshot=lambda self: nullcontext(), sproutBeansReady=lambda self: 0,
         captureQuestScreenshots=lambda self, **_kwargs: self.fieldSettings.update(rose={}) or [])
-    assert ended[:2] == [False, True]
+    assert ended[:2] == [False, due]
