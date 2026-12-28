@@ -88,6 +88,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'ladybug_fields': ['strawberry', 'mushroom', 'clover'],
  'rhinobeetle_fields': ['clover', 'blue flower', 'bamboo', 'pineapple'],
  'mantis_fields': ['pineapple', 'pine tree'],
+ 'bug_run_ai_loot': True,
  'ladybug_loot': True,
  'ladybug_min_kill_interval': 0,
  'rhinobeetle_loot': True,
