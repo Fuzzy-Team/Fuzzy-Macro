@@ -10,6 +10,7 @@ import pytest
 import modules.macro_loop as macro_loop
 from modules.macro import planter_bonus_loot, planter_plan
 from modules.misc import planter_clock, settingsManager
+from modules.quest_planning import make_quest_objectives
 from test_macro_loop_skip import _make_stub_macro, _StopAfterPasses
 
 HOUR = 3600
@@ -343,3 +344,70 @@ def test_planter_timers_cleared_during_a_trip_stay_cleared(monkeypatch, tmp_path
     onDisk.append(ast.literal_eval(file.read_text())["planters"])
     others = ["", ""] if cleared else ["tacky", "candy"]
     assert onDisk[0] == [("paper" if trip == "place" else ""), *others]
+
+
+def _run_beesmas_quest(monkeypatch, tmp_path, giver, title, action, settings, passes=1, **methods):
+    """Run the loop with one unfinished Beesmas row as the only quest work."""
+    settings = {
+        **settingsManager.getDefaultProfileSettings(), "fields_enabled": [False], "cooldown_field": "none",
+        "bees": 50, giver.replace(" ", "_") + "_quest": True, **settings,
+    }
+    rows = make_quest_objectives(giver, title, [action], ["incomplete"], [5])
+
+    def findQuest(self, name, **_kwargs):
+        self.questCards[name] = (None, [action])
+        self.questObservations[name] = rows
+        return [action]
+
+    def start(self):
+        self.questCards, self.manualQuestNotices, self.questItemShort = {}, {}, {}
+        self.questVicHopped = self.questMenuOpen = False
+        self.buffDetector = SimpleNamespace(
+            nectars=list(planter_plan.nectarNames), screenshotBuffArea=lambda: None,
+            getNectar=lambda *_args: 0.0, getNectars=lambda: [0.0] * 5)
+
+    _run_passes(monkeypatch, tmp_path, settings, passes, {}, **{
+        "start": start, "findQuest": findQuest, "getNewQuest": lambda self, *_args: [action],
+        "captureQuestScreenshots": lambda self, **_kwargs: [], "needsQuestScan": lambda self, name: False,
+        "beesmasHandInWaiting": lambda self, name: False, "beesmasHandInDue": lambda self, name: False,
+        "questItemIsShort": lambda self, row: row in self.questItemShort,
+        "pendingQuestObjectives": lambda self, kind: [
+            row for row in rows if row["kind"] == kind and row["id"] not in self.questItemShort],
+        "questWantsCollect": lambda self, name: False, "directPath": lambda self, *_args: False,
+        "noteWork": lambda self, *_args: None, "readQuestObjective": lambda self, row: row, **methods})
+
+
+@pytest.mark.parametrize("mode", ["normal", "quest"])
+@pytest.mark.parametrize("action, title, giver, planter, fields", [
+    ("loot_25_bitterberries", "brown bear's stockings", "brown bear", "pesticide", {"strawberry"}),
+    ("nectar_satisfying", "polar bear's beesmas feast", "polar bear", "paper", {"pumpkin", "sunflower", "pineapple"}),
+])
+def test_a_quest_gets_its_planter(monkeypatch, tmp_path, mode, action, title, giver, planter, fields):
+    placed = []
+    _run_beesmas_quest(monkeypatch, tmp_path, giver, title, action, {
+        "macro_mode": mode, "task_priority_order": ["planters"], "planters_mode": 2,
+        "auto_max_planters": 1, "planter_bonus_loot": True,
+        "auto_priority_0_nectar": "motivating", "auto_priority_1_nectar": "satisfying",
+        "auto_planter_pesticide": planter == "pesticide", "auto_planter_paper": True,
+        **{f"auto_field_{field}": True for field in ("strawberry", "sunflower", "pumpkin", "pineapple", "stump")},
+    }, placePlanter=lambda self, name, field, *_args: placed.append((name, field)) or True)
+    assert placed[0][0] == planter and placed[0][1] in fields
+
+
+@pytest.mark.parametrize("mode", ["normal", "quest"])
+@pytest.mark.parametrize("item, crafts", [("field dice", [("field dice", 5)]), ("none", [])])
+def test_a_quest_crafts_once_and_only_the_chosen_item(monkeypatch, tmp_path, mode, item, crafts):
+    made = []
+    _run_beesmas_quest(monkeypatch, tmp_path, "brown bear", "brown bear's stockings", "loot_5_field dice", {
+        "macro_mode": mode, "task_priority_order": ["blender"], "quest_blender_item": item, "blender_enable": False,
+    }, passes=3, blender=lambda self, _data, craft=None: made.append(craft))  # a craft that never starts
+    assert made == crafts
+
+
+@pytest.mark.parametrize("loot, trips", [(True, 1), (False, 0)])
+def test_quest_mode_visits_mondo_for_micro_converters(monkeypatch, tmp_path, loot, trips):
+    visits = []
+    _run_beesmas_quest(monkeypatch, tmp_path, "brown bear", "brown bear's stockings", "loot_5_micro-converter", {
+        "macro_mode": "quest", "task_priority_order": [], "mondo_buff": True, "mondo_buff_loot": loot,
+    }, passes=2, hasMondoRespawned=lambda self: not visits, collectMondoBuff=lambda self: visits.append(1))
+    assert len(visits) == trips

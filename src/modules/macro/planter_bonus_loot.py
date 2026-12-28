@@ -220,7 +220,8 @@ def planterEnabled(setdat, planter):
     return bool(setdat.get(f"auto_planter_{planterKey(planter)}", False))
 
 
-def choosePicks(setdat, allowedPlanters, disallowedFields, numberToPlant, nectarHours, degradationHours):
+def choosePicks(setdat, allowedPlanters, disallowedFields, numberToPlant, nectarHours, degradationHours,
+                preferBitterberries=False):
     '''
     Returns ([(planter, field)], lockedPlanters). Locked planters are partway through a chain
     and must not be used elsewhere. nectarHours ({nectar: hours}) orders picks by nectar need.
@@ -302,6 +303,11 @@ def choosePicks(setdat, allowedPlanters, disallowedFields, numberToPlant, nectar
             break
         if p not in takenPlanters and f not in takenFields:
             take(p, f)
+    # A quest can move an eligible drop ahead of new picks, never ahead of a chain in progress.
+    if preferBitterberries and len(picks) < numberToPlant:
+        for p, f, _, key in others:
+            if key == "pesticide_bitters1" and p not in takenPlanters and f not in takenFields:
+                take(p, f)
     tiers = [[row[:3] for row in rows] for rows in (others, chainStarts)]
     if ranking:
         # each pair is listed once, at the best rank of the drops it gives

@@ -349,6 +349,9 @@ class CollectiblesMixin:
         # If the red box (where E would be) says 'need', fetch a free ant pass
         beside_text = self.getTextBesideE() or ""
         if "need" in beside_text.lower():
+            if not self.setdat.get("ant_pass_dispenser"):
+                self.logger.webhook("", "No Ant Pass and the free dispenser is off", "orange", "screen")
+                return False
             self.logger.webhook("", "No ant passes detected — fetching free ant pass","dark brown")
             try:
                 self.reset(convert=False)

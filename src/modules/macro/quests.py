@@ -286,7 +286,10 @@ class QuestMixin:
         matches as many as it can.
         """
         disabled = list(self.setdat.get("memory_match_disabled_rewards", [])) + list(self.setdat.get(f"memory_match_disabled_rewards_{mmType}", []))
-        priority = [] if self.pendingQuestObjectives("pairs") else self.setdat.get("memory_match_rewards", [])
+        task = "collect_memory_match" if mmType == "normal" else f"collect_{mmType}_memory_match"
+        drops = [action.split("_", 2)[2] for _, action in getattr(self, "questTaskWatchers", {}).get(task, ())
+                 if action.startswith("loot_")]
+        priority = [] if self.pendingQuestObjectives("pairs") else drops + list(self.setdat.get("memory_match_rewards", []))
         return priority, disabled
 
     def useQuestItems(self, moment):

@@ -43,6 +43,12 @@ QUEST_DONATE_SETTING = "quest_donate_wind_shrine"
 QUEST_PAIRS_SETTING = "quest_play_memory_match"
 QUEST_VICIOUS_SETTING = "quest_hunt_vicious"
 QUEST_BLENDER_SETTING = "quest_blender_item"
+LOOT_BOARDS = {
+    "field dice": ("normal", "mega", "winter"),
+    "micro-converter": ("normal", "mega", "extreme", "winter"),
+    "gumdrops": ("normal", "mega", "extreme", "winter"),
+    "soft wax": ("winter",),
+}
 BLUE_FIELDS = ("blue flower", "bamboo", "pine tree", "stump")
 RED_FIELDS = ("mushroom", "strawberry", "rose", "pepper")
 FIELDS = ("sunflower", "dandelion", "mushroom", "blue flower", "clover", "strawberry",
@@ -157,6 +163,11 @@ def manual_objective_name(action):
     if action in GATHER_LABELS:
         return GATHER_LABELS[action]
     kind, _, target = action.partition("_")
+    if kind == "loot":
+        count, item = target.split("_", 1)
+        return f"Collect {count} {item.title()}"
+    if kind == "nectar":
+        return f"Collect {target.title()} Nectar"
     if kind == "gatherpetal":
         return "Catch Bloom Petals" if target == "any" else f"Catch {target.title()} Bloom Petals"
     if kind == "gathergoo":
@@ -202,6 +213,29 @@ def objective_allowed(objective, settings):
         # Done by working that giver's own quests, so it needs that giver switched on.
         return bool(settings.get(objective["action"].partition("_")[2].replace("-", "_") + "_quest"))
     return kind != "manual"
+
+
+def loot_tasks(row, settings):
+    """Enabled sources of a Beesmas drop. Never use an item to satisfy a collection row."""
+    if row["status"] != "incomplete":
+        return []
+    _, count, item = row["action"].split("_", 2)
+    tasks = []
+    if item in ("bitterberries", "field dice") and settings.get("spider") and settings.get("spider_loot", True):
+        tasks.append("kill_spider")
+    if item == "micro-converter":
+        tasks.extend("kill_" + boss for boss in ("coconut_crab", "tunnel_bear") if settings.get(boss))
+        if settings.get("mondo_buff") and settings.get("mondo_buff_loot"):
+            tasks.append("mondo_buff")
+    if item in ("field dice", "gumdrops", "soft wax") and settings.get(QUEST_BLENDER_SETTING) == item:
+        if 0 < (row["remaining"] or 0) <= int(count):
+            tasks.append("blender")
+    for board in LOOT_BOARDS.get(item, ()):
+        name = "memory_match" if board == "normal" else board + "_memory_match"
+        if (settings.get(name) and item not in settings.get("memory_match_disabled_rewards", [])
+                and item not in settings.get("memory_match_disabled_rewards_" + board, [])):
+            tasks.append("collect_" + name)
+    return tasks
 
 
 def blocked_beesmas_row(objective, settings, field_settings):
@@ -280,6 +314,8 @@ def is_gather_objective(objective, settings=None):
 def objective_matches_text(action, text):
     """Identify a row by its requirement when some rows are missing."""
     def singular(word):
+        if word == "waxes":
+            return "wax"
         if word in ("werewolves", "mantises"):
             return {"werewolves": "werewolf", "mantises": "mantis"}[word]
         word = re.sub(r"ies$", "y", word)
@@ -288,6 +324,11 @@ def objective_matches_text(action, text):
     tokens = [singular(word) for word in re.findall(r"[a-z]+", text.lower())]
     words = set(tokens)
     kind, _, target = action.partition("_")
+    if kind == "loot":
+        item = target.partition("_")[2]
+        return "collect" in words and {singular(w) for w in re.findall(r"[a-z]+", item)} <= words
+    if kind == "nectar":
+        return {target, "nectar"} <= words
     if kind == "gatherpetal" and target in PETAL_FIELDS:
         return "petal" in words and (target == "any" or target in words)
     if action == "pollen_honey":
@@ -337,7 +378,7 @@ def objective_matches_text(action, text):
         return set(re.findall(r"[a-z]+", target)).issubset(words)
     if kind == "fieldtoken":
         # A berry row names no gather resource; the strawberry pollen row names the field too.
-        return (target in words and bool(words.intersection(("collect", "token")))
+        return (target in words and bool(words.intersection(("collect", "obtain", "token")))
                 and not words.intersection(("pollen", "goo", "petal")))
     if kind in ("use", "donate"):
         item = QUEST_ITEMS[target.rpartition("_")[2]][0] if kind == "use" else target.partition("_")[2]
