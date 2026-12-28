@@ -658,7 +658,8 @@ class macro(
                     break
                 if not pressed:
                     terminal.info(f"Pressed hotbar slot {i}")
-                keyboard.pagPress(str(i))
+                if keyboard.pagPress(str(i)) is False:
+                    hotbar_limit.give_back(self.setdat, i)
                 pressed = True
                 # One bean is used per press that actually went out, so count it now.
                 if sproutHotbarSlot:
@@ -707,8 +708,17 @@ class macro(
                 dueSlots = [j for j in matchingSlots if self._hotbarSlotDue(j, timings, mainBuffs, singleUse=True)]
                 if not dueSlots:
                     continue
+                # Slots sharing an item each count its use. Count before the search: the Discord bot or the
+                # Hotbar Buff tool can take a slot's last use while it runs.
+                reserved = [j for j in matchingSlots if hotbar_limit.take(self.setdat, j)]
+                if not set(dueSlots) <= set(reserved):
+                    for j in reserved:
+                        hotbar_limit.give_back(self.setdat, j)
+                    continue
             pausedBefore = paused_seconds()
             if not self.useItemInInventory(item):
+                for j in reserved:
+                    hotbar_limit.give_back(self.setdat, j)
                 if is_stopped() or is_paused():
                     return
                 if paused_seconds() != pausedBefore:
@@ -724,7 +734,6 @@ class macro(
                     if j in dueSlots and self.setdat[f"hotbar{j}_use_when"] == "boost" and self.fieldBoost:
                         self.hotbarBoostFired[j] = self.fieldBoost[1]
                     timings[j] = usedAt
-                    hotbar_limit.take(self.setdat, j) #slots sharing an item each count its use
                 settingsManager.saveUserLiteral("hotbar_timings.txt", timings)
 
     def background(self):

@@ -52,8 +52,9 @@ def shiftPresses():
 
 def _sendDown(k, pause):
     global _shiftPresses
-    keys.keyDown(k, _pause=pause)
+    sent = keys.keyDown(k, _pause=pause)
     _shiftPresses += k == "shift"
+    return sent
 
 #walks re-plan the distance left this often, from the latest movespeed
 WALK_TICK = 0.01
@@ -249,9 +250,10 @@ class keyboard:
         if not virtual_display.input_allowed(kind):
             if is_paused() and k not in _held:
                 _held.append(k) #resume presses it with the other held keys
-            return
+                return
+            return False
         keyboard._trackDown(k)
-        _sendDown(k, pause)
+        return _sendDown(k, pause)
 
     @staticmethod
     def _trackDown(k):
@@ -270,6 +272,7 @@ class keyboard:
         keys.keyUp(k, _pause = pause)
 
     def press(self,key, delay = 0.02, cleanup = False, walkStep = False):
+        """False if the key was not sent."""
         observer = _dispatch.get()
         kind = "cleanup" if cleanup else "key"
         try:
@@ -280,22 +283,24 @@ class keyboard:
                     if not is_paused():
                         break
                     if wait_while_paused():
-                        return
+                        return False
                 if not allowed or is_stopped():
-                    return
+                    return False
                 keyboard._trackDown(key)
                 if is_stopped() or is_paused():
-                    return
+                    return False
                 # PyAutoGUI returns None and can sleep after posting. Windows can decline explicitly.
                 paused = sleepModule.paused_seconds()
                 clock = sleepModule.pause_aware_time
                 wall, active = clock.time(), clock.monotonic() - paused
                 if keys.keyDown(key, _pause=False) is False:
-                    return
+                    return False
                 observer.wallTime, observer.activeTime = wall, active
+                sent = True
             else:
-                keyboard.keyDown(key, False, kind)
+                sent = keyboard.keyDown(key, False, kind) is not False
             _holdFor(delay, walkStep=walkStep)
+            return sent
         finally:
             keyboard.keyUp(key, False)
 

@@ -98,6 +98,7 @@ def hotbarTool(monkeypatch, tmp_path, onPress, **settings):
     def press(key, allowed):
         if not allowed():
             return False
+        runner.keys = getattr(runner, "keys", []) + [key]
         presses.append(gui.time.time())
         onPress(runner, run, presses)
         return True
@@ -142,5 +143,5 @@ def test_tool_stops_pressing_at_the_slots_daily_limit(monkeypatch, tmp_path):
             runner._stop_event.wait = lambda seconds: stop() if seconds == 1 else None  # end after this pass
 
     runner, presses = hotbarTool(monkeypatch, tmp_path, endAfterTheLimit, hotbar1_daily_limit=3)
-    assert len(presses) == 3
+    assert runner.keys == ["1", "1", "1"]
     assert not hotbar_limit.available({"hotbar1_daily_limit": 3}, 1)

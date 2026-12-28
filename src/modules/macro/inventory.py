@@ -529,7 +529,8 @@ class InventoryMixin:
                 if not hotbar_limit.take(self.setdat, slot):
                     terminal.info(f"Hotbar slot {slot} is at its daily limit, not pressing it")
                     return False
-                self.keyboard.press(str(slot))
+                if self.keyboard.press(str(slot)) is False:
+                    hotbar_limit.give_back(self.setdat, slot)
                 timings = self._loadHotbarTimings()
                 timings[int(slot)] = time.time()
                 settingsManager.saveUserLiteral("hotbar_timings.txt", timings)

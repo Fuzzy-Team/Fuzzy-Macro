@@ -3862,21 +3862,26 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 for _ in range(2):
                     if not hotbar_limit.take(settings, slot):
                         break
-                    keyboard.pagPress(str(slot))
+                    if keyboard.pagPress(str(slot)) is False:
+                        hotbar_limit.give_back(settings, slot)
+                        break
                     pressed = True
                     time.sleep(0.4)
 
                 if pressed:
                     hotbarSlotTimings[slot] = time.time()
                     settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
-                return pressed
+                if pressed:
+                    return None
+                return "is at its daily limit" if not hotbar_limit.available(settings, slot) else "could not be pressed"
 
             # the key presses sleep, so keep them off the event loop
             await interaction.response.defer()
-            if await asyncio.get_running_loop().run_in_executor(None, use_slot):
-                await interaction.followup.send(f"✅ Activated hotbar slot {slot}")
+            problem = await asyncio.get_running_loop().run_in_executor(None, use_slot)
+            if problem:
+                await interaction.followup.send(f"❌ Hotbar slot {slot} {problem}")
             else:
-                await interaction.followup.send(f"❌ Hotbar slot {slot} is at its daily limit")
+                await interaction.followup.send(f"✅ Activated hotbar slot {slot}")
 
         except Exception as e:
             if interaction.response.is_done():

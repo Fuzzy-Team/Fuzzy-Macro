@@ -579,7 +579,8 @@ class GatherMixin:
             currentSproutRarity = None
             sproutCompletionMessageSeen = False
             self.logger.webhook("Sprouts", f"Planting sprout in {field.title()} ({self.sproutBeansUsed + 1}/{self._sproutBeanLimit()})", "light blue", "screen", route_category="activities")
-            self.keyboard.press(sproutSlot)
+            if self.keyboard.press(sproutSlot) is False:
+                hotbar_limit.give_back(self.setdat, sproutSlot)
             self.markSproutBeanUsed()
             getattr(self, "noteWork", lambda _name: None)("gather") #a bean is spent, so the run counts
             sproutBeansUsedThisGather += 1
@@ -766,7 +767,8 @@ class GatherMixin:
                 currentTime = time.time()
                 if not is_stopped() and not isGatherPaused() and (currentTime - lastGooTime) >= gooInterval \
                         and hotbar_limit.take(self.setdat, self.setdat["goo_slot"]):
-                    self.keyboard.press(str(self.setdat["goo_slot"]))
+                    if self.keyboard.press(str(self.setdat["goo_slot"])) is False:
+                        hotbar_limit.give_back(self.setdat, self.setdat["goo_slot"])
                     time.sleep(0.05)
                     lastGooTime = currentTime
                 time.sleep(0.5)
