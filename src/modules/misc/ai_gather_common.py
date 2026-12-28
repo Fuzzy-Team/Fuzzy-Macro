@@ -887,7 +887,7 @@ def update_detection_fps(runtime, elapsed):
 
 def load_coreml_model(model_path, compiled_output_name="var_1445"):
     if ct is None:
-        raise RuntimeError("Core ML needs macOS 12.3 or later.")
+        raise RuntimeError("Core ML needs an Apple Silicon Mac on macOS 12.3 or later.")
     return CoreMLModel(model_path), "image", compiled_output_name
 
 
@@ -1826,7 +1826,7 @@ def require_vision_deps():
 
 def require_coreml_or_raise():
     if ct is None:
-        raise RuntimeError("CoreML AI gathering needs macOS 12.3 or later.")
+        raise RuntimeError("CoreML AI gathering needs an Apple Silicon Mac on macOS 12.3 or later.")
     return ct
 
 
