@@ -393,6 +393,18 @@ def test_walk_to_hive_returns_before_camera_turn(monkeypatch):
     assert call_order[4] == ("runPath", "field_to_hive/pine tree")
 
 
+def test_a_walk_home_that_does_not_convert_still_notes_the_hive(monkeypatch):
+    """Otherwise earlier missed resets would stay counted and could cause a needless rejoin."""
+    walk_fn, _, _ = _make_walk_to_hive_harness(pattern="e_lol", turn="none", monkeypatch=monkeypatch)
+    owner, seen = walk_fn.__globals__["self"], []
+    owner.isBesideEImage = lambda name: True
+    owner.noteHiveSeen = lambda: seen.append(True)
+    owner.runPath = lambda path: None
+    owner.checkPauseAndWait = lambda: False
+    assert walk_fn(convertAtHive=False) is True
+    assert seen == [True]
+
+
 def test_walk_to_hive_respects_stop_after_return(monkeypatch):
     state = {"gather_end_offset": (2.0, 3.0)}
     walk_fn, call_order, kb = _make_walk_to_hive_harness(
