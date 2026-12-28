@@ -289,7 +289,9 @@ async function showFuzzyAITokenColor(color, lootOnly = false) {
     if (seq !== fuzzyAITokenRenderSeq) return;
     if (opening) fuzzyAITokenOwner = null;
     console.error("Failed to load token settings:", error);
-    if (opening) alert("Could not load the saved token settings. Please try opening the token list again.");
+    alert(opening
+      ? "Could not load the saved token settings. Please try opening the token list again."
+      : "Could not update the token list, so it was not changed. Please try again.");
   } finally {
     if (seq === fuzzyAITokenRenderSeq) setFuzzyAITokenPending(null);
   }
