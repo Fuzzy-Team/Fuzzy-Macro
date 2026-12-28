@@ -7,6 +7,7 @@ mouse, the travel and the logger are stand-ins, and the timings file is written 
 A fight that really killed the boss but whose defeat message was not read is told apart by the
 Keep Old / Replace popup, which only a kill opens, and which only the King Beetle fight reads.
 """
+import json
 import time as real_time
 from types import SimpleNamespace
 
@@ -361,16 +362,44 @@ def test_a_failed_trip_back_after_a_death_still_holds_the_boss(fight, mob, label
     assert fight.resets == [{"convert": False}, {}]
 
 
+def test_failed_trip_back_does_not_answer_an_unrelated_popup(fight):
+    fight.screen = Screen(deaths=1)
+    fight.popup = POPUP
+    fight.setdat["king_beetle_amulet"] = "replace"
+    trips = tripBackFails(fight)
+
+    fight.kingBeetle()
+
+    assert trips["count"] == 2
+    assert fight.popupChecks == 0
+    assert "click" not in fight.mouseCalls
+    assert "king_beetle" not in saved(fight)
+    assert fight.bossHeld("king_beetle")
+
+
+def test_coconut_crab_loots_after_reaching_the_field(fight):
+    fight.screen = Screen(defeated=True)
+
+    fight.coconutCrab()
+
+    assert ("a", 2) in fight.walks
+    assert fight.walks.count(("w", 9)) == 24
+
+
 def test_a_defeat_read_together_with_a_death_survives_a_failed_trip_back(fight):
     """The kill the first attempt confirmed is saved even when the trip back to the boss fails."""
     fight.screen = Screen(defeated=True, deaths=1)
     # the fight must not look at its own ending until the worker has read both messages
     fight.clock.settle = lambda: fight.bossStatus is not None and fight.died
+    fight.bossRetryState = {"coconut_crab": (1, START + 1800)}
     trips = tripBackFails(fight)
 
     fight.coconutCrab()
 
     assert trips["count"] == 2
+    assert fight.stats.count(("bosses", 1)) == 1
+    assert ("a", 2) not in fight.walks
+    assert ("w", 9) not in fight.walks
     assert messages(fight).count("Travelling: Coconut Crab") == 1
     assert messages(fight).count("Died to Coconut Crab") == 1
     assert saved(fight)["coconut_crab"] == pytest.approx(fight.clock.now, abs=2)
@@ -674,7 +703,7 @@ class QueueBosses(mobs.MobMixin):
         self.calls.append(("coconutCrab",))
 
 
-def bugModePass(monkeypatch, tmp_path, mob, hold):
+def bugModePass(monkeypatch, tmp_path, mob, hold, fight=None):
     """Run one pass of the real bug-mode queue and return the boss tasks it started."""
     import modules.macro as macroModule
 
@@ -689,7 +718,11 @@ def bugModePass(monkeypatch, tmp_path, mob, hold):
         "bees": 50,
     }
     instance = QueueBosses(settings, hold, calls)
-    clock = FakeTime()
+    clock = FakeTime() if fight is None else fight.clock
+    if fight is not None:
+        settings["task_rules"] = {f"kill_{mob}": {"per_hour": 1}}
+        instance.kingBeetle = fight.kingBeetle
+        fight.noteWork = lambda name: instance.noteWork(name)
     monkeypatch.setattr(macroModule, "macro", lambda *_args, **_kwargs: instance)
     monkeypatch.setattr(macroModule, "regularMobTypesInFields", {})
     monkeypatch.setattr(macroModule, "fieldBoosterData", {})
@@ -697,13 +730,13 @@ def bugModePass(monkeypatch, tmp_path, mob, hold):
     monkeypatch.setattr(mobs, "time", clock)
     monkeypatch.setattr(macro_loop, "startPlanterClock", lambda _run: None)
     monkeypatch.setattr(macro_loop, "start_hang_watchdog", lambda _path: None)
-    monkeypatch.setattr(macro_loop, "is_stopped", lambda: False)
+    monkeypatch.setattr(macro_loop, "is_stopped", lambda: fight is not None and fight.stopped)
     monkeypatch.setattr(macro_loop, "paused_seconds", lambda: 0.0)
     monkeypatch.setattr(macro_loop, "arm_interrupts", lambda: None)
     monkeypatch.setattr(macro_loop, "disarm_interrupts", lambda: None)
     monkeypatch.setattr(macro_loop.mouse, "mouseUp", lambda: None)
     monkeypatch.setattr(macro_loop.mouse, "click", lambda *_a, **_k: None)
-    monkeypatch.setattr(macro_loop, "time", SimpleNamespace(time=clock.time, sleep=clock.sleep))
+    monkeypatch.setattr(macro_loop, "time", SimpleNamespace(time=clock.time, sleep=clock.sleep, localtime=real_time.localtime))
     monkeypatch.setattr(settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
 
     passes = {"count": 0}
@@ -720,6 +753,26 @@ def bugModePass(monkeypatch, tmp_path, mob, hold):
     except StopPasses:
         pass
     return [call[0] for call in calls]
+
+
+@pytest.mark.parametrize("stop", [True, False])
+def test_king_beetle_attempt_counts_once_even_if_stopped_during_popup_check(monkeypatch, tmp_path, fight, stop):
+    history = tmp_path / "task_rule_history.json"
+    at_poll = []
+
+    def check_popup():
+        if not at_poll:
+            at_poll.append(json.loads(history.read_text()) if history.exists() else {})
+        fight.stopped = stop
+        return None if stop else POPUP
+
+    fight.keepOldCheck = check_popup
+    bugModePass(monkeypatch, tmp_path, "king_beetle", {}, fight)
+
+    after = json.loads(history.read_text()) if history.exists() else {}
+    assert [len(data.get("kill_king_beetle", [])) for data in (at_poll[0], after)] == [1, 1]
+    assert ("king_beetle" in saved(fight)) is not stop
+    assert fight.bossHeld("king_beetle") is stop
 
 
 QUEUE_BOSSES = [

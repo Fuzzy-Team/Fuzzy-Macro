@@ -964,11 +964,11 @@ class MobMixin:
         confirmedDefeat = False
         try:
             for attempt in range(2):
-                if not self.travelToField("coconut", "Coconut Crab"):
+                travelled = self.travelToField("coconut", "Coconut Crab")
+                if not travelled:
                     # An attempt that already fought still has to record its outcome when the trip back
                     # fails, or the boss is fought again on the next pass and a confirmed defeat is lost.
-                    # A Stop still returns: what follows the loop announces a defeat and walks the loot
-                    # path, and a stopped macro must do neither.
+                    # A Stop still returns; even the defeat announcement must be skipped.
                     if attempt > 0 and not is_stopped():
                         break
                     return
@@ -1027,10 +1027,12 @@ class MobMixin:
                 self.logger.webhook("", "Time Limit: Coconut Crab", "red", ping_category="ping_critical_errors")
             elif self.bossStatus == "defeated":
                 self.hourlyReport.addHourlyStat("bosses", 1)
-                self.keyboard.walk("a", 2)
+                if travelled:
+                    self.keyboard.walk("a", 2)
                 self.logger.webhook("", "Defeated: Coconut Crab", "bright green", "screen", ping_category="ping_mob_events")
-                for direction in "da" * 3:
-                    self.nmLoot(9, 4, direction)
+                if travelled:
+                    for direction in "da" * 3:
+                        self.nmLoot(9, 4, direction)
         finally:
             mouse.mouseUp()
             self.clear_task_status()
@@ -1060,7 +1062,8 @@ class MobMixin:
     def _runSimpleBoss(self, field, field_key, label, path, timeout, timing_key, collect_loot, amulet=None):
         st = time.time()
         for attempt in range(2):
-            if not self.travelToField(field, label):
+            travelled = self.travelToField(field, label)
+            if not travelled:
                 # An attempt that already fought still has to record its outcome when the trip back fails,
                 # or the boss is fought again on the next pass.
                 if attempt > 0:
@@ -1125,7 +1128,10 @@ class MobMixin:
         if defeated:
             self.saveTiming(timing_key)
         self._setBossRetry(timing_key, defeated)
-        if amulet is not None:
+        if amulet is not None and travelled:
+            if not defeated:
+                # Stop during polling must count the fight for Task Rules even without a kill timing.
+                getattr(self, "noteWork", lambda _name: None)(timing_key)
             # Only some kills drop an amulet. Check after a time limit too, in case the defeat message was missed.
             for _ in range(3):
                 keepOldData = self.keepOldCheck()
