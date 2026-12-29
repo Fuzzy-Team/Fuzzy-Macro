@@ -1,6 +1,7 @@
+import pytest
 from hypothesis import given, example, strategies as st
 
-from modules.quest_planning import objective_matches_text
+from modules.quest_planning import is_gather_objective, make_quest_objectives, objective_allowed, objective_matches_text
 
 FIELDS = ["sunflower", "pine_tree", "blue_flower", "mushroom", "clover", "spider", "stump"]
 ITEMS = ["blueberry", "strawberry", "pineapple", "sunflower_seed", "treat"]
@@ -75,3 +76,14 @@ def test_compound_ant_rows_are_not_plain_ant_rows():
         assert objective_matches_text(f"kill_{kind.lower()}ant", text)
     assert objective_matches_text("kill_ant", "Defeat 10 Ants")
     assert not objective_matches_text("kill_armyant", "Defeat 10 Ants")
+
+
+@pytest.mark.parametrize("action, setting", [
+    ("gathergoo_rose", "quest_goo"), ("pollengoo_any", "quest_goo"), ("feed_5_treat", "quest_feed_bees"),
+])
+def test_goo_and_feeding_can_be_left_to_the_player(action, setting):
+    row = make_quest_objectives("honey bee", "honey bee", [action], ["incomplete"])[0]
+    assert objective_allowed(row, {})  # a profile from before these settings
+    assert not objective_allowed(row, {setting: False})
+    assert is_gather_objective(row, {}) == (setting == "quest_goo")
+    assert not is_gather_objective(row, {setting: False})

@@ -324,6 +324,34 @@ def test_the_giver_is_talked_to_again_only_while_it_helps(monkeypatch, reads, ta
     assert presses == ["e"] * talks
 
 
+def test_only_beesmas_quests_leaves_the_normal_ones_alone(monkeypatch):
+    macro = twoCards(["kill_2_ant"], ["gather_pumpkin"])
+    assert macro.findQuest("honey bee") == ["kill_2_ant", "gather_pumpkin"]
+    macro.setdat["quest_only_beesmas"] = True  # the normal quest read before is dropped too
+    for screens in (None, [object()]):
+        assert macro.findQuest("honey bee", questScreens=screens) == ["gather_pumpkin"]
+        assert {row["title"] for row in macro.questObservations["honey bee"]} == {"polar bear's beesmas feast"}
+    assert macro.findQuest("polar bear") == ["kill_2_ant", "gather_pumpkin"]
+    monkeypatch.setattr(quests.QuestMixin, "beesmasOn", lambda self: False)
+    assert not macro.onlyBeesmasQuests("honey bee")
+
+
+def test_a_beesmas_quest_missed_on_the_way_back_is_looked_for_again(monkeypatch):
+    monkeypatch.setattr(quests, "sleep", lambda seconds: None)
+    monkeypatch.setattr(quests, "is_stopped", lambda: False)
+    macro = twoCards(None, ["gather_pumpkin"])
+    macro.setdat["quest_only_beesmas"] = True
+    readQuestCard = macro.readQuestCard
+    macro.goToQuestGiver = lambda giver, reason: True
+    macro.giveHandIn = macro.declineHandIn = lambda giver: False
+    macro.clickdialog, macro.keyboard = lambda: True, SimpleNamespace(press=lambda key: None)
+    macro.reset = lambda **kwargs: setattr(macro, "readQuestCard", lambda *args: None)
+    assert macro.getNewQuest("honey bee", False) is None
+    assert macro.questCards["honey bee"] == {}  # not known to be gone
+    macro.readQuestCard = readQuestCard
+    assert macro.findQuest("honey bee") == ["gather_pumpkin"]
+
+
 def test_beesmas_quests_are_left_alone_out_of_season(monkeypatch):
     macro = twoCards(["kill_2_ant"], ["gather_pumpkin"])
     monkeypatch.setattr(quests.QuestMixin, "beesmasOn", lambda self: False)
