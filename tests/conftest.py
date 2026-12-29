@@ -27,12 +27,16 @@ if find_spec("mss") and find_spec("pyautogui"):
 @pytest.fixture(autouse=True)
 def statisticsFile(tmp_path, monkeypatch):
     """Keep recorded statistics out of the real user data."""
+    from modules.controls import sleep
     from modules.reports import statistics
     path = tmp_path / "statistics" / statistics.FILENAME
     monkeypatch.setattr(statistics, "_path", lambda: str(path))
     monkeypatch.setattr(statistics, "_pending", {})
     monkeypatch.setattr(statistics, "_counted", type(statistics._counted)(maxlen=64))
     monkeypatch.setattr(statistics, "_lastFlush", 0.0)
+    # Recorded times leave out pauses, so one from an earlier test must not count
+    monkeypatch.setattr(sleep, "_pauses", type(sleep._pauses)(maxlen=64))
+    monkeypatch.setattr(sleep, "_pausedSince", None)
     return path
 
 
