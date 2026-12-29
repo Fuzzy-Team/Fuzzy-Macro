@@ -719,6 +719,12 @@ def runApp(macroTarget):
                 logger.webhook("Macro Standby Disabled", "The macro remains stopped.", "orange", route_category="macro_status")
                 continue
 
+            if action == "cancel_hops":
+                # /stop on a stopped macro. A start asked for since that stop keeps its own request.
+                if run.value == 3:
+                    gui.cancelHopRequests()
+                continue
+
             if action != "enable":
                 continue
 
@@ -1072,11 +1078,18 @@ def runApp(macroTarget):
             if not useAiDriftComp:
                 for field, fs in gather_entries(setdat, fieldSettings):
                     if fs.get("field_drift_compensation", False) and setdat.get("sprinkler_type") != "saturator":
-                        showMessageBox(title="Field Drift Compensation", text=f"You have Field Drift Compensation enabled for {field} field, \
-                                        but you do not have Supreme Saturator as your sprinkler type in configs.\n\
-                                        Color-based Field Drift Compensation requires the Supreme Saturator.\n\
-                                        Enable 'Use Sprinkler Model For Field Drift Compensation' in Config to use AI detection with any sprinkler, \
-                                        or disable field drift compensation if you do not have the Supreme Saturator.")
+                        # Sent like the settings warning, not shown as a dialog: a dialog waits for a click at the
+                        # Mac, so a /start from Discord could not finish while it was up.
+                        logger.webhook(
+                            "Field Drift Compensation",
+                            f"You have Field Drift Compensation enabled for {field} field, but you do not have "
+                            "Supreme Saturator as your sprinkler type in configs.\n"
+                            "Color-based Field Drift Compensation requires the Supreme Saturator.\n"
+                            "Enable 'Use Sprinkler Model For Field Drift Compensation' in Config to use AI detection "
+                            "with any sprinkler, or disable field drift compensation if you do not have the Supreme Saturator.",
+                            "orange",
+                            route_category="system",
+                        )
                         break
             if sys.platform == "win32":
                 appManager.noteOpenRoblox()
@@ -1087,11 +1100,15 @@ def runApp(macroTarget):
                 if setdat[f"blender_item_{i}"] != "none" and (setdat[f"blender_repeat_{i}"] or setdat[f"blender_repeat_inf_{i}"]):
                     validBlender = True
             if not validBlender:
-                showMessageBox(title="Blender", text="You have blender enabled, \
-                                    but there are no more items left to craft.\n\
-				                    Check the 'repeat' setting on your blender items and reset blender data.")
+                logger.webhook(
+                    "Blender",
+                    "You have blender enabled, but there are no more items left to craft.\n"
+                    "Check the 'repeat' setting on your blender items and reset blender data.",
+                    "orange",
+                    route_category="system",
+                )
             if run.value != 1 or standbyState.active or startCancelled:
-                # Stop or Standby arrived while a warning was open. Standby closed the display and stream,
+                # Stop or Standby arrived while the warnings were sent. Standby closed the display and stream,
                 # so a /start that followed starts over at the top of the loop, which wakes standby first.
                 continue
             host_sync(setdat, logger).cancel()  # the macro takes over the alts, so drop a Stop restart still waiting
@@ -1146,7 +1163,7 @@ def runApp(macroTarget):
             autoStopDeadline = autoStopStartTime + (autoStopHours * 3600) if autoStopHours > 0 else None
             # the last run's pop-up pause must not outlast it
             disconnectPopupIgnoredUntil = 0
-            # a Stop pressed while the warnings above were open is handled on the next tick
+            # a Stop pressed while the warnings above were sent is handled on the next tick
             if run.value == 1:
                 run.value = 2
                 showRunState(2)

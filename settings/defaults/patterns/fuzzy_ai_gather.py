@@ -766,7 +766,7 @@ def _initialise_runtime():
         (MODEL_DIR / "token_detection_standard.onnx", "opencv_onnx", "Standard"),
     ]
     if not coreml_ok:
-        standard_candidates.reverse()
+        standard_candidates = standard_candidates[1:]  # a leftover Core ML model must not stop the ONNX download
     token_candidates = [candidate for candidate in standard_candidates if candidate[0].exists()]
     download_result = {}
     if not token_candidates:
@@ -786,7 +786,7 @@ def _initialise_runtime():
     if token_model_kind == "coreml":
         agc.require_coreml_or_raise()
 
-    sprinkler_path, sprinkler_model_kind = agc.resolve_sprinkler_model(tag="fuzzy_ai_gather", download=False)
+    sprinkler_path, sprinkler_model_kind = agc.resolve_sprinkler_model(tag="fuzzy_ai_gather")
 
     capture = agc.build_capture(getattr(self, "robloxWindow", None), CAPTURE_BACKEND)
     token_crop_info = agc.token_crop_for_capture(capture)
