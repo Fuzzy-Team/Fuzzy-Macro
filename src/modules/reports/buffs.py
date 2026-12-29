@@ -1117,7 +1117,7 @@ class BuffDetector():
     def getNectars(self):
         # one missed icon would show an active nectar as 0%, so look again for the ones not found
         nectarQuantity = dict.fromkeys(self.nectars, 0)
-        failure = None
+        failure, anyRead = None, False
         for attempt in range(3):
             if attempt:
                 time.sleep(0.5)
@@ -1129,11 +1129,12 @@ class BuffDetector():
             for nectar in [name for name, quantity in nectarQuantity.items() if not quantity]:
                 try:
                     nectarQuantity[nectar] = self.getNectar(nectar, screen)
+                    anyRead = True
                 except Exception as error:
                     failure = error
             if all(nectarQuantity.values()):
                 break
         # one failure keeps the nectars that were read; with none read, callers must know it failed
-        if failure and not any(nectarQuantity.values()):
+        if failure and not anyRead:
             raise failure
         return list(nectarQuantity.values())
