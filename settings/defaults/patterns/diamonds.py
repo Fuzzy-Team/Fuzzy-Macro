@@ -1,7 +1,7 @@
 #Ahk code converted by Fuzzy Macro
 
 
-for i in range(width):
+for i in range(1, width + 1):
 	self.keyboard.keyDown(tcfbkey, False)
 	self.keyboard.keyDown(tclrkey, False)
 	self.keyboard.tileWait(5 * size + i)

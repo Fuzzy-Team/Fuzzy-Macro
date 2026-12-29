@@ -87,3 +87,15 @@ def test_auryn_moves_at_width_one():
     exec(pattern.read_text(encoding="utf-8"), {"self": macro, "sleep": MagicMock(), "width": 1, "size": 1, **keys})
     walks = [call.args[0] for call in macro.keyboard.tileWait.call_args_list]
     assert walks and min(walks) > 0
+
+
+def test_diamonds_sides_match_the_original():
+    """Natro walks 5 * size + A_Index tiles a side, and A_Index starts at 1."""
+    from unittest.mock import MagicMock
+
+    pattern = Path(__file__).parents[1] / "settings/defaults/patterns/diamonds.py"
+    keys = {name: name for name in ("tcfbkey", "afcfbkey", "tclrkey", "afclrkey")}
+    macro = MagicMock()
+    exec(pattern.read_text(encoding="utf-8"), {"self": macro, "width": 3, "size": 0.5, **keys})
+    walks = [call.args[0] for call in macro.keyboard.tileWait.call_args_list]
+    assert walks == [side for side in (3.5, 4.5, 5.5) for _ in range(4)]
