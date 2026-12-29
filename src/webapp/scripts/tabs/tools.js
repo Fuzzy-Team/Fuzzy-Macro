@@ -42,7 +42,7 @@ function updateToolCards() {
   describeToolCard("tools-hotbar-buff", paused ? "Paused" : running(hotbar) ? "Running" : `${slots} of 7 slots on`, paused || running(hotbar));
 
   const boost = toolStates.boostTracker;
-  describeToolCard("tools-boost-tracker", !running(boost) ? "Off" : boost.state === "unreadable" ? "Can't read buffs" : "Running", running(boost));
+  describeToolCard("tools-boost-tracker", !running(boost) ? "Shows your boosts" : boost.state === "unreadable" ? "Can't read buffs" : "Running", running(boost));
 
   const alarms = toolStates.alarms || [];
   const ringing = alarms.some((alarm) => alarm.alerting);
@@ -991,6 +991,8 @@ async function stopHotbarBuffTool() {
   await runToolCall("stopHotbarBuffTool", "hotbar-buff-message", refreshHotbarBuffStatus, "Failed to stop hotbar buff tool:");
 }
 
+let boostTrackerError = ""; // why the window didn't open, kept until the next button press
+
 async function refreshBoostTrackerStatus() {
   try {
     const status = await eel.getBoostTracker()();
@@ -998,7 +1000,8 @@ async function refreshBoostTrackerStatus() {
     showToolRunning("boost-tracker-", status.running);
     const count = status.buffs.length;
     document.getElementById("boost-tracker-message").textContent =
-      status.state === "off" ? status.reason || "Off"
+      boostTrackerError ? boostTrackerError
+        : status.state === "off" ? status.reason
         : status.state === "starting" ? "Starting…"
           : status.state === "unreadable" ? `Can't read the buff bar. ${status.reason}`
             : `Reading. ${count} tracked buff${count === 1 ? "" : "s"} up.`;
@@ -1008,16 +1011,24 @@ async function refreshBoostTrackerStatus() {
 }
 
 async function startBoostTrackerTool() {
-  await runToolCall("startBoostTracker", "boost-tracker-message", refreshBoostTrackerStatus, "Failed to start the Boost Tracker:");
+  try {
+    const result = await eel.startBoostTracker()();
+    boostTrackerError = result.ok ? "" : result.message;
+    await refreshBoostTrackerStatus();
+  } catch (error) {
+    console.error("Failed to start the Boost Tracker:", error);
+  }
 }
 
 async function stopBoostTrackerTool() {
+  boostTrackerError = "";
   await runToolCall("stopBoostTracker", "boost-tracker-message", refreshBoostTrackerStatus, "Failed to stop the Boost Tracker:");
 }
 
 async function openBoostTrackerWindow() {
   const result = await eel.openBoostWindow()();
-  if (!result.ok) document.getElementById("boost-tracker-message").textContent = result.message;
+  boostTrackerError = result.ok ? "" : result.message;
+  await refreshBoostTrackerStatus();
 }
 
 async function toggleHotbarBuffPause() {

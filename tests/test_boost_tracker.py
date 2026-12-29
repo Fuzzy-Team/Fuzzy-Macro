@@ -1,4 +1,6 @@
 """The Boost Tracker: reading saved buff bars, timing buffs, unreadable bars and stopping."""
+import base64
+import re
 import sys
 import threading
 from pathlib import Path
@@ -11,9 +13,8 @@ np = pytest.importorskip("numpy")
 pytest.importorskip("mss")
 pytest.importorskip("pyautogui")
 
-from modules.misc import appManager
 from modules.reports import buffs
-from modules.screen import mini_window
+from modules.screen import mini_window, robloxWindow
 from modules.submacros import boostTracker
 from modules.submacros.boostTracker import BoostReader, BoostTimes, BoostTracker, Unreadable
 
@@ -152,7 +153,7 @@ class FakeReader:
         return True
 
     def capture(self):
-        return None
+        return np.zeros((1, 1, 3), np.uint8)
 
     def read(self, screen):
         if isinstance(self.result, Exception):
@@ -195,6 +196,9 @@ def test_stop_ends_the_thread_and_a_late_read_changes_nothing():
 def test_every_tracked_buff_has_an_icon():
     icons = boostTracker.iconData()
     assert set(icons) == {key for key, _, _ in boostTracker.TRACKED_BUFFS}
+    for url in icons.values():
+        png = np.frombuffer(base64.b64decode(url.split(",", 1)[1]), np.uint8)
+        assert cv2.imdecode(png, cv2.IMREAD_UNCHANGED) is not None
 
 
 @pytest.mark.parametrize("macroStarts", [True, False])
@@ -229,11 +233,13 @@ def test_the_virtual_display_turning_on_mid_read_never_places_the_window(monkeyp
     monkeypatch.setattr(boostTracker.virtual_display, "size", lambda: (1920, 1080))
     monkeypatch.setattr(boostTracker.appManager, "isAppFocused", lambda name: True)
     monkeypatch.setattr(boostTracker.appManager, "getWindowSize", lambda name: (0, 0, 800, 600))
+    monkeypatch.setattr(boostTracker, "titleBarHeight", lambda: 28, raising=False)
     subject = reader()
     subject.robloxWindow = boostTracker.RobloxWindowBounds()
     monkeypatch.setattr(subject.detector, "screenshotBuffArea", lambda: np.zeros((90, 800, 4), np.uint8))
     subject.capture()
     assert not placed
+    assert subject.robloxWindow.my == 0  # the display's bounds have no title bar
 
 
 @pytest.mark.parametrize("titleBar", [0, 22, 28])
@@ -250,7 +256,7 @@ def test_a_windowed_roblox_is_read_below_its_title_bar(monkeypatch, titleBar):
     monkeypatch.setattr(boostTracker.virtual_display, "active", lambda: False)
     monkeypatch.setattr(boostTracker.appManager, "isAppFocused", lambda name: True)
     monkeypatch.setattr(boostTracker.appManager, "getWindowSize", lambda name: (0, 25, bar.shape[1] // 2, 500))
-    monkeypatch.setattr(boostTracker.appManager, "robloxTitleBarHeight", lambda: titleBar, raising=False)
+    monkeypatch.setattr(boostTracker, "titleBarHeight", lambda: titleBar, raising=False)
     monkeypatch.setattr(boostTracker.RobloxWindowBounds, "setRobloxWindowBounds",
                         lambda self, **kw: (setattr(self, "my", 25), setattr(self, "mw", bar.shape[1] // 2)))
     window = boostTracker.RobloxWindowBounds()
@@ -277,7 +283,7 @@ def test_the_title_bar_height_is_measured_without_moving_the_window(monkeypatch,
         AXValueGetValue=lambda value, kind, _: (True, value), kAXValueCGPointType=1, kAXValueCGSizeType=2)
     monkeypatch.setitem(sys.modules, "Quartz", quartz)
     monkeypatch.setitem(sys.modules, "HIServices", ax)
-    assert appManager.robloxTitleBarHeightMac() == expected
+    assert robloxWindow.titleBarHeightMac() == expected
 
 
 def test_the_reader_is_rebuilt_when_the_screen_scale_changes(monkeypatch):
@@ -337,5 +343,35 @@ def test_the_window_can_reopen_the_main_one():
 
 def test_the_window_script_runs_on_old_safari():
     script = webFile("scripts/boost.js")
-    for newer in ("replaceChildren", "?.", "??", "replaceAll", ".at("):
-        assert newer not in script, newer
+    for script in (script, webFile("scripts/themes.js")):
+        for newer in ("replaceChildren", "?.", "??", "replaceAll", ".at("):
+            assert newer not in script, newer
+        assert not re.search(r"\{[^{}()\[\]]*\.\.\.", script), "object spread"
+
+
+def test_the_window_opens_once_while_a_browser_is_still_starting(monkeypatch):
+    launches = []
+    monkeypatch.setattr(mini_window.sys, "platform", "win32")
+    monkeypatch.setattr(mini_window, "_find_windows", lambda title: [], raising=False)
+    monkeypatch.setattr(mini_window, "_open_in_browser", lambda *args: launches.append(1) or True)
+    monkeypatch.setattr(mini_window.threading, "Thread", lambda **kw: SimpleNamespace(start=lambda: None))
+    monkeypatch.setattr(mini_window, "_tracker_launched", None, raising=False)
+    assert mini_window.open_tracker("u", True) and mini_window.open_tracker("u", True)
+    assert len(launches) == 1
+
+
+def test_a_browser_that_will_not_open_is_reported(monkeypatch):
+    monkeypatch.setattr(mini_window.sys, "platform", "win32")
+    monkeypatch.setattr(mini_window, "_find_windows", lambda title: [], raising=False)
+    monkeypatch.setattr(mini_window.webbrowser, "open", lambda *args, **kw: False)
+    monkeypatch.setattr(mini_window, "_tracker_launched", None, raising=False)
+    assert mini_window.open_tracker("u", False) is False
+    assert mini_window.open_tracker("u", False) is False  # and can be tried again
+
+
+def test_a_reader_error_is_not_blamed_on_screen_capture():
+    fake = FakeReader()
+    fake.result = ValueError("bad template")
+    tracker = BoostTracker()
+    tracker.readOnce(fake, threading.Event())
+    assert "bad template" in tracker.status()["reason"]

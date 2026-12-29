@@ -1705,13 +1705,17 @@ def saveAlarmList(profile, alarms):
 # The Boost Tracker only reads the screen, so like the alarms it runs beside the macro and is not
 # part of isAnyToolRunning or stopAllTools.
 _boost_tracker = boostTracker.BoostTracker()
+# a hotkey starts the macro from its own thread, which can happen while the window is being opened
+_boost_window_lock = threading.RLock()
 
 @eel.expose
 def startBoostTracker():
     result = _boost_tracker.start()
     # opening a window takes the keyboard from Roblox, so the macro keeps it while it runs
     if getRunState() == 3:
-        openBoostWindow()
+        opened = openBoostWindow()
+        if not opened["ok"]:
+            return {"ok": False, "message": opened["message"]}
     return result
 
 @eel.expose
@@ -1721,7 +1725,8 @@ def stopBoostTracker():
 @eel.expose
 def getBoostTracker():
     return dict(_boost_tracker.status(), macroRunning=getRunState() != 3,
-                onTop=bool(settingsManager.loadAllSettings().get("boost_tracker_on_top", True)))
+                onTop=bool(settingsManager.loadAllSettings().get("boost_tracker_on_top", True)),
+                canPin=mini_window.can_pin_tracker())
 
 @eel.expose
 def getBoostTrackerIcons():
@@ -1729,18 +1734,21 @@ def getBoostTrackerIcons():
 
 def _pinBoostWindow():
     """Keep the tracker window on top if asked, except while the macro runs: it reads the screen under it."""
-    on_top = settingsManager.loadAllSettings().get("boost_tracker_on_top", True)
-    mini_window.set_tracker_on_top(bool(on_top) and getRunState() == 3)
+    with _boost_window_lock:
+        on_top = settingsManager.loadAllSettings().get("boost_tracker_on_top", True)
+        mini_window.set_tracker_on_top(bool(on_top) and getRunState() == 3)
 
 @eel.expose
 def openBoostWindow():
-    if getRunState() != 3:
-        return {"ok": False, "message": "Stop the macro to open the window, then start it again."}
-    if not _app_window.get("port_url"):
-        return {"ok": False, "message": "The app isn't ready yet."}
-    on_top = bool(settingsManager.loadAllSettings().get("boost_tracker_on_top", True))
-    mini_window.open_tracker(f"{_app_window['port_url']}/boost.html", on_top, _app_window.get("browser"),
-                             appBrowser.command, _isPageOpen("boost.html"))
+    with _boost_window_lock:
+        if getRunState() != 3:
+            return {"ok": False, "message": "Stop the macro to open the window, then start it again."}
+        if not _app_window.get("port_url"):
+            return {"ok": False, "message": "The app isn't ready yet."}
+        on_top = bool(settingsManager.loadAllSettings().get("boost_tracker_on_top", True))
+        if not mini_window.open_tracker(f"{_app_window['port_url']}/boost.html", on_top, _app_window.get("browser"),
+                                        appBrowser.command, _isPageOpen("boost.html")):
+            return {"ok": False, "message": "The window couldn't be opened."}
     return {"ok": True}
 
 @eel.expose
@@ -2040,8 +2048,10 @@ def setRunState(state):
     global _run_state, _night_hop_active, _server_hop_active
     changed = state != _run_state
     _run_state = state
-    if changed and mini_window.tracker_opened():
-        _pinBoostWindow()
+    if changed:
+        with _boost_window_lock:  # waits for a window that is being opened, then unpins it too
+            if mini_window.tracker_opened():
+                _pinBoostWindow()
     if state == 3:
         # Every run ends here, and Discord can start the next one without asking for a hop.
         _night_hop_active = _server_hop_active = False

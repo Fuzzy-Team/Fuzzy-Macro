@@ -14,13 +14,26 @@ const boostEls = {
   full: document.getElementById("boost-full"),
 };
 const BOOST_TITLES = {
-  off: "Tracker is off",
+  off: "Boost Tracker",
   starting: "Starting…",
   reading: "Reading buffs",
   unreadable: "Can't read buffs",
 };
 let boostIcons = null;
 let boostRunning = false;
+
+// icon-only, like the mini window's run button
+const BOOST_ICONS = {
+  Start: '<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/>',
+  Stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+};
+
+function setRunButton(name) {
+  if (boostEls.run.title === name) return;
+  boostEls.run.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true" focusable="false">${BOOST_ICONS[name]}</svg>`;
+  boostEls.run.title = name;
+  boostEls.run.setAttribute("aria-label", name);
+}
 
 function boostTime(seconds) {
   const hours = Math.floor(seconds / 3600);
@@ -66,9 +79,11 @@ function renderBoost(status) {
   boostEls.list.textContent = "";
   boostEls.list.append(...status.buffs.map(boostRow));
 
-  boostEls.onTop.checked = status.onTop;
-  boostEls.onTop.parentElement.title = status.macroRunning ? "Not on top while the macro runs" : "";
-  boostEls.run.textContent = status.running ? "Stop" : "Start";
+  boostEls.onTop.checked = status.onTop && status.canPin;
+  boostEls.onTop.disabled = !status.canPin;
+  boostEls.onTop.parentElement.title = !status.canPin ? "A browser window can't stay on top"
+    : status.macroRunning ? "Not on top while the macro runs" : "";
+  setRunButton(status.running ? "Stop" : "Start");
   boostEls.run.disabled = false;
 }
 
@@ -86,7 +101,7 @@ async function pollBoost() {
 
 async function loadBoostTheme() {
   const settings = await eel.loadAllSettings()();
-  const colors = { ...CUSTOM_THEME_COLORS };
+  const colors = Object.assign({}, CUSTOM_THEME_COLORS);
   for (const id of Object.keys(colors)) {
     if (HEX_COLOR.test(settings[id])) colors[id] = normalizeHex(settings[id]);
   }
@@ -111,5 +126,6 @@ function closeWindow() {
   window.open(location, "_self").close();
 }
 
+setRunButton("Start");
 loadBoostTheme().catch(() => {});
 pollBoost();

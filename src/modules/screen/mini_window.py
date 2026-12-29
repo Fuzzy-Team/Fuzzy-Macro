@@ -8,6 +8,7 @@ helper process (mini_window_mac.py), which remembers its own position. Without W
 The main window is minimized and brought back through Accessibility.
 """
 import json
+import importlib.util
 import os
 import subprocess
 import sys
@@ -29,6 +30,8 @@ _mac_helper = None
 _tracker_helper = None
 _tracker_opened = False
 _tracker_on_top = False
+_tracker_launched = None  # when a browser was asked for a window that hasn't been seen yet
+TRACKER_LAUNCH_SECONDS = 10
 _tracker_pin_lock = threading.Lock()
 _on_top = False
 _height = HEIGHT  # the page's content height, from fit_height
@@ -189,10 +192,10 @@ def _open_in_browser(url, browser, command):
     if browser:
         try:
             subprocess.Popen(command(browser, url), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return
+            return True
         except OSError:
             pass  # the browser couldn't be launched, so use the default one below
-    webbrowser.open(url, new=1)
+    return webbrowser.open(url, new=1)
 
 
 def open_mini(url, on_top, browser=None, command=None):
@@ -234,43 +237,71 @@ def _send_mac_helper(line, helper=None):
         pass  # the helper has exited
 
 
+def can_pin_tracker():
+    """Whether Always on Top works here: a tab in an ordinary browser on macOS can't be pinned."""
+    if sys.platform == "darwin":
+        return importlib.util.find_spec("WebKit") is not None
+    return sys.platform == "win32"
+
+
+def _tracker_launching():
+    return _tracker_launched is not None and time.monotonic() - _tracker_launched < TRACKER_LAUNCH_SECONDS
+
+
 def open_tracker(url, on_top, browser=None, command=None, page_open=False):
-    """Open the Boost Tracker window, or bring it forward. page_open says a browser is already showing it."""
-    global _tracker_helper, _tracker_opened, _tracker_on_top
+    """Open the Boost Tracker window, or bring it forward. page_open says a browser is already showing it.
+    False if no window could be opened."""
+    global _tracker_helper, _tracker_opened, _tracker_on_top, _tracker_launched
     _tracker_opened = True
     _tracker_on_top = on_top
+    if page_open:
+        _tracker_launched = None
     if sys.platform == "darwin":
         if _tracker_helper and _tracker_helper.poll() is None:
             _send_mac_helper("show", _tracker_helper)
             set_tracker_on_top(on_top)
-            return
+            return True
         try:
             import WebKit  # noqa: F401 (only checks the helper can run)
         except ImportError:
-            if not page_open:
-                _open_in_browser(url, None if os.path.basename(browser or "") == "Ardia" else browser, command)
-            return
+            if page_open or _tracker_launching():
+                return True
+            if not _open_in_browser(url, None if os.path.basename(browser or "") == "Ardia" else browser, command):
+                return False
+            _tracker_launched = time.monotonic()
+            return True
         helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mini_window_mac.py")
-        _tracker_helper = subprocess.Popen(
-            [sys.executable, helper, url, "1" if on_top else "0", str(TRACKER_HEIGHT), TRACKER_TITLE],
-            stdin=subprocess.PIPE)
+        try:
+            _tracker_helper = subprocess.Popen(
+                [sys.executable, helper, url, "1" if on_top else "0", str(TRACKER_HEIGHT), TRACKER_TITLE],
+                stdin=subprocess.PIPE)
+        except OSError:
+            return False
     elif sys.platform == "win32":
         windows = _find_windows(TRACKER_TITLE)
         for hwnd in windows:
             _user32.ShowWindow(hwnd, _SW_RESTORE)
             _user32.SetForegroundWindow(hwnd)
             _set_topmost(hwnd, on_top)
-        if windows or page_open:
-            return
-        _open_in_browser(url, browser, lambda b, u: command(b, u) + [f"--window-size={WIDTH},{TRACKER_HEIGHT}"])
-        if on_top:
-            threading.Thread(target=_pin_new_tracker, daemon=True).start()
+        if windows:
+            _tracker_launched = None
+        if windows or page_open or _tracker_launching():
+            return True
+        if not _open_in_browser(url, browser, lambda b, u: command(b, u) + [f"--window-size={WIDTH},{TRACKER_HEIGHT}"]):
+            return False
+        _tracker_launched = time.monotonic()
+        threading.Thread(target=_pin_new_tracker, daemon=True).start()
+    else:
+        return bool(_open_in_browser(url, browser, command))
+    return True
 
 
 def _pin_new_tracker():
+    global _tracker_launched
     for _ in range(100):
         windows = _find_windows(TRACKER_TITLE)
         if windows:
+            _tracker_launched = None
             # asked now: the macro may have started while the window was opening
             with _tracker_pin_lock:
                 if _tracker_on_top:

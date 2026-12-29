@@ -18,7 +18,7 @@ from modules.misc import appManager
 from modules.reports.buffs import (BUFF_TILE_WIDTH, TILE_FILL_COLORS, UPTIME_BUFF_COLOR_VARIATIONS,
                                    UPTIME_BUFF_COLORS, BuffDetector)
 from modules.screen import virtual_display
-from modules.screen.robloxWindow import RobloxWindowBounds
+from modules.screen.robloxWindow import RobloxWindowBounds, titleBarHeight
 from modules.screen.screenData import getScreenData
 from modules.submacros.hasteCompensation import HasteCompensationRevamped
 
@@ -82,7 +82,8 @@ class BoostReader:
             if not appManager.isAppFocused("Roblox"):
                 raise Unreadable("Roblox isn't open in front. Click into Roblox.")
             x, y, width, height = appManager.getWindowSize("roblox roblox")
-            titleBar = appManager.robloxTitleBarHeight()
+            # the virtual display can come on partway through, and its bounds have no title bar
+            titleBar = 0 if virtual_display.active() else titleBarHeight()
         window = self.robloxWindow
         window.mx, window.my, window.mw, window.mh = x, y + titleBar, width, height - titleBar
         return cv2.cvtColor(self.detector.screenshotBuffArea(), cv2.COLOR_BGRA2BGR)
@@ -213,14 +214,20 @@ class BoostTracker:
 
     def readOnce(self, reader, stop):
         found, reason = None, ""
+        screen = None
         try:
-            found = reader.read(reader.capture())
+            screen = reader.capture()
+            found = reader.read(screen)
         except Unreadable as error:
             reason = str(error)
         except Exception as error:
             terminal.warn(f"Boost Tracker could not read the buff bar: {error!r}")
-            reason = "The screen couldn't be captured. Check the app's Screen Recording permission." \
-                if sys.platform == "darwin" else "The screen couldn't be captured."
+            if screen is not None:
+                reason = f"The buff reader hit an error: {error}"
+            elif sys.platform == "darwin":
+                reason = "The screen couldn't be captured. Check the app's Screen Recording permission."
+            else:
+                reason = "The screen couldn't be captured."
         with self._lock:
             if stop.is_set():
                 return
