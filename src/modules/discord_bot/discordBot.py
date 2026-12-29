@@ -14,6 +14,7 @@ import sys
 import os
 import re
 import asyncio
+from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 import json
 import ast
@@ -844,7 +845,7 @@ def send_with_fallback_webhook(data):
                 pass
 
 
-def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, player_list_queue=None, remote_state=None, bee_command=None):
+def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, player_list_queue=None, remote_state=None, bee_command=None, bee_command_lock=None):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
     _patch_discord_response_footers(legacyCommands.InteractionResponse if prefixMode else None)
@@ -1116,6 +1117,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             # Nothing could pass an answer to the tool, so the tool keeps the bee instead.
             _set_bee_prompt_state(bee_prompt, "failed")
             return
+        bee_view = None
         try:
             channel = bot.get_channel(int(channel_id)) or await bot.fetch_channel(int(channel_id))
             if image_path and os.path.exists(image_path):
@@ -1125,7 +1127,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if data.get("title") == "SSA Roller Review" and not prefixMode:
                 options["view"] = SsaReviewView()
             elif bee_prompt is not None and not prefixMode:
-                options["view"] = BeePromptView(bee_prompt)
+                bee_view = BeePromptView(bee_prompt)
+                options["view"] = bee_view
             message = await channel.send(content=content, embed=embed, file=file_obj, **options)
         except Exception as e:
             what = " ".join(f"{data.get('title', '')} {data.get('desc', '')}".split())[:80]
@@ -1133,6 +1136,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if isinstance(e, (discord.Forbidden, discord.NotFound)):
                 app_log.tell("Discord bot", f"It can't post in #{getattr(channel, 'name', None) or channel_id}. Check that the channel exists and that the bot may post there.", "orange", every=3600)
             if bee_prompt is not None:
+                bee_prompt_messages.pop(str(bee_prompt), None)
+                bee_prompt_resolved.pop(str(bee_prompt), None)
                 _set_bee_prompt_state(bee_prompt, "failed")
             # Only a refusal is certain not to have posted; after a timeout this could send it twice.
             # A message with buttons is not copied to a webhook: the copy could not be answered.
@@ -1148,7 +1153,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if prefixMode:
                     bee_prompt_messages[str(bee_prompt)] = message  # a text command edits it, as a button press would
                 _set_bee_prompt_state(bee_prompt, "sent")
-                asyncio.get_running_loop().create_task(close_bee_prompt(message, bee_prompt))
+                asyncio.get_running_loop().create_task(close_bee_prompt(message, bee_prompt, view=bee_view))
 
     async def process_pin_requests():
         while True:
@@ -2658,7 +2663,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def start(interaction: discord.Interaction):
         if run.value != 3:
             await interaction.response.send_message("Macro is not fully stopped yet")
-            return 
+            return
+        if open_bee_prompt_id() is not None:
+            how = f"{legacyCommands.PREFIX}bee keep or {legacyCommands.PREFIX}bee reroll" if prefixMode else "Keep the bee or Reroll"
+            await interaction.response.send_message(
+                f"The macro did not start: Auto Gifted Basic Bee is waiting for an answer in Discord ({how})."
+            )
+            return
         requestedAt = time.time()
         run.value = 1
         await interaction.response.send_message("Starting Macro")
@@ -2687,6 +2698,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @requires_discord_permission("macro_control")
     async def stop(interaction: discord.Interaction):
         if run.value == 3:
+            if open_bee_prompt_id() is not None:
+                standby_command_queue.put({"action": "stop_tools"})
+                await interaction.response.send_message(
+                    "Macro is already stopped. Stopping Auto Gifted Basic Bee and keeping the bee."
+                )
+                return
             # A refused start leaves a requested hop for the next one, and it lives in the app process
             # where every other Stop clears it. The app loop owns it, so ask it to do the same.
             standby_command_queue.put({"action": "cancel_hops"})
@@ -3101,15 +3118,28 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         """Tell the Auto Gifted Basic Bee tool how its question stands, unless it has stopped waiting."""
         if bee_command is None:
             return
-        if bee_command.value in (f"waiting:{prompt_id}", f"sent:{prompt_id}"):
-            bee_command.value = f"{state}:{prompt_id}"
+        with (bee_command_lock if bee_command_lock is not None else nullcontext()):
+            if bee_command.value in (f"waiting:{prompt_id}", f"sent:{prompt_id}"):
+                bee_command.value = f"{state}:{prompt_id}"
+
+    bee_prompt_messages = {}  # prefix mode: each posted question by number, as the shared value spells it
+    bee_prompt_resolved = {}  # both modes: accepted answer per prompt id until close_bee_prompt finishes
 
     def answer_bee_prompt(prompt_id, action):
         """Pass a Keep the bee / Reroll press to the Auto Gifted Basic Bee tool. Returns (accepted, reply text).
         The tool polls bee_command, which it set to "waiting:<n>" or the bot set to "sent:<n>"."""
-        if bee_command is not None and bee_command.value in (f"waiting:{prompt_id}", f"sent:{prompt_id}"):
-            bee_command.value = f"{action}:{prompt_id}"
-            return True, "Kept the bee. The tool stops." if action == "keep" else "Rerolling."
+        if bee_command is None:
+            return False, "This question has already been answered or closed."
+        with (bee_command_lock if bee_command_lock is not None else nullcontext()):
+            if bee_command.value in (f"waiting:{prompt_id}", f"sent:{prompt_id}"):
+                bee_command.value = f"{action}:{prompt_id}"
+                accepted = True
+            else:
+                accepted = False
+        if accepted:
+            reply = "Kept the bee. The tool stops." if action == "keep" else "Rerolling."
+            bee_prompt_resolved[str(prompt_id)] = {"reply": reply, "edited": False, "edit_failed": False}
+            return True, reply
         return False, "This question has already been answered or closed."
 
     class BeePromptButton(discord.ui.Button):
@@ -3124,17 +3154,38 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 return
             accepted, reply = answer_bee_prompt(self.prompt_id, self.action)
             if accepted:
-                await interaction.response.edit_message(content=reply, view=None)
+                key = str(self.prompt_id)
+                if self.view is not None:
+                    self.view.resolved_state = f"{self.action}:{self.prompt_id}"
+                try:
+                    await interaction.response.edit_message(content=reply, view=None)
+                except Exception as e:
+                    terminal.warn(f"Could not update the bee question in Discord: {e}")
+                    if self.view is not None:
+                        self.view.edit_failed = True
+                    entry = bee_prompt_resolved.get(key)
+                    if entry is not None:
+                        entry["edit_failed"] = True
+                    else:
+                        await show_bee_prompt_reply(getattr(interaction, "message", None), reply, attempts=2, retry_delay=0.25)
+                else:
+                    if self.view is not None:
+                        self.view.resolved_edited = True
+                    entry = bee_prompt_resolved.get(key)
+                    if entry is not None:
+                        entry["edited"] = True
             else:
                 await interaction.response.send_message(reply, ephemeral=True)
 
     class BeePromptView(discord.ui.View):
         def __init__(self, prompt_id):
             super().__init__(timeout=None)
+            self.prompt_id = prompt_id
+            self.resolved_state = None
+            self.resolved_edited = False
+            self.edit_failed = False
             self.add_item(BeePromptButton(prompt_id, "keep", "Keep the bee", discord.ButtonStyle.success))
             self.add_item(BeePromptButton(prompt_id, "reroll", "Reroll", discord.ButtonStyle.danger))
-
-    bee_prompt_messages = {}  # prefix mode: each posted question by number, as the shared value spells it
 
     def open_bee_prompt_id():
         """The number of the question the tool is waiting to have answered, or None. A text command names no
@@ -3142,35 +3193,61 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         state = bee_command.value if bee_command is not None else ""
         return state.split(":", 1)[1] if state.startswith(("waiting:", "sent:")) else None
 
-    async def show_bee_prompt_reply(message, text):
+    async def show_bee_prompt_reply(message, text, attempts=1, retry_delay=0.5):
         """Replace the question with the answer or the closing note. Prefix mode shows no buttons, and discord.py
         1.x has no view argument for Message.edit, so only a message with buttons loses its view."""
         if message is None:
-            return
-        try:
-            if prefixMode:
-                await message.edit(content=text)
-            else:
-                await message.edit(content=text, view=None)
-        except Exception as e:
-            terminal.warn(f"Could not update the bee question in Discord: {e}")
+            return False
+        for attempt in range(attempts):
+            try:
+                if prefixMode:
+                    await message.edit(content=text)
+                else:
+                    await message.edit(content=text, view=None)
+                return True
+            except Exception as e:
+                terminal.warn(f"Could not update the bee question in Discord: {e}")
+                if attempt + 1 < attempts:
+                    await asyncio.sleep(retry_delay)
+        return False
 
     async def answer_bee_prompt_by_text(action):
         """Answer the open question the way a button press does; returns what answer_bee_prompt returns."""
         prompt_id = open_bee_prompt_id()
         accepted, reply = answer_bee_prompt(prompt_id, action)
         if accepted:
-            await show_bee_prompt_reply(bee_prompt_messages.pop(prompt_id, None), reply)
+            key = str(prompt_id)
+            message = bee_prompt_messages.pop(key, None)
+            if message is not None:
+                edited = await show_bee_prompt_reply(message, reply)
+                entry = bee_prompt_resolved.get(key)
+                if entry is not None:
+                    entry["edited" if edited else "edit_failed"] = True
+                elif not edited:
+                    await show_bee_prompt_reply(message, reply, attempts=2, retry_delay=0.25)
         return accepted, reply
 
-    async def close_bee_prompt(message, prompt_id):
+    async def close_bee_prompt(message, prompt_id, view=None):
         """Once the tool has stopped waiting for a question it did not answer, take the buttons off."""
         while bee_command.value in (f"waiting:{prompt_id}", f"sent:{prompt_id}"):
             await asyncio.sleep(0.5)
-        pending = bee_prompt_messages.pop(str(prompt_id), None)  # a text answer takes its own question out first
-        if bee_command.value in (f"keep:{prompt_id}", f"reroll:{prompt_id}"):
+        key = str(prompt_id)
+        pending = bee_prompt_messages.pop(key, None)  # a text answer takes its own question out first
+        resolved = bee_prompt_resolved.pop(key, None)
+        if resolved is None and view is not None and view.resolved_state is not None:
+            reply = "Kept the bee. The tool stops." if view.resolved_state.startswith("keep:") else "Rerolling."
+            resolved = {"reply": reply, "edited": view.resolved_edited, "edit_failed": view.edit_failed}
+        if resolved is not None:
+            if resolved["edited"]:
+                return
+            if resolved["edit_failed"]:
+                await show_bee_prompt_reply(message, resolved["reply"], attempts=2, retry_delay=0.25)
+                return
             # Answered by text before the message existed (a button cannot be pressed before it is posted), so the
             # question went out after the answer: put the answer on it, as the answer path would have.
+            await show_bee_prompt_reply(pending, resolved["reply"])
+            return
+        if bee_command.value in (f"keep:{prompt_id}", f"reroll:{prompt_id}"):
             await show_bee_prompt_reply(pending, "Kept the bee. The tool stops." if bee_command.value.startswith("keep:") else "Rerolling.")
             return
         await show_bee_prompt_reply(message, "This question is closed. The bee was kept.")

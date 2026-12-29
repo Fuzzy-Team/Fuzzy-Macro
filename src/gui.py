@@ -161,8 +161,8 @@ def _send_tool_webhook(title, desc, color="light blue", ss=None, image_path=None
 
 
 def _discord_can_ask(title, desc):
-    """Whether the bot will post this text with buttons: the question then goes to Discord instead of a
-    dialog. The legacy prefix bot has no buttons, and a message that goes out by webhook cannot be answered."""
+    """Whether the bot will post this question to Discord instead of opening a local dialog.
+    discord.py 2.x prefix mode keeps the local dialog; discord.py 1.x takes fuzz!bee answers."""
     _refresh_tool_logger_settings()
     if _tool_logger is None:
         return False
@@ -170,7 +170,15 @@ def _discord_can_ask(title, desc):
         settings = settingsManager.loadAllSettings()
     except Exception:
         settings = {}
-    if str(settings.get("discord_command_style") or "").strip().lower() == "prefix":
+    style = settings.get("discord_command_style")
+    try:
+        from modules.discord_bot import legacyCommands
+        uses_prefix = legacyCommands.uses_prefix(style)
+        is_legacy = legacyCommands.IS_LEGACY
+    except ImportError:
+        uses_prefix = str(style or "").strip().lower() == "prefix"
+        is_legacy = False
+    if uses_prefix and not is_legacy:
         return False
     return bool(_tool_logger.bot_text_route(title, desc, "default"))
 
@@ -714,13 +722,14 @@ def hotbarChatKey(name):
     _hotbar_buff_runner.input.key(name)
 
 
-def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None, bee_command=None):
+def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None, bee_command=None, bee_command_lock=None):
     global _tool_logger, _tool_status, _tool_presence
     _tool_logger = logger
     _tool_status = status
     _tool_presence = presence
     _ssa_roller_runner.command = ssa_command
     _auto_gifted_basic_bee_runner.command = bee_command
+    _auto_gifted_basic_bee_runner.command_lock = bee_command_lock
 
 
 _report_stream = None

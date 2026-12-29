@@ -1,4 +1,5 @@
 import base64
+from contextlib import nullcontext
 import io
 import re
 import threading
@@ -52,6 +53,7 @@ class AutoGiftedBasicBeeRunner:
         # writes "waiting:<n>" and the bot answers "sent:<n>", "failed:<n>", "keep:<n>" or "reroll:<n>";
         # "closed:<n>" means the tool stopped waiting, so the bot takes the buttons off the message.
         self.command = None
+        self.command_lock = None
         self._prompt_id = 0
 
     def _default_pause_settings(self):
@@ -518,9 +520,12 @@ class AutoGiftedBasicBeeRunner:
         with self._lock:
             self._prompt_id += 1
             prompt_id = self._prompt_id
-        command.value = f"waiting:{prompt_id}"
+        command_lock = getattr(self, "command_lock", None)
+        with (command_lock if command_lock is not None else nullcontext()):
+            command.value = f"waiting:{prompt_id}"
         if self._emit_event("question", detected=detected, prompt_id=prompt_id) is not True:
-            command.value = ""
+            with (command_lock if command_lock is not None else nullcontext()):
+                command.value = ""
             return None
         send_deadline = time.time() + self.DISCORD_SEND_TIMEOUT
         answer_deadline = None
@@ -545,7 +550,8 @@ class AutoGiftedBasicBeeRunner:
                 time.sleep(0.1)
         finally:
             if not answered:
-                command.value = f"closed:{prompt_id}"
+                with (command_lock if command_lock is not None else nullcontext()):
+                    command.value = f"closed:{prompt_id}"
 
     def _inspect_roll_result(self):
         import modules.screen.ocr as ocr

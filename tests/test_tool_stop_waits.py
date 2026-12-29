@@ -1270,6 +1270,92 @@ def test_without_a_logger_the_local_dialog_asks_as_before(rollingBee):
     assert bee.start(1)["ok"]
     waitUntil(lambda: not bee.gui.isAnyToolRunning())
     assert len(bee.dialogs) == 1 and bee.runner.get_status()["result"] == "stopped"
+
+
+@pytest.mark.parametrize("style", ["slash", "prefix"])
+def test_on_legacy_discord_py_the_bee_question_goes_to_discord_for_either_style(rollingBee, monkeypatch, style):
+    from modules.discord_bot import legacyCommands
+
+    monkeypatch.setattr(legacyCommands, "IS_LEGACY", True)
+    bee = rollingBee
+    bee.deliver({**BEE_SETTINGS, "discord_command_style": style})
+    shared, prompt_id = startAsking(bee, monkeypatch)
+    shared.value = f"sent:{prompt_id}"
+    shared.value = f"keep:{prompt_id}"
+    waitUntil(lambda: not bee.gui.isAnyToolRunning())
+    assert bee.dialogs == []
+    assert bee.runner.get_status()["result"] == "stopped"
+
+
+def test_ask_discord_holds_command_lock_when_writing_waiting_and_closed(monkeypatch):
+    from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
+
+    events = []
+
+    class TrackingLock:
+        def __init__(self):
+            self.held = False
+
+        def __enter__(self):
+            self.held = True
+            events.append("enter")
+            return self
+
+        def __exit__(self, *exc):
+            events.append("exit")
+            self.held = False
+
+    lock = TrackingLock()
+    writes = []
+
+    class TrackingCommand:
+        def __init__(self):
+            self._value = ""
+
+        @property
+        def value(self):
+            return self._value
+
+        @value.setter
+        def value(self, val):
+            writes.append((val, lock.held))
+            self._value = val
+
+    runner = AutoGiftedBasicBeeRunner(event_callback=lambda *a, **k: True)
+    runner.command = TrackingCommand()
+    runner.command_lock = lock
+    monkeypatch.setattr(AutoGiftedBasicBeeRunner, "DISCORD_SEND_TIMEOUT", 0.05)
+
+    keep, reason = runner._ask_discord(runner.command, "Gifted Basic Bee detected.")
+    assert keep is True and "could not be sent" in reason
+    assert writes == [("waiting:1", True), ("closed:1", True)]
+
+
+@pytest.mark.parametrize("action, run_value, stops_tools", [
+    ("stop_tools", 3, True),
+    ("stop_tools", 2, False),
+    ("cancel_hops", 3, False),
+], ids=["stop-tools-while-stopped", "stop-tools-ignored-when-running", "cancel-hops-unchanged"])
+def test_app_loop_handles_stop_tools_standby_command(appLoop, monkeypatch, action, run_value, stops_tools):
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui = appLoop.gui
+    queued = []
+
+    def finished(run, macroStarted):
+        if not queued and run.value == 3:
+            queued.append(True)
+            if run_value != 3:
+                run.value = run_value
+            runAppLocals("standbyCommandQueue")["standbyCommandQueue"].put({"action": action})
+            return False
+        return bool(queued) and runAppLocals("standbyCommandQueue")["standbyCommandQueue"].empty()
+
+    appLoop.runUntil(finished)
+    if stops_tools:
+        assert gui.cancelHopRequests.called
+        assert gui.stopAllTools.called
+    else:
+        assert not gui.stopAllTools.called
 def remoteState():
     """The app loop's record of why the macro stopped and what a start waits for, as the bot reads it."""
     return runAppLocals("remoteState")["remoteState"]

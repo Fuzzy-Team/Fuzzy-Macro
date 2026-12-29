@@ -1677,6 +1677,365 @@ def test_the_buttons_come_off_a_question_the_tool_stopped_waiting_for(beeBot, fi
         message.edit.assert_awaited_once_with(content="This question is closed. The bee was kept.", view=None)
     else:
         message.edit.assert_not_awaited(), "the watcher overwrote what the button or a new question did"
+
+
+@pytest.mark.parametrize("transition", ["sent", "keep", "reroll"])
+def test_bee_prompt_check_and_write_are_atomic_under_command_lock(monkeypatch, transition):
+    from queue import Queue
+
+    class TrackingLock:
+        def __init__(self):
+            self.held = False
+            self.enters = 0
+            self.reads = []
+            self.writes = []
+
+        def __enter__(self):
+            self.held = True
+            self.enters += 1
+            return self
+
+        def __exit__(self, *exc):
+            self.held = False
+
+    lock = TrackingLock()
+
+    class RacingValue:
+        def __init__(self, initial):
+            self._value = initial
+
+        @property
+        def value(self):
+            lock.reads.append((self._value, lock.held, lock.enters))
+            # Simulate the runner writing closed:7 between check and write when unlocked.
+            if not lock.held and self._value == "waiting:7":
+                self._value = "closed:7"
+            return self._value
+
+        @value.setter
+        def value(self, val):
+            lock.writes.append((val, lock.held, lock.enters))
+            self._value = val
+
+    shared = RacingValue("waiting:7")
+    bot = botWithoutLogin(monkeypatch, bee_command=shared, bee_command_lock=lock, discord_message_queue=Queue())
+    inner = innerBotFunctions(bot)
+    if transition == "sent":
+        inner["_set_bee_prompt_state"](7, "sent")
+        expected = "sent:7"
+    else:
+        accepted, _ = inner["answer_bee_prompt"](7, transition)
+        assert accepted is True
+        expected = f"{transition}:7"
+    assert shared._value == expected
+    assert lock.enters == 1
+    assert lock.reads == [("waiting:7", True, 1)]
+    assert lock.writes == [(expected, True, 1)]
+
+
+@pytest.mark.parametrize("recover_on_second", [True, False], ids=["recovers-on-retry", "all-retries-fail"])
+def test_failed_slash_button_edit_keeps_answer_and_watcher_retries_removal(monkeypatch, capsys, recover_on_second):
+    from queue import Queue
+
+    shared, queue = SimpleNamespace(value="sent:7"), Queue()
+    bot = botWithoutLogin(monkeypatch, bee_command=shared, discord_message_queue=queue)
+    inner = innerBotFunctions(bot)
+    view = inner["BeePromptView"](7)
+    keep = view.children[0]
+    message = SimpleNamespace(edit=AsyncMock())
+    if recover_on_second:
+        message.edit.side_effect = [RuntimeError("transient error"), None]
+    else:
+        message.edit.side_effect = RuntimeError("still failing")
+
+    interaction = SimpleNamespace(
+        user=SimpleNamespace(id=2),
+        message=message,
+        response=SimpleNamespace(
+            edit_message=AsyncMock(side_effect=RuntimeError("edit failed")),
+            send_message=AsyncMock(),
+            is_done=lambda: False,
+        ),
+    )
+    allowTaskInterrupts(monkeypatch, "")
+
+    async def run():
+        await keep.callback(interaction)
+        assert shared.value == "keep:7", "accepted answer must not be rolled back"
+        await asyncio.wait_for(inner["close_bee_prompt"](message, 7, view=view), 5)
+
+    asyncio.run(run())
+    assert shared.value == "keep:7"
+    assert message.edit.await_count == 2
+    message.edit.assert_awaited_with(content="Kept the bee. The tool stops.", view=None)
+    assert "Could not update the bee question" in capsys.readouterr().out
+    assert closureValue(inner["close_bee_prompt"], "bee_prompt_resolved") == {}
+
+
+def closureValue(func, name):
+    for var_name, cell in zip(func.__code__.co_freevars, func.__closure__ or ()):
+        if var_name == name:
+            return cell.cell_contents
+    raise KeyError(name)
+
+
+def test_failed_prefix_text_edit_keeps_answer_and_watcher_retries_without_view(monkeypatch, capsys):
+    from queue import Queue
+
+    real_sleep = asyncio.sleep
+    shared, queue = SimpleNamespace(value="sent:7"), Queue()
+    prefix = prefixBeeBot(monkeypatch, shared, queue)
+    inner = innerBotFunctions(prefix.bot)
+    beeQuestion(queue, 7)
+    channel = BeeChannel()
+    channel.message.edit.side_effect = [RuntimeError("first"), RuntimeError("second"), None]
+    runMessageLoop(prefix, monkeypatch, channel)
+    monkeypatch.setattr(asyncio, "sleep", real_sleep)
+    allowTaskInterrupts(monkeypatch, "")
+
+    async def run():
+        await prefix.bot.get_command("bee").callback(typedContext(prefix.bot, 2), action="reroll")
+        assert shared.value == "reroll:7"
+        assert channel.message.edit.await_count == 1
+        await asyncio.wait_for(inner["close_bee_prompt"](channel.message, 7), 5)
+
+    asyncio.run(run())
+    assert shared.value == "reroll:7"
+    assert channel.message.edit.await_count == 3
+    for call in channel.message.edit.await_args_list:
+        assert call.kwargs == {"content": "Rerolling."}
+    assert "Could not update the bee question" in capsys.readouterr().out
+    assert closureValue(inner["close_bee_prompt"], "bee_prompt_resolved") == {}
+    assert closureValue(inner["close_bee_prompt"], "bee_prompt_messages") == {}
+
+
+def test_failed_prefix_text_edit_retries_when_watcher_already_exited(monkeypatch, capsys):
+    from queue import Queue
+
+    real_sleep = asyncio.sleep
+    shared, queue = SimpleNamespace(value="sent:7"), Queue()
+    prefix = prefixBeeBot(monkeypatch, shared, queue)
+    inner = innerBotFunctions(prefix.bot)
+    beeQuestion(queue, 7)
+    channel = BeeChannel()
+    runMessageLoop(prefix, monkeypatch, channel)
+    monkeypatch.setattr(asyncio, "sleep", real_sleep)
+    allowTaskInterrupts(monkeypatch, "")
+
+    async def run():
+        first_started = asyncio.Event()
+        release_first = asyncio.Event()
+        attempts = 0
+
+        async def slow_then_recover(**kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                first_started.set()
+                await release_first.wait()
+                raise RuntimeError("first")
+            if attempts == 2:
+                raise RuntimeError("second")
+
+        channel.message.edit.side_effect = slow_then_recover
+        answer_task = asyncio.create_task(
+            prefix.bot.get_command("bee").callback(typedContext(prefix.bot, 2), action="reroll")
+        )
+        await asyncio.wait_for(first_started.wait(), 5)
+        assert shared.value == "reroll:7"
+        # Watcher wakes up and pops bee_prompt_resolved while the initial edit is still in flight.
+        await asyncio.wait_for(inner["close_bee_prompt"](channel.message, 7), 5)
+        assert closureValue(inner["close_bee_prompt"], "bee_prompt_resolved") == {}
+        release_first.set()
+        await asyncio.wait_for(answer_task, 5)
+
+    asyncio.run(run())
+    assert shared.value == "reroll:7"
+    assert channel.message.edit.await_count == 3
+    for call in channel.message.edit.await_args_list:
+        assert call.kwargs == {"content": "Rerolling."}
+    assert "Could not update the bee question" in capsys.readouterr().out
+    assert closureValue(inner["close_bee_prompt"], "bee_prompt_resolved") == {}
+    assert closureValue(inner["close_bee_prompt"], "bee_prompt_messages") == {}
+
+
+def test_watcher_does_not_overwrite_answered_slash_question_after_next_prompt(monkeypatch):
+    from queue import Queue
+
+    shared, queue = SimpleNamespace(value="sent:7"), Queue()
+    bot = botWithoutLogin(monkeypatch, bee_command=shared, discord_message_queue=queue)
+    inner = innerBotFunctions(bot)
+    view = inner["BeePromptView"](7)
+    _, reroll = view.children
+    message = SimpleNamespace(edit=AsyncMock())
+
+    pressed = pressBeeButton(bot, monkeypatch, reroll, user_id=2, allowed="")
+    pressed.response.edit_message.assert_awaited_once_with(content="Rerolling.", view=None)
+    assert shared.value == "reroll:7"
+    shared.value = "waiting:8"
+    asyncio.run(asyncio.wait_for(inner["close_bee_prompt"](message, 7, view=view), 5))
+    message.edit.assert_not_awaited()
+    assert closureValue(inner["close_bee_prompt"], "bee_prompt_resolved") == {}
+
+
+def test_watcher_does_not_overwrite_answered_prefix_question_after_next_prompt(monkeypatch):
+    from queue import Queue
+
+    shared, queue = SimpleNamespace(value="sent:7"), Queue()
+    prefix = prefixBeeBot(monkeypatch, shared, queue)
+    inner = innerBotFunctions(prefix.bot)
+    beeQuestion(queue, 7)
+    channel = BeeChannel()
+    runMessageLoop(prefix, monkeypatch, channel)
+    allowTaskInterrupts(monkeypatch, "")
+
+    typeCommand(prefix.bot, "bee", 2, action="reroll")
+    channel.message.edit.assert_awaited_once_with(content="Rerolling.")
+    shared.value = "waiting:8"
+    asyncio.run(asyncio.wait_for(inner["close_bee_prompt"](channel.message, 7), 5))
+    channel.message.edit.assert_awaited_once_with(content="Rerolling.")
+    assert closureValue(inner["close_bee_prompt"], "bee_prompt_resolved") == {}
+    assert closureValue(inner["close_bee_prompt"], "bee_prompt_messages") == {}
+
+
+def test_failed_edit_recovers_with_reroll_text_even_after_next_prompt_started(monkeypatch, capsys):
+    from queue import Queue
+
+    shared, queue = SimpleNamespace(value="sent:7"), Queue()
+    bot = botWithoutLogin(monkeypatch, bee_command=shared, discord_message_queue=queue)
+    inner = innerBotFunctions(bot)
+    view = inner["BeePromptView"](7)
+    _, reroll = view.children
+    message = SimpleNamespace(edit=AsyncMock())
+    interaction = SimpleNamespace(
+        user=SimpleNamespace(id=2),
+        message=message,
+        response=SimpleNamespace(
+            edit_message=AsyncMock(side_effect=RuntimeError("edit failed")),
+            send_message=AsyncMock(),
+            is_done=lambda: False,
+        ),
+    )
+    allowTaskInterrupts(monkeypatch, "")
+
+    async def run():
+        await reroll.callback(interaction)
+        shared.value = "waiting:8"
+        await asyncio.wait_for(inner["close_bee_prompt"](message, 7, view=view), 5)
+
+    asyncio.run(run())
+    message.edit.assert_awaited_once_with(content="Rerolling.", view=None)
+    assert "Could not update the bee question" in capsys.readouterr().out
+    assert closureValue(inner["close_bee_prompt"], "bee_prompt_resolved") == {}
+
+
+@pytest.mark.parametrize("bee_state", ["waiting:7", "sent:7"])
+@pytest.mark.parametrize("command_style", ["slash", "prefix"])
+def test_start_is_refused_while_bee_question_is_open(monkeypatch, bee_state, command_style):
+    from modules.discord_bot import discordBot
+
+    bots = []
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class=None: None)
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    run = AppRun(states=[1, 2], initial=3)
+    bee = SimpleNamespace(value=bee_state)
+    discordBot.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None,
+                          command_style=command_style, bee_command=bee)
+    bot = bots[0]
+    sent = []
+
+    async def send_message(content=None, **kwargs):
+        sent.append(content)
+
+    if command_style == "prefix":
+        ctx = SimpleNamespace(author=SimpleNamespace(id=1), channel=SimpleNamespace(id=2), guild=None,
+                              bot=bot, message=None, send=send_message)
+        asyncio.run(bot.get_command("start").callback(ctx))
+    else:
+        interaction = SimpleNamespace(response=SimpleNamespace(send_message=send_message),
+                                      edit_original_response=AsyncMock())
+        asyncio.run(bot.tree.get_command("start").callback(interaction))
+    assert run.requested is None, "/start changed run.value while the bee question was open"
+    assert len(sent) == 1
+    assert "Auto Gifted Basic Bee" in sent[0]
+    if command_style == "prefix":
+        assert "fuzz!bee keep" in sent[0] and "fuzz!bee reroll" in sent[0]
+    else:
+        assert "Keep the bee" in sent[0] and "Reroll" in sent[0]
+
+
+@pytest.mark.parametrize("bee_state", [None, "", "keep:7", "reroll:7", "closed:7", "failed:7"])
+def test_start_proceeds_when_no_bee_question_is_open(monkeypatch, bee_state):
+    from modules.discord_bot import discordBot
+
+    bots = []
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class=None: None)
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    monkeypatch.setattr(discordBot, "START_OUTCOME_POLL", 0.01, raising=False)
+    run = AppRun(states=[1, 2], initial=3)
+    bee = None if bee_state is None else SimpleNamespace(value=bee_state)
+    discordBot.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None, bee_command=bee)
+    sent, edited = [], AsyncMock()
+
+    async def send_message(content=None, **kwargs):
+        sent.append(content)
+
+    interaction = SimpleNamespace(response=SimpleNamespace(send_message=send_message),
+                                  edit_original_response=edited)
+    asyncio.run(bots[0].tree.get_command("start").callback(interaction))
+    assert run.requested == 1
+    assert sent == ["Starting Macro"]
+
+
+@pytest.mark.parametrize("bee_state", ["waiting:7", "sent:7"])
+@pytest.mark.parametrize("command_style", ["slash", "prefix"])
+def test_stop_while_bee_question_is_open_requests_tool_stop(profile, monkeypatch, bee_state, command_style):
+    from modules.discord_bot import discordBot
+
+    queue, run, bee = Queue(), SimpleNamespace(value=3), SimpleNamespace(value=bee_state)
+    bots = []
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    discordBot.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None,
+                          command_style=command_style, standby_command_queue=queue, bee_command=bee)
+    bot = bots[0]
+    sent = []
+
+    async def send_message(content=None, **kwargs):
+        sent.append(content)
+
+    if command_style == "prefix":
+        ctx = SimpleNamespace(author=SimpleNamespace(id=1), channel=SimpleNamespace(id=2), guild=None,
+                              bot=bot, message=None, send=send_message)
+        asyncio.run(bot.get_command("stop").callback(ctx))
+    else:
+        interaction = SimpleNamespace(user=SimpleNamespace(id=1), response=SimpleNamespace(send_message=send_message))
+        asyncio.run(bot.tree.get_command("stop").callback(interaction))
+    assert run.value == 3
+    assert queue.get_nowait() == {"action": "stop_tools"}
+    assert queue.empty()
+    assert sent != ["Macro is already stopped"]
+    assert "Auto Gifted Basic Bee" in sent[0]
+    discordBot.clear_settings_cache()
+
+
+@pytest.mark.parametrize("bee_state", [None, "", "keep:7", "reroll:7", "closed:7", "failed:7"])
+def test_stop_when_no_bee_question_is_open_keeps_cancel_hops(profile, monkeypatch, bee_state):
+    from modules.discord_bot import discordBot
+
+    queue, run = Queue(), SimpleNamespace(value=3)
+    bee = None if bee_state is None else SimpleNamespace(value=bee_state)
+    bots = []
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    discordBot.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None,
+                          standby_command_queue=queue, bee_command=bee)
+    response = SimpleNamespace(send_message=AsyncMock())
+    asyncio.run(bots[0].tree.get_command("stop").callback(SimpleNamespace(user=SimpleNamespace(id=1), response=response)))
+    assert response.send_message.await_args.args[0] == "Macro is already stopped"
+    assert queue.get_nowait() == {"action": "cancel_hops"}
+    assert queue.empty()
+    discordBot.clear_settings_cache()
 class AppRun:
     """The shared run value once /start has asked for 1: each read answers with the next state
     the app publishes, and the last one stays."""
