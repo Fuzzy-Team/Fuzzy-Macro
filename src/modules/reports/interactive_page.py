@@ -360,6 +360,7 @@ const kindFromHash = () => ({ "#session": "session", "#compare": "compare", "#st
 let DATA = null, kind = kindFromHash();
 let zoom = null, hover = null, drag = null, fetchedAt = 0, failed = false, builtKey = "", dataVersion = 0;
 const viewId = { hourly: "live", session: "live" };
+const askedId = {};  // the latest choice per tab, so a report that loads late can't replace it
 // A cookie, because the report's port can change between runs and localStorage is separate for each port.
 let hidden = new Set();
 const saveHidden = () => { document.cookie = "fuzzyReportHidden=" + encodeURIComponent(JSON.stringify([...hidden])) + "; Path=/report; Max-Age=31536000; SameSite=Lax"; };
@@ -1501,8 +1502,11 @@ function renderPick() {
 }
 async function choosePick(id) {
   const k = kind;
+  askedId[k] = id;
   if (id === viewId[k]) return;
-  if (id !== "live" && !(await fetchEntry(id))) { renderPick(); return; }
+  const loaded = id === "live" || await fetchEntry(id);
+  if (askedId[k] !== id) return;
+  if (!loaded) { renderPick(); return; }
   viewId[k] = id;
   if (k !== kind) return;
   zoom = null; hover = null; refresh();
