@@ -344,7 +344,7 @@ class HourlyReport():
 
         return fields
 
-    def generateHourlyReport(self, setdat, itemMonitorData=None, hourStart=None):
+    def generateHourlyReport(self, setdat, itemMonitorData=None, hourStart=None, endedAt=None):
         raw_hourly = setdat.get("hourly_report_hourly_buffs", "") if isinstance(setdat, dict) else ""
         hourly_buffs = normalizeHourlyBuffSelection(raw_hourly, self.configuredHourlyBuffs)
         self.configuredHourlyBuffs = hourly_buffs
@@ -378,7 +378,7 @@ class HourlyReport():
         startHoney = self.hourlyReportStats["start_honey"]
         sessionHoney = self.sessionHoney(onlyValidHourlyHoney[-1])
         startTime = self.hourlyReportStats["start_time"]
-        sessionTime = time.time()-startTime if startTime else 0
+        sessionTime = (endedAt or time.time())-startTime if startTime else 0
         honeyThisHour = max(0, onlyValidHourlyHoney[-1] - onlyValidHourlyHoney[0])
 
         hourlyReportStats = copy.deepcopy(self.hourlyReportStats)
