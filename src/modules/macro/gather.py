@@ -854,7 +854,7 @@ class GatherMixin:
 
         def isBagAtLimit():
             atLimit = self.getBackpack() >= fieldSetting["backpack"]
-            held = bagAtLimit.update(atLimit, time.monotonic())
+            held = bagAtLimit.update(atLimit, getGatherTime())
             return held or (atLimit and bagAtLimit.seconds <= 0)
         endedForBalloon = False
         endedForFullBag = False
@@ -1196,7 +1196,7 @@ class GatherMixin:
                         keepGathering = False
                 #check backpack
                 elif isHiveHubField or infiniteGather:
-                    if fullBag.seconds > 0 and fullBag.update(self.getBackpack() >= 100, time.time()):
+                    if fullBag.seconds > 0 and fullBag.update(self.getBackpack() >= 100, getGatherTime()):
                         self.logger.webhook("Gathering: Ended", f"Time: {gatherTime} - Full Bag Timeout - Return: {returnType.title()}", "light green", "screen", route_category="gathering")
                         endedForFullBag = True
                         keepGathering = False
