@@ -320,6 +320,18 @@ def test_a_route_that_misses_the_tunnel_is_tried_once_more_without_waiting(fight
     assert fight.bossHeld("tunnel_bear")
 
 
+def test_a_death_on_the_way_in_is_reported_as_a_death(fight):
+    def runPath(path):
+        fight.died = True
+        return False
+    fight.runPath = runPath
+
+    fight.tunnelBear()
+
+    assert "Failed to reach Tunnel Bear" not in messages(fight)
+    assert messages(fight).count("Died to Tunnel Bear") == 2
+
+
 @pytest.mark.parametrize("mob, label, runner", BOSSES)
 def test_a_travel_failure_starts_no_cooldown_and_no_hold(fight, mob, label, runner):
     fight.travelToField = lambda *args: False

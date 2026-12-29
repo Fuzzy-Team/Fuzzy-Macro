@@ -1113,7 +1113,7 @@ class MobMixin:
                 self.clear_task_status()
                 return
             # The route could not get to the boss, reset and try once more
-            if reached is False:
+            if reached is False and not self.died:
                 self.logger.webhook("", f"Failed to reach {label}", "orange", "screen")
                 if attempt == 0:
                     self.reset(convert=False)

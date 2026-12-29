@@ -16,9 +16,11 @@ class Window:
 
 
 class Macro:
-    def __init__(self):
+    def __init__(self, died):
         self.keyboard = Keyboard()
         self.robloxWindow = Window()
+        self.died = False
+        self.blueTextImageSearch = lambda name: died
 
 
 class Shot:
@@ -37,22 +39,23 @@ class Shot:
 
 # The part of the 1920x1080 window at (100, 50) that shows the tunnel's far wall
 WALL_AREA = (1549, 309, 192, 118)
-GLIDE = [("keyDown", "d"), ("slowPress", "space"), ("slowPress", "space"), ("keyUp", "d")]
+GLIDE = [("keyDown", "d"), ("slowPress", "space"), ("slowPress", "space"), ("hold", 5), ("keyUp", "d")]
 
 
-def run_route(walls):
+def run_route(walls, stopped=False, died=False):
     """Runs the route with one wall reading per try, returns the jumps, whether it glided and its result."""
-    macro, shots = Macro(), iter(walls)
+    macro, shots = Macro(died), iter(walls)
 
     def capture(*area):
         assert area == WALL_AREA
         return Shot(*next(shots))
 
-    names = {"sleep": lambda seconds: None, "mssScreenshotNP": capture}
+    names = {"sleep": lambda seconds: None, "mssScreenshotNP": capture, "is_stopped": lambda: stopped}
     namespace = {"self": macro}
     exec(ROUTE.read_text(), names, namespace)
     steps = macro.keyboard.steps
-    return steps.count(("walk", "w", 0.6)), steps[-5:-1] == GLIDE, namespace["result"]
+    assert macro.died == died
+    return steps.count(("walk", "w", 0.6)), steps[-6:-1] == GLIDE, namespace["result"]
 
 
 def test_jumps_again_until_inside_the_tunnel():
@@ -63,3 +66,8 @@ def test_jumps_again_until_inside_the_tunnel():
 
 def test_gives_up_without_gliding_after_five_misses():
     assert run_route([(55, 2)] * 5) == (5, False, False)
+
+
+def test_stop_and_death_end_the_route_before_another_look_or_jump():
+    assert run_route([], stopped=True) == (1, False, False)
+    assert run_route([], died=True) == (1, False, False)

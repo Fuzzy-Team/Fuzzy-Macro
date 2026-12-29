@@ -15,6 +15,12 @@ for _ in range(5):
     # Line up against the left wall
     self.keyboard.walk("a", 2)
     sleep(0.5)
+    if is_stopped():
+        break
+    # The bear can reach the way in, and the next jumps would then start from the hive
+    if self.blueTextImageSearch("died"):
+        self.died = True
+        break
     # A light, even wall on the right means inside, outside it is dark rock
     wall = mssScreenshotNP(
         int(window.mx + window.mw * 0.755), int(window.my + window.mh * 0.24),
@@ -28,6 +34,6 @@ if result:
     self.keyboard.keyDown("d")
     self.keyboard.slowPress("space")
     self.keyboard.slowPress("space")
-    sleep(5)
+    self.keyboard.hold(5)
     self.keyboard.keyUp("d")
     self.keyboard.walk("s", 0.5)
