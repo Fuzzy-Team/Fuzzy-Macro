@@ -42,7 +42,7 @@ def rejoining(monkeypatch, online, joins=None):
     monkeypatch.setattr(rejoin, "wait_while_paused", lambda: False)
     monkeypatch.setattr(rejoin, "_check", None)
     macro._getRejoinServerLinks.return_value = []
-    macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
+    macro._loadingScreenShowing.side_effect = itertools.cycle([True] + [False] * 5)
     macro._robloxHomeShowing.side_effect = lambda: not joins(now[0])
     macro._detectJoinError.return_value = macro._joinErrorFromDialog.return_value = None
     macro._loadingCard = False
@@ -255,7 +255,7 @@ def test_roblox_stays_open_for_the_user_to_sign_in(monkeypatch, leavesPage, sign
     """The next try closed the Roblox the user was signing in to."""
     macro, now = rejoining(monkeypatch, online=lambda t: True)
     macro.adjustImage.side_effect = lambda folder, name: name
-    macro._loadingScreenShowing.side_effect = lambda: now[0] >= signsIn and rejoin.appManager.openDeeplink.call_count > 1 and now[0] % 3 == 0
+    macro._loadingScreenShowing.side_effect = lambda: now[0] >= signsIn and rejoin.appManager.openDeeplink.call_count > 1 and now[0] % 6 == 0
     macro._robloxHomeShowing.side_effect = lambda: now[0] >= signsIn and rejoin.appManager.openDeeplink.call_count == 1
     monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: image == "signup" and now[0] < leavesPage)
 
@@ -737,7 +737,7 @@ def watcher_finishes_on_prompt(macro):
     ready = threading.Event()
     watched = []
 
-    def watch(loaded, finished):
+    def watch(loaded, finished, joinLog):
         watched.append(loaded)
         ready.set()
 
@@ -1508,7 +1508,7 @@ def test_skipserver_is_refused_while_an_outage_is_waited_out(monkeypatch):
     macro.skipServer = SimpleNamespace(value=0)
     macro._getRejoinServerLinks.return_value = [("private_server_link", "link")]
     # a kick read after the hive claim failed waits with skipping on, and leaves it on
-    macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
+    macro._loadingScreenShowing.side_effect = itertools.cycle([True] + [False] * 5)
     macro._robloxHomeShowing.side_effect = None
     macro._robloxHomeShowing.return_value = False
     claims = iter([(None, "not found"), (3, None)])
@@ -1585,7 +1585,7 @@ def test_start_closes_a_stuck_background_copy_that_was_already_running(monkeypat
     app.isAppOpen.side_effect = lambda name: game["window"]
     macro._robloxHomeShowing.side_effect = lambda: False
     macro._loadingScreenShowing.side_effect = lambda: game["window"] and next(screens)
-    screens = itertools.cycle([True, False, False])
+    screens = itertools.cycle([True] + [False] * 5)
     monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(
         active=lambda: display, DisplayError=OSError, prepare_window=lambda: None,
         state=lambda: {"window_ready": game["window"]}))
@@ -1736,7 +1736,7 @@ def test_a_save_error_is_waited_out_two_minutes_and_tried_again_as_often_as_it_c
     macro._detectJoinError.side_effect = itertools.chain(itertools.repeat(kick, KICKS), itertools.repeat(
         None if ending == "the join works" else banned))
     # no loading screen while the dialog is up, so each try is still running when it is read
-    loading = itertools.cycle([True, False, False])
+    loading = itertools.cycle([True] + [False] * 5)
     macro._loadingScreenShowing.side_effect = lambda: (
         ending == "the join works" and rejoin.appManager.openDeeplink.call_count > KICKS and next(loading))
 

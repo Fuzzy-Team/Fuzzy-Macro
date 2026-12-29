@@ -47,6 +47,13 @@ def statisticsFile(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def noRobloxLogs(monkeypatch):
+    """A Roblox that is really open must not take part in the rejoin tests."""
+    from modules.misc import roblox_log
+    monkeypatch.setattr(roblox_log, "_log_folders", lambda: [])
+
+
+@pytest.fixture(autouse=True)
 def freshTerminal():
     """One test's warnings and process name must not change what the next one prints."""
     from modules.logging import terminal

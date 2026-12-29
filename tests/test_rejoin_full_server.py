@@ -1,4 +1,5 @@
 """A full private server keeps Roblox on its loading screen in a queue; the rejoin leaves for a public server."""
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -81,6 +82,213 @@ def test_a_full_private_server_is_left_for_a_public_server(monkeypatch):
     assert strips and set(strips) == {(500.0, 1125.0, 1000.0, 125.0)}
     # two passes a second apart, then the public link opens at once rather than after the load timeout
     assert reads == [1, 2] and links[1][1] == 2
+
+
+class FakeLog:
+    """Roblox's log for one join: queued and inGame say from which second on they are true."""
+    queuePosition = "2"
+
+    def __init__(self, now, queued=float("inf"), inGame=float("inf")):
+        self.now, self.opened, self.queuedFrom, self.inGameFrom = now, now[0], queued, inGame
+
+    def read(self):
+        pass
+
+    def queued(self):
+        return self.now[0] - self.opened >= self.queuedFrom
+
+    @property
+    def inGame(self):
+        return self.now[0] - self.opened >= self.inGameFrom
+
+
+def test_robloxs_log_ends_the_queue_without_the_screen(monkeypatch):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    # neither the colour nor the card is ever recognised on the private join
+    macro._loadingScreenShowing.side_effect = lambda: len(links) >= 2 and now[0] - links[-1][1] < 2
+    monkeypatch.setattr(rejoin, "JoinLog", lambda placeId: FakeLog(now, queued=float("inf") if links else 5))
+
+    assert rejoin_now(macro)
+    assert [link for link, _ in links] == [f"roblox://placeID={rejoin.MAIN_GAME_PLACE_ID}&linkCode=abc123", f"roblox://placeID={rejoin.MAIN_GAME_PLACE_ID}"]
+    assert full_messages(macro) == [("", "The private server is full (position in line: 2); joining a public server", "orange", "screen")]
+    assert reads == [] and links[1][1] == 5
+
+
+@pytest.mark.parametrize("private", [True, False])
+def test_robloxs_log_does_not_end_a_queue_with_no_public_server_to_go_to(monkeypatch, private):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro.setdat = macro.setdat if private else {}
+    loadedAt[0] = float("inf")
+    monkeypatch.setattr(rejoin, "JoinLog", lambda placeId: FakeLog(now, queued=0))
+
+    # a public join never looks for the queue, so nothing it reads can end one either
+    assert not rejoin_now(macro, allowPublicFallback=not private)
+    assert not full_messages(macro)
+    assert "was not confirmed" in messages(macro)[-1][1]
+
+
+def test_a_roblox_that_closes_in_the_queue_does_not_keep_the_macro_busy(monkeypatch):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro._loadingScreenShowing.side_effect = lambda: False
+    monkeypatch.setattr(rejoin, "JoinLog", lambda placeId: FakeLog(now, queued=5))
+    checks = []
+
+    def isAppOpen(name):
+        checks.append(now[0])
+        assert len(checks) < 2000, "the loop runs without waiting"
+        return now[0] < 3
+
+    rejoin.appManager.isAppOpen.side_effect = isAppOpen
+    assert not rejoin_now(macro)
+    assert not full_messages(macro)
+
+
+@pytest.mark.parametrize("inGame, homeReads", [(1, 0), (float("inf"), 3)])
+def test_a_join_in_robloxs_log_needs_no_look_for_the_home_screen(monkeypatch, inGame, homeReads):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro.setdat = {}
+    monkeypatch.setattr(rejoin, "JoinLog", lambda placeId: FakeLog(now, inGame=inGame))
+
+    assert rejoin_now(macro)
+    assert len(links) == 1 and macro._robloxHomeShowing.call_count == homeReads
+
+
+def test_a_long_load_in_the_server_leaves_out_the_text_reads(monkeypatch):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro._loadingCard = True
+    loadedAt[0] = 20
+    monkeypatch.setattr(rejoin, "JoinLog", lambda placeId: FakeLog(now, inGame=1))
+
+    assert rejoin_now(macro)
+    assert len(links) == 1
+    assert reads == [] and not macro._detectJoinError.called and not macro._robloxHomeShowing.called
+
+
+def test_a_player_sent_home_after_the_load_is_noticed(monkeypatch):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro.setdat = {}
+
+    class SentHome(FakeLog):
+        inGame = True
+
+        def read(self):
+            self.inGame = now[0] - self.opened < 6 or len(links) > 1
+
+    monkeypatch.setattr(rejoin, "JoinLog", lambda placeId: SentHome(now))
+    macro._robloxHomeShowing.side_effect = lambda: len(links) == 1
+    macro._loadingScreenShowing.side_effect = lambda: now[0] - links[-1][1] < 4
+
+    assert rejoin_now(macro)
+    assert len(links) == 2 and sum("Home Page is open" in args[1] for args in messages(macro)) == 1
+
+
+@pytest.mark.parametrize("inGame", [1, float("inf")])
+def test_a_loading_screen_that_comes_back_is_waited_out(monkeypatch, inGame):
+    """Being in the server doesn't mean the game is ready."""
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro.setdat = {}
+    monkeypatch.setattr(rejoin, "JoinLog", lambda placeId: FakeLog(now, inGame=inGame))
+    # up, gone just long enough to count as loaded, then up again for the game's own loading
+    macro._loadingScreenShowing.side_effect = lambda: now[0] < 4 or 7 <= now[0] < 20
+    started = []
+    macro.startDetect.side_effect = lambda: started.append(now[0])
+
+    assert rejoin_now(macro)
+    assert len(links) == 1 and started and started[0] >= 23
+
+
+@pytest.mark.parametrize("loading", [
+    lambda t: False,  # a loading screen the colour check doesn't know
+    lambda t: t < 4 or t >= 7,  # one that comes back and stays
+])
+def test_being_in_the_server_is_not_a_finished_load(monkeypatch, loading):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro.setdat = {}
+    monkeypatch.setattr(rejoin, "JoinLog", lambda placeId: FakeLog(now, inGame=1))
+    macro._loadingScreenShowing.side_effect = lambda: loading(now[0] - links[-1][1])
+
+    assert not rejoin_now(macro)
+    macro.startDetect.assert_not_called()
+    assert "was not confirmed" in messages(macro)[-1][1]
+
+
+def test_stop_while_the_loading_screen_is_back_ends_the_join(monkeypatch):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro.setdat = {}
+    macro._loadingScreenShowing.side_effect = lambda: now[0] < 4 or now[0] >= 7
+    monkeypatch.setattr(rejoin, "is_stopped", lambda: now[0] >= 10)
+
+    assert not rejoin_now(macro)
+    assert now[0] < 12
+    macro.startDetect.assert_not_called()
+
+
+def test_the_watcher_keeps_robloxs_log_up_to_date(monkeypatch):
+    macro, *_ = rejoining(monkeypatch)
+    log, loaded, finished = MagicMock(), Event(), MagicMock()
+    # also while another app is in front, where the screen says nothing
+    rejoin.appManager.isAppFocused.return_value = False
+    finished.wait.side_effect = [False, False, True]
+
+    rejoin.RejoinMixin._watchLoadingScreen(macro, loaded, finished, log)
+    assert log.read.call_count == 2 and not loaded.is_set()
+
+
+def test_a_load_seen_by_the_watcher_ends_the_pass_that_is_running(monkeypatch):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro.setdat = {}
+    finish = []
+
+    def watch(loaded, finished, joinLog):
+        finish.append(loaded)
+
+    def slowRead():
+        # the loading screen goes while the first text read runs
+        finish[0].set()
+
+    macro._watchLoadingScreen.side_effect = watch
+    macro._loadingScreenShowing.side_effect = lambda: False
+    macro._detectJoinError.side_effect = slowRead
+    looks = []
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda *a, **k: looks.append(now[0]) if finish and finish[0].is_set() else None)
+
+    assert rejoin_now(macro)
+    assert links == [(f"roblox://placeID={rejoin.MAIN_GAME_PLACE_ID}", 0)]
+    # only the disconnect picture and the sign-up check after the loop still look at the screen
+    assert looks == [5, 6]
+
+
+@pytest.mark.parametrize("errorBox", [True, False])
+def test_the_pass_a_load_ends_still_reads_an_error_box_and_waits_out_a_pause(monkeypatch, errorBox):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro.setdat = {}
+    macro.adjustImage.side_effect = lambda folder, name: name
+    loads, opened, away = [], [], []
+    macro._watchLoadingScreen.side_effect = lambda loaded, finished, joinLog: loads.append(loaded)
+    macro._loadingScreenShowing.side_effect = lambda: False
+
+    def detectJoinError():
+        if loads[-1].is_set():
+            return {"action": "retry"}
+        loads[-1].set()  # the loading screen goes while this text is read
+
+    def locateImage(image, *args, **kwargs):
+        if image == "disconnect" and loads[-1].is_set():
+            away.append(now[0])  # the last read of the pass, after which the user goes to another app
+            return errorBox and len(links) == 1
+
+    macro._detectJoinError.side_effect = detectJoinError
+    macro._applyJoinError.side_effect = lambda *args: False
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", locateImage)
+    rejoin.appManager.openApp.side_effect = lambda *args: opened.append(now[0]) or True
+    rejoin.appManager.isAppFocused.side_effect = lambda *args: not away
+
+    assert rejoin_now(macro)
+    if errorBox:
+        assert len(links) == 2 and links[1][1] == 5
+    else:
+        # a pause waits in the sleep at the end of the pass, so Roblox isn't brought to the front before that
+        assert len(links) == 1 and away == [5] and min(opened) > 5
 
 
 def test_queue_text_seen_once_then_gone_loads_normally(monkeypatch):

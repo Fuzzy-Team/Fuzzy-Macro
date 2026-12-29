@@ -30,6 +30,7 @@ PORTABLE_TESTS = [
     "tests/test_quest_planning.py",
     "tests/test_fast_capture.py",
     "tests/test_roblox_launcher.py",
+    "tests/test_roblox_log.py",
     "tests/test_server_hop.py",
     "tests/test_settingsManager.py",
     "tests/test_statistics.py",
