@@ -2,10 +2,12 @@
 
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 import pytest
 
 from modules.macro import mobs, screen
+from modules.screen import imageSearch
 
 SPACING = 60  # between two messages of the feed
 BOTTOM = 200  # where a new message appears
@@ -68,3 +70,16 @@ def test_an_old_message_flickering_around_the_threshold_is_not_new(monkeypatch):
     frames = [one(BOTTOM), one(BOTTOM, faint), one(BOTTOM), one(BOTTOM, faint), one(BOTTOM)]
     assert looted_early(monkeypatch, frames) is None
     assert looted_early(monkeypatch, [[], one(BOTTOM, faint), one(BOTTOM)]) == 3  # fading in counts once it is clear
+
+
+@pytest.mark.parametrize("scale", [1.05, 1.9, 2.0, 2.1])
+def test_a_message_matched_at_another_size_is_one_line(monkeypatch, scale):
+    monkeypatch.setattr(imageSearch, "getScreenData", lambda: {"display_type": "retina"})  # tries the 2x sizes
+    host = type("Host", (mobs.MobMixin, screen.ScreenMixin), {})()
+    host.robloxWindow = SimpleNamespace(display_type="retina")
+    template = host.adjustImage("./images/blue", "tokenlink")[:, :, :3]
+    size = (int(round(template.shape[1] * scale)), int(round(template.shape[0] * scale)))
+    image = np.zeros((300, 400, 3), np.uint8)
+    image[100:100 + size[1], 100:100 + size[0]] = cv2.resize(template, size, interpolation=cv2.INTER_AREA)
+    host.blueTextScreen = lambda: image
+    assert len(host.tokenLinkLines()) == 1

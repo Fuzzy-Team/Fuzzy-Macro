@@ -19,7 +19,7 @@ from modules.macro.game_data import (
     regularMobQuantitiesInFields,
     regularMobTypesInFields,
 )
-from modules.screen.imageSearch import locateImageOnScreen
+from modules.screen.imageSearch import locateImageInScreen, locateImageOnScreen
 
 
 #hopping stops starting new mondos at this minute of the hour
@@ -391,12 +391,12 @@ class MobMixin:
         screen = self.blueTextScreen().copy()
         lines = []
         for _ in range(6):  # the feed holds only a few messages
-            match = self.blueTextImageSearch("tokenlink", self.TOKEN_LINK_FAINT, screen=screen)
+            match = locateImageInScreen(template, screen, self.TOKEN_LINK_FAINT, return_scale=True)
             if not match:
                 break
-            score, (_, y) = match
+            score, (_, y), scale = match
             lines.append((y, score))
-            screen[y:y + height] = 0  # look for the next message
+            screen[y:y + int(round(height * scale))] = 0  # all of it, even a match scaled up, then the next one
         return sorted(lines)
 
     def followTokenLinks(self, known, lines):
