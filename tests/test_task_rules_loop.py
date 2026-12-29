@@ -171,7 +171,7 @@ def test_only_a_task_the_queue_would_run_ends_a_cooldown_gather(monkeypatch, tmp
     assert cooldown_gather_ends({"collect_wealth_clock": {"before_gather": True}}) == [False]
 
 
-@pytest.mark.parametrize("mode", ["normal", "bug", "quest"])
+@pytest.mark.parametrize("mode", ["normal", "bug"])
 @pytest.mark.parametrize("night, confirmed, hunts", [(False, True, 0), (True, False, 0), (True, True, 1)],
                          ids=["day", "shade", "night"])
 def test_the_queue_hunts_stingers_only_at_night(monkeypatch, tmp_path, mode, night, confirmed, hunts):
@@ -187,6 +187,28 @@ def test_the_queue_hunts_stingers_only_at_night(monkeypatch, tmp_path, mode, nig
 
     _run(monkeypatch, tmp_path, _settings(["stinger_hunt"], stinger_hunt=True, macro_mode=mode),
          stubs={"checkAndReloadSettings": reload, "confirmNight": lambda self: confirmed, "stingerHunt": hunt})
+    assert len(hunted) == hunts
+
+
+@pytest.mark.parametrize("mode, task, needed, hunts", [
+    ("quest", False, True, 1), ("quest", True, False, 0), ("normal", False, True, 1), ("normal", False, False, 0)])
+def test_a_quest_hunts_with_the_task_off(monkeypatch, tmp_path, mode, task, needed, hunts):
+    """The real rules for when a hunt is due, in the real loop."""
+    from modules.macro.vicious import ViciousMixin
+    hunted = []
+
+    def reload(self):
+        self.night, self.huntedThisNight, self.vicFields = True, bool(hunted), ["rose"]
+        return False
+
+    def hunt(self):
+        hunted.append(1)
+        self.huntedThisNight = True
+
+    _run(monkeypatch, tmp_path, _settings(["stinger_hunt"], stinger_hunt=task, macro_mode=mode),
+         stubs={"checkAndReloadSettings": reload, "stingerHunt": hunt,
+                "stingerHuntOn": ViciousMixin.stingerHuntOn, "stingerHuntDue": ViciousMixin.stingerHuntDue,
+                "pendingQuestObjectives": lambda self, kind: [{"id": 1}] if needed and kind == "vicious" else []})
     assert len(hunted) == hunts
 
 

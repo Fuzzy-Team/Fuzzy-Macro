@@ -87,3 +87,20 @@ def test_no_hunt_when_no_quest_needs_one(status, settings):
 
 def test_the_task_still_hunts_without_a_quest():
     assert night_macro("complete", stinger_hunt=True).stingerHuntDue()
+
+
+@pytest.mark.parametrize("remaining, defeated, huntsAgain", [(1, True, False), (2, True, True), (None, True, False), (1, False, True)])
+def test_a_defeat_counts_before_the_quest_log_is_read_again(monkeypatch, remaining, defeated, huntsAgain):
+    monkeypatch.setattr(vicious, "is_stopped", lambda: True)
+    macro = night_macro()
+    macro.questItemUses = {}
+    macro.questObservations["panda bear"][0]["remaining"] = remaining
+    macro.location = "spawn"
+    macro.set_task_status = lambda *_args, **_kwargs: None
+    macro._loadViciousModel = lambda: None
+    macro.viciousSearchRoute = lambda: defeated
+    macro.hourlyReport = SimpleNamespace(addHourlyStat=lambda *_args: None)
+    macro.reset = lambda **_kwargs: True
+    macro.stingerHunt()
+    macro.huntedThisNight = False  # the next night
+    assert macro.stingerHuntDue() is huntsAgain

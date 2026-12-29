@@ -671,7 +671,10 @@ class ViciousMixin:
                 self.viciousResetCamera()
                 if not self.reset(convert=False):
                     return False
-            self.viciousSearchRoute()
+            if self.viciousSearchRoute():
+                # Counts until the quest log is read again, so a quest that needed one more doesn't hunt again
+                for row in self.pendingQuestObjectives("vicious"):
+                    self.questItemUses[row["id"]] = self.questItemUses.get(row["id"], 0) + 1
         finally:
             self._viciousAttackTarget = None
             self.huntedThisNight = True # self.night stays on for the other night tasks
