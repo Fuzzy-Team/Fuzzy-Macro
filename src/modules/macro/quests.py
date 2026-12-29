@@ -410,9 +410,13 @@ class QuestMixin:
         if not is_stopped():
             self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
 
+    def doesBeesmasQuests(self):
+        """Whether the givers' Beesmas quests are worked on: Beesmas is on and "Do Beesmas Quests" is too."""
+        return self.beesmasOn() and bool(self.setdat.get("quest_beesmas", True))
+
     def onlyBeesmasQuests(self, questGiver):
         """Whether this giver's normal quests are left alone. Polar Bear's are always done."""
-        return bool(self.setdat.get("quest_only_beesmas")) and self.beesmasOn() and questGiver != "polar bear"
+        return bool(self.setdat.get("quest_only_beesmas")) and self.doesBeesmasQuests() and questGiver != "polar bear"
 
     def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True, ocrCache=None, beesmas=None):
         """The rows left in the giver's quests: [] when one is ready to hand in, None when none was found.
@@ -421,8 +425,12 @@ class QuestMixin:
         """
         live = questScreens is None
         cards = self.questCards.setdefault(questGiver, {})  # is the Beesmas one -> rows left, or None when it isn't there
-        wanted = [False, True] if self.beesmasOn() else [False]
+        wanted = [False, True]
         previous = self.questObservations.get(questGiver)
+        if not self.doesBeesmasQuests():
+            cards.pop(True, None)
+            wanted = [False]
+            previous = [row for row in previous or [] if row["title"] not in BEESMAS_QUESTS] or None
         if self.onlyBeesmasQuests(questGiver):
             cards.pop(False, None)
             wanted = [True]
@@ -2348,6 +2356,7 @@ class QuestMixin:
         seen_key = f"{questGiver.replace(' ', '_')}_quest_seen"
         # Read before the log is, which remembers whatever quest it finds
         seenBefore = self.getTiming(seen_key) if questGiver in ["brown bear", "black bear"] else None
+        # With Beesmas quests left alone, the giver still has them, and one can take up the talk
         settled = not self.beesmasOn() or self.talkUntilQuestsSettled(questGiver)
         if settled and is_stopped(): return
         resetAfterTalking()
