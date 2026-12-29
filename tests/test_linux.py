@@ -3,6 +3,7 @@ import json
 import random
 import struct
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -114,6 +115,24 @@ def test_a_share_that_ended_is_an_error_and_a_still_screen_is_not(shared, monkey
 ])
 def test_join_links_take_the_form_sober_opens(link, expected):
     assert linux_screen.sober_link(link) == expected
+
+
+@pytest.mark.parametrize("sober_open, closes, skipped, expected", [
+    (False, True, False, ["open"]),
+    (True, True, False, ["close", "open"]),  # Sober refuses a link while it is open
+    (True, False, False, ["close"]),
+    (True, True, True, ["close"]),  # stopped or skipped while Sober was closing
+])
+def test_sober_is_closed_before_it_gets_a_join_link(monkeypatch, sober_open, closes, skipped, expected):
+    appManager = pytest.importorskip("modules.misc.appManager")
+    events = []
+    monkeypatch.setattr(appManager, "linux_screen", SimpleNamespace(
+        is_roblox_open=lambda: sober_open,
+        close_roblox=lambda: events.append("close") or closes,
+        open_roblox=lambda link: events.append("open"),
+    ), raising=False)
+    appManager.openDeeplinkLinux("roblox://placeID=1&linkCode=2", cancelled=lambda: skipped and "close" in events)
+    assert events == expected
 
 
 def test_system_programs_do_not_get_the_macros_python_or_certificates(monkeypatch):

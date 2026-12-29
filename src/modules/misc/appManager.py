@@ -674,6 +674,13 @@ def openAppLinux(app="Roblox"):
 def openDeeplinkLinux(link, cancelled=lambda: False):
     if cancelled():
         return
+    # Sober refuses a link while it is open, unlike Roblox on Mac and Windows
+    if linux_screen.is_roblox_open():
+        if not linux_screen.close_roblox():
+            terminal.error("Could not close Sober, so it can't open the join link")
+            return
+        if cancelled():
+            return
     try:
         linux_screen.open_roblox(link)
     except OSError as error:
