@@ -223,9 +223,14 @@ class HasteCompensationRevamped():
             tile = np.asarray(screen)[25:42, tileLeft:tileLeft + 38, :3]
             white = (tile.min(axis=2) >= 190).astype(np.uint8)
             digits, masks, oneWidth, minArea = self._findDigits(white, (11, 13), 10, 20), self.digitMasks, 4, 20
-        # too little white to be a digit, as opposed to a digit that wasn't recognised
-        if not digits and white.sum() < minArea:
-            return unmarked
+        # A far looser white than the digits are read with, so a number dimmed or blurred past reading
+        # isn't taken for a tile without one.
+        if not digits and unmarked is not None:
+            scale = 2 if self.robloxWindow.isRetina else 1
+            bottom = np.asarray(screen)[25 * scale:42 * scale, tileLeft:tileLeft + 38 * scale, :3].astype(np.int16)
+            low = bottom.min(axis=2)
+            if ((low >= 150) & (bottom.max(axis=2) - low <= 50)).sum() < minArea:
+                return unmarked
         if len(digits) == 1:
             count = self._countFromDigits(digits, masks, oneWidth)
             # a digit that looks most like a 0 is the end of an x10 whose 1 was missed, not the next closest digit

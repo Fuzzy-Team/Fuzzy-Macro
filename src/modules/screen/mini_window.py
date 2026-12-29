@@ -32,6 +32,7 @@ _tracker_opened = False
 _tracker_on_top = False
 _tracker_launched = None  # when a browser was asked for a window that hasn't been seen yet
 TRACKER_LAUNCH_SECONDS = 10
+_tracker_in_tab = False  # the default browser showed it, so its title can't be found on Windows
 _tracker_pin_lock = threading.Lock()
 _on_top = False
 _height = HEIGHT  # the page's content height, from fit_height
@@ -195,7 +196,7 @@ def _open_in_browser(url, browser, command):
             return True
         except OSError:
             pass  # the browser couldn't be launched, so use the default one below
-    return webbrowser.open(url, new=1)
+    return "tab" if webbrowser.open(url, new=1) else False
 
 
 def open_mini(url, on_top, browser=None, command=None):
@@ -251,11 +252,9 @@ def _tracker_launching():
 def open_tracker(url, on_top, browser=None, command=None, page_open=False):
     """Open the Boost Tracker window, or bring it forward. page_open says a browser is already showing it.
     False if no window could be opened."""
-    global _tracker_helper, _tracker_opened, _tracker_on_top, _tracker_launched
+    global _tracker_helper, _tracker_opened, _tracker_on_top, _tracker_launched, _tracker_in_tab
     _tracker_opened = True
     _tracker_on_top = on_top
-    if page_open:
-        _tracker_launched = None
     if sys.platform == "darwin":
         if _tracker_helper and _tracker_helper.poll() is None:
             _send_mac_helper("show", _tracker_helper)
@@ -264,6 +263,8 @@ def open_tracker(url, on_top, browser=None, command=None, page_open=False):
         try:
             import WebKit  # noqa: F401 (only checks the helper can run)
         except ImportError:
+            if page_open:
+                _tracker_launched = None  # it has connected, so closing it allows another
             if page_open or _tracker_launching():
                 return True
             if not _open_in_browser(url, None if os.path.basename(browser or "") == "Ardia" else browser, command):
@@ -285,11 +286,16 @@ def open_tracker(url, on_top, browser=None, command=None, page_open=False):
             _set_topmost(hwnd, on_top)
         if windows:
             _tracker_launched = None
-        # not page_open: a closed window's page stays connected for a few seconds
+        # page_open only counts for a tab: a closed app window's page stays connected for a few seconds
+        if page_open and _tracker_in_tab:
+            _tracker_launched = None
+            return True
         if windows or _tracker_launching():
             return True
-        if not _open_in_browser(url, browser, lambda b, u: command(b, u) + [f"--window-size={WIDTH},{TRACKER_HEIGHT}"]):
+        opened = _open_in_browser(url, browser, lambda b, u: command(b, u) + [f"--window-size={WIDTH},{TRACKER_HEIGHT}"])
+        if not opened:
             return False
+        _tracker_in_tab = opened == "tab"
         _tracker_launched = time.monotonic()
         threading.Thread(target=_pin_new_tracker, daemon=True).start()
     else:

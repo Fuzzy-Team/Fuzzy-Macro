@@ -382,6 +382,7 @@ def windows(monkeypatch, found):
     monkeypatch.setattr(mini_window.sys, "platform", "win32")
     monkeypatch.setattr(mini_window, "_find_windows", lambda title: found, raising=False)
     monkeypatch.setattr(mini_window, "_tracker_launched", None)
+    monkeypatch.setattr(mini_window, "_tracker_in_tab", False, raising=False)
 
 
 def test_a_window_just_closed_opens_again_while_its_page_is_still_connected(monkeypatch):
@@ -442,3 +443,32 @@ def test_a_single_balloon_aura_from_the_game_reads_one_stack():
     strip = np.zeros((45, 38, 3), np.uint8)
     strip[4:42] = cv2.imread(str(TESTS / "boost-tile-balloon-aura-single.png"))
     assert reader(1).haste.readStackCount(strip, 0, unmarked=1) == 1
+
+
+def test_two_clicks_after_closing_the_window_launch_one(monkeypatch):
+    launches = []
+    windows(monkeypatch, [])
+    monkeypatch.setattr(mini_window, "_open_in_browser", lambda *args: launches.append(1) or True)
+    monkeypatch.setattr(mini_window.threading, "Thread", lambda **kw: SimpleNamespace(start=lambda: None))
+    for _ in range(2):  # the closed window's page is still connected for both
+        assert mini_window.open_tracker("u", True, page_open=True)
+    assert len(launches) == 1
+
+
+def test_a_tab_in_the_default_browser_is_not_opened_again_while_connected(monkeypatch):
+    launches = []
+    windows(monkeypatch, [])  # its title has the browser's name added, so it isn't found
+    monkeypatch.setattr(mini_window.webbrowser, "open", lambda *args, **kw: launches.append(1) or True)
+    monkeypatch.setattr(mini_window.threading, "Thread", lambda **kw: SimpleNamespace(start=lambda: None))
+    assert mini_window.open_tracker("u", True)
+    assert mini_window.open_tracker("u", True, page_open=True)
+    assert len(launches) == 1
+    assert mini_window.open_tracker("u", True)  # the tab has been closed
+    assert len(launches) == 2
+
+
+@pytest.mark.parametrize("dimmed", [2, 10])
+def test_a_slightly_darker_bar_never_turns_a_count_into_one(dimmed):
+    bar = np.clip(capture("buff-bar-puppy-retina").astype(int) - dimmed, 0, 255).astype(np.uint8)
+    found = reader().read(bar)
+    assert found.get("focus") in (10, None) and found.get("balloon_aura") in (2, None)
