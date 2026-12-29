@@ -198,7 +198,7 @@ def quest_item(objective):
 
 
 def objective_allowed(objective, settings):
-    """False for rows the user keeps to themselves: manual rows, and item/ticket rows whose setting is off."""
+    """False for rows the user keeps to themselves: manual rows, and rows whose own setting is off."""
     kind = objective["kind"]
     if kind == "use":
         return bool(settings.get(QUEST_ITEMS[quest_item(objective)][1]))
