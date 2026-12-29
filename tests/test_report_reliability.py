@@ -142,12 +142,12 @@ def test_the_session_bag_and_gathers_stay_put_while_the_same_minute_is_saved_aga
     for samples in range(301, 311):  # saves six seconds apart, from 30:00 to 30:54
         kept = [1] * len(range(0, samples, stride))
         report = SimpleNamespace(
-            hourlyReportStats={"start_time": start}, sessionReportStats={"honey_per_min": [1] * 31, "backpack_per_min": [50] * 31},
+            hourlyReportStats={"start_time": start}, sessionReportStats={"honey_per_min": [1] * 31, "backpack_per_min": list(range(1, 32))},
             sessionUptimeStride=stride, sessionUptimeSampleCount=samples,
             sessionUptimeBuffsValues={"focus": kept}, sessionBuffGatherIntervals=kept)
         data = interactive._session(report, start + (samples - 1) * 6, ["focus"])
-        placed.add((data["backpack"]["t0"], data["buffs"]["t0"]))
-    assert placed == {(0, 0)}
+        placed.add((data["backpack"]["t0"], tuple(data["backpack"]["values"]), data["buffs"]["t0"]))
+    assert placed == {(0, tuple(range(1, 32)), 0)}
 
 
 def test_honey_needs_two_matching_reads():
