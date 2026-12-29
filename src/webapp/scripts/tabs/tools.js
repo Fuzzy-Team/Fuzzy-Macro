@@ -133,7 +133,7 @@ function buildBondBreakdownRows(startLevel, endLevel, bonusPercent, beeCount) {
   return rows;
 }
 
-function updateBondTreatCalculator() {
+function updateBondTreatCalculator(event) {
   const el = getBondCalcElements();
   if (!el.start || !el.end || !el.bonus || !el.beeCount || !el.breakdown) return;
 
@@ -144,11 +144,14 @@ function updateBondTreatCalculator() {
 
   if (Number.isNaN(bonusPercent) || bonusPercent < 0) bonusPercent = 0;
   if (bonusPercent > 300) bonusPercent = 300;
-  el.bonus.value = bonusPercent;
 
   if (Number.isNaN(beeCount) || beeCount < 1) beeCount = 1;
   if (beeCount > 50) beeCount = 50;
-  el.beeCount.value = beeCount;
+  // Not while typing: an empty box would get its minimum back before the first digit.
+  if (event?.type !== "input") {
+    el.bonus.value = bonusPercent;
+    el.beeCount.value = beeCount;
+  }
 
   if (el.totalTreatsLabel) {
     el.totalTreatsLabel.textContent = `Treats Needed (${beeCount} Bee${beeCount === 1 ? "" : "s"})`;
@@ -291,7 +294,7 @@ function calculateTicketPurchase(nextPrice, maxTickets, budget = Infinity) {
   return { tickets, totalCost };
 }
 
-function updateTicketPriceCalculator() {
+function updateTicketPriceCalculator(event) {
   const el = getTicketCalcElements();
   if (!el.nextPrice || !el.nextPriceUnit || !el.customAmount || !el.budget || !el.budgetUnit || !el.presetBreakdown) return;
 
@@ -302,7 +305,7 @@ function updateTicketPriceCalculator() {
 
   if (customAmount < 1) customAmount = 1;
   if (customAmount > TICKET_CALC_MAX_TICKETS) customAmount = TICKET_CALC_MAX_TICKETS;
-  el.customAmount.value = customAmount;
+  if (event?.type !== "input") el.customAmount.value = customAmount;
 
   if (el.warning) {
     const rawWholePrice = rawNextPrice * (Number(el.nextPriceUnit.value) || 1);
@@ -377,7 +380,7 @@ function getAutoClickerStartDelay() {
 async function refreshToolStopHotkey() {
   try {
     const settings = await loadAllSettings();
-    const stopKey = settings.stop_keybind || "F3";
+    const stopKey = (settings.stop_keybind ?? "F3") || "Not set";
     const autoClickerStartKey = settings.autoclicker_keybind || "Not set";
     const autoGiftedBasicBeeStartKey = settings.auto_gifted_basic_bee_start_keybind || "Not set";
 
@@ -390,8 +393,8 @@ async function refreshToolStopHotkey() {
     setText("auto-gifted-basic-bee-stop-hotkey", stopKey);
     setText("ssa-roller-stop-hotkey", stopKey);
     setText("auto-gifted-basic-bee-start-hotkey", autoGiftedBasicBeeStartKey);
-    setText("hotbar-buff-start-hotkey", settings.hotbar_buff_start_keybind || "F4");
-    setText("hotbar-buff-pause-hotkey", settings.pause_keybind || "F2");
+    setText("hotbar-buff-start-hotkey", (settings.hotbar_buff_start_keybind ?? "F4") || "Not set");
+    setText("hotbar-buff-pause-hotkey", (settings.pause_keybind ?? "F2") || "Not set");
     setText("hotbar-buff-stop-hotkey", stopKey);
   } catch (error) {
     console.error("Failed to load tool stop hotkey:", error);
@@ -836,9 +839,110 @@ function initializeSsaRollerTool() {
   refreshSsaRollerStatus();
 }
 
+function buffItem(slot) {
+  const field = document.getElementById(`hotbar_buff_tool_slot${slot}_item`);
+  return field && boostHotbarItems.find(item => item.every && item.value === getDropdownValue(field));
+}
+
+function refreshBuffItems() {
+  for (let slot = 1; slot <= 7; slot++) {
+    const button = document.getElementById(`apply-buff-${slot}`);
+    if (!button) continue;
+    const menu = document.querySelector(`#hotbar_buff_tool_slot${slot}_item .select-menu`);
+    if (menu && !menu.querySelector("input")) {
+      const search = document.createElement("input");
+      search.type = "search";
+      search.className = "textbox";
+      search.placeholder = "Search items";
+      search.setAttribute("aria-label", `Search items for slot ${slot}`);
+      search.style.width = "100%";
+      search.onclick = event => event.stopPropagation();
+      // Enter would submit the form, which reloads the page and stops the running tools
+      search.onkeydown = event => { if (event.key === "Enter") event.preventDefault(); };
+      search.oninput = () => {
+        for (const option of menu.querySelectorAll(".option")) {
+          option.style.display = option.dataset.value.includes(search.value.trim().toLowerCase()) ? "" : "none";
+        }
+      };
+      menu.prepend(search);
+      menu.closest(".custom-select").querySelector(".select-area").addEventListener("click", () => {
+        search.value = "";
+        search.oninput();
+        menu.scrollTop = 0;
+      });
+    }
+    const item = buffItem(slot);
+    button.disabled = !item;
+    button.textContent = item ? `Apply ${item.every} ${item.unit}` : "Apply";
+    const id = `hotbar-buff-tool-slot-${slot}`;
+    for (const icon of document.querySelectorAll(`#${id} .boost-hotbar-slot-frame, #${id}-panel .boost-hotbar-panel-icon`)) {
+      const art = document.createElement(item ? "img" : "span");
+      if (item) {
+        art.src = item.icon;
+        art.alt = item.name;
+      } else {
+        art.className = "boost-hotbar-slot-empty";
+      }
+      icon.replaceChildren(art);
+      if (icon.classList.contains("boost-hotbar-panel-icon")) icon.classList.toggle("boost-hotbar-panel-icon-empty", !item);
+    }
+  }
+}
+
+async function pickBuffItem(field) {
+  const row = field.closest("form");
+  row.inert = true;
+  try {
+    await saveSetting(field, "profile");
+    refreshBuffItems();
+  } finally {
+    row.inert = false;
+  }
+}
+
+async function applyBuffPreset(slot) {
+  const item = buffItem(slot);
+  const panel = document.getElementById(`hotbar-buff-tool-slot-${slot}-panel`);
+  if (!item || panel.inert || panel.querySelector("form[inert]")) return;
+  const prefix = `hotbar_buff_tool_slot${slot}_`;
+  panel.inert = true;
+  try {
+    const profile = await eel.getCurrentProfile()();
+    await eel.saveDictProfileSettings({
+      [prefix + "presses"]: 1,
+      [prefix + "use_every_format"]: item.unit,
+      [prefix + "use_every_value"]: item.every,
+    }, profile)();
+    if (profile === await eel.getCurrentProfile()()) {
+      document.getElementById(prefix + "presses").value = 1;
+      setDropdownValue(document.getElementById(prefix + "use_every_format"), item.unit);
+      document.getElementById(prefix + "use_every_value").value = item.every;
+    }
+  } catch (error) {
+    await rejectSettingChange(prefix + "item", error?.errorText || String(error));
+  } finally {
+    panel.inert = false;
+  }
+}
+
 function renderHotbarBuffStatus(status) {
   if (!status) return;
 
+  const live = document.getElementById("hotbar-buff-live");
+  if (live) {
+    live.replaceChildren(...(status.slots || []).map(row => {
+      const card = document.createElement("div");
+      card.className = "bond-calc-summary-item";
+      const label = document.createElement("span");
+      const item = boostHotbarItems.find(item => item.value === row.item);
+      label.textContent = item ? `Slot ${row.slot} · ${item.name}` : `Slot ${row.slot}`;
+      const value = document.createElement("strong");
+      const next = row.remaining > 0 ? `${Math.ceil(row.remaining)}s` : row.buffs ? "Waiting for buffs" : "Due";
+      value.textContent = `${next} · ${row.presses} ${row.presses === 1 ? "press" : "presses"}`;
+      card.append(label, value);
+      return card;
+    }));
+  }
   const state = document.getElementById("hotbar-buff-state");
   const lastSlot = document.getElementById("hotbar-buff-last-slot");
   const message = document.getElementById("hotbar-buff-message");

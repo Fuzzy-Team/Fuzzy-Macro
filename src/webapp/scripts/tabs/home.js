@@ -1,8 +1,10 @@
+const keyHint = (key) => (key ? ` [${key}]` : "");
+
 //show the start/stop button for a run state (0 = stopping, 1 = starting, 2 = running, 3 = stopped, 4 = reconnecting, 6 = paused)
 function renderRunButtons(runState, settings) {
-  const startKey = settings.start_keybind || "F1";
-  const pauseKey = settings.pause_keybind || "F2";
-  const stopKey = settings.stop_keybind || "F3";
+  const startKey = keyHint(settings.start_keybind ?? "F1");
+  const pauseKey = keyHint(settings.pause_keybind ?? "F2");
+  const stopKey = keyHint(settings.stop_keybind ?? "F3");
   const startBtn = document.getElementById("start-btn");
   const stopBtn = document.getElementById("stop-btn");
 
@@ -12,7 +14,7 @@ function renderRunButtons(runState, settings) {
     if (stopBtn) {
       stopBtn.classList.remove("d-none");
       stopBtn.disabled = false;
-      stopBtn.textContent = `Stop [${stopKey}]`;
+      stopBtn.textContent = `Stop${stopKey}`;
     }
   } else if (runState === 0) {
     // Stopping: keep controls disabled until backend cleanup finishes
@@ -29,7 +31,7 @@ function renderRunButtons(runState, settings) {
     if (stopBtn) {
       stopBtn.classList.remove("d-none");
       stopBtn.disabled = false;
-      stopBtn.textContent = `Starting... Stop [${stopKey}]`;
+      stopBtn.textContent = `Starting... Stop${stopKey}`;
     }
   } else if (runState === 4) {
     // Reconnecting: the supervisor still owns the session, so Start must stay
@@ -38,7 +40,7 @@ function renderRunButtons(runState, settings) {
     if (stopBtn) {
       stopBtn.classList.remove("d-none");
       stopBtn.disabled = false;
-      stopBtn.textContent = `Reconnecting... Stop [${stopKey}]`;
+      stopBtn.textContent = `Reconnecting... Stop${stopKey}`;
     }
   } else if (runState === 6) {
     // Paused: show Unpause button
@@ -46,7 +48,7 @@ function renderRunButtons(runState, settings) {
       startBtn.classList.remove("d-none");
       startBtn.classList.remove("active");
       startBtn.disabled = false;
-      startBtn.textContent = `Unpause [${pauseKey}]`;
+      startBtn.textContent = `Unpause${pauseKey}`;
     }
     if (stopBtn) stopBtn.classList.add("d-none");
   } else {
@@ -55,7 +57,7 @@ function renderRunButtons(runState, settings) {
       startBtn.classList.remove("d-none");
       startBtn.classList.remove("active");
       startBtn.disabled = false;
-      startBtn.textContent = `Start [${startKey}]`;
+      startBtn.textContent = `Start${startKey}`;
     }
     if (stopBtn) stopBtn.classList.add("d-none");
   }

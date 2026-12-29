@@ -168,6 +168,7 @@ def runPlan(monkeypatch, tmp_path):
         titles = [title or text for title, text in (call[0][:2] for call in logger.webhook.call_args_list)]
         return titles, appManager.closeApp.call_count
 
+    runUntil.sent = logger.webhook.call_args_list  # every webhook call, with its color and route
     return runUntil
 
 
@@ -280,6 +281,70 @@ def test_a_macro_that_lost_roblox_is_replaced_like_a_disconnect(runPlan):
     assert closed == 0  # there is no Roblox to close
 
 
+@pytest.mark.parametrize("title, settings, fields, text", [
+    ("Field Drift Compensation", {"fields": ["rose"], "fields_enabled": [True], "sprinkler_type": "diamond"},
+     {"rose": {"field_drift_compensation": True}}, "Field Drift Compensation enabled for rose field"),
+    ("Blender", {"blender_enable": True, "blender_slots": 2, "blender_item_1": "none", "blender_repeat_1": False,
+                 "blender_repeat_inf_1": False, "blender_item_2": "none", "blender_repeat_2": False, "blender_repeat_inf_2": False},
+     {}, "no more items left to craft"),
+], ids=["field drift", "blender"])
+def test_a_start_warning_is_sent_to_discord_instead_of_waiting_at_the_mac(runPlan, monkeypatch, title, settings, fields, text):
+    """A native dialog waits for a click, so a /start from Discord could not finish while it was up."""
+    import gevent
+    import modules.gather_session as gather_session
+    import modules.misc.settingsManager as settingsManager
+    from modules import app
+
+    monkeypatch.setattr(settingsManager, "loadFields", lambda: fields)
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: dict(
+        {"blender_enable": False, "blender_slots": 0, "discord_rich_presence": False}, **settings))
+    monkeypatch.setattr(app, "gather_entries", gather_session.gather_entries)
+
+    def finished(run, left):
+        gevent.sleep(0.01)  # a dialog's worker finishes through gevent, as in the real window loop
+        return not left
+
+    titles, closed = runPlan(["play"], finished)
+
+    assert "Macro Started" in titles
+    shown = [call.args[0] if call.args else call.kwargs.get("title") for call in app.messageBox.msgBox.call_args_list]
+    assert title not in shown, "Start waited for a click"
+    sent = [call for call in runPlan.sent if call.args[0] == title]
+    assert len(sent) == 1, "the warning was not sent once"
+    assert text in sent[0].args[1] and sent[0].args[2] == "orange"
+    assert sent[0].kwargs == {"route_category": "system"}
+    assert closed == 0
+
+
+def test_a_stop_during_the_start_warnings_still_cancels_the_start(runPlan, monkeypatch, tmp_path):
+    from modules import app
+
+    real = app.warnAboutSettings
+    warned = []
+
+    def warn(logger, *args, **kwargs):
+        real(logger, *args, **kwargs)
+        warned.append(True)
+        sys.modules["gui"].run.value = 0  # /stop arrives once the warnings have been sent
+
+    monkeypatch.setattr(app, "warnAboutSettings", warn)
+    titles, closed = runPlan(["play"], lambda run, left: warned and run.value == 3)
+
+    assert "Macro Started" not in titles
+    assert not (tmp_path / "started").exists()
+
+
+def test_tool_messages_use_the_chosen_time_format(monkeypatch):
+    pytest.importorskip("eel")
+    pytest.importorskip("pyautogui")
+    import gui
+    logger = MagicMock(webhookTimeFormat=24)
+    monkeypatch.setattr(gui, "_tool_logger", logger)
+    monkeypatch.setattr(gui.settingsManager, "loadAllSettings", lambda: {"webhook_time_format": 12})
+    gui._refresh_tool_logger_settings()
+    assert logger.webhookTimeFormat == 12
+
+
 def onTheFuzzyDisplay(monkeypatch, failures, closed=False):
     """The app's display check raises each failure in turn, then finds the display healthy."""
     import modules.screen.virtual_display as virtual_display
@@ -386,6 +451,20 @@ def test_stop_works_while_a_display_error_is_being_checked(runPlan, monkeypatch)
         release.set()
     assert time.monotonic() - started < 15
     assert titles == ["Macro Started", "Macro Stopped"]
+
+
+def test_a_start_from_discord_stops_a_running_tool(runPlan, monkeypatch, tmp_path):
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, asked = sys.modules["gui"], []
+    gui.stopAllTools.side_effect = lambda: asked.append((gui.run.value, (tmp_path / "started").exists()))
+
+    def finished(run, left):
+        if run.value == 3 and not asked:
+            run.value = 1  # all that /start does
+        return not left
+
+    runPlan(["play"], finished)
+    assert asked == [(1, False)]  # before the macro process begins
 
 
 def test_resume_waits_for_a_stalled_helper_without_blocking_the_app(runPlan, monkeypatch):

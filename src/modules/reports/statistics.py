@@ -40,17 +40,25 @@ def _path():
     return settingsManager.getUserDataPath(FILENAME)
 
 
+def _pendingTotal(stat):
+    return sum(amount for (_, name), amount in _pending.items() if name == stat)
+
+
 def record(stat, amount):
-    """Add to today's total. A duration is the seconds that have just ended. Never raises."""
+    """Add to today's total. A duration is the seconds that have just ended. Never raises.
+    Returns the seconds counted for a duration, or None when nothing was measured."""
     if stat not in STATS:
         return
+    counted = None
     try:
         with _lock:
             amount = float(amount)
             if not 0 < amount < float("inf") or (stat in COUNTS and amount > 10000):
                 return
             if stat in DURATIONS:
+                before = _pendingTotal(stat)
                 _addDuration(stat, amount)
+                counted = round(_pendingTotal(stat) - before, 2)
             else:
                 _add(date.today().isoformat(), stat, amount)
             # Stop ends the macro process within a second, so nothing can wait then
@@ -58,6 +66,7 @@ def record(stat, amount):
                 flush()
     except Exception as error:
         terminal.warn(f"Could not record statistics: {error}")
+    return counted
 
 
 def _add(day, stat, amount):

@@ -115,3 +115,24 @@ def test_session_progress_is_one_line_and_waits_for_honey(monkeypatch):
     report.hourlyReportStats["start_honey"] = 10 ** 9
     report.sessionReportStats["honey_per_min"] = [10 ** 9, 2 * 10 ** 9, 0, 3 * 10 ** 9]
     assert report.sessionProgress() == "2.0B honey in 2h 0m, about 1.0B an hour"
+
+
+@pytest.mark.parametrize("settings, told", [
+    ({}, False),  # the defaults, with Discord never set up
+    ({"discord_bot_token": "token"}, True),
+    ({"route_vicious_bee": "https://discord.com/api/webhooks/1/a"}, True),
+    ({"discord_delivery_mode": "discord_bot"}, True),
+    ({"discord_channel_id": "123456789012345678"}, True),
+    ({"webhook_link": "discord.com/api/webhooks/1/a"}, True),  # not a usable link
+])
+def test_only_someone_using_discord_hears_that_a_message_has_no_channel(appQueue, monkeypatch, settings, told):
+    from modules.misc.settings_defaults import DEFAULT_GENERAL_SETTINGS
+    monkeypatch.setattr(app_log, "_lastTold", {}, raising=False)
+    app_log.setQueue(appQueue)
+    settings = {**DEFAULT_GENERAL_SETTINGS, **settings}
+    logger = logModule.log(appQueue, logModule.delivery_uses_webhook(settings), logModule.get_default_delivery_route(settings),
+                           False, enableDiscordBot=logModule.delivery_uses_bot_messages(settings),
+                           routeSettings=logModule.build_route_settings(settings))
+    logger.webhook("Gathering: Pine Tree", "Limit: 10", "light green", route_category="gathering")
+    titles = [appQueue.get_nowait()["title"] for _ in range(appQueue.qsize())]
+    assert ("Discord" in titles) is told
