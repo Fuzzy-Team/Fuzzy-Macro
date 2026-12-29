@@ -146,6 +146,19 @@ def test_the_log_carries_on_past_the_gap_between_cards(scale):
     assert quests.findLogEnd(log) == 200 * scale
 
 
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("row", range(10))
+@pytest.mark.parametrize("color", [(222, 195, 150), (247, 240, 229)])
+def test_a_few_world_pixels_in_the_gap_do_not_end_the_log(scale, row, color):
+    log = np.zeros((300 * scale, 300 * scale, 3), np.uint8)
+    for top in (0, 110):
+        log[top * scale:(top + 30) * scale] = (247, 240, 229)
+        log[(top + 30) * scale:(top + 100) * scale] = (222, 195, 150)
+    log[(100 + row) * scale, :3 * scale] = color  # snow or sky behind the see-through gap
+    assert quests.findLogEnd(log) == 210 * scale
+    assert len(quests.findTitleBars(log)) == 2
+
+
 def test_a_stray_world_row_above_the_log_is_not_its_start():
     log = np.zeros((300, 300, 3), np.uint8)
     log[0] = log[80:200] = (247, 240, 229)
