@@ -1503,16 +1503,160 @@ def test_a_bee_question_the_bot_cannot_post_is_not_copied_to_a_webhook_and_tells
     assert copied == [], "a question without buttons was copied to a webhook"
 
 
-def test_the_legacy_prefix_bot_has_no_buttons_so_it_refuses_the_question(beeBot, monkeypatch):
+def prefixBeeBot(monkeypatch, shared, queue):
+    """The bot in prefix mode (discord.py 1.x, or the "prefix" command style): "fuzz!" commands and no buttons."""
+    bot = botWithoutLogin(monkeypatch, command_style="prefix", bee_command=shared, discord_message_queue=queue)
+    return SimpleNamespace(bot=bot, shared=shared, queue=queue, loop=innerBotFunctions(bot)["process_discord_messages"])
+
+
+def typedContext(bot, user_id):
+    """What discord.py would hand a prefix command this user typed; records the channel and DM replies."""
+    return SimpleNamespace(author=SimpleNamespace(id=user_id, mention=f"<@{user_id}>", send=AsyncMock()), send=AsyncMock(),
+                           channel=SimpleNamespace(id=1, send=AsyncMock()), guild=None, message=None, bot=bot)
+
+
+def typeCommand(bot, name, user_id, **arguments):
+    """Run a prefix command as this user typed it. Returns the context, which records the channel and DM replies."""
+    ctx = typedContext(bot, user_id)
+    asyncio.run(bot.get_command(name).callback(ctx, **arguments))
+    return ctx
+
+
+def allowTaskInterrupts(monkeypatch, ids):
+    from modules.discord_bot import discordBot as module
+
+    monkeypatch.setattr(module, "get_cached_settings", lambda: {"discord_permission_task_interrupt_ids": ids})
+
+
+@pytest.mark.parametrize("before, after", [("waiting:7", "sent:7"), ("closed:7", "closed:7")], ids=["tool-waiting", "tool-gave-up"])
+def test_in_prefix_mode_the_bee_question_is_posted_as_text_that_names_the_answer_commands(monkeypatch, before, after):
+    """Prefix mode has no buttons, so the tool would otherwise keep every paused bee without being asked."""
     from queue import Queue
 
-    shared, queue = SimpleNamespace(value="waiting:7"), Queue()
-    bot = botWithoutLogin(monkeypatch, command_style="prefix", bee_command=shared, discord_message_queue=queue)
-    legacy = SimpleNamespace(shared=shared, queue=queue, loop=innerBotFunctions(bot)["process_discord_messages"])
+    shared, queue = SimpleNamespace(value=before), Queue()
+    prefix = prefixBeeBot(monkeypatch, shared, queue)
     beeQuestion(queue, 7)
     channel = BeeChannel()
-    runMessageLoop(legacy, monkeypatch, channel)
-    assert channel.posted == [] and shared.value == "failed:7"
+    runMessageLoop(prefix, monkeypatch, channel)
+    (posted,) = channel.posted
+    assert "view" not in posted, "a view was attached in prefix mode, which cannot show it"
+    assert "Keep the bee" not in posted["embed"].description, "the text still refers to buttons"
+    assert "Answer with `fuzz!bee keep` to keep it and stop, or `fuzz!bee reroll` to continue rerolling." in posted["embed"].description
+    assert "Gifted Basic Bee detected." in posted["embed"].description
+    assert shared.value == after, "the tool was not told its question was posted"
+
+
+def test_a_user_without_the_task_interrupt_permission_cannot_answer_by_text(monkeypatch):
+    from queue import Queue
+
+    shared, queue = SimpleNamespace(value="sent:7"), Queue()
+    prefix = prefixBeeBot(monkeypatch, shared, queue)
+    beeQuestion(queue, 7)
+    channel = BeeChannel()
+    runMessageLoop(prefix, monkeypatch, channel)
+    allowTaskInterrupts(monkeypatch, "2")
+
+    refused = typeCommand(prefix.bot, "bee", 1, action="keep")
+    otherCommand = typeCommand(prefix.bot, "ssa", 1, action="go")  # refused the way every prefix command is refused
+    assert refused.author.send.await_count == 1
+    assert refused.author.send.await_args == otherCommand.author.send.await_args
+    assert "do not have permission" in refused.author.send.await_args.args[0]
+    refused.channel.send.assert_not_awaited()  # the refusal is private, like an ephemeral reply
+    assert shared.value == "sent:7", "a user without the Task Interrupts permission answered"
+    channel.message.edit.assert_not_awaited()
+
+    kept = typeCommand(prefix.bot, "bee", 2, action="keep")
+    assert shared.value == "keep:7"
+    channel.message.edit.assert_awaited_once_with(content="Kept the bee. The tool stops.")
+    kept.author.send.assert_not_awaited()
+
+
+def test_the_text_answers_match_the_buttons_and_a_closed_question_is_not_answered_again(monkeypatch):
+    from queue import Queue
+
+    shared, queue = SimpleNamespace(value="waiting:7"), Queue()  # answered before the bot reported the message as sent
+    prefix = prefixBeeBot(monkeypatch, shared, queue)
+    beeQuestion(queue, 7)
+    channel = BeeChannel()
+    runMessageLoop(prefix, monkeypatch, channel)
+    allowTaskInterrupts(monkeypatch, "")
+
+    typeCommand(prefix.bot, "bee", 2, action="reroll")
+    assert shared.value == "reroll:7"
+    channel.message.edit.assert_awaited_once_with(content="Rerolling.")
+
+    late = typeCommand(prefix.bot, "bee", 2, action="reroll")
+    assert "This question has already been answered or closed." in late.author.send.await_args.args[0]
+    assert shared.value == "reroll:7", "a second answer was taken"
+    channel.message.edit.assert_awaited_once()
+
+    shared.value = ""  # no question was ever asked
+    unknown = typeCommand(prefix.bot, "bee", 2, action="keep")
+    assert "This question has already been answered or closed." in unknown.author.send.await_args.args[0]
+    assert shared.value == ""
+
+    unknownAction = typeCommand(prefix.bot, "bee", 2, action="keepbee")
+    assert "must be one of" in unknownAction.send.await_args.args[0], "an unknown answer was not refused"
+    assert shared.value == ""
+
+
+def test_the_bee_answer_command_exists_only_in_prefix_mode(monkeypatch):
+    from queue import Queue
+
+    slash = botWithoutLogin(monkeypatch)  # the buttons answer there, so slash users get no new "/" command
+    assert slash.get_command("bee") is None and slash.tree.get_command("bee") is None
+    prefix = prefixBeeBot(monkeypatch, SimpleNamespace(value=""), Queue())
+    assert prefix.bot.get_command("bee").name == "bee"
+    assert prefix.bot.get_command("reroll").usage == "`fuzz!reroll`", "Auto Field Boost's own reroll command must stay"
+
+
+def test_a_bee_question_nobody_answers_by_text_is_closed_in_place(monkeypatch):
+    from queue import Queue
+
+    shared = SimpleNamespace(value="sent:7")
+    prefix = prefixBeeBot(monkeypatch, shared, Queue())
+    message = SimpleNamespace(edit=AsyncMock())
+
+    async def run():
+        watcher = asyncio.create_task(innerBotFunctions(prefix.bot)["close_bee_prompt"](message, 7))
+        await asyncio.sleep(0.7)  # longer than the watcher's poll, with nothing decided yet
+        message.edit.assert_not_awaited()
+        shared.value = "closed:7"  # the tool stopped waiting: nobody answered
+        await asyncio.wait_for(watcher, 5)
+
+    asyncio.run(run())
+    # No view argument: discord.py 1.7.3's Message.edit has none, and prefix mode never showed buttons
+    message.edit.assert_awaited_once_with(content="This question is closed. The bee was kept.")
+
+
+@pytest.mark.parametrize("action, reply", [("keep", "Kept the bee. The tool stops."), ("reroll", "Rerolling.")])
+@pytest.mark.parametrize("editFails", [False, True], ids=["edited", "discord-refuses-the-edit"])
+def test_an_answer_typed_before_the_question_is_posted_ends_up_on_the_question(monkeypatch, capsys, action, reply, editFails):
+    from queue import Queue
+    from modules.discord_bot import discordBot as module
+
+    shared, queue = SimpleNamespace(value="waiting:7"), Queue()
+    prefix = prefixBeeBot(monkeypatch, shared, queue)
+    allowTaskInterrupts(monkeypatch, "")
+    beeQuestion(queue, 7)
+    channel = BeeChannel()
+    if editFails:
+        channel.message.edit.side_effect = RuntimeError("Discord refused the edit")
+
+    async def run():
+        monkeypatch.setattr(module.commands.Bot, "get_channel", lambda self, channelId: channel)
+        await prefix.bot.get_command("bee").callback(typedContext(prefix.bot, 2), action=action)  # before the bot posts it
+        assert shared.value == f"{action}:7"
+        channel.message.edit.assert_not_awaited()
+        await innerBotFunctions(prefix.bot)["send_logger_message"](queue.get_nowait())  # posts it and starts the watcher
+        await asyncio.sleep(0.7)  # longer than the watcher's poll
+
+    asyncio.run(run())  # a refused edit is logged, not raised
+    (posted,) = channel.posted
+    assert "fuzz!bee" in posted["embed"].description, "the question still reads as unanswered"
+    channel.message.edit.assert_awaited_once_with(content=reply)
+    if editFails:
+        assert "Could not update the bee question" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("final, closed", [("closed:7", True), ("waiting:8", True), ("keep:7", False), ("reroll:7", False)],

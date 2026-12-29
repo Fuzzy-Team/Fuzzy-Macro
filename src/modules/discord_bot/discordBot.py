@@ -1104,11 +1104,16 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         content = None
         if data.get("ping_user_id"):
             content = f"<@{data.get('ping_user_id')}>"
+        if bee_prompt is not None and prefixMode:
+            # Prefix mode has no buttons (see legacyCommands), so the question names the text commands that answer it.
+            detected = str(data.get("desc", "")).partition("\n")[0]
+            data = dict(data, desc=f"{detected}\nAnswer with `{legacyCommands.PREFIX}bee keep` to keep it and stop, "
+                                  f"or `{legacyCommands.PREFIX}bee reroll` to continue rerolling.")
         embed = _build_logger_embed(data)
         image_path = data.get("imagePath")
         file_obj = None
-        if bee_prompt is not None and (prefixMode or bee_command is None):
-            # Without buttons the message could not be answered, so the tool keeps the bee instead.
+        if bee_prompt is not None and bee_command is None:
+            # Nothing could pass an answer to the tool, so the tool keeps the bee instead.
             _set_bee_prompt_state(bee_prompt, "failed")
             return
         try:
@@ -1119,7 +1124,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             # the SSA Roller's manual review message gets Approve/Deny buttons (discord.py 1.x has none)
             if data.get("title") == "SSA Roller Review" and not prefixMode:
                 options["view"] = SsaReviewView()
-            elif bee_prompt is not None:
+            elif bee_prompt is not None and not prefixMode:
                 options["view"] = BeePromptView(bee_prompt)
             message = await channel.send(content=content, embed=embed, file=file_obj, **options)
         except Exception as e:
@@ -1140,6 +1145,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if "_streamGeneration" in data and pin_requests is not None:
                 pin_requests.confirm(data["_streamGeneration"], message.channel.id, message.id)
             if bee_prompt is not None:
+                if prefixMode:
+                    bee_prompt_messages[str(bee_prompt)] = message  # a text command edits it, as a button press would
                 _set_bee_prompt_state(bee_prompt, "sent")
                 asyncio.get_running_loop().create_task(close_bee_prompt(message, bee_prompt))
 
@@ -3127,16 +3134,62 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             self.add_item(BeePromptButton(prompt_id, "keep", "Keep the bee", discord.ButtonStyle.success))
             self.add_item(BeePromptButton(prompt_id, "reroll", "Reroll", discord.ButtonStyle.danger))
 
+    bee_prompt_messages = {}  # prefix mode: each posted question by number, as the shared value spells it
+
+    def open_bee_prompt_id():
+        """The number of the question the tool is waiting to have answered, or None. A text command names no
+        question, unlike a button, which belongs to one message."""
+        state = bee_command.value if bee_command is not None else ""
+        return state.split(":", 1)[1] if state.startswith(("waiting:", "sent:")) else None
+
+    async def show_bee_prompt_reply(message, text):
+        """Replace the question with the answer or the closing note. Prefix mode shows no buttons, and discord.py
+        1.x has no view argument for Message.edit, so only a message with buttons loses its view."""
+        if message is None:
+            return
+        try:
+            if prefixMode:
+                await message.edit(content=text)
+            else:
+                await message.edit(content=text, view=None)
+        except Exception as e:
+            terminal.warn(f"Could not update the bee question in Discord: {e}")
+
+    async def answer_bee_prompt_by_text(action):
+        """Answer the open question the way a button press does; returns what answer_bee_prompt returns."""
+        prompt_id = open_bee_prompt_id()
+        accepted, reply = answer_bee_prompt(prompt_id, action)
+        if accepted:
+            await show_bee_prompt_reply(bee_prompt_messages.pop(prompt_id, None), reply)
+        return accepted, reply
+
     async def close_bee_prompt(message, prompt_id):
         """Once the tool has stopped waiting for a question it did not answer, take the buttons off."""
         while bee_command.value in (f"waiting:{prompt_id}", f"sent:{prompt_id}"):
             await asyncio.sleep(0.5)
+        pending = bee_prompt_messages.pop(str(prompt_id), None)  # a text answer takes its own question out first
         if bee_command.value in (f"keep:{prompt_id}", f"reroll:{prompt_id}"):
+            # Answered by text before the message existed (a button cannot be pressed before it is posted), so the
+            # question went out after the answer: put the answer on it, as the answer path would have.
+            await show_bee_prompt_reply(pending, "Kept the bee. The tool stops." if bee_command.value.startswith("keep:") else "Rerolling.")
             return
-        try:
-            await message.edit(content="This question is closed. The bee was kept.", view=None)
-        except Exception as e:
-            terminal.warn(f"Could not close the bee question in Discord: {e}")
+        await show_bee_prompt_reply(message, "This question is closed. The bee was kept.")
+
+    if prefixMode:
+        # Prefix mode has no buttons, so the question is answered by text instead. Only prefix mode registers
+        # this command: slash mode has the buttons and gets no "/" command for it. The bee tool's reroll is
+        # not the "reroll" command, which rerolls Auto Field Boost.
+        @bot.tree.command(name="bee", description="Answer the Auto Gifted Basic Bee tool's question: keep the bee or reroll it")
+        @requires_discord_permission("task_interrupts")
+        @app_commands.describe(action="keep the bee and stop the tool, or continue rerolling")
+        @app_commands.choices(action=[
+            app_commands.Choice(name="keep", value="keep"),
+            app_commands.Choice(name="reroll", value="reroll"),
+        ])
+        async def bee(interaction: discord.Interaction, action: str):
+            accepted, reply = await answer_bee_prompt_by_text(action)
+            if not accepted:
+                await interaction.response.send_message(reply, ephemeral=True)
 
     @bot.tree.command(name = "ssa", description = "Control the SSA Roller tool")
     @requires_discord_permission("task_interrupts")
@@ -4219,6 +4272,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         )
 
         if prefixMode:
+            embed.add_field(name="**Tools**", value=f"`{legacyCommands.PREFIX}bee <keep/reroll>` - Answer the Auto Gifted Basic Bee tool's keep-or-reroll question", inline=False)
             for index, field in enumerate(embed.fields):
                 embed.set_field_at(index, name=field.name, value=field.value.replace("`/", f"`{legacyCommands.PREFIX}"), inline=field.inline)
         await interaction.response.send_message(embed=embed)
