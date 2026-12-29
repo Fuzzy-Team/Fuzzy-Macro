@@ -922,7 +922,7 @@ $("#gather-placeholder")
       if (jsonSettings) {
         const metadata = JSON.parse(jsonSettings).metadata || {};
 
-        await navigator.clipboard.writeText(jsonSettings);
+        if (!(await copyText(jsonSettings))) throw new Error("The clipboard is not available");
         
         // Build success message with metadata
         let successMsg = `Settings for "${currentFieldName}" exported and copied to clipboard!`;
