@@ -48,6 +48,7 @@ def rejoining(monkeypatch):
     macro._loadingScreenShowing.side_effect = lambda: now[0] < loadedAt[0]
     macro._robloxHomeShowing.return_value = False
     macro._detectJoinError.return_value = macro._joinErrorFromDialog.return_value = None
+    macro._loadingCard = False
     macro._finish_rejoin.side_effect = lambda result, **kwargs: result
     return macro, now, links, reads, strips, loadedAt
 
@@ -76,8 +77,8 @@ def test_a_full_private_server_is_left_for_a_public_server(monkeypatch):
     assert rejoin.appManager.quitRobloxPlayers.call_count == 1
     assert full_messages(macro) == [("", "The private server is full (position in line: 4); joining a public server", "orange", "screen")]
     assert not any("Private-server reconnects failed" in args[1] or "was not confirmed" in args[1] for args in messages(macro))
-    # only the lowest tenth of the window is read, and only on the private join
-    assert strips and set(strips) == {(0, 1125.0, 2000, 125.0)}
+    # only the middle half of the lowest tenth of the window is read, and only on the private join
+    assert strips and set(strips) == {(500.0, 1125.0, 1000.0, 125.0)}
     # two passes a second apart, then the public link opens at once rather than after the load timeout
     assert reads == [1, 2] and links[1][1] == 2
 
@@ -112,6 +113,27 @@ def test_queue_text_without_the_loading_screen_is_not_a_queue(monkeypatch):
     assert not rejoin_now(macro)
     assert reads == []
     assert not full_messages(macro)
+
+
+def test_the_loading_card_counts_as_the_loading_screen(monkeypatch):
+    """Roblox's current loading screen shows the game's card on a blurred background, with none of the blue
+    the colour check looks for, so a user stayed in the line (the card was read as "bee swarm simulator onett")."""
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    # the colour check never sees this loading screen; the public join loads two seconds in
+    macro._loadingScreenShowing.side_effect = lambda: len(links) >= 2 and now[0] - links[-1][1] < 2
+    macro._detectJoinError.side_effect = lambda: rejoin.RejoinMixin._detectJoinError(macro)
+    macro._joinErrorFromText.side_effect = lambda text: rejoin.RejoinMixin._joinErrorFromText(macro, text)
+    macro._captureJoinDialog.side_effect = lambda: rejoin.RejoinMixin._captureJoinDialog(macro)
+    rejoin.mssScreenshot = lambda x, y, w, h: "strip" if h == 125.0 else "dialog"
+    card = [[[[0, 0], [10, 0], [10, 10], [0, 10]], ("Bee Swarm Simulator By Onett", 0.9)]]
+    rejoin.ocr.ocrRead.side_effect = lambda image: reads.append(now[0]) or (QUEUE if image == "strip" else card)
+
+    assert rejoin_now(macro)
+    assert [link for link, _ in links] == [f"roblox://placeID={rejoin.MAIN_GAME_PLACE_ID}&linkCode=abc123", f"roblox://placeID={rejoin.MAIN_GAME_PLACE_ID}"]
+    assert full_messages(macro) == [("", "The private server is full (position in line: 4); joining a public server", "orange", "screen")]
+    # nothing is read for the queue before the mid-screen scan first sees the card, five seconds in; then two
+    # passes in a row and the public link opens, instead of after the 60-second load timeout
+    assert reads == [5, 5, 6] and links[1][1] == 6
 
 
 def test_queue_text_on_a_public_join_is_ignored(monkeypatch):
@@ -177,6 +199,26 @@ def queue_position(monkeypatch, text):
 ])
 def test_what_counts_as_the_queue_text(monkeypatch, reading, position):
     assert queue_position(monkeypatch, reading) == position
+
+
+@pytest.mark.parametrize("text, card", [
+    ("Bee Swarm Simulator Onett", True),
+    ("bee swarm simulator", True),
+    ("Error Code: 524  |  Bee Swarm Simulator", True),
+    ("Bee Swarm Simulators", True),
+    ("Roblox", False),
+    ("Bee Swarm Sim", False),
+    ("Your position in line: 4", False),
+    ("", False),
+])
+def test_the_join_error_scan_notes_the_loading_card(monkeypatch, text, card):
+    for name in ("ocr",):
+        monkeypatch.setattr(rejoin, name, MagicMock())
+    rejoin.ocr.ocrRead.return_value = [[[[0, 0], [10, 0], [10, 10], [0, 10]], (text, 0.9)]]
+    macro = MagicMock(_loadingCard=True) # a card seen on the last scan must not stick
+    macro._joinErrorFromText.return_value = None
+    assert rejoin.RejoinMixin._detectJoinError(macro) is None
+    assert macro._loadingCard is card
 
 
 def test_an_unreadable_strip_is_no_queue(monkeypatch):

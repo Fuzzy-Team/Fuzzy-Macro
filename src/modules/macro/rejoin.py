@@ -296,11 +296,15 @@ _QUEUE_TEXT = re.compile(
     r"|\bposition in [a-z0-9]{2,6}"
 )
 _QUEUE_POSITION = re.compile(r"[:;. ]*\s*([0-9]{1,4})")
+# Roblox's loading screen shows the game's card while it loads, full or not. The colour check in
+# _loadingScreenShowing knows an older, plain blue loading screen and misses this one.
+LOADING_CARD_TEXT = "bee swarm simulator"
 
 
 class RejoinMixin:
     signInPending = SimpleNamespace(value=0) #the app shares its own, so that a resume leaves the user to sign in
     offline = False #an outage is being waited out
+    _loadingCard = False #the last read of the middle of the window showed the game's loading card
     stuckPlayers = frozenset() #Roblox players open at a failed join, until the next link closes them
     _loadWatchFinished = threading.Event() #replaced by each join attempt, and set by every exit from a rejoin
 
@@ -532,16 +536,19 @@ class RejoinMixin:
         return mssScreenshot(x, y, width, height)
 
     def _detectJoinError(self):
-        """OCR the central Roblox dialog area for invalid-server errors."""
+        """OCR the central Roblox dialog area for invalid-server errors. The same reading tells whether the
+        loading card is showing, which costs nothing extra."""
         text = " ".join(result[1][0] for result in ocr.ocrRead(self._captureJoinDialog()))
+        self._loadingCard = LOADING_CARD_TEXT in text.lower()
         return self._joinErrorFromText(text)
 
     def _queuePosition(self):
         """Where a full private server has queued the player: Roblox keeps its loading screen up and writes
-        "Your position in line: N" along the bottom. Only that strip is read, so the check stays cheap.
+        "Your position in line: N" along the bottom. Only the middle half of that strip is read: the line is
+        centred there, and the reader misses text this small in a strip as wide as the window.
         The number as text, "" when it was not read, or None when the strip shows no queue."""
         w = self.robloxWindow
-        strip = mssScreenshot(w.mx, w.my + w.mh * 0.9, w.mw, w.mh * 0.1)
+        strip = mssScreenshot(w.mx + w.mw * 0.25, w.my + w.mh * 0.9, w.mw * 0.5, w.mh * 0.1)
         text = " ".join(" ".join(str(line[1][0]) for line in ocr.ocrRead(strip) or []).lower().split())
         match = _QUEUE_TEXT.search(text)
         if not match:
@@ -879,8 +886,9 @@ class RejoinMixin:
                                 break
                         # A full private server keeps the loading screen up and queues the player instead
                         # of loading. Only a join that has a public server to fall back on looks for that,
-                        # and only while the loading screen is up.
-                        queuePosition = _readJoinScreen(self._queuePosition) if joinPS and allowPublicFallback and loadingScreen else None
+                        # and only while the loading screen is up: by its colour, or by the card the join-error
+                        # scan last read in the middle of the window.
+                        queuePosition = _readJoinScreen(self._queuePosition) if joinPS and allowPublicFallback and (loadingScreen or self._loadingCard) else None
                         # Two passes in a row, so one noisy frame cannot end the join.
                         queueReads = queueReads + 1 if queuePosition is not None else 0
                         if queueReads >= 2:
