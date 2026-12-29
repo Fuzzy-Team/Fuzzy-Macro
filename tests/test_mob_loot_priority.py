@@ -41,9 +41,9 @@ def pattern_setting(monkeypatch, tmp_path, mob, **setdat):
     return host.seen
 
 
-def test_defaults_are_each_mobs_drops_with_snowflakes_first_and_token_link_last():
+def test_defaults_are_each_mobs_drops_with_token_link_last():
     assert set(MOB_LOOT_TOKEN_PRIORITY) == set(REGULAR_MOBS)
-    assert MOB_LOOT_TOKEN_PRIORITY["mantis"] == ["Snowflake", "Treat", "Pineapple", "Blueberry", "Honey Token", "Token Link"]
+    assert MOB_LOOT_TOKEN_PRIORITY["mantis"] == ["Treat", "Pineapple", "Blueberry", "Honey Token", "Token Link"]
     assert MOB_LOOT_TOKEN_PRIORITY["ladybug"] == ["Gingerbread Bear", "Treat", "Strawberry", "Honey Token", "Token Link"]
     for order in MOB_LOOT_TOKEN_PRIORITY.values():
         assert order[-2:] == ["Honey Token", "Token Link"]
@@ -94,5 +94,45 @@ def test_a_further_higher_token_beats_a_closer_lower_one_in_the_real_pattern(mon
     def seen(name, x):
         return (x, 0.0, x, 0.0), ids[name], 0.9
 
-    for near, far in (("Token Link", "Snowflake"), ("Token Link", "Treat"), ("Treat", "Snowflake")):
+    for near, far in (("Token Link", "Treat"), ("Honey Token", "Pineapple"), ("Pineapple", "Treat")):
         assert ns["_find_best_token"](runtime, [seen(near, 0.5), seen(far, 3.0)])["name"] == far
+
+
+@pytest.mark.parametrize("unchecked, walks", [(True, False), (False, True)])
+def test_kill_mob_with_every_token_unchecked_skips_the_fixed_loot_walk(monkeypatch, tmp_path, unchecked, walks):
+    (tmp_path / "token_detection_standard.onnx").write_bytes(b"")
+    monkeypatch.setattr(agc, "MODEL_DIR", tmp_path)
+    scans = []
+    runner = SimpleNamespace(warmup=lambda ns: scans.append(1), finish=lambda ns: None, active_pattern="fallback")
+    monkeypatch.setattr(mobs, "GatherPatternRunner", lambda *a, **k: runner)
+    monkeypatch.setattr(mobs, "field_pattern_variables", lambda fieldSetting: {})
+    monkeypatch.setattr(mobs, "patternEnvironment", SimpleNamespace(threading=threading))
+    monkeypatch.setattr(mobs, "time", SimpleNamespace(time=lambda: 0.0, sleep=lambda seconds: None))
+    monkeypatch.setattr(mobs, "is_stopped", lambda: False)
+    monkeypatch.setattr(mobs.statistics, "record", lambda *a: None)
+    host = Host(spider_loot_ignored_tokens="Treat,Token Link" if unchecked else "")
+    host._fuzzy_ai_gather_state = {}
+    walked, logged = [], []
+
+    def walk(key, tiles):
+        if any(message.startswith("Looting") for message in logged):  # not a dodge step of the fight
+            walked.append(key)
+            host.mobRunStatus = "done"
+
+    def nothing(*a, **k):
+        return None
+
+    host.keyboard = SimpleNamespace(walk=walk, releaseMovement=nothing)
+    host.logger = SimpleNamespace(webhook=lambda title, message, *a, **k: logged.append(message))
+    host.hourlyReport = SimpleNamespace(addHourlyStat=nothing)
+    for name in ("set_task_status", "clear_task_status", "waitForBees", "goToField", "setMobTimer", "runPath",
+                 "mobRunLootingBackground"):
+        setattr(host, name, nothing)
+    host.travelToField = lambda *a: True
+    host.checkPauseAndWait = lambda: False
+    host.mobRunAttackingBackground = lambda mob: setattr(host, "mobRunStatus", "looting")
+
+    host.killMob("spider", "spider")
+    assert bool(walked) is walks
+    assert bool(scans) is walks  # nothing to look for, so the model isn't started
+    assert host.mobRunStatus == "done"

@@ -421,13 +421,17 @@ class MobMixin:
     def lootBySight(self, field, mob=None):
         """Collect a kill's drops by walking to the tokens Fuzzy AI Gather sees, until none are left. Returns False
         (nothing walked or nothing seen) when AI loot is off, the token model isn't installed, or no token shows up,
-        so the fixed loot walk runs instead. Ends with mobRunStatus "done" once it has collected what it saw."""
+        so the fixed loot walk runs instead. Ends with mobRunStatus "done" once it has collected what it saw,
+        or straight away, returning True, when every token is unchecked for this mob."""
         if not self.setdat.get("bug_run_ai_loot", True):
             return False
         from modules.misc import ai_gather_common as agc
         if not any((agc.MODEL_DIR / name).exists() for name in ("token_detection_standard.onnx", "token_detection_standard.mlmodelc")):
             return False
         preferred, ignored = self.mobLootTokens(mob)
+        if mob in MOB_LOOT_TOKEN_PRIORITY and not preferred:  # every token is unchecked: leave the loot
+            self.mobRunStatus = "done"
+            return True
         fieldSetting = {
             **self.fieldSettings.get(field, {}),
             "shape": "fuzzy_ai_gather", "size": "m", "width": 5, "field_drift_compensation": False,

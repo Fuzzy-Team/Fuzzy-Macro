@@ -286,14 +286,14 @@ MOB_LOOT_IGNORED_TOKENS = ("Activated Target,Unactivated Target,Fully Collected 
 # What each regular mob drops that loot can be walked to, from the wiki. The token model has no Gingerbread Bear yet.
 _MOB_DROPS = {
     "ladybug": ("Gingerbread Bear", "Treat", "Strawberry"),
-    "rhinobeetle": ("Snowflake", "Treat", "Blueberry"),
+    "rhinobeetle": ("Treat", "Blueberry"),
     "scorpion": ("Gingerbread Bear", "Treat", "Pineapple", "Strawberry"),
-    "mantis": ("Snowflake", "Treat", "Pineapple", "Blueberry"),
-    "spider": ("Snowflake", "Treat", "Pineapple"),
+    "mantis": ("Treat", "Pineapple", "Blueberry"),
+    "spider": ("Treat", "Pineapple"),
     "werewolf": ("Gingerbread Bear", "Treat", "Sunflower Seed", "Pineapple"),
 }
-# the sprout order with snowflakes and gingerbread bears moved to the front
-_MOB_LOOT_ORDER = ["Snowflake", "Gingerbread Bear"] + [name for name in SPROUT_BASE_TOKEN_PRIORITY if name != "Snowflake"]
+# the sprout order with gingerbread bears moved to the front
+_MOB_LOOT_ORDER = ["Gingerbread Bear"] + SPROUT_BASE_TOKEN_PRIORITY
 
 # what a mob's loot is collected in, first to last, until it has its own list. Every mob drops honey tokens.
 MOB_LOOT_TOKEN_PRIORITY = {

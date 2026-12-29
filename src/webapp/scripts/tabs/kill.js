@@ -44,7 +44,7 @@ async function openMobLootPopup(mob, title) {
         if (!rendered) return
     } catch (error) {
         if (owner !== mobLootOwner) return
-        mobLootOwner = null
+        closeMobLootPopup()
         console.error("Failed to load the loot order:", error)
         alert("Could not load the saved loot order. Please try opening it again.")
         return
@@ -58,11 +58,15 @@ async function openMobLootPopup(mob, title) {
 async function saveMobLootPopup() {
     const owner = mobLootOwner
     if (!owner) return
-    const tokens = readTokenRows(document.getElementById("mob-ai-token-list"))
+    const list = document.getElementById("mob-ai-token-list")
+    const save = document.getElementById("save-mob-ai-tokens-button")
+    const tokens = readTokenRows(list)
+    const snapshot = JSON.stringify(tokens)
     let preferred = tokens.filter((token) => token.enabled).map((token) => token.name).join(",")
     let ignored = tokens.filter((token) => !token.enabled).map((token) => token.name).join(",")
     // the default is stored as empty, so it keeps up with later changes to it
     if (preferred === mobLootDefaultOrder(owner).join(",")) preferred = ignored = ""
+    save.disabled = true
     try {
         await eel.saveDictProfileSettings({
             [`${owner.mob}_loot_preferred_tokens`]: preferred,
@@ -72,8 +76,27 @@ async function saveMobLootPopup() {
         console.error("Failed to save the loot order:", error)
         alert(`The loot order was not saved: ${error?.errorText || error}`)
         return
+    } finally {
+        if (owner === mobLootOwner) save.disabled = false
     }
-    if (owner === mobLootOwner) closeMobLootPopup()
+    // rows edited while saving stay open to be saved
+    if (owner === mobLootOwner && JSON.stringify(readTokenRows(list)) === snapshot) closeMobLootPopup()
+}
+
+async function resetMobLootPopup() {
+    const owner = mobLootOwner
+    if (!owner?.defaults) return
+    const save = document.getElementById("save-mob-ai-tokens-button")
+    save.disabled = true
+    try {
+        await renderMobLootRows(owner, [], [])
+    } catch (error) {
+        if (owner !== mobLootOwner) return
+        console.error("Failed to load the default loot order:", error)
+        alert("Could not load the default loot order. Please try again.")
+    } finally {
+        if (owner === mobLootOwner) save.disabled = false
+    }
 }
 
 function closeMobLootPopup() {
@@ -92,6 +115,6 @@ $("#kill-placeholder")
 })
 .on("click", ".kill-tab-item", (event) => openSplitPage("kill", event.currentTarget)) //navigate between pages
 .on("change", "input[role=switch]", refreshTaskCards)
-.on("click", "#default-mob-ai-tokens-button", () => mobLootOwner?.defaults && renderMobLootRows(mobLootOwner, [], []))
+.on("click", "#default-mob-ai-tokens-button", resetMobLootPopup)
 .on("click", "#cancel-mob-ai-tokens-button", closeMobLootPopup)
 .on("click", "#save-mob-ai-tokens-button", saveMobLootPopup)
