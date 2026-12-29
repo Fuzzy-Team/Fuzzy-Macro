@@ -1251,9 +1251,11 @@ def test_a_stop_while_discord_is_asked_keeps_the_bee_and_ends_the_wait_at_once(r
     {"discord_delivery_mode": "webhook", "webhook_link": "https://discord.com/api/webhooks/1/main"},
     {**BEE_SETTINGS, "discord_command_style": "prefix"},
     {**BEE_SETTINGS, "route_default": ""},
-], ids=["webhook", "prefix-bot", "no-channel"])
-def test_without_bot_buttons_the_local_dialog_asks_as_before(rollingBee, settings):
+    {**BEE_SETTINGS, "discord_bot_token": " "},
+], ids=["webhook", "prefix-bot", "no-channel", "no-token"])
+def test_without_bot_buttons_the_local_dialog_asks_as_before(rollingBee, monkeypatch, settings):
     bee = rollingBee
+    monkeypatch.setattr(bee.runner, "command", Shared())
     bee.deliver(settings)
     assert bee.start(1)["ok"]
     waitUntil(lambda: not bee.gui.isAnyToolRunning())

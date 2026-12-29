@@ -171,6 +171,8 @@ def _discord_can_ask(title, desc):
         settings = settingsManager.loadAllSettings()
     except Exception:
         settings = {}
+    if not str(settings.get("discord_bot_token") or "").strip():
+        return False  # no bot runs without a token, so nothing would post the question
     style = settings.get("discord_command_style")
     try:
         from modules.discord_bot import legacyCommands
