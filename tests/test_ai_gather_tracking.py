@@ -1135,3 +1135,68 @@ def test_apply_anchor_reads_the_pose_under_the_scan_lock(monkeypatch):
     )
     assert lock.entries == 1
     assert seen_held and all(seen_held)
+
+
+def _load_blooms_pattern(monkeypatch, keyboard=None, **settings):
+    monkeypatch.setattr(agc, "start_runtime", lambda *_args, **_kwargs: None)
+    ns = dict(self=SimpleNamespace(keyboard=keyboard or _FakeKeyboard()), size=1, sizeword="m", width=1,
+              tcfbkey="w", afcfbkey="s", tclrkey="a", afclrkey="d", pattern_ai_warmup_only=True,
+              pattern_field_drift_compensation=True, pattern_field_dimensions=[2500, 1000], **settings)
+    path = PATTERN_PATH.with_name("blooms_ai.py")
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)
+    return ns
+
+
+def test_every_gather_field_has_a_size_the_same_way_round():
+    from modules.macro.game_data import fieldFlowerSizes, startLocationDimensions
+
+    assert set(fieldFlowerSizes) == set(startLocationDimensions) - {"hive hub"}
+    for field, (length, width) in fieldFlowerSizes.items():
+        forward, right = startLocationDimensions[field]
+        assert (length - width) * (forward - right) >= 0, field
+
+
+@pytest.mark.parametrize("field_size,x,y,reached", [
+    ([36, 18], 8.0, 0.0, True),
+    ([36, 18], 0.0, 17.0, True),
+    ([36, 18], 11.0, 0.0, False),
+    (None, 3.0, 0.0, True),
+    (None, 8.0, 0.0, False),
+])
+def test_blooms_reaches_the_real_field_edges(monkeypatch, field_size, x, y, reached):
+    ns = _load_blooms_pattern(monkeypatch, pattern_field_size=field_size)
+    assert (ns["_leash_distance"](x, y) <= ns["_token_metrics"]()["hard_leash"]) == reached
+
+
+@pytest.mark.parametrize("keys", [["w"], ["w", "d"]])
+def test_blooms_walks_count_the_time_spent_sending_keys(monkeypatch, keys):
+    clock = _Clock(100.0)
+    down, held = {}, []
+
+    class SlowKeys:
+        """Each key event takes 10 ms, and pressing one also releases fn first."""
+
+        def currentSpeed(self):
+            return 40.0
+
+        def keyDown(self, key, pause=True):
+            clock.advance(0.01)
+            down[key] = clock()
+            clock.advance(0.01)
+
+        def keyUp(self, key, pause=True):
+            held.append(clock() - down[key])
+            clock.advance(0.01)
+
+        def tileWait(self, tiles, until=None, *, on_progress=None):
+            clock.advance(tiles * 4 / 40.0)
+            return True
+
+    ns = _load_blooms_pattern(monkeypatch, SlowKeys())
+    monkeypatch.setattr(time, "perf_counter", clock)
+    walker = ns["walk_keys"]
+    agc.tile_multi_walk(walker, keys, 3.0)  # learns how long a key takes
+    held.clear()
+    agc.tile_multi_walk(walker, keys, 3.0)
+    # Without the correction a diagonal covers about 3.3 tiles.
+    assert sum(held) / len(held) * 40.0 / 4 == pytest.approx(3.0, abs=0.21)

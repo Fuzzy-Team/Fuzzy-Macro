@@ -323,6 +323,29 @@ startLocationDimensions = {
     "hive hub": [0, 0]
 }
 
+#field sizes in flowers, one flower is 3.908 studs
+#[length, width], the same way round as startLocationDimensions
+#stump is round, so this is a square that fits inside it
+fieldFlowerSizes = {
+    "sunflower": [20, 33],
+    "dandelion": [36, 18],
+    "mushroom": [23, 32],
+    "blue flower": [43, 17],
+    "clover": [29, 26],
+    "strawberry": [22, 26],
+    "spider": [28, 26],
+    "bamboo": [39, 18],
+    "pineapple": [23, 33],
+    "stump": [20, 20],
+    "cactus": [18, 33],
+    "pumpkin": [17, 33],
+    "pine tree": [31, 23],
+    "rose": [31, 20],
+    "mountain top": [28, 24],
+    "pepper": [21, 27],
+    "coconut": [21, 30],
+}
+
 hiveHubStartLocationOffsets = {
     "center": [],
     "right": [("d", 2)],

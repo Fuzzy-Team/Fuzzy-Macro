@@ -13,7 +13,7 @@ Requirements:
 - bloom_detection_standard.mlmodelc/.onnx, bloom_detection_light.mlmodelc/.onnx, or bloom_detection_mini.mlmodelc/.onnx
 - sprinkler_detection_standard.mlmodelc or sprinkler_detection_standard.onnx
 
-- Version 2.3
+- Version 2.4
 """
 
 import math
@@ -26,7 +26,7 @@ from modules.misc import ai_gather_common as agc
 MODEL_DIR = agc.MODEL_DIR
 SPRINKLER_CONFIDENCE_THRESHOLD = 0.6
 SPRINKLER_SOFT_CONFIDENCE_THRESHOLD = 0.35
-RUNTIME_VERSION = 45
+RUNTIME_VERSION = 46
 MIN_TOKEN_DISTANCE = 0.3
 MAX_SPRINKLER_DISTANCE = 10.0
 DEBUG_MODE = False
@@ -47,8 +47,10 @@ ANCHOR_REFRESH_INTERVAL = 0.35
 ANCHOR_MAX_PASSIVE_DISTANCE = 8.0
 LEASH_HARD_MARGIN = 2.5
 BLOOM_LABEL = "Bloom"
-PETAL_ORBIT_RADIUS = 3.5
-PETAL_ORBIT_DURATION = 5.0
+PETAL_ORBIT_RADIUS = 2.3
+PETAL_ORBIT_DURATION = 2.0
+# Petals are gone about 1.6 s after the pop, and a bloom this close is not missed by the model.
+BLOOM_POPPED_TIMEOUT = 0.3
 PETAL_ORBIT_CORNERS = 6
 PETAL_ORBIT_MIN_RADIUS = 1.0
 BLOOM_MAX_DISTANCE = 20.0
@@ -56,6 +58,10 @@ BLOOM_EDGE_MARGIN = 1.0
 BLOOM_SETTLE_DISTANCE = 0.25
 BLOOM_MIN_CONFIDENCE = 0.50
 BLOOM_SPRINKLER_ANCHOR_INTERVAL = 0.35
+TILES_PER_FLOWER = 3.908 / 4.0
+# The start spot can be a couple of tiles off the middle. A bloom is always on its field, so reach that much further for one.
+FIELD_LANDING_ERROR = 1.5
+FIELD_EDGE_MARGIN = 0.75
 BLOOM_FORCE_ANCHOR_DISTANCE = 4.0
 BLOOM_CONTACT_DEAD_ZONE = 0.5
 BLOOM_CONTACT_MAX_MOVE = 0.3
@@ -120,6 +126,9 @@ _DEBUG_LOG_TIMES = {}
     RECORD_VIDEO,
     RECORD_VIDEO_FPS,
 )
+# The field's real size in flowers, (forward, right), when the macro knows it.
+FIELD_SIZE = globals().get("pattern_field_size") if FIELD_DRIFT_COMPENSATION else None
+LEASH_SIZE = FIELD_SIZE or FIELD_DIMENSIONS
 LIVE_OVERLAY = agc.coerce_bool(globals().get("pattern_live_overlay"), False)
 MIN_TOKEN_DISTANCE = agc.coerce_float(globals().get("pattern_min_token_distance"), MIN_TOKEN_DISTANCE)
 BLOOM_MODEL_SELECTION = agc.coerce_text(
@@ -376,6 +385,9 @@ def _scan_tokens_once(runtime):
 
 def _token_metrics():
     metrics = agc.leash_metrics(width, size, FIELD_DRIFT_COMPENSATION, FIELD_DIMENSIONS, LEASH_HARD_MARGIN)
+    if FIELD_SIZE:
+        radius = min(FIELD_SIZE) * TILES_PER_FLOWER / 2.0 + FIELD_LANDING_ERROR
+        metrics.update(max_leash=radius, hard_leash=radius, soft_leash=radius * 0.625, field_bounded=True)
     metrics["max_consider"] = max(BLOOM_MAX_DISTANCE, metrics["max_leash"] + 1.0)
     return metrics
 
@@ -384,9 +396,9 @@ def _leash_distance(x, y):
     """Distance from the leash origin with each axis scaled by the field's half size on that axis,
     so the narrow side counts one-for-one and a long field lets the character roam along its length.
     Fields are rectangles, so the larger axis decides and the corners stay reachable.
-    FIELD_DIMENSIONS is the (forward, right) half size."""
+    LEASH_SIZE is (forward, right)."""
     try:
-        forward, right = (float(value) for value in FIELD_DIMENSIONS)
+        forward, right = (float(value) for value in LEASH_SIZE)
         narrow = min(forward, right)
         if narrow <= 0:
             raise ValueError
@@ -502,6 +514,48 @@ def _find_best_token(runtime, detections):
     return max(candidates, key=lambda item: item["score"], default=None)
 
 
+class _WalkKeys:
+    """The keyboard, with each walk shortened by the time its keys are down but not counted.
+
+    Sending a key takes about 10 ms on macOS, and a diagonal sends several while a key is
+    already down. Uncounted, every step runs about half a tile long and the position drifts."""
+
+    def __init__(self, keyboard):
+        self._keyboard = keyboard
+        self._down = 0
+        self._since = 0.0
+        self._event = 0.0
+
+    def __getattr__(self, name):
+        return getattr(self._keyboard, name)
+
+    def keyDown(self, key, pause=True):
+        if not self._down:
+            # The first read after a rest waits on the screen, so do it before the walk starts.
+            self._keyboard.currentSpeed()
+        self._keyboard.keyDown(key, pause)
+        self._down += 1
+        if self._down == 1:
+            self._since = time.perf_counter()
+
+    def keyUp(self, key, pause=True):
+        started = time.perf_counter()
+        self._keyboard.keyUp(key, pause)
+        self._event = min(time.perf_counter() - started, 0.03)
+        self._down = max(self._down - 1, 0)
+
+    def tileWait(self, tiles, *args, **kwargs):
+        # The first key went down one event before keyDown returned, and the last one
+        # comes up one event after each key released before it.
+        uncounted = time.perf_counter() - self._since + self._event * self._down
+        head = uncounted * self._keyboard.currentSpeed() / 4.0
+        return self._keyboard.tileWait(max(tiles - head, 0.05), *args, **kwargs)
+
+
+# The warm-up runs before there is a keyboard.
+walk_keys = _WalkKeys(getattr(self, "keyboard", None))
+
+
 def _execute_movement(tx, ty):
     magnitude = math.hypot(tx, ty)
     if magnitude <= 0.001:
@@ -509,7 +563,7 @@ def _execute_movement(tx, ty):
 
     runtime = _runtime_state()
     runtime["movement_revision"] = int(runtime.get("movement_revision", 0)) + 1
-    moved = agc.walk_tracked(runtime, self.keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey)
+    moved = agc.walk_tracked(runtime, walk_keys, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey)
     runtime["last_move_end"] = time.time()
 
     if moved:
@@ -573,7 +627,7 @@ def _execute_interruptible_patrol_move(runtime, tx, ty):
     interrupted = False
     try:
         moved_x, moved_y, interrupted = agc.interruptible_movement(
-            self.keyboard,
+            walk_keys,
             tx,
             ty,
             tcfbkey,
@@ -711,7 +765,8 @@ def _start_bloom_work(runtime, target):
     runtime["bloom_mode"] = "work"
     runtime["active_bloom"] = dict(target)
     runtime["bloom_work_started"] = time.time()
-    runtime["bloom_last_visible_time"] = time.time()
+    # A bloom that popped during the approach was last seen before now.
+    runtime["bloom_last_visible_time"] = float(target.get("seen_at") or time.time())
     runtime["bloom_contact_vector"] = None
     runtime["bloom_contact_confirmations"] = 0
     runtime["bloom_contact_last_seen_at"] = 0.0
@@ -730,13 +785,10 @@ def _start_petal_orbit(runtime):
     active_bloom = runtime.get("active_bloom")
     if not isinstance(active_bloom, dict):
         return False
-    # The character is on the bloom, so its freshly measured position is the
-    # most accurate orbit centre (the bloom's stored coordinates may have drifted).
-    _resync_anchor(runtime)
     runtime["bloom_mode"] = "orbit"
     runtime["petal_orbit_center"] = (
-        float(runtime.get("current_x", 0.0)),
-        float(runtime.get("current_y", 0.0)),
+        agc.coerce_float(active_bloom.get("future_x"), float(runtime.get("current_x", 0.0))),
+        agc.coerce_float(active_bloom.get("future_y"), float(runtime.get("current_y", 0.0))),
     )
     # Keep the flower's last position so the orbit can keep the clipped ring
     # where a fitted one would no longer contain it.
@@ -759,7 +811,7 @@ def _finish_petal_orbit(runtime):
     runtime["petal_orbit_deadline"] = 0.0
     runtime["petal_orbit_index"] = None
     agc.clear_locked_target(runtime)
-    agc.refresh_sprinkler_anchor(runtime, force=True, **_anchor_kwargs())
+    _resync_anchor(runtime)
 
 
 def _execute_petal_orbit(runtime):
@@ -782,13 +834,18 @@ def _execute_petal_orbit(runtime):
     # a bloom near one edge can still be swept along the other axis.
     max_radius = _token_metrics()["hard_leash"]
     try:
-        forward, right = (float(value) for value in FIELD_DIMENSIONS)
+        forward, right = (float(value) for value in LEASH_SIZE)
         narrow = min(forward, right)
         if narrow <= 0:
             raise ValueError
         max_x, max_y = max_radius * right / narrow, max_radius * forward / narrow
     except (TypeError, ValueError):
         max_x = max_y = None
+    if max_x is not None and FIELD_SIZE:
+        # Sweep inside the field's real edges, stretched only as far as the bloom itself.
+        inset = FIELD_LANDING_ERROR + FIELD_EDGE_MARGIN
+        max_x = max(max_x - inset, abs(center[0]))
+        max_y = max(max_y - inset, abs(center[1]))
     # The flower's last known position decides whether a fitted ring still
     # contains it; without that position the fit runs exactly as before.
     bloom_x = bloom_y = None
@@ -866,7 +923,6 @@ def _execute_petal_orbit(runtime):
             if not _execute_movement(move_x, move_y):
                 _finish_petal_orbit(runtime)
                 return True
-            _resync_anchor(runtime)
         if executed == 0:
             # Nothing in this lap is executable, so stop instead of spinning.
             break
@@ -937,7 +993,7 @@ def _execute_bloom_sequence(runtime):
             runtime["bloom_contact_distance"] += move_distance
             return _execute_movement(filtered_tx * scale, filtered_ty * scale)
 
-        if now - runtime.get("bloom_last_visible_time", now) < TARGET_LOCK_LOST_TIMEOUT:
+        if now - runtime.get("bloom_last_visible_time", now) < BLOOM_POPPED_TIMEOUT:
             return True
         _start_petal_orbit(runtime)
         mode = "orbit"
