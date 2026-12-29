@@ -67,6 +67,10 @@ def findLogEnd(scanScreen):
         # green anywhere but on a solid bar, are the game world
         if matched and not normal[row] and not greenBar[row] and normalCard and not beesmasCard:
             matched = False
+        # Past a gap only another card carries the log on, and a card starts with its title bar. Anything
+        # else is the game world, which can match a color in the few see-through pixels before that card.
+        if matched and gap > 3 * scale and np.mean(titleBar[row:row + solidRows]) <= 0.5:
+            matched = False
         if not matched:
             gap += 1
             # Cards are about 10 see-through pixels apart at 1x
@@ -74,9 +78,6 @@ def findLogEnd(scanScreen):
                 return row - gap + 1
             continue
         if gap > 3 * scale:
-            # Past a gap only another card carries the log on, and a card starts with its title bar
-            if not titleBar[row:row + solidRows].any():
-                return row - gap
             normalCard = beesmasCard = False
         if titleBar[row] and not greenBar[row]:
             beesmasCard = False  # a normal card can follow with the gap filled by something red
