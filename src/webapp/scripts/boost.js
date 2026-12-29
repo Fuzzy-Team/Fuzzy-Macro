@@ -11,12 +11,13 @@ const boostEls = {
   list: document.getElementById("boost-list"),
   onTop: document.getElementById("boost-on-top"),
   run: document.getElementById("boost-run"),
+  full: document.getElementById("boost-full"),
 };
 const BOOST_TITLES = {
   off: "Tracker is off",
   starting: "Starting…",
-  reading: "Reading the buff bar",
-  unreadable: "Can't read the buff bar",
+  reading: "Reading buffs",
+  unreadable: "Can't read buffs",
 };
 let boostIcons = null;
 let boostRunning = false;
@@ -57,11 +58,13 @@ function renderBoost(status) {
 
   let note = "";
   if (status.state === "unreadable") note = status.reason;
-  else if (status.state === "off") note = "Press Start to read your boosts.";
+  else if (status.state === "off") note = status.reason || "Press Start to read your boosts.";
   else if (status.state === "reading" && !status.buffs.length) note = "None of the tracked boosts are up.";
   boostEls.note.textContent = note;
   boostEls.note.hidden = !note;
-  boostEls.list.replaceChildren(...status.buffs.map(boostRow));
+  // Safari on macOS 10.12 and 10.13 can only append
+  boostEls.list.textContent = "";
+  boostEls.list.append(...status.buffs.map(boostRow));
 
   boostEls.onTop.checked = status.onTop;
   boostEls.onTop.parentElement.title = status.macroRunning ? "Not on top while the macro runs" : "";
@@ -75,7 +78,7 @@ async function pollBoost() {
     renderBoost(await eel.getBoostTracker()());
   } catch (error) {
     boostEls.state.textContent = "Not connected";
-    boostEls.list.replaceChildren();
+    boostEls.list.textContent = "";
     boostEls.run.disabled = true;
   }
   setTimeout(pollBoost, 1000);
@@ -98,6 +101,9 @@ boostEls.run.addEventListener("click", () => {
   else eel.startBoostTracker()();
 });
 boostEls.onTop.addEventListener("change", () => eel.setBoostWindowOnTop(boostEls.onTop.checked));
+
+// closing the main window leaves this one running, so it needs a way back
+boostEls.full.addEventListener("click", () => eel.openFullWindow());
 
 // gui.closeWindow() asks every page to close when the macro quits
 eel.expose(closeWindow);

@@ -162,7 +162,7 @@ BUFF_TILE_WIDTH = 38
 
 # Buffs with a low cap, whose counts are read by matching the digits. The text reader takes a 9 for a 6, a 2 for
 # a 7 and often finds nothing at all, which counts as one stack.
-DIGIT_MATCHED_BUFFS = ("focus", "bomb_combo", "balloon_aura", "precision")
+DIGIT_MATCHED_BUFFS = ("focus", "bomb_combo", "balloon_aura")
 
 # Buffs found by the colour along the bottom of their tile, which is the last part to drain: key -> RGB.
 # Bomb Combo's dark colour is also in Melody's note and in the scenery, so only the bottom of a tile counts.

@@ -261,3 +261,8 @@ body.boost[data-boost-state="unreadable"] .mini-dot {
   text-align: right;
   color: var(--text-dim);
 }
+
+/* on the status line, where it stays in view above a long list */
+.boost #boost-full {
+  margin-left: auto;
+}

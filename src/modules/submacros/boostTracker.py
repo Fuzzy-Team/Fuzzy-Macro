@@ -5,7 +5,6 @@ ones the reports and speed compensation already use. It never reads text with OC
 to the macro: a stack count the digit reader can't settle is left out instead.
 """
 import base64
-import os
 import sys
 import threading
 import time
@@ -20,6 +19,7 @@ from modules.reports.buffs import (BUFF_TILE_WIDTH, TILE_FILL_COLORS, UPTIME_BUF
                                    UPTIME_BUFF_COLORS, BuffDetector)
 from modules.screen import virtual_display
 from modules.screen.robloxWindow import RobloxWindowBounds
+from modules.screen.screenData import getScreenData
 from modules.submacros.hasteCompensation import HasteCompensationRevamped
 
 # (key, name, shows a stack count), in the order the window lists them
@@ -68,16 +68,23 @@ class BoostReader:
         self.detector = BuffDetector(robloxWindow)
         self.haste = HasteCompensationRevamped(robloxWindow, 0)
 
+    def current(self):
+        """False once the screen scale has changed, as the templates and digits are sized for the old one."""
+        return getScreenData()["display_type"] == self.robloxWindow.display_type
+
     def capture(self):
         """The buff bar as a BGR image."""
+        # setRobloxWindowBounds isn't used: it can move or place the window, which belongs to the macro
         if virtual_display.active():
-            # not setRobloxWindowBounds, which moves the window and belongs to the macro
-            self.robloxWindow.mx, self.robloxWindow.my = 0, 0
-            self.robloxWindow.mw, self.robloxWindow.mh = virtual_display.size()
+            x, y, width, height = (0, 0) + virtual_display.size()
+            titleBar = 0
         else:
             if not appManager.isAppFocused("Roblox"):
                 raise Unreadable("Roblox isn't open in front. Click into Roblox.")
-            self.robloxWindow.setRobloxWindowBounds(setYOffset=False)
+            x, y, width, height = appManager.getWindowSize("roblox roblox")
+            titleBar = appManager.robloxTitleBarHeight()
+        window = self.robloxWindow
+        window.mx, window.my, window.mw, window.mh = x, y + titleBar, width, height - titleBar
         return cv2.cvtColor(self.detector.screenshotBuffArea(), cv2.COLOR_BGRA2BGR)
 
     def read(self, screen):
@@ -102,7 +109,7 @@ class BoostReader:
                 continue
             width = BUFF_TILE_WIDTH * scale
             left = int(rect[0] + rect[2] // 2) // width * width
-            stacks = self.detector._readDigits(screen, left) if stacked else None
+            stacks = self.haste.readStackCount(screen, left) if stacked else None
             tile = None if key in ICON_FILES else screen[-41 * scale:-3 * scale, left:left + width].copy()
             found[key] = (stacks, tile)
         return found
@@ -229,15 +236,18 @@ class BoostTracker:
             self._state, self._reason = ("unreadable" if found is None else "reading"), reason
 
     def _run(self, stop):
-        try:
-            reader = self._makeReader()
-        except Exception as error:
-            terminal.warn(f"Boost Tracker could not start: {error!r}")
-            with self._lock:
-                if not stop.is_set():
-                    self._state, self._reason = "unreadable", f"The buff reader couldn't start: {error}"
-            return
+        reader = None
         while not stop.is_set():
             started = time.monotonic()
+            try:
+                if reader is None or not reader.current():
+                    reader = self._makeReader()
+            except Exception as error:
+                terminal.warn(f"Boost Tracker could not start: {error!r}")
+                with self._lock:
+                    if not stop.is_set():
+                        stop.set()
+                        self._state, self._reason = "off", f"The buff reader couldn't start: {error}"
+                return
             self.readOnce(reader, stop)
             stop.wait(max(0.1, READ_SECONDS - (time.monotonic() - started)))

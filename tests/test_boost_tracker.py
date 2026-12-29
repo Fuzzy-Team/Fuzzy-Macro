@@ -1,4 +1,5 @@
 """The Boost Tracker: reading saved buff bars, timing buffs, unreadable bars and stopping."""
+import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,9 @@ np = pytest.importorskip("numpy")
 pytest.importorskip("mss")
 pytest.importorskip("pyautogui")
 
+from modules.misc import appManager
+from modules.reports import buffs
+from modules.screen import mini_window
 from modules.submacros import boostTracker
 from modules.submacros.boostTracker import BoostReader, BoostTimes, BoostTracker, Unreadable
 
@@ -149,6 +153,9 @@ class FakeReader:
     def __init__(self):
         self.result = {"focus": (4, None)}
 
+    def current(self):
+        return True
+
     def capture(self):
         return None
 
@@ -193,3 +200,147 @@ def test_stop_ends_the_thread_and_a_late_read_changes_nothing():
 def test_every_tracked_buff_but_precision_has_an_icon():
     icons = boostTracker.iconData()
     assert set(icons) == {key for key, _, _ in boostTracker.TRACKED_BUFFS} - {"precision"}
+
+
+@pytest.mark.parametrize("macroStarts", [True, False])
+def test_a_late_windows_window_is_pinned_only_if_still_wanted(monkeypatch, macroStarts):
+    pins, looks, opening = [], [], []
+
+    def find(title):
+        if not opening:
+            return []
+        looks.append(title)
+        if len(looks) == 1:
+            if macroStarts:
+                mini_window.set_tracker_on_top(False)  # what starting the macro does
+            return []
+        return [7]
+
+    monkeypatch.setattr(mini_window.sys, "platform", "win32")
+    monkeypatch.setattr(mini_window, "_find_windows", find, raising=False)
+    monkeypatch.setattr(mini_window, "_set_topmost", lambda hwnd, on_top: pins.append(on_top), raising=False)
+    monkeypatch.setattr(mini_window.time, "sleep", lambda seconds: None)
+    mini_window.set_tracker_on_top(True)
+    opening.append(True)
+    mini_window._pin_new_tracker()
+    assert (True in pins) is not macroStarts
+
+
+def test_the_virtual_display_turning_on_mid_read_never_places_the_window(monkeypatch):
+    seen, placed = iter([False]), []
+    monkeypatch.setattr(boostTracker.virtual_display, "active", lambda: next(seen, True))
+    monkeypatch.setattr(boostTracker.virtual_display, "prepare_window",
+                        lambda cancelled=None: placed.append(1) or {"window_ready": True})
+    monkeypatch.setattr(boostTracker.virtual_display, "size", lambda: (1920, 1080))
+    monkeypatch.setattr(boostTracker.appManager, "isAppFocused", lambda name: True)
+    monkeypatch.setattr(boostTracker.appManager, "getWindowSize", lambda name: (0, 0, 800, 600))
+    subject = reader()
+    subject.robloxWindow = boostTracker.RobloxWindowBounds()
+    monkeypatch.setattr(subject.detector, "screenshotBuffArea", lambda: np.zeros((90, 800, 4), np.uint8))
+    subject.capture()
+    assert not placed
+
+
+@pytest.mark.parametrize("titleBar", [0, 22, 28])
+def test_a_windowed_roblox_is_read_below_its_title_bar(monkeypatch, titleBar):
+    bar = cv2.cvtColor(capture("buff-bar-puppy-retina"), cv2.COLOR_BGR2BGRA)
+    screen = np.zeros((1200, bar.shape[1], 4), np.uint8)
+    top = (25 + titleBar + 21 + 33) * 2
+    screen[top:top + bar.shape[0]] = bar
+
+    def grab(x, y, w, h):
+        return screen[y * 2:(y + h) * 2, x * 2:(x + w) * 2]
+
+    monkeypatch.setattr(buffs, "mssScreenshotNP", grab)
+    monkeypatch.setattr(boostTracker.virtual_display, "active", lambda: False)
+    monkeypatch.setattr(boostTracker.appManager, "isAppFocused", lambda name: True)
+    monkeypatch.setattr(boostTracker.appManager, "getWindowSize", lambda name: (0, 25, bar.shape[1] // 2, 500))
+    monkeypatch.setattr(boostTracker.appManager, "robloxTitleBarHeight", lambda: titleBar, raising=False)
+    monkeypatch.setattr(boostTracker.RobloxWindowBounds, "setRobloxWindowBounds",
+                        lambda self, **kw: (setattr(self, "my", 25), setattr(self, "mw", bar.shape[1] // 2)))
+    window = boostTracker.RobloxWindowBounds()
+    window.multi, window.isRetina, window.display_type, window.yOffset = 2, True, "retina", 21
+    subject = BoostReader(window)
+    assert stacks(subject.read(subject.capture()))["bomb_combo"] == 8
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Accessibility is macOS only")
+@pytest.mark.parametrize("fullscreen, buttonTop, expected", [(False, 6, 28), (False, 3, 22), (True, 6, 0)])
+def test_the_title_bar_height_is_measured_without_moving_the_window(monkeypatch, fullscreen, buttonTop, expected):
+    quartz = SimpleNamespace(
+        kCGWindowListExcludeDesktopElements=0, kCGWindowListOptionOnScreenOnly=0, kCGNullWindowID=0,
+        kCGWindowOwnerName="owner", kCGWindowName="name", kCGWindowOwnerPID="pid",
+        CGWindowListCopyWindowInfo=lambda *a: [{"owner": "Roblox", "name": "Roblox", "pid": 1}])
+    values = {("app", "AXWindows"): ["window"], ("window", "AXFullScreen"): fullscreen,
+              ("window", "AXCloseButton"): "button",
+              ("window", "AXPosition"): SimpleNamespace(x=0, y=100),
+              ("button", "AXPosition"): SimpleNamespace(x=8, y=100 + buttonTop),
+              ("button", "AXSize"): SimpleNamespace(width=14, height=16)}
+    ax = SimpleNamespace(
+        AXUIElementCreateApplication=lambda pid: "app",
+        AXUIElementCopyAttributeValue=lambda element, name, _: (0, values[(element, name)]),
+        AXValueGetValue=lambda value, kind, _: (True, value), kAXValueCGPointType=1, kAXValueCGSizeType=2)
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    monkeypatch.setitem(sys.modules, "HIServices", ax)
+    assert appManager.robloxTitleBarHeightMac() == expected
+
+
+def test_the_reader_is_rebuilt_when_the_screen_scale_changes(monkeypatch):
+    subject = reader()
+    monkeypatch.setattr(boostTracker, "getScreenData", lambda: {"display_type": "retina"}, raising=False)
+    assert subject.current()
+    monkeypatch.setattr(boostTracker, "getScreenData", lambda: {"display_type": "built-in"})
+    assert not subject.current()
+
+    built, rebuilt = [], threading.Event()
+
+    class OldReader(FakeReader):
+        def current(self):
+            return False
+
+    def make():
+        built.append(1)
+        if len(built) > 1:
+            rebuilt.set()
+        return OldReader()
+
+    monkeypatch.setattr(boostTracker, "READ_SECONDS", 0.01)
+    tracker = BoostTracker(makeReader=make)
+    tracker.start()
+    try:
+        assert rebuilt.wait(3)
+    finally:
+        tracker.stop()
+
+
+def test_a_reader_that_cannot_start_is_reported_and_start_works_again():
+    attempts = []
+
+    def make():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise OSError("missing bitmap")
+        return FakeReader()
+
+    tracker = BoostTracker(makeReader=make)
+    tracker.start()
+    tracker._thread.join(5)
+    status = tracker.status()
+    assert not status["running"] and "missing bitmap" in status["reason"]
+    assert tracker.start()["message"] == "Boost Tracker started."
+    tracker.stop()
+
+
+def webFile(name):
+    return (TESTS.parent / "src" / "webapp" / name).read_text(encoding="utf-8")
+
+
+def test_the_window_can_reopen_the_main_one():
+    assert 'id="boost-full"' in webFile("boost.html")
+    assert "eel.openFullWindow()" in webFile("scripts/boost.js")
+
+
+def test_the_window_script_runs_on_old_safari():
+    script = webFile("scripts/boost.js")
+    for newer in ("replaceChildren", "?.", "??", "replaceAll", ".at("):
+        assert newer not in script, newer

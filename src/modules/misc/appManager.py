@@ -436,6 +436,51 @@ def robloxWindowVisibleMac():
     """False when there is no game window to capture, such as a minimized or hidden Roblox."""
     return _findWindowMac("roblox roblox") is not None
 
+def robloxTitleBarHeight():
+    """Points of title bar at the top of the bounds getWindowSize gives for Roblox."""
+    # Windows bounds are the client area, which never includes it
+    return robloxTitleBarHeightMac() if sys.platform == "darwin" else 0
+
+def robloxTitleBarHeightMac():
+    """0 when Roblox is fullscreen or can't be asked. Only reads; the window is left as it is."""
+    import Quartz
+    try:
+        import HIServices as AX
+    except ImportError:
+        try:
+            import ApplicationServices as AX
+        except ImportError:
+            return 0
+
+    def attribute(element, name):
+        err, value = AX.AXUIElementCopyAttributeValue(element, name, None)
+        return value if err == 0 else None
+
+    def unpack(element, name, kind):
+        value = attribute(element, name)
+        if value is None:
+            return None
+        ok, result = AX.AXValueGetValue(value, kind, None)
+        return result if ok else None
+
+    for win in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListExcludeDesktopElements | Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID):
+        if f'{win.get(Quartz.kCGWindowOwnerName, "")} {win.get(Quartz.kCGWindowName, "")}'.strip() != "Roblox Roblox":
+            continue
+        windows = attribute(AX.AXUIElementCreateApplication(win[Quartz.kCGWindowOwnerPID]), "AXWindows")
+        if not windows or attribute(windows[0], "AXFullScreen") is not False:
+            return 0
+        closeButton = attribute(windows[0], "AXCloseButton")
+        if closeButton is None:
+            return 0
+        window = unpack(windows[0], "AXPosition", AX.kAXValueCGPointType)
+        button = unpack(closeButton, "AXPosition", AX.kAXValueCGPointType)
+        size = unpack(closeButton, "AXSize", AX.kAXValueCGSizeType)
+        if window is None or button is None or size is None:
+            return 0
+        # the close button sits centred in the title bar
+        return int(round(2 * (button.y - window.y) + size.height))
+    return 0
+
 def enterRobloxFullscreen():
     """Make a windowed Roblox fullscreen so its title bar is gone and screen coordinates start at the top of the game."""
     import Quartz

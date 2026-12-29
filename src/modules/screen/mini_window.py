@@ -28,6 +28,8 @@ WIDTH, HEIGHT = 340, 232  # CSS pixels: the width mini.html is laid out for, and
 _mac_helper = None
 _tracker_helper = None
 _tracker_opened = False
+_tracker_on_top = False
+_tracker_pin_lock = threading.Lock()
 _on_top = False
 _height = HEIGHT  # the page's content height, from fit_height
 _last_fit = (None, 0.0)  # the last measurements acted on, and when
@@ -234,8 +236,9 @@ def _send_mac_helper(line, helper=None):
 
 def open_tracker(url, on_top, browser=None, command=None, page_open=False):
     """Open the Boost Tracker window, or bring it forward. page_open says a browser is already showing it."""
-    global _tracker_helper, _tracker_opened
+    global _tracker_helper, _tracker_opened, _tracker_on_top
     _tracker_opened = True
+    _tracker_on_top = on_top
     if sys.platform == "darwin":
         if _tracker_helper and _tracker_helper.poll() is None:
             _send_mac_helper("show", _tracker_helper)
@@ -268,8 +271,11 @@ def _pin_new_tracker():
     for _ in range(100):
         windows = _find_windows(TRACKER_TITLE)
         if windows:
-            for hwnd in windows:
-                _set_topmost(hwnd, True)
+            # asked now: the macro may have started while the window was opening
+            with _tracker_pin_lock:
+                if _tracker_on_top:
+                    for hwnd in windows:
+                        _set_topmost(hwnd, True)
             return
         time.sleep(0.1)
 
@@ -279,12 +285,15 @@ def tracker_opened():
 
 
 def set_tracker_on_top(on_top):
-    if sys.platform == "darwin":
-        if _tracker_helper:
-            _send_mac_helper("top 1" if on_top else "top 0", _tracker_helper)
-    elif sys.platform == "win32":
-        for hwnd in _find_windows(TRACKER_TITLE):
-            _set_topmost(hwnd, on_top)
+    global _tracker_on_top
+    with _tracker_pin_lock:
+        _tracker_on_top = on_top
+        if sys.platform == "darwin":
+            if _tracker_helper:
+                _send_mac_helper("top 1" if on_top else "top 0", _tracker_helper)
+        elif sys.platform == "win32":
+            for hwnd in _find_windows(TRACKER_TITLE):
+                _set_topmost(hwnd, on_top)
 
 
 def set_on_top(on_top):

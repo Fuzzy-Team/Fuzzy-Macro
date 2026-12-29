@@ -998,7 +998,7 @@ async function refreshBoostTrackerStatus() {
     showToolRunning("boost-tracker-", status.running);
     const count = status.buffs.length;
     document.getElementById("boost-tracker-message").textContent =
-      status.state === "off" ? "Off"
+      status.state === "off" ? status.reason || "Off"
         : status.state === "starting" ? "Starting…"
           : status.state === "unreadable" ? `Can't read the buff bar. ${status.reason}`
             : `Reading. ${count} tracked buff${count === 1 ? "" : "s"} up.`;
