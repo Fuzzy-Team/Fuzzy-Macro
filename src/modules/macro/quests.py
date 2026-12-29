@@ -410,9 +410,17 @@ class QuestMixin:
         if not is_stopped():
             self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
 
+    def doesBeesmasQuests(self):
+        """Whether the givers' Beesmas quests are worked on: Beesmas is on and "Do Beesmas Quests" is too."""
+        return self.beesmasOn() and not self.leavesBeesmasQuests()
+
+    def leavesBeesmasQuests(self):
+        """Whether givers can hold a Beesmas quest that is left to the player."""
+        return self.beesmasOn() and not self.setdat.get("quest_beesmas", True)
+
     def onlyBeesmasQuests(self, questGiver):
         """Whether this giver's normal quests are left alone. Polar Bear's are always done."""
-        return bool(self.setdat.get("quest_only_beesmas")) and self.beesmasOn() and questGiver != "polar bear"
+        return bool(self.setdat.get("quest_only_beesmas")) and self.doesBeesmasQuests() and questGiver != "polar bear"
 
     def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True, ocrCache=None, beesmas=None):
         """The rows left in the giver's quests: [] when one is ready to hand in, None when none was found.
@@ -421,8 +429,12 @@ class QuestMixin:
         """
         live = questScreens is None
         cards = self.questCards.setdefault(questGiver, {})  # is the Beesmas one -> rows left, or None when it isn't there
-        wanted = [False, True] if self.beesmasOn() else [False]
+        wanted = [False, True]
         previous = self.questObservations.get(questGiver)
+        if not self.doesBeesmasQuests():
+            cards.pop(True, None)
+            wanted = [False]
+            previous = [row for row in previous or [] if row["title"] not in BEESMAS_QUESTS] or None
         if self.onlyBeesmasQuests(questGiver):
             cards.pop(False, None)
             wanted = [True]
@@ -481,7 +493,9 @@ class QuestMixin:
             self.questCards.pop(questGiver, None)
             self.findQuest(questGiver, logDetection=False)
             cards = self.questCards.get(questGiver, {})
-            if is_stopped() or cards == before or all(cards.values()):
+            # A Beesmas quest that is left alone can take a talk without changing what is read here
+            unchanged = cards == before and not self.leavesBeesmasQuests()
+            if is_stopped() or unchanged or all(cards.values()):
                 break
             before = cards
             self.keyboard.press("e")
@@ -2267,6 +2281,8 @@ class QuestMixin:
 
     def giveHandIn(self, questGiver):
         """Press Yes on a hand-in box when the player allows quests to take items."""
+        if self.leavesBeesmasQuests():
+            return False  # the box doesn't say which quest is asking, and a Yes can't be undone
         # "Bears" only: Onett and the bees never get the player's items
         if not (self.setdat.get("quest_give_items") and questGiver.endswith("bear") and self.acceptHandIn(questGiver)):
             return False
@@ -2293,6 +2309,8 @@ class QuestMixin:
         if self.giveHandIn(questGiver) or not self.declineHandIn(questGiver):
             return False
         self.declinedThisVisit = True
+        if self.leavesBeesmasQuests():
+            return False  # it can be the Beesmas quest asking, so talk on for the normal one
         # A quest already left to the player asks again on every talk, and the other one still carries on
         return float("inf") not in (self.questSetAside.get((questGiver, card)) for card in (False, True))
 
@@ -2348,6 +2366,7 @@ class QuestMixin:
         seen_key = f"{questGiver.replace(' ', '_')}_quest_seen"
         # Read before the log is, which remembers whatever quest it finds
         seenBefore = self.getTiming(seen_key) if questGiver in ["brown bear", "black bear"] else None
+        # With Beesmas quests left alone, the giver still has them, and one can take up the talk
         settled = not self.beesmasOn() or self.talkUntilQuestsSettled(questGiver)
         if settled and is_stopped(): return
         resetAfterTalking()
