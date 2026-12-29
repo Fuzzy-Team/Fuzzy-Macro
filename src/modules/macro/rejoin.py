@@ -582,13 +582,16 @@ class RejoinMixin:
                     invalidServerLinks.add(psLink)
                     self.logger.webhook("", f"Invalid {serverKey.replace('_', ' ')}; trying the next server.", "red", "screen", ping_category="ping_critical_errors")
                     continue
-                if placeId != str(MAIN_GAME_PLACE_ID) and deeplink.startswith("roblox://navigation/share_links"):
+                onLinux = sys.platform.startswith("linux")
+                if (onLinux or placeId != str(MAIN_GAME_PLACE_ID)) and deeplink.startswith("roblox://navigation/share_links"):
                     # A share link always opens the main game, so the macro would gather there thinking it was in the Hive Hub.
+                    # Sober only opens the Roblox home page for one.
                     if self.skipServer is not None:
                         self.skipServer.value = 0
                     invalidServerLinks.add(psLink)
                     shareLinkSkipped = True
-                    self.logger.webhook("", f"The {serverKey.replace('_', ' ')} is a share link, which can't open the Hive Hub. Open it in a browser and paste the full link it changes to. Trying the next server.", "orange")
+                    reason = "does not work on Linux" if onLinux else "can't open the Hive Hub"
+                    self.logger.webhook("", f"The {serverKey.replace('_', ' ')} is a share link, which {reason}. Open it in a browser and paste the full link it changes to. Trying the next server.", "orange")
                     continue
                 privateLinkTried = True
             elif serverId:
@@ -641,8 +644,6 @@ class RejoinMixin:
             # Joins from a closed Roblox have taken up to 43 seconds on Windows, and a slow Mac took
             # longer than 36 seconds.
             loadTimeout = 60 if sys.platform == "darwin" else 90
-            # Sober starts on the home screen for a share link and joins from there. Other links skip it.
-            homeTimeout = 45 if sys.platform.startswith("linux") and "share_links" in deeplink else 5
             while not is_stopped() and time.time() - loadStartTime < loadTimeout and not watchedLoad.is_set():
                 if joinPS and self.skipServer is not None and self.skipServer.value == 1:
                     self.skipServer.value = 0
@@ -721,7 +722,7 @@ class RejoinMixin:
                         self.logger.webhook("", "Not logged into the Roblox app. Please sign in to continue rejoining via deeplink.", "red", "screen", ping_category="ping_disconnects")
                         rejoinSuccess = False
                         break
-                    if robloxOpenTime and time.time() - robloxOpenTime > homeTimeout:
+                    if robloxOpenTime and time.time() - robloxOpenTime > 5:
                         if self._robloxHomeShowing():
                             self.logger.webhook("","Roblox Home Page is open","brown","screen")
                             rejoinSuccess = False

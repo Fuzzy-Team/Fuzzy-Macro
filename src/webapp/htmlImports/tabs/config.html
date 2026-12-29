@@ -114,7 +114,7 @@
             triggerFunction: `${saveGeneralTriggerFunction}; updateDependentFields()`,
           },
         },
-        settingTextbox("private_server_link", "Private Server Link (Optional)", "The link of a private server for the macro to join.<br>If left blank, the macro will join a public server instead", "string", undefined, saveGeneralTriggerFunction),
+        settingTextbox("private_server_link", "Private Server Link (Optional)", "The link of a private server for the macro to join.<br>If left blank, the macro will join a public server instead.<br>Share links don't work on Linux: open the share link in a browser and paste the full link it changes to", "string", undefined, saveGeneralTriggerFunction),
         settingCheckbox("hive_hub_private_server", "Use Private Server for Hive Hub", "When travelling to Hive Hub, join through the configured private server link using the Hive Hub game ID. Share links can't open the Hive Hub: open the share link in a browser and paste the full link it changes to. If disabled, Hive Hub uses a public server.", saveGeneralTriggerFunction),
         {
           id: "manage-fallback-private-servers-button",
