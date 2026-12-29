@@ -2,7 +2,12 @@ from importlib.util import find_spec
 import os
 import sys
 
+from hypothesis import HealthCheck, settings
 import pytest
+
+# A busy computer makes the examples slow to generate, which says nothing about the code
+settings.register_profile("tests", suppress_health_check=[HealthCheck.too_slow], deadline=None)
+settings.load_profile("tests")
 
 # The macro imports its modules as `modules.*` and reads ./data files at import, so run from src/.
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")

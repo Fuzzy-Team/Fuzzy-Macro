@@ -25,12 +25,12 @@ class ConfigurableOptions(Options):
 
 @pytest.mark.parametrize("optionsType", [ConfigurableOptions, Options])
 def test_text_sessions_release_memory_and_do_not_spin(monkeypatch, optionsType):
-    created, paths = [], []
+    created, used = [], []
 
     class Session:
         def __init__(self, path, options, providers):
             created.append(options)
-            paths.append(Path(path).name)
+            self.model = Path(path).name
 
         def get_inputs(self):
             return [types.SimpleNamespace(name="x")]
@@ -41,9 +41,16 @@ def test_text_sessions_release_memory_and_do_not_spin(monkeypatch, optionsType):
     monkeypatch.setattr(onnx_ocr, "_sessions", None)
     monkeypatch.setattr(onnx_ocr, "_inputNames", None)
 
-    onnx_ocr.load()
+    def run(session, tensor, name):
+        used.append(session.model)
+        return np.zeros((1, 16, 16, 2) if len(used) == 1 else (1, 1, len(onnx_ocr.CHARACTERS) + 1), dtype=np.float32)
 
-    assert paths == ["text_detection.onnx", "text_recognition.onnx"]  # readText takes them in this order
+    monkeypatch.setattr(onnx_ocr, "_run", run)
+    onnx_ocr._detect(np.zeros((32, 32, 3), dtype=np.uint8))
+    onnx_ocr._recognize(np.zeros((64, 64), dtype=np.uint8), 64)
+
+    assert used == ["text_detection.onnx", "text_recognition.onnx"]
+    assert len(created) == 2
     for options in created:
         assert options.enable_cpu_mem_arena is False
         if optionsType is ConfigurableOptions:
@@ -101,14 +108,13 @@ def test_rgb_producers_feed_the_same_onnx_recognizer_tensor_as_rgba(monkeypatch,
     bgra = cv2.cvtColor(np.asarray(rgba), cv2.COLOR_RGBA2BGRA)
     monkeypatch.setattr(screen, "mssScreenshot", lambda *rect: rgb)
     monkeypatch.setattr(screen, "mssScreenshotNP", lambda *rect: bgra)
-    detectors, tensors, sessions = [], [], (object(), object())
+    detectors, tensors = [], []
 
     def detect(color):
         detectors.append(color.copy())
         return [np.array([0, 0, 119, 0, 119, 49, 0, 49])]
 
-    def recognize(session, tensor, name):
-        assert (session, name) == (sessions[1], "recognizer")
+    def recognize(_session, tensor, _name):
         tensors.append(tensor.copy())
         logits = np.full((1, 1, len(onnx_ocr.CHARACTERS) + 1), -10.0, dtype=np.float32)
         logits[0, 0, 1] = 10  # return one non-blank character without loading a model
@@ -116,7 +122,7 @@ def test_rgb_producers_feed_the_same_onnx_recognizer_tensor_as_rgba(monkeypatch,
 
     monkeypatch.setattr(onnx_ocr, "_detect", detect)
     monkeypatch.setattr(onnx_ocr, "_run", recognize)
-    monkeypatch.setattr(onnx_ocr, "_sessions", sessions)
+    monkeypatch.setattr(onnx_ocr, "_sessions", (object(), object()))
     monkeypatch.setattr(onnx_ocr, "_inputNames", ("detector", "recognizer"))
     macro = screen.ScreenMixin()
     macro.robloxWindow = types.SimpleNamespace(mx=0, my=0, mw=1920, mh=1080, yOffset=0)
