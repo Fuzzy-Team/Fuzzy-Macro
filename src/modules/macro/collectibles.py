@@ -1209,7 +1209,7 @@ class CollectiblesMixin:
             if is_stopped():
                 updateHourlyTime()
                 return
-            if re.fullmatch(r"(\d+:)?[0-5]?\d:[0-5]\d", timer.strip()): # a lost colon would give a wrong amount
+            if re.fullmatch(r"(\d+:[0-5]\d|[0-5]?\d):[0-5]\d", timer.strip()): # a lost colon or digit would give a wrong amount
                 craftTime = self.cdTextToSecs(timer, False)
             quantity = math.ceil(craftTime/(5*60))
             blenderData["collectTime"] = time.time() + craftTime

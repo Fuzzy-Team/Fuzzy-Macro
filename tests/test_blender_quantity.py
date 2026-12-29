@@ -41,6 +41,7 @@ def craft(monkeypatch, box, timer, stopAtTimer=False):
     ("", "4:59", "Crafted: Blue Extract x1, Ready in: 0:04:59", 299),
     ("", "1:14:59", "Crafted: Blue Extract x15, Ready in: 1:14:59", 4499),
     ("", "1:1459", UNREAD, 0),
+    ("", "1:4:59", UNREAD, 0),
     ("", "", UNREAD, 0),
 ])
 def test_an_unread_max_quantity_comes_from_the_crafting_timer(monkeypatch, box, timer, message, seconds):
