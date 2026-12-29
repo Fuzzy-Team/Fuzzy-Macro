@@ -982,27 +982,29 @@ class GatherMixin:
                                         "red", "screen", route_category="gathering")
 
                 try:
-                    if not self.died:
-                        pattern = gatherSession.run_cycle(gatherNameSpace, owner=self)
-                except Exception:
-                    # The handler around the whole gather stops the rest of it.
-                    self.keyboard.releaseMovement()
-                    raise
+                    try:
+                        if not self.died:
+                            pattern = gatherSession.run_cycle(gatherNameSpace, owner=self)
+                    except Exception:
+                        # The handler around the whole gather stops the rest of it.
+                        self.keyboard.releaseMovement()
+                        raise
 
-                # A Stump star that showed up during the pattern is tapped here, before any check can end the gather for it
-                if normalized_field == "stump" and self.stumpTapDue() and self.stampTap(normalized_field):
-                    self.useHotbar(tapping=True)
+                    # A Stump star that showed up during the pattern is tapped here, before any check can end the gather for it
+                    if normalized_field == "stump" and self.stumpTapDue() and self.stampTap(normalized_field):
+                        self.useHotbar(tapping=True)
 
-                #field drift compensation — AI patterns already manage sprinkler
-                # anchoring / idle patrol themselves, so skip the post-cycle nudge
-                # that would fight a continuous square walk around the sprinkler.
-                if fieldSetting["field_drift_compensation"] and pattern not in aiPatternLabels and not self.died:
-                    self.fieldDriftCompensation.run(startLocationDimensions.get(normalized_field))
+                    #field drift compensation — AI patterns already manage sprinkler
+                    # anchoring / idle patrol themselves, so skip the post-cycle nudge
+                    # that would fight a continuous square walk around the sprinkler.
+                    if fieldSetting["field_drift_compensation"] and pattern not in aiPatternLabels and not self.died:
+                        self.fieldDriftCompensation.run(startLocationDimensions.get(normalized_field))
 
-                #cycle ends
-                mouse.mouseUp()
-                if not isSproutGather:
-                    self.hourlyReport.addHourlyStat("gathering_time", time.time()-patternStartTime)
+                    #cycle ends
+                    mouse.mouseUp()
+                finally:
+                    if not isSproutGather:
+                        self.hourlyReport.addHourlyStat("gathering_time", time.time()-patternStartTime)
                 gatherTime = self.convertSecsToMinsAndSecs(getGatherTime())
 
                 if badgeMenuKeptOpen and quest_check_due(self.setdat, time.time() - lastBadgeCheck):
