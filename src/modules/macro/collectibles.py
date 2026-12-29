@@ -523,7 +523,10 @@ class CollectiblesMixin:
             if reached: break
             self.logger.webhook("", "Failed to reach sticker printer", "orange", "screen")
             self.reset(convert=False)
-        else: return
+        else:
+            self.leaveUnreached("sticker_printer")
+            return
+        self.collectBackedOff = None
 
         if is_stopped():
             return
@@ -586,6 +589,20 @@ class CollectiblesMixin:
         time.sleep(1)
         self.toggleInventory("close")
 
+    def leaveUnreached(self, objective):
+        """Wait half an hour, or the item's own cooldown if shorter, before going back to one that wasn't reached."""
+        # Sticker Stack's cooldown is not in collectCooldowns; it has a retry time of its own.
+        wait = 30*60 if objective == "sticker_stack" else min(30*60, self.collectCooldowns.get(objective, 0))
+        if not wait or is_stopped():
+            return
+        displayName = objective.replace("_", " ").title()
+        self.logger.webhook("", f"Leaving {displayName} for {wait // 60} minutes", "orange")
+        if objective == "sticker_stack":
+            self.stickerStackRetryAt = time.time() + wait
+        else:
+            self.saveTiming(objective, remaining=wait)
+        self.collectBackedOff = objective
+
     def collect(self, objective):
         self.set_task_status(objective, activity=objective)
         reached = None
@@ -632,8 +649,10 @@ class CollectiblesMixin:
                     reached = self.isBesideE(objectiveData[0])
                 if not reached:
                     self.logger.webhook("", "Failed to reach Honey Storm summon point", "orange", "screen")
+                    self.leaveUnreached(objective)
                     updateHourlyTime()
                     return
+                self.collectBackedOff = None
                 if "(" in reached and ":" in reached:
                     cooldownSeconds = objectiveData[2]
                     cd = self.cdTextToSecs(reached, True, cooldownSeconds)
@@ -722,6 +741,8 @@ class CollectiblesMixin:
             elif objective == "wreath" and not is_stopped():
                 self.saveTiming(objective) # or the next full backpack goes straight back
                 self.collectBackedOff = objective
+            else:
+                self.leaveUnreached(objective)
             updateHourlyTime()
             return
         # Only a trip that arrives clears this: a Reset runs collect again within the same task, and that try can fail too.
