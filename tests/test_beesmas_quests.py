@@ -383,6 +383,35 @@ def test_beesmas_quests_are_left_alone_out_of_season(monkeypatch):
     assert macro.findQuest("polar bear", questScreens=[object()]) == ["kill_2_ant", "gather_pumpkin"]
 
 
+@pytest.mark.parametrize("screens", [None, [object()]])
+def test_beesmas_quests_can_be_switched_off(screens):
+    macro = twoCards(["kill_2_ant"], ["gather_pumpkin"])
+    assert macro.findQuest("honey bee") == ["kill_2_ant", "gather_pumpkin"]  # on unless switched off
+    macro.setdat.update(quest_beesmas=False, quest_only_beesmas=True)
+    assert not macro.onlyBeesmasQuests("honey bee")
+    assert macro.findQuest("honey bee", questScreens=screens) == ["kill_2_ant"]  # the one read before is dropped too
+    assert {row["title"] for row in macro.questObservations["honey bee"]} == {"polar bear: beetle brew"}
+
+
+def test_the_normal_quest_is_still_asked_for_when_the_beesmas_one_took_the_talk(monkeypatch):
+    monkeypatch.setattr(quests, "sleep", lambda seconds: None)
+    monkeypatch.setattr(quests, "is_stopped", lambda: False)
+    macro = twoCards(None, ["gather_pumpkin"])
+    macro.setdat["quest_beesmas"] = False
+    normalQuest = twoCards(["kill_2_ant"], ["gather_pumpkin"]).readQuestCard
+    presses = []
+    macro.goToQuestGiver = lambda giver, reason: True
+    macro.giveHandIn = macro.declineHandIn = lambda giver: False
+    macro.clickdialog, macro.reset = lambda: True, lambda **kwargs: None
+
+    def press(key):
+        presses.append(key)
+        if len(presses) == 3:  # two for the first talk
+            macro.readQuestCard = normalQuest
+    macro.keyboard = SimpleNamespace(press=press)
+    assert macro.getNewQuest("honey bee", False) == ["kill_2_ant"]
+
+
 @pytest.mark.parametrize("scale", [1, 2])
 def test_a_normal_log_does_not_grow_into_title_green_world(scale):
     log = np.zeros((200 * scale, 300 * scale, 3), np.uint8)
@@ -455,6 +484,31 @@ def test_a_declined_hand_in_leaves_only_the_quest_that_asked(visited, normal, be
     assert macro.setAsideDeclinedQuest("polar bear") == left
     # The same quest asks again on every talk, which no longer ends the visit
     assert macro.handInDeclined("polar bear") is (left is None)
+
+
+@pytest.mark.parametrize("normal", [None, []])
+@pytest.mark.parametrize("talks", [2, 3, 5, 99])
+def test_a_beesmas_quest_left_alone_that_asks_for_items_does_not_end_the_visit(visited, normal, talks):
+    """It asks on every talk, and the giver's normal quest only comes up after some of them."""
+    macro, _, _ = visited(["kill_2_ant"], [])
+    presses = []
+    macro.setdat["quest_beesmas"] = False
+    macro.questCards.clear()
+
+    def readQuestCard(*_args):
+        left = ["kill_2_ant"] if len(presses) >= talks else normal
+        if left is not None:
+            macro.recordQuestObjectives("polar bear", "polar bear: beetle brew", ["kill_2_ant"],
+                                        ["incomplete" if left else "complete"])
+        return left
+    macro.readQuestCard = readQuestCard
+    macro.declineHandIn = lambda giver: True
+    macro.keyboard = SimpleNamespace(press=presses.append)
+    result = macro.getNewQuest("polar bear", normal == [])
+    if talks < 99:
+        assert result == ["kill_2_ant"]
+    else:  # a finished one that is never taken is what asked, or can't be handed in
+        assert result == (quests.HAND_IN_DECLINED if normal == [] else None)
 
 
 def test_a_quest_that_is_not_in_the_list_is_searched_for_again_only_after_a_talk():

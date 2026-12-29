@@ -38,6 +38,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'honey_bee_quest_gather_interrupt': False,
  'bucko_bee_quest_gather_interrupt': False,
  'riley_bee_quest_gather_interrupt': False,
+ 'quest_beesmas': True,
  'quest_only_beesmas': False,
  'quest_goo': True,
  'quest_feed_bees': True,
@@ -542,6 +543,7 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'inactive_honey_reset': True,
  'inactive_honey_timeout': 30,
  'full_bag_timeout': 0,
+ 'full_bag_wait': 0,
  'blocked_walk_check': False,
  'pause_when_unfocused': False,
  'pause_when_unfocused_limit': 10,
@@ -931,8 +933,11 @@ DEFAULT_AI_PATTERN_PRESETS = {
 
 
 def hotbar_slot_for(settings, item):
-    """The hotbar slot (1-7) the user set this item in on the Hotbar tab, or 0 if there is none."""
+    """The hotbar slot (1-7) the user set this item in on the Hotbar tab, or 0 if there is none.
+    The sprinkler's slot never counts, because gathering places the sprinkler from it."""
     for slot in range(1, 8):
+        if str(settings.get("sprinkler_slot", 1)) == str(slot):
+            continue
         if settings.get(f"hotbar{slot}_item") == str(item).lower() and not settings.get(f"hotbar{slot}_from_inventory"):
             return slot
     return 0

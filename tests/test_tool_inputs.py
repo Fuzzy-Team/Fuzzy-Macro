@@ -127,7 +127,7 @@ CALCULATORS = """
 for (const id of ["start-level", "end-level", "bonus", "bee-count", "warning", "total-bond", "total-treats-label", "total-treats",
                   "total-cost-one", "total-cost-bees-label", "total-cost-bees", "breakdown-cost-bees-label", "breakdown"])
   element(`bond-calc-${id}`);
-for (const id of ["next-price", "next-price-unit", "custom-amount", "budget", "budget-unit", "warning", "presets-breakdown"])
+for (const id of ["next-price", "next-price-unit", "custom-amount", "budget", "budget-unit", "warning", "max", "max-cost", "presets-breakdown"])
   element(`ticket-calc-${id}`);
 const box = (id) => elements.get(id);
 const listeners = {};

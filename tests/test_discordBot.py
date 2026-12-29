@@ -202,6 +202,26 @@ def test_tasklist_keeps_priority_order_and_current_next_markers(tasklist_reply):
     ]
 
 
+def test_tasklist_shows_a_gather_with_its_own_place_in_the_order(tasklist_reply):
+    settings = {
+        "task_priority_order": ["slot:2", "collect_wealth_clock", "gather_rose", "slot:1", "slot:9"],
+        "fields": ["rose", "clover", "rose"],
+        "fields_enabled": [True, False, True],
+        "wealth_clock": True,
+    }
+    assert tasklist_reply(settings).description.splitlines() == [
+        "⏭️ 1. Gather: Rose", "• 2. Collect: Wealth Clock", "• 3. Gather: Rose"]
+
+    # either Rose entry may be running, and different tasks follow them
+    embed = tasklist_reply(settings, current="gather_rose")
+    assert embed.description.splitlines() == ["🟢 1. Gather: Rose", "• 2. Collect: Wealth Clock", "🟢 3. Gather: Rose"]
+    assert {field.name: field.value for field in embed.fields}["Next"] == "Unknown"
+
+    # with that entry off, the field runs at its own place instead
+    settings["fields_enabled"][2] = False
+    assert tasklist_reply(settings).description.splitlines() == ["⏭️ 1. Collect: Wealth Clock", "• 2. Gather: Rose"]
+
+
 @pytest.mark.parametrize(("mode", "order", "expected"), [
     ("quest", ["gather_rose", "quest_science_bear", "quest_brown_bear"], "Quest: Science Bear"),
     ("quest", ["gather_rose"], "Quest: Science Bear"),
@@ -463,6 +483,38 @@ def test_removing_a_slot_is_refused_if_it_moved_or_too_few_would_be_left(profile
     with pytest.raises(settingsManager.MacroProfileError):
         settingsManager.removeGatherEntry(0, "clover")
     assert settingsManager.loadSettings()["fields"] == ["clover", "bamboo", "rose"]
+
+
+def test_a_slot_shown_for_another_profile_is_left_alone(profile):
+    settingsManager.saveProfileSetting("fields", ["rose", "clover", "bamboo", "rose"])
+    for change in (lambda: settingsManager.removeGatherEntry(0, "rose", "another"),
+                   lambda: settingsManager.moveGatherEntry(0, "rose", 1, "another")):
+        with pytest.raises(settingsManager.MacroProfileError):
+            change()
+    assert settingsManager.loadSettings()["fields"] == ["rose", "clover", "bamboo", "rose"]
+    assert settingsManager.removeGatherEntry(0, "rose", settingsManager.getCurrentProfile()) == 3
+
+
+def test_moving_and_removing_a_slot_takes_everything_saved_for_it_along(profile):
+    settingsManager.saveProfileSetting("fields", ["rose", "clover", "rose", "bamboo"])
+    settingsManager.saveProfileSetting("fields_enabled", [True, False, False, True])
+    settingsManager.saveProfileSetting("task_priority_order", ["slot:2", "collect_wealth_clock", "gather_rose", "slot:0"])
+    settingsManager.updateGatherEntrySetting(2, "rose", "mins", 77)
+    with pytest.raises(settingsManager.MacroProfileError):
+        settingsManager.moveGatherEntry(2, "clover", 0)
+    with pytest.raises(settingsManager.MacroProfileError):
+        settingsManager.moveGatherEntry(2, "rose", 4)
+    assert settingsManager.moveGatherEntry(2, "rose", 0) == 4
+    saved = settingsManager.loadSettings()
+    assert saved["fields"] == ["rose", "rose", "clover", "bamboo"]
+    assert saved["fields_enabled"] == [False, True, False, True]
+    assert saved["task_priority_order"] == ["slot:0", "collect_wealth_clock", "gather_rose", "slot:1"]
+    # it still gets its edit back after visiting another field
+    settingsManager.setGatherEntryField(0, "clover")
+    settingsManager.setGatherEntryField(0, "rose")
+    assert settingsManager.loadGatherEntry(0)["mins"] == 77
+    settingsManager.removeGatherEntry(0, "rose")
+    assert settingsManager.loadSettings()["task_priority_order"] == ["collect_wealth_clock", "gather_rose", "slot:0"]
 
 
 @pytest.mark.parametrize("remembered", ["[None]", "[{'clover': None}]", "[3]", "{'rose': 1}", "[{}]"])
@@ -1318,6 +1370,23 @@ def test_movetask_moves_a_task_among_the_enabled_ones(discord_app, task, positio
     order = settingsManager.loadAllSettings()["task_priority_order"]
     assert [t for t in order if t in before] == (expected or before)
     assert [t for t in order if t not in before] == others
+
+
+@pytest.mark.parametrize("task, position, expected", [
+    ("slot:2", 3, ["slot:1", "collect_wealth_clock", "gather_rose", "slot:2"]),
+    ("gather_rose", 1, ["slot:1", "gather_rose", "slot:2", "collect_wealth_clock"]),
+    ("Collect: Wealth Clock", 1, ["slot:1", "collect_wealth_clock", "slot:2", "gather_rose"]),
+    ("slot:1", 1, None),  # that gather is off
+])
+def test_movetask_keeps_every_gather_with_its_own_place(discord_app, task, position, expected):
+    before = ["slot:1", "slot:2", "collect_wealth_clock", "gather_rose"]
+    saved = {"fields": ["rose", "clover", "rose"], "fields_enabled": [True, False, True],
+             "wealth_clock": True, "task_priority_order": before}
+    for key, value in saved.items():
+        settingsManager.saveGeneralSetting(key, value)
+    discord_app.command("movetask", task, position)
+    order = settingsManager.loadAllSettings()["task_priority_order"]
+    assert [t for t in order if t in before] == (expected or before)
 
 
 def test_movetask_says_when_the_order_was_not_saved(discord_app, monkeypatch):
@@ -2189,6 +2258,219 @@ def test_a_discord_stop_on_a_started_macro_stops_it_as_before(discordStop, state
     assert discordStop.queue.empty()
 
 
+# ------------------------------- Start again / Dismiss under a stop alert -------------------------------
+
+STOP_ALERT = "Macro stopped after 6 rapid crashes. Check the error log before starting again."
+
+
+def stopAlertMessage(marker=None):
+    """What the logger queues for the bot when the app sends a stop alert, as log._send_discord_bot builds it.
+    `marker` is the bot-only key the app adds to ask for buttons."""
+    data = {"channel_id": "123", "title": "", "desc": STOP_ALERT, "time": "10:00:00", "color": "FF0000", "imagePath": None,
+            "ping_user_id": None, "time_format": 24, "fields": None, "fallback_webhook": MAIN_WEBHOOK}
+    data.update(marker or {})
+    return data
+
+
+@pytest.fixture
+def stopAlertBots(monkeypatch):
+    """`make()` builds the bot's real message loop and commands without a Discord connection. Its channel
+    records what is posted to it, or raises `error` instead."""
+    from modules.discord_bot import discordBot as module
+
+    def make(style="slash", error=None):
+        class Channel:
+            def __init__(self):
+                self.posted, self.message = [], SimpleNamespace(edit=AsyncMock())
+
+            async def send(self, **kwargs):
+                if error is not None:
+                    raise error
+                self.posted.append(kwargs)
+                return self.message
+
+        def run(self, *args, **kwargs):
+            bots.append(self)
+            # on_ready starts the loops; take the message loop out of its closure instead of logging in
+            loops.extend(cell.cell_contents for cell in self.on_ready.__closure__
+                         if getattr(cell.cell_contents, "__name__", "") == "process_discord_messages")
+
+        class Idle(BaseException):
+            """The message loop never returns, so it ends here when it goes back to sleep with nothing queued."""
+
+        async def sleep(delay):
+            if queue.empty():
+                raise Idle
+
+        async def drain():
+            monkeypatch.setattr(asyncio, "sleep", sleep)
+            with pytest.raises(Idle):
+                await loops[0]()
+
+        def post(data):
+            """Queue one message for the bot and run its loop until that message has been handled."""
+            queue.put(data)
+            asyncio.run(drain())
+            assert queue.empty()
+            return channel.posted[-1] if channel.posted else None
+
+        def start():
+            """/start as the command handler runs it."""
+            response = SimpleNamespace(send_message=AsyncMock())
+
+            async def appTookTheRequest(delay):  # /start's outcome poll ends once the app has started the macro
+                state.value = 2
+            monkeypatch.setattr(asyncio, "sleep", appTookTheRequest)
+            asyncio.run(bots[0].tree.get_command("start").callback(SimpleNamespace(user=SimpleNamespace(id=1), edit_original_response=AsyncMock(), response=response)))
+            return response.send_message.await_args.args[0]
+
+        loops, queue, channel, bots = [], Queue(), Channel(), []
+        state = SimpleNamespace(value=3)
+        monkeypatch.setattr(module, "_patch_discord_response_footers", lambda _response_class: None)
+        monkeypatch.setattr(module.commands.Bot, "run", run)
+        monkeypatch.setattr(module.commands.Bot, "get_channel", lambda self, channelId: channel)
+        module.discordBot("offline", run=state, status=SimpleNamespace(value=""), skipTask=None, discord_message_queue=queue, command_style=style)
+        return SimpleNamespace(post=post, run=state, channel=channel, start=start)
+
+    yield SimpleNamespace(make=make)
+
+
+def pressStopAlertButton(monkeypatch, view, index, user_id, allowed, started=None):
+    """Press the view's button at index as this user; `allowed` is the Macro Control permission list."""
+    from modules.discord_bot import discordBot as module
+
+    interaction = SimpleNamespace(user=SimpleNamespace(id=user_id), edit_original_response=AsyncMock(), response=SimpleNamespace(
+        edit_message=AsyncMock(), send_message=AsyncMock(), is_done=lambda: False))
+    monkeypatch.setattr(module, "get_cached_settings", lambda: {"discord_permission_macro_control_ids": allowed})
+
+    if started is not None:
+        async def appTookTheRequest(delay):  # /start's outcome poll ends once the app has started the macro
+            started.value = 2
+        monkeypatch.setattr(asyncio, "sleep", appTookTheRequest)
+    asyncio.run(view.children[index].callback(interaction))
+    return interaction
+
+
+@pytest.mark.parametrize("marker", [{"_stopAlert": True}, {}], ids=["stop-alert", "any-other-alert"])
+def test_only_a_stop_alert_is_posted_with_start_again_and_dismiss_buttons(stopAlertBots, marker):
+    import discord
+
+    plain = stopAlertBots.make().post(stopAlertMessage())
+    posted = stopAlertBots.make().post(stopAlertMessage(marker))
+    assert posted["embed"].to_dict() == plain["embed"].to_dict(), "the alert's text changed"
+    assert posted["content"] == plain["content"]
+    if not marker:
+        assert "view" not in posted
+        return
+    buttons = posted["view"].children
+    assert [(b.label, b.style) for b in buttons] == [("Start again", discord.ButtonStyle.success), ("Dismiss", discord.ButtonStyle.secondary)]
+    assert "_stopAlert" not in str(posted["embed"].to_dict())
+
+
+def test_the_legacy_prefix_bot_posts_a_stop_alert_as_text_without_buttons(stopAlertBots):
+    posted = stopAlertBots.make(style="prefix").post(stopAlertMessage({"_stopAlert": True}))
+    assert posted is not None and "view" not in posted
+    assert posted["embed"].description.endswith(STOP_ALERT)
+
+
+def test_a_stop_alert_discord_refuses_is_still_copied_to_the_webhook_as_text(stopAlertBots, monkeypatch):
+    import discord
+    from modules.discord_bot import discordBot as module
+
+    copied = []
+    monkeypatch.setattr(module.logWebhook, "webhook", lambda *args: copied.append(args))
+    refusal = discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "Missing Access")
+    stopAlertBots.make(error=refusal).post(stopAlertMessage({"_stopAlert": True}))
+    assert [call[1:3] for call in copied] == [("", STOP_ALERT)], "the text did not go out by webhook"
+
+
+def test_only_macro_control_users_may_use_the_buttons(stopAlertBots, monkeypatch):
+    bot = stopAlertBots.make()
+    view = bot.post(stopAlertMessage({"_stopAlert": True}))["view"]
+
+    refused = pressStopAlertButton(monkeypatch, view, 0, user_id=1, allowed="2")
+    refused.response.send_message.assert_awaited_once()
+    assert "do not have permission" in refused.response.send_message.await_args.args[0]
+    refused.response.edit_message.assert_not_awaited()
+    assert bot.run.value == 3 and not view.answered, "a user without the Macro Control permission started the macro"
+
+    pressStopAlertButton(monkeypatch, view, 0, user_id=2, allowed="2", started=bot.run)
+    assert bot.run.value == 2
+
+
+@pytest.mark.parametrize("state, reply", [(3, "Starting Macro"), (2, "Macro is not fully stopped yet"), (0, "Macro is not fully stopped yet")],
+                         ids=["stopped", "running", "stopping"])
+def test_start_again_does_what_the_start_command_does(stopAlertBots, monkeypatch, state, reply):
+    bot = stopAlertBots.make()
+    bot.run.value = state
+    commandReply = bot.start()  # the real /start on the same state
+    afterCommand = bot.run.value
+    bot.run.value = state
+
+    view = bot.post(stopAlertMessage({"_stopAlert": True}))["view"]
+    pressed = pressStopAlertButton(monkeypatch, view, 0, user_id=1, allowed="", started=bot.run if state == 3 else None)
+    pressed.response.edit_message.assert_awaited_once_with(content=reply, view=None)
+    pressed.response.send_message.assert_not_awaited()
+    assert (reply, bot.run.value) == (commandReply, afterCommand), "the button and /start disagree"
+
+
+def test_dismiss_only_takes_the_buttons_off(stopAlertBots, monkeypatch):
+    bot = stopAlertBots.make()
+    view = bot.post(stopAlertMessage({"_stopAlert": True}))["view"]
+
+    pressed = pressStopAlertButton(monkeypatch, view, 1, user_id=1, allowed="")
+    pressed.response.edit_message.assert_awaited_once_with(view=None)
+    assert bot.run.value == 3
+
+
+def test_a_second_press_on_the_same_alert_is_ignored(stopAlertBots, monkeypatch):
+    bot = stopAlertBots.make()
+    view = bot.post(stopAlertMessage({"_stopAlert": True}))["view"]
+    pressStopAlertButton(monkeypatch, view, 0, user_id=1, allowed="", started=bot.run)  # Start again
+    assert bot.run.value == 2
+    bot.run.value = 3  # the macro stopped again meanwhile
+
+    for index in (0, 1):
+        again = pressStopAlertButton(monkeypatch, view, index, user_id=1, allowed="")
+        again.response.edit_message.assert_not_awaited()
+        assert "already used" in again.response.send_message.await_args.args[0]
+        assert bot.run.value == 3, "a second press started the macro"
+    bot.channel.message.edit.assert_not_awaited()
+
+
+def test_the_buttons_come_off_a_stop_alert_nobody_used_for_an_hour(stopAlertBots):
+    bot = stopAlertBots.make()
+    view = bot.post(stopAlertMessage({"_stopAlert": True}))["view"]
+    assert view.timeout == 3600
+
+    asyncio.run(view.on_timeout())
+    bot.channel.message.edit.assert_awaited_once_with(view=None)
+
+
+def test_the_stop_alerts_marker_reaches_the_bot_but_never_a_webhook():
+    """A webhook cannot carry buttons, so a stop alert sent by webhook is the same text as any other alert."""
+    from modules.logging.log import build_route_settings, log
+
+    text = stopAlertMessage()["desc"]
+    settings = {"discord_delivery_mode": "webhook", "webhook_link": MAIN_WEBHOOK}
+    sent = []
+    logger = log(Queue(), True, MAIN_WEBHOOK, False, routeSettings=build_route_settings(settings))
+    logger.webhookQueue.add_to_queue = sent.append
+    logger.webhook("", text, "red", ping_category="ping_critical_errors", extra={"_stopAlert": True})
+    assert [data["desc"] for data in sent] == [text]
+    assert not any(key.startswith("_stop") for data in sent for key in data)
+
+    settings = {"discord_delivery_mode": "discord_bot", "discord_bot_token": "token", "route_default": "123"}
+    botQueue = Queue()
+    logger = log(Queue(), False, "", False, discordMessageQueue=botQueue, enableDiscordBot=True, routeSettings=build_route_settings(settings))
+    logger.webhookQueue.add_to_queue = lambda data: pytest.fail("a bot message went out by webhook")
+    logger.webhook("", text, "red", ping_category="ping_critical_errors", extra={"_stopAlert": True})
+    botMessage = botQueue.get_nowait()
+    assert botMessage["_stopAlert"] is True and botMessage["desc"] == text, "the marker changed the alert's text"
+    assert "extra" not in botMessage, "the bot message carries the kwarg, not its keys"
+
+    logger.webhook("Macro Stopped", "Fuzzy Macro", "red", route_category="macro_status")  # an alert the app does not mark
+    assert "_stopAlert" not in botQueue.get_nowait()
 @pytest.mark.parametrize("typed", [6, 8])
 def test_a_text_answer_only_answers_the_question_it_names(monkeypatch, typed):
     from queue import Queue

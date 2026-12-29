@@ -442,7 +442,8 @@ def runApp(macroTarget):
         if macroProc and macroProc.is_alive():
             killProcess(macroProc)
             macroProc.join(timeout=2)
-        logger.webhook("", message, "red", ping_category="ping_critical_errors")
+        # Only the bot can add Start again / Dismiss buttons: it reads the marker. By webhook the alert is text, as before.
+        logger.webhook("", message, "red", ping_category="ping_critical_errors", extra={"_stopAlert": True})
         diagnostics.stop(reason)
         sessionWatch.end()
         macroProc = None
@@ -884,6 +885,7 @@ def runApp(macroTarget):
                     f"Stopped after {autoStopHours:g} hour{'s' if autoStopHours != 1 else ''}.",
                     "orange",
                     route_category="macro_status",
+                    extra={"_stopAlert": True},
                 )
                 run.value = 0
 
