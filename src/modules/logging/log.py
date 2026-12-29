@@ -599,7 +599,7 @@ class log:
             terminal.warn(f"No Discord channel is set for this message. Skipping message: {title} {desc}", key="no-route", every=3600)
             app_log.tell("Discord", "Some messages have no channel, so they were not sent. Pick one for them in Config.", "orange", every=3600)
 
-    def _send_discord_bot(self, channel_id, title, desc, time, color, imagePath=None, ping_user_id=None, time_format=None, fields=None, fallbackWebhook="", image=None, streamPin=None):
+    def _send_discord_bot(self, channel_id, title, desc, time, color, imagePath=None, ping_user_id=None, time_format=None, fields=None, fallbackWebhook="", image=None, streamPin=None, extra=None):
         # Checked before the snapshot so a dropped message does not leak its temp copy.
         if not self._bot_queue_ready():
             self._warn_bot_unavailable(title, desc)
@@ -618,6 +618,8 @@ class log:
             "fields": fields,
             "fallback_webhook": fallbackWebhook,
         }
+        # keys starting with "_" are read by the bot only: they say which buttons a message carries
+        data.update(extra or {})
         if streamPin:
             data["_streamGeneration"] = streamPin[1]
         if imageCopy != imagePath:
@@ -679,7 +681,7 @@ class log:
                 return picked
         return route, resolved_category, resolved_type
 
-    def _deliver(self, title, desc, color, imagePath=None, ping_category=None, route_category=None, time_format=None, allow_hourly_only_filter=True, fields=None, image=None, streamPin=None):
+    def _deliver(self, title, desc, color, imagePath=None, ping_category=None, route_category=None, time_format=None, allow_hourly_only_filter=True, fields=None, image=None, streamPin=None, extra=None):
         if allow_hourly_only_filter and self.hourlyReportOnly:
             return
 
@@ -719,12 +721,13 @@ class log:
             fallbackWebhook = ""
             if self.enableWebhook and category != "stream":
                 fallbackWebhook = resolve_webhook_route(self.routeSettings, category, self.webhookURL)[0]
-            self._send_discord_bot(route, title, desc, time, colors.get(color, colors["light blue"]), imagePath, ping_user_id, time_format, fields, fallbackWebhook=fallbackWebhook, image=image, streamPin=streamPin)
+            self._send_discord_bot(route, title, desc, time, colors.get(color, colors["light blue"]), imagePath, ping_user_id, time_format, fields, fallbackWebhook=fallbackWebhook, image=image, streamPin=streamPin, extra=extra)
             return
         terminal.warn(f"Invalid Discord route '{route}'. Expected https:// webhook or numeric channel ID.")
 
-    def webhook(self, title, desc, color, ss=None, imagePath=None, ping_category=None, route_category=None, appLog=None, streamPin=None):
-        """appLog: (title, desc) for the app's log, when Discord's text is too technical for it."""
+    def webhook(self, title, desc, color, ss=None, imagePath=None, ping_category=None, route_category=None, appLog=None, streamPin=None, extra=None):
+        """appLog: (title, desc) for the app's log, when Discord's text is too technical for it.
+        extra: bot-only keys (starting with "_") to add to the message the bot process receives."""
         appTitle, appDesc = appLog or (title, desc)
         time = timeModule.strftime("%H:%M:%S", timeModule.localtime())
         logData = {
@@ -755,7 +758,7 @@ class log:
         if capture is not None and not isinstance(capture, str):
             capture, image = None, capture
         # Settings and queue capacity can change during a slow capture.
-        self._deliver(title, desc, color, capture, ping_category, route_category, self.webhookTimeFormat, image=image, streamPin=streamPin)
+        self._deliver(title, desc, color, capture, ping_category, route_category, self.webhookTimeFormat, image=image, streamPin=streamPin, extra=extra)
 
     def hourlyReport(self, title, desc, color, time_format=None, fields=None):
         self._deliver(title, desc, color, "hourlyReport.png", "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)

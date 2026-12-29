@@ -757,6 +757,11 @@ def _build_logger_embed(data):
     return embed
 
 
+# A stop alert's buttons are left up for an hour: after that the alert is old news, so they are taken off
+# instead of failing when pressed
+STOP_ALERT_BUTTON_SECONDS = 3600
+
+
 async def answer_unserved_player_requests(bot, requests, state):
     """The macro only takes /players requests while it runs, so answer the ones a stop or pause left waiting."""
     if state not in (3, 6) or requests is None or requests.empty():
@@ -1109,6 +1114,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if image_path and os.path.exists(image_path):
                 file_obj = discord.File(image_path, filename="screenshot.png")
             options = {}
+            # A stop alert gets Start again / Dismiss buttons (discord.py 1.x has none)
+            if data.get("_stopAlert") is not None and not prefixMode:
+                options["view"] = StopAlertView()
             # the SSA Roller's manual review message gets Approve/Deny buttons (discord.py 1.x has none)
             if data.get("title") == "SSA Roller Review" and not prefixMode:
                 options["view"] = SsaReviewView()
@@ -1125,6 +1133,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     data.pop("_temporaryImage", None)  # the fallback deletes the copy once it has sent it
                     return fallback
         else:
+            if isinstance(options.get("view"), StopAlertView):
+                options["view"].message = message
             if "_streamGeneration" in data and pin_requests is not None:
                 pin_requests.confirm(data["_streamGeneration"], message.channel.id, message.id)
 
@@ -2631,15 +2641,14 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             await interaction.followup.send(f"❌ Error getting the player list: {str(e)}")
 
-    @bot.tree.command(name = "start", description = "Start")
-    @requires_discord_permission("macro_control")
-    async def start(interaction: discord.Interaction):
+    async def start_macro(interaction, reply):
+        """/start's work, which the Start again button under a stop alert does as well. `reply` sends its first answer."""
         if run.value != 3:
-            await interaction.response.send_message("Macro is not fully stopped yet")
-            return 
+            await reply("Macro is not fully stopped yet")
+            return
         requestedAt = time.time()
         run.value = 1
-        await interaction.response.send_message("Starting Macro")
+        await reply("Starting Macro")
         # The app takes the request on its next pass and can still refuse it, so the reply
         # follows the outcome rather than leaving "Starting Macro" as the last word.
         deadline = time.monotonic() + START_OUTCOME_SECONDS
@@ -2660,6 +2669,46 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await interaction.followup.send(outcome)
         else:
             await interaction.edit_original_response(embed=_build_response_embed(outcome))
+
+    class StopAlertButton(discord.ui.Button):
+        def __init__(self, action, label, style):
+            super().__init__(label=label, style=style)
+            self.action = action
+
+        async def callback(self, interaction: discord.Interaction):
+            if self.view.answered:
+                await interaction.response.send_message("The buttons under this alert were already used.", ephemeral=True)
+                return
+            if not _user_can_use_permission_category(interaction, "macro_control"):
+                await _send_permission_denied(interaction, "macro_control")
+                return
+            # before the first await, so a second press arriving meanwhile is refused above
+            self.view.answered = True
+            if self.action == "start":
+                await start_macro(interaction, lambda text: interaction.response.edit_message(content=text, view=None))
+            else:
+                await interaction.response.edit_message(view=None)
+
+    class StopAlertView(discord.ui.View):
+        def __init__(self):
+            super().__init__(timeout=STOP_ALERT_BUTTON_SECONDS)
+            self.answered = False
+            self.message = None  # the posted alert, set once it is sent
+            self.add_item(StopAlertButton("start", "Start again", discord.ButtonStyle.success))
+            self.add_item(StopAlertButton("dismiss", "Dismiss", discord.ButtonStyle.secondary))
+
+        async def on_timeout(self):
+            if self.message is None:
+                return
+            try:
+                await self.message.edit(view=None)
+            except discord.HTTPException as e:  # the alert was deleted, or Discord refused the edit
+                terminal.warn(f"Could not take the buttons off an old stop alert: {e}")
+
+    @bot.tree.command(name = "start", description = "Start")
+    @requires_discord_permission("macro_control")
+    async def start(interaction: discord.Interaction):
+        await start_macro(interaction, interaction.response.send_message)
 
     @bot.tree.command(name = "stop", description = "Stop the macro")
     @requires_discord_permission("macro_control")

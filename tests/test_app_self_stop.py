@@ -772,3 +772,51 @@ def test_a_roblox_that_closes_during_a_rejoin_is_left_to_the_rejoin(runPlan, mon
     titles, closed = runPlan(["rejoining"], finished)
     assert failures == [[]]
     assert titles == ["Macro Started"] and closed == 0
+
+
+# ------------------------------- Start again / Dismiss under a stop alert -------------------------------
+
+def stopAlerts(runPlan):
+    """The Discord messages that asked the bot for Start again / Dismiss buttons."""
+    return [title or text for (title, text), kwargs in ((call[0][:2], call[1]) for call in runPlan.sent)
+            if kwargs.get("extra") == {"_stopAlert": True}]
+
+
+def test_only_the_alert_that_stopped_the_macro_for_good_gets_start_again_buttons(runPlan):
+    """The reconnects are followed by a replacement, so only the last alert leaves the macro stopped."""
+    titles, closed = runPlan(["roblox closed"] * 6 + ["play"], lambda run, left: run.value == 3)  # the alert is sent first
+    assert titles[:-1] == ["Macro Started"] + ["Disconnected"] * 5
+    assert stopAlerts(runPlan) == titles[-1:]
+    assert "closed 6 times in a row" in stopAlerts(runPlan)[0]
+
+
+def test_the_rapid_crash_alert_gets_start_again_buttons_but_the_crash_alerts_do_not(runPlan):
+    titles, closed = runPlan(["rejoining crash"] * 6 + ["play"], lambda run, left: run.value == 3 or not left)
+    assert titles == ["Macro Started"] + ["Macro Crashed"] * 6 + [stopAlerts(runPlan)[0]]
+    assert "rapid crashes" in titles[7]
+
+
+def test_a_stop_by_the_user_gets_no_buttons(runPlan):
+    """Whoever pressed Stop knows the macro is stopped, so the alert that says so needs no Start again."""
+    stopped = []
+
+    def finished(run, left):
+        if run.value == 2 and not stopped:
+            stopped.append(run.value)
+            run.value = 0  # Stop
+        return bool(stopped) and run.value == 3
+
+    titles, _ = runPlan(["play"], finished)
+    assert titles == ["Macro Started", "Macro Stopped"] and stopAlerts(runPlan) == []
+
+
+def test_the_auto_stop_alert_gets_start_again_buttons(runPlan, monkeypatch):
+    """Auto Stop ends the run by itself, so its alert offers Start again. The Stop that follows is only the app
+    carrying it out, so that alert has no buttons."""
+    from modules.misc import settingsManager
+
+    load = settingsManager.loadAllSettings
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {**load(), "auto_stop_after": 0.01})  # 36 s at app speed
+    titles, _ = runPlan(["play"], lambda run, left: run.value == 3)
+    assert titles == ["Macro Started", "Macro Auto Stopped", "Macro Stopped"]
+    assert stopAlerts(runPlan) == ["Macro Auto Stopped"]
