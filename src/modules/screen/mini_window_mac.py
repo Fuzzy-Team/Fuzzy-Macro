@@ -1,8 +1,8 @@
 """The macOS mini window: a small WebKit window showing mini.html, run as its own process.
 
-    python mini_window_mac.py URL ON_TOP HEIGHT [TITLE]
+    python mini_window_mac.py URL ON_TOP HEIGHT [TITLE X,Y]
 
-TITLE is for the Boost Tracker's window.
+TITLE and X,Y are for the Boost Tracker's window: where its top left opens, measured from the screen's top left.
 
 It reads one command per line on stdin: "top 1", "top 0", "height N" or "show". It quits when stdin
 closes, so it never outlives the macro. mini_window.py starts it.
@@ -74,6 +74,10 @@ def main():
     window.setReleasedWhenClosed_(False)
     window.setContentMinSize_(AppKit.NSMakeSize(280, 120))
     window.setFrameAutosaveName_("FuzzyMacroMiniWindow" if title == TITLE else title.replace(" ", ""))  # reopens where it was left
+    if len(sys.argv) > 5:  # over the remembered place, which may cover the buff bar
+        x, y = map(int, sys.argv[5].split(","))
+        top = AppKit.NSScreen.screens()[0].frame().size.height - y  # AppKit counts up from the bottom
+        window.setFrameTopLeftPoint_(AppKit.NSMakePoint(x, top))
     # Stay visible on every Space and next to a fullscreen Roblox, like a utility panel
     window.setCollectionBehavior_(AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
                                   | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary)

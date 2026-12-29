@@ -147,6 +147,13 @@ if sys.platform == "win32":
         _user32.SetWindowPos(hwnd, 0, 0, 0, window.right - window.left, height,
                              _SWP_NOMOVE | _SWP_NOZORDER | _SWP_NOACTIVATE)
 
+    def _move_clear_of_buffs(hwnd):
+        rect = ctypes.wintypes.RECT()
+        _user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        scale = (_user32.GetDpiForWindow(hwnd) if hasattr(_user32, "GetDpiForWindow") else 96) / 96
+        x, y = _tracker_spot(rect.right - rect.left, rect.bottom - rect.top, scale)
+        _user32.SetWindowPos(hwnd, 0, x, y, 0, 0, _SWP_NOSIZE | _SWP_NOZORDER | _SWP_NOACTIVATE)
+
     def _fit_new_mini_window():
         # Chromium can hand the window to a browser that's already running, which ignores
         # --window-size, so wait for the window and size it here.
@@ -238,6 +245,23 @@ def _send_mac_helper(line, helper=None):
         pass  # the helper has exited
 
 
+def _tracker_spot(width, height, scale=1):
+    """Where the tracker window's top left goes: on screen, and clear of the buff bar it reads, which
+    runs along the top of Roblox."""
+    from modules.misc import appManager
+    screen_width, screen_height = appManager.mw, appManager.mh
+    try:
+        left, top, roblox_width, _ = appManager.getWindowSize("roblox roblox")
+    except Exception:
+        left, top, roblox_width = 0, 0, screen_width  # as if Roblox filled the screen
+    x = max(0, min(left + roblox_width - width - 10, screen_width - width))
+    y = max(0, top + int(150 * scale))  # the bar ends about 100 down, or 130 under a title bar
+    if y + height > screen_height:
+        above = top + int(50 * scale) - height
+        y = above if above >= 0 else max(0, screen_height - height)
+    return int(x), int(y)
+
+
 def can_pin_tracker():
     """Whether Always on Top works here: a tab in an ordinary browser on macOS can't be pinned."""
     if sys.platform == "darwin":
@@ -272,9 +296,10 @@ def open_tracker(url, on_top, browser=None, command=None, page_open=False):
             _tracker_launched = time.monotonic()
             return True
         helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mini_window_mac.py")
+        spot = "%d,%d" % _tracker_spot(WIDTH, TRACKER_HEIGHT + 30)  # 30 for its title bar
         try:
             _tracker_helper = subprocess.Popen(
-                [sys.executable, helper, url, "1" if on_top else "0", str(TRACKER_HEIGHT), TRACKER_TITLE],
+                [sys.executable, helper, url, "1" if on_top else "0", str(TRACKER_HEIGHT), TRACKER_TITLE, spot],
                 stdin=subprocess.PIPE)
         except OSError:
             return False
@@ -312,6 +337,7 @@ def _pin_new_tracker():
             # a browser that was already running ignores --window-size
             for hwnd in windows:
                 _set_content_size(hwnd, WIDTH, TRACKER_HEIGHT)
+                _move_clear_of_buffs(hwnd)
             # asked now: the macro may have started while the window was opening
             with _tracker_pin_lock:
                 if _tracker_on_top:

@@ -15,6 +15,7 @@ pytest.importorskip("pyautogui")
 
 from modules.reports import buffs
 from modules.screen import mini_window, robloxWindow
+from modules.misc import appManager
 from modules.submacros import boostTracker
 from modules.submacros.boostTracker import BoostReader, BoostTimes, BoostTracker, Unreadable
 
@@ -219,6 +220,7 @@ def test_a_late_windows_window_is_pinned_only_if_still_wanted(monkeypatch, macro
     monkeypatch.setattr(mini_window, "_find_windows", find, raising=False)
     monkeypatch.setattr(mini_window, "_set_topmost", lambda hwnd, on_top: pins.append(on_top), raising=False)
     monkeypatch.setattr(mini_window, "_set_content_size", lambda *args: None, raising=False)
+    monkeypatch.setattr(mini_window, "_move_clear_of_buffs", lambda hwnd: None, raising=False)
     monkeypatch.setattr(mini_window.time, "sleep", lambda seconds: None)
     mini_window.set_tracker_on_top(True)
     opening.append(True)
@@ -399,8 +401,11 @@ def test_a_new_windows_window_is_sized_as_the_browser_may_ignore_the_request(mon
     windows(monkeypatch, [7])
     monkeypatch.setattr(mini_window, "_set_content_size", lambda *args: sizes.append(args), raising=False)
     monkeypatch.setattr(mini_window, "_set_topmost", lambda *args: None, raising=False)
+    moved = []
+    monkeypatch.setattr(mini_window, "_move_clear_of_buffs", moved.append, raising=False)
     mini_window._pin_new_tracker()
     assert sizes == [(7, mini_window.WIDTH, mini_window.TRACKER_HEIGHT)]
+    assert moved == [7]  # once, so a window the user moves stays where they put it
 
 
 @pytest.mark.parametrize("scale", [1, 2])
@@ -472,3 +477,22 @@ def test_a_slightly_darker_bar_never_turns_a_count_into_one(dimmed):
     bar = np.clip(capture("buff-bar-puppy-retina").astype(int) - dimmed, 0, 255).astype(np.uint8)
     found = reader().read(bar)
     assert found.get("focus") in (10, None) and found.get("balloon_aura") in (2, None)
+
+
+@pytest.mark.parametrize("roblox", [(0, 0, 1920, 1080), (100, 300, 1280, 720), (0, 700, 1920, 380),
+                                    (-1920, 0, 1920, 1080), None],
+                         ids=["full screen", "windowed", "low on the screen", "left monitor", "unreadable"])
+def test_the_window_opens_on_screen_and_clear_of_the_buff_bar(monkeypatch, roblox):
+    def bounds(name):
+        if roblox is None:
+            raise RuntimeError("no window list")
+        return roblox
+
+    monkeypatch.setattr(appManager, "getWindowSize", bounds)
+    monkeypatch.setattr(appManager, "mw", 1920)
+    monkeypatch.setattr(appManager, "mh", 1080)
+    x, y = mini_window._tracker_spot(360, 460)
+    assert 0 <= x <= 1920 - 360 and 0 <= y <= 1080 - 460
+    left, top, width, _ = roblox or (0, 0, 1920, 1080)
+    # the buff bar is 54 to 99 below the top of Roblox, plus up to 30 for a title bar
+    assert x + 360 <= left or x >= left + width or y + 460 <= top + 54 or y >= top + 130
