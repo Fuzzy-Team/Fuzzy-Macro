@@ -71,6 +71,7 @@ def presence(monkeypatch):
                      showRunState=lambda _: None, gui=SimpleNamespace(stopAllTools=lambda: None),
                      logger=SimpleNamespace(webhook=lambda *args, **kwargs: None),
                      displaySession=SimpleNamespace(close=lambda: None),
+                     reportStopped=lambda reason: setattr(run, "value", 3),
                      stopApp=lambda **kwargs: tick(sync=False))  # Forced Stop: no worker task cleanup.
         exec(compile(ast.Module(body=stop_branch.body[:cleanup + 1], type_ignores=[]),
                      str(source), "exec"), scope)
