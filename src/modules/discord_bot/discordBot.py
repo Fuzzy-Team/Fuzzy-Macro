@@ -4439,7 +4439,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 hr.loadHourlyReportData()
 
                 # Generate the image (saves to hourlyReport.png)
-                hr.generateHourlyReport(setdat)
+                # A stopped session ended when its stats were last saved, not now
+                hr.generateHourlyReport(setdat, endedAt=hr.snapshotSavedAt if run.value == 3 else None)
                 return hr
 
             hr = await asyncio.get_running_loop().run_in_executor(None, _generate)
