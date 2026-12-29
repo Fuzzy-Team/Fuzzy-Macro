@@ -1091,6 +1091,14 @@ def getPlanterDropPlanters():
     return planterBonusLoot.dropPlanters()
 
 @eel.expose
+def getDropCooldowns():
+    return planterBonusLoot.dropCooldowns()
+
+@eel.expose
+def setDropCooldowns(daysLeft):
+    planterBonusLoot.setDropCooldowns(daysLeft)
+
+@eel.expose
 def clearAutoPlanters():
     data = getAutoPlanterData()
     clearedSlots = data["planters"]

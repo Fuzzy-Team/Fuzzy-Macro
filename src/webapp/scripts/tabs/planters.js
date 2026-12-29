@@ -286,6 +286,60 @@ async function loadPlanterDropRanking(settings, version){
     planterDropsReady = true
 }
 
+async function openDropCooldowns(){
+    const drops = await eel.getDropCooldowns()()
+    const planterName = planter => planterArray[planters.indexOf(planter)]
+    const fieldText = names => new Set(names).size === 1 && names.length > 1
+        ? `${toTitleCase(names[0])} x${names.length}` : names.map(toTitleCase).join(", ")
+    const table = (title, setting) => `<table class="planter-forecast-table drop-cooldowns-table">
+        <caption>${title}</caption>
+        <tr><th scope="col">Planter</th><th scope="col">Field</th><th scope="col">Drop</th><th scope="col">Days left</th></tr>
+        ${drops.filter(drop => drop.setting === setting).map(drop => `<tr>
+            <td>${planterName(drop.planter)}</td>
+            <td>${fieldText(drop.fields)}</td>
+            <td>${drop.drop}</td>
+            <td><input type="text" class="poppins-regular textbox" value="${drop.left}" data-drop="${drop.id}" data-days="${drop.days}" data-input-type="float" data-input-limit="6" onfocus="this.select()" onkeypress="return textboxRestriction(this, event)" aria-label="Days left on ${drop.drop} from ${fieldText(drop.fields)}"> of ${drop.days}</td>
+        </tr>`).join("")}
+    </table>`
+    document.getElementById("drop-cooldowns-list").innerHTML =
+        table("Monthly Waxes", "planter_monthly_waxes") + table("Bonus Loot", "planter_bonus_loot")
+    document.getElementById("drop-cooldowns-error").hidden = true
+    document.getElementById("drop-cooldowns-modal").style.display = "flex"
+    document.querySelector("#drop-cooldowns-list input").focus()
+}
+
+function closeDropCooldowns(){
+    document.getElementById("drop-cooldowns-modal").style.display = "none"
+}
+
+async function saveDropCooldowns(){
+    const error = document.getElementById("drop-cooldowns-error")
+    const changed = {}
+    let invalid = null
+    for (const input of document.querySelectorAll("#drop-cooldowns-list input")){
+        const days = Number(input.value)
+        const valid = days >= 0 && days <= Number(input.dataset.days)
+        input.setAttribute("aria-invalid", !valid)
+        if (!valid) invalid ||= input
+        //an untouched drop keeps its exact time, which the macro may have just changed
+        else if (input.value !== input.defaultValue) changed[input.dataset.drop] = days
+    }
+    error.hidden = true
+    if (invalid){
+        error.textContent = `Enter a number from 0 to ${invalid.dataset.days}.`
+        error.hidden = false
+        invalid.focus()
+        return
+    }
+    try{
+        if (Object.keys(changed).length) await eel.setDropCooldowns(changed)()
+        closeDropCooldowns()
+    }catch(e){
+        error.textContent = `The cooldowns weren't saved: ${e?.errorText || e}`
+        error.hidden = false
+    }
+}
+
 function loadInputsWithDuplicateSelects(settings){
     loadInputs(settings)
     refreshPlanterHotbarSlotSelects(settings)

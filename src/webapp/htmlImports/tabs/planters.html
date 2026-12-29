@@ -182,6 +182,13 @@
             </div>
             <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
                 <div style="width: 70%;">
+                    <label>Drop Cooldowns</label>
+                    <p>Tell the macro which waxes and other drops you already collected yourself, so it doesn't plant for them too early</p>
+                </div>
+                <button type="button" class="purple-button" style="width: 5rem; padding: 0.3rem;" aria-label="Set drop cooldowns" onclick="openDropCooldowns()">Set</button>
+            </form>
+            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
+                <div style="width: 70%;">
                     <label>Auto Harvest</label>
                     <p>Let the macro decide when to harvest planters for optimal nectar maintenance. Overrides the 'Harvest Every X Hours' setting</p>
                 </div>
@@ -386,6 +393,19 @@
         document.querySelector(".planter-mode-where").textContent = "on the left";
     }
 </script>
+</div>
+
+<div id="drop-cooldowns-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="drop-cooldowns-title">
+    <div class="modal-dialog poppins-regular">
+        <h3 id="drop-cooldowns-title">Drop Cooldowns</h3>
+        <p>Enter the days left until you can get each drop again, like 12 or 12.5. Leave it at 0 if it's ready. The macro fills these in itself when it harvests one.</p>
+        <div id="drop-cooldowns-list"></div>
+        <p id="drop-cooldowns-error" class="profiles-modal-error" role="alert" hidden></p>
+        <div class="modal-actions">
+            <button type="button" class="btn-cancel" onclick="closeDropCooldowns()">Cancel</button>
+            <button type="button" class="btn-confirm" onclick="saveDropCooldowns()">Save Cooldowns</button>
+        </div>
+    </div>
 </div>
 
 <div id="import-planters-modal" class="modal-overlay">
