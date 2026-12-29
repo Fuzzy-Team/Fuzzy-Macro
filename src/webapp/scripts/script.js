@@ -1057,9 +1057,33 @@ function updateDropDownDisplay(optionEle) {
   selectEle.dataset.value = optionEle.dataset.value;
   selectEle.innerHTML = optionEle.innerHTML;
   selectEle.title = "";
+  markChoice(parentEle);
   // Ensure dependent fields reflect this change
   try { updateDependentFields(); } catch (e) { /* ignore */ }
 }
+
+//options that are always on show (see choicesHTML) have the picked one marked, and Tab goes to it
+function markChoice(ele) {
+  if (!ele.classList.contains("choices")) return;
+  const options = Array.from(ele.children[1].children[0].children);
+  const picked = options.find((x) => x.dataset.value === String(getDropdownValue(ele)));
+  options.forEach((x) => {
+    x.classList.toggle("selected", x === picked);
+    x.setAttribute("aria-checked", x === picked);
+    x.tabIndex = x === (picked || options[0]) ? 0 : -1;
+  });
+}
+
+//arrows only move between the options, because picking one saves it. Enter and Space pick, as on any button
+function choiceKeydown(event) {
+  const option = event.target.closest?.(".choices .option");
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+  if (!option || !step || keybindRecording || event.ctrlKey || event.metaKey || event.altKey) return;
+  event.preventDefault();
+  const options = Array.from(option.parentElement.children);
+  options[(options.indexOf(option) + step + options.length) % options.length].focus();
+}
+
 function dropdownClicked(event) {
   const target = event.target;
   const selectArea = target.closest?.(".select-area");
@@ -1106,6 +1130,8 @@ function dropdownClicked(event) {
     }
     return;
   }
+
+  if (dropdownOption?.getAttribute("aria-disabled") === "true") return;
 
   if (dropdownOption) {
     const parentEle = dropdownOption.parentElement.parentElement.parentElement;
@@ -1165,6 +1191,7 @@ function setDropdownValue(ele, value) {
   selectEle.dataset.value = value;
   selectEle.textContent = options.length ? `${value} (not found)` : String(value);
   selectEle.title = options.length ? "This saved value isn't one of the options. Choose one to replace it." : "";
+  markChoice(ele);
   try { updateDependentFields(); } catch (e) { /* ignore */ }
 }
 //close all other dropdown menus
@@ -1250,6 +1277,7 @@ function dropdownHoverLeave(event) {
 }
 document.addEventListener("click", dropdownClicked);
 document.addEventListener("keydown", dropdownKeydown);
+document.addEventListener("keydown", choiceKeydown);
 document.addEventListener("focusin", nameDropdown);
 document.addEventListener("mouseover", dropdownHover);
 document.addEventListener("mouseout", dropdownHoverLeave);

@@ -126,7 +126,7 @@
         settingSwitch("gather_boosted", "Gather in Boosted Fields", "Gather in the fields the field boosters boost"),
         settingTextbox("boost_seperate", "Separate Boosts By", "Minutes to leave between collecting field boosters", "int", 4),
         withSubSettings(settingSwitch("field_booster_glitter_extend_enabled", "Glitter Extending", "Use Glitter at 14:30 to extend each detected field booster"), true, [
-          sharedDropdown("glitter_slot", "booster_glitter_slot", "Glitter Slot", "Hotbar slot of your Glitter, shared with every other page. 0 uses the hotbar slot Glitter is in, or else the inventory", [0, ...slotArray], saveGeneralTriggerFunction),
+          sharedSlot("glitter_slot", "booster_glitter_slot", "Glitter Slot", "Hotbar slot of your Glitter, shared with every other page. \"Find it for me\" looks on the hotbar, then in the inventory", "Find it for me", saveGeneralTriggerFunction),
         ]),
       ], "names-only");
 
@@ -144,11 +144,11 @@
         settingTextbox("AFB_wait", "Wait", "Seconds to wait before boosting after a gather is interrupted", "int", 3),
         settingTextbox("AFB_rebuff", "Re-Buff Every", "Minutes between boosts. Must be above 0", "float", 4),
         withSubSettings(settingDropdown("AFB_dice", "Field Dice", "Type of field dice to use", diceIconsArray), {}, [
-          settingDropdown("AFB_slotD", "Dice Slot", "Hotbar slot of the dice. 0 uses the hotbar slot these dice are in, or else the inventory", [0, ...slotArray]),
+          settingSlot("AFB_slotD", "Dice Slot", "Hotbar slot of the dice. \"Find it for me\" looks on the hotbar, then in the inventory", "Find it for me"),
           settingTextbox("AFB_attempts", "Dice Attempts", "Most times to roll the dice", "int", 3),
         ]),
         withSubSettings(settingSwitch("AFB_glitter", "Glitter", "Use Glitter to keep the boost going"), true, [
-          settingDropdown("AFB_slotG", "Glitter Slot", "Hotbar slot of the Glitter. 0 uses the hotbar slot Glitter is in, or else the inventory", [0, ...slotArray]),
+          settingSlot("AFB_slotG", "Glitter Slot", "Hotbar slot of the Glitter. \"Find it for me\" looks on the hotbar, then in the inventory", "Find it for me"),
         ]),
         withSubSettings(settingSwitch("AFB_limit_on", "Time Limit", "Turn Auto Field Boost off after a set time"), true, [
           settingTextbox("AFB_limit", "Hours", "How long to keep boosting", "float", 4),
@@ -236,7 +236,7 @@
         settingTextbox("tad_alt_restart_delay", "Restart Delay", "Seconds to wait after stopping the alt macro before changing its field", "float", 4),
         settingTextbox("tad_alt_boost_duration", "Boost Duration", "Seconds before the alts go back to their default field. 900 is 15 minutes", "float", 5),
         withSubSettings(settingSwitch("tad_alt_glitter_extend_enabled", "Glitter Extending", "Have the host use Glitter shortly before the alt boost expires, then return alts after a second boost duration (30 minutes total when Boost Duration is 900)"), true, [
-          settingDropdown("tad_alt_glitter_slot", "Glitter Slot", "Hotbar slot of your Glitter. 0 uses the hotbar slot Glitter is in, or else the inventory", [0, 1, 2, 3, 4, 5, 6, 7]),
+          settingSlot("tad_alt_glitter_slot", "Glitter Slot", "Hotbar slot of your Glitter. \"Find it for me\" looks on the hotbar, then in the inventory", "Find it for me"),
           settingTextbox("tad_alt_glitter_lead_seconds", "Glitter Lead Time", "Seconds before the boost ends to use Glitter. Leave enough time to find it in the inventory", "float", 4),
           {
             id: "tad_alt_glitter_fields",

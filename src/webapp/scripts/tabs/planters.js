@@ -58,14 +58,9 @@ function planterResetHTML(id, triggerFunction){
 
 const planterSection = (html) => `<div class="poppins-medium standard-container">${html}</div>`
 
-const hotbarSlotOptions = [
-    { label: "Inventory", value: 0 },
-    ...slotArray.map((slot) => ({ label: String(slot), value: slot })),
-]
-
 //the hotbar slot of a planter is on a page of its own in Manual and with the planter in Auto
 function planterHotbarSlotHTML(id, planter){
-    return planterDropdownHTML(id, hotbarSlotOptions).replace("<div", `<div data-setting-id="planter_hotbar_${planter}_slot"`)
+    return buildInput(id, slotPickerType(`${planterName(planter)} hotbar slot`, "Inventory")).replace("<div", `<div data-setting-id="planter_hotbar_${planter}_slot"`)
 }
 
 function planterCellPanelHTML(cell){

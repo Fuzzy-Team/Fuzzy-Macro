@@ -316,7 +316,36 @@ function updateBoostHotbarIcons() {
     describeCard("boost-hotbar", `${used} of 7 slots used`)
     describeCard("boost-item-slots", "Sprinkler, goo, glitter")
     if (typeof updateHotbarBuffSlots === "function") updateHotbarBuffSlots()
+    updateSlotPickers()
     if (role) describeCard("boost-account-role", role.querySelector(".select-area").children[0].textContent.trim())
+}
+
+//every slot setting shows what is on the hotbar. Only the sprinkler can be in the sprinkler's slot
+function updateSlotPickers() {
+    const sprinkler = sprinklerSlot()
+    const items = slotArray.map((slot) => {
+        const value = getDropdownValue(document.getElementById(`hotbar${slot}_item`))
+        const fromInventory = document.getElementById(`hotbar${slot}_from_inventory`).checked && !hasNoInventoryName(value)
+        return fromInventory ? undefined : boostHotbarItems.find((x) => x.value === value)
+    })
+    document.querySelectorAll(".choice-slots").forEach((picker) => {
+        const forSprinkler = picker.id === "sprinkler_slot"
+        picker.querySelectorAll(".option").forEach((option) => {
+            const slot = Number(option.dataset.value)
+            if (!slot) return
+            const icon = items[slot - 1]?.icon || ""
+            const picture = option.querySelector("img")
+            if (picture.getAttribute("src") !== icon) {
+                if (icon) picture.src = icon
+                else picture.removeAttribute("src")
+                picture.hidden = !icon
+            }
+            const blocked = !forSprinkler && slot === sprinkler
+            option.setAttribute("aria-disabled", blocked)
+            option.title = `Slot ${slot}: ${blocked ? "used by your sprinkler" : items[slot - 1]?.name || "Empty"}`
+            option.setAttribute("aria-label", option.title)
+        })
+    })
 }
 
 function hasNoInventoryName(itemValue) {

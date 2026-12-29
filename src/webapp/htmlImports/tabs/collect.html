@@ -34,7 +34,7 @@
 
       buildTaskSection(parentCollectDispensers, "Glue Dispenser", settingSwitch("glue_dispenser", "Glue Dispenser", "Collect the glue dispenser in gummy bear's lair"), [
         withSubSettings(settingSwitch("glue_dispenser_use_gumdrop_slot", "Use Gumdrops From Hotbar", "Off uses the hotbar slot Gumdrops are in, or else the inventory"), true, [
-          sharedDropdown("goo_slot", "glue_goo_slot", "Gumdrop Slot", "Hotbar slot of your gumdrops, shared with every other page", slotArray, saveGeneralTriggerFunction),
+          sharedSlot("goo_slot", "glue_goo_slot", "Gumdrop Slot", "Hotbar slot of your gumdrops, shared with every other page", "", saveGeneralTriggerFunction),
         ]),
       ]);
 
@@ -225,7 +225,7 @@
       const sproutFieldOptions = sproutFields.map((field) => ({ label: fieldLabel(field), value: field }));
 
       buildTaskSection(parentCollectSprouts, "Sprouts", settingSwitch("sprouts_enable", "Enable Task", "Plant Magic Beans in the chosen field and gather the drops with AI Gathering"), [
-        settingDropdown("sprouts_magic_bean_slot", "Magic Bean Slot", "Hotbar slot of your Magic Beans", slotArray),
+        settingSlot("sprouts_magic_bean_slot", "Magic Bean Slot", "Hotbar slot of your Magic Beans"),
         settingTextbox("sprouts_max_beans", "Max Per Session", "Most Magic Beans to use this session", "int", 3, saveProfileTriggerFunction, { length: 6 }),
         settingTextbox("sprouts_max_beans_per_gather", "Max Per Gather", "Most Magic Beans to use in one Sprouts gather before moving on", "int", 3, saveProfileTriggerFunction, { length: 6 }),
         settingTextbox("sprouts_final_loot_seconds", "Final Loot Time", "Seconds to keep collecting drops after the last bean", "int", 3, saveProfileTriggerFunction, { length: 6 }),
@@ -385,7 +385,7 @@
         ]), "time", [
           settingTextbox("badge_gather_mins", "Gather Time", "Minutes to gather for. 0 uses the field's time", "float", 4),
         ]),
-        settingDropdown("badge_gather_return", "Return To Hive", "How to get back to the hive after a badge gather", ["No Override", ...returnOptions]),
+        settingCards("badge_gather_return", "Return To Hive", "How to get back to the hive after a badge gather", returnOverrideCards),
         settingSwitch("badge_use_ai_gather", "Use AI Gathering", "Gather every badge field with Fuzzy AI Gather, so no pattern is needed per field"),
         settingSwitch("badge_progress_watch", "Keep Badge Menu Open", "Watch the badge menu while gathering, stop once the tier is ready, and show it in the live gather report"),
       ]);

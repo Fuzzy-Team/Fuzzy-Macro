@@ -80,7 +80,7 @@
           settingTextbox("mins", "Time Limit", "Most minutes to gather for", "float", 4, triggerFunction),
           settingTextbox("backpack", "Backpack Limit", "Backpack % to stop at. 95 works better than 100", "int", 3, triggerFunction),
         ]),
-        withSubSettings(settingDropdown("return", "Return To Hive", "How to get back to the hive", returnOptions, triggerFunction), "walk", [
+        withSubSettings(settingCards("return", "Return To Hive", "How to get back to the hive", returnCards, triggerFunction), "walk", [
           settingSwitch("use_whirlwig_fallback", "Use Whirligig Fallback", "If walking fails to find the hive, try a whirligig before resetting", triggerFunction),
         ]),
       ]);

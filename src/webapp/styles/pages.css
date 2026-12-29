@@ -984,6 +984,215 @@
   width: 100% !important;
 }
 
+/* Short lists show every option: joined buttons, cards, or the hotbar's slots (see choicesHTML in ui-builder.js) */
+.split-settings form > .custom-select.choices,
+.narrow .split-settings form > .custom-select.choices {
+  width: auto !important;
+  max-width: 100%;
+}
+
+.split-settings form.choice-row {
+  flex-wrap: wrap;
+  row-gap: 0.6rem;
+}
+
+.split-settings form.choice-row > div:first-child {
+  flex: 1 1 14rem;
+}
+
+.split-settings form.cards-row {
+  gap: 0.75rem;
+}
+
+.choice-list {
+  display: flex;
+}
+
+.choices .option {
+  margin: 0;
+  color: var(--text-main);
+  font: inherit;
+  cursor: pointer;
+}
+
+.choices .option:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.choice-buttons .choice-list {
+  gap: 2px;
+  box-sizing: border-box;
+  min-width: 14rem;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background-color: var(--textbox-bg);
+}
+
+.choice-buttons .option {
+  flex: 1 0 auto;
+  padding: 0.38rem 0.6rem;
+  border: 0;
+  border-radius: calc(var(--control-radius) - 2px);
+  background: none;
+  font-size: 0.85rem;
+  line-height: 1.3;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.choice-buttons .option.selected {
+  background-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.narrow .choice-buttons .option {
+  padding: 0.38rem 0.4rem;
+}
+
+.split-settings form.cards-row > .custom-select.choice-cards {
+  width: 100% !important;
+}
+
+.choice-cards .choice-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 0.65rem;
+}
+
+.choice-cards .option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: 0.75rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: none;
+  text-align: center;
+}
+
+.choice-cards .option.hovered {
+  background-color: var(--surface-hover);
+}
+
+.choice-cards .option.selected {
+  border-color: var(--primary);
+  background-color: var(--selection-bg);
+  color: var(--text-main);
+  font-weight: inherit;
+}
+
+.choice-cards .option svg,
+.choice-cards .option img {
+  width: 2.1rem;
+  height: 2.1rem;
+  margin: 0;
+  object-fit: contain;
+}
+
+.choice-cards .option svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.choice-cards .option b {
+  margin: 0.35rem 0;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.choice-cards .option small {
+  color: var(--text-dim);
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+.choice-slots .choice-list {
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.choice-slots .option {
+  position: relative;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 0.22rem solid #9b9b9d;
+  border-radius: 0.6rem;
+  background: #e6e8ea;
+}
+
+.choice-slots .option.hovered,
+.choice-slots .option.selected {
+  border-color: var(--primary);
+  background: #e6e8ea;
+}
+
+.choice-slots .option b {
+  position: absolute;
+  z-index: 1;
+  top: -0.1rem;
+  left: 0.12rem;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-shadow: 1px 0 #26262a, -1px 0 #26262a, 0 1px #26262a, 0 -1px #26262a;
+}
+
+.choice-slots .option img {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin: auto;
+  object-fit: contain;
+  opacity: 0.4;
+}
+
+.choice-slots .option.selected img {
+  opacity: 1;
+}
+
+.choice-slots .option[aria-disabled="true"] {
+  border-color: #9b9b9d;
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* the button that looks for the item instead of naming a slot */
+.choice-slots .option[data-value="0"] {
+  width: auto;
+  margin-right: 0.35rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--border);
+  background: var(--textbox-bg);
+  font-size: 0.78rem;
+}
+
+.choice-slots .option[data-value="0"].hovered {
+  border-color: var(--primary);
+  background: var(--textbox-bg);
+  color: var(--text-main);
+}
+
+.choice-slots .option[data-value="0"].selected {
+  border-color: var(--primary);
+  background: var(--selection-bg);
+  color: var(--text-main);
+  font-weight: inherit;
+}
+
 /* narrower windows: smaller slots, then no names beside the open sidebar */
 .narrow .game-hotbar {
   padding-right: 0.75rem;
@@ -1816,7 +2025,7 @@
 }
 
 .planter-hotbar-tiles {
-  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
 }
 
 .split-settings .planter-tile,
@@ -1893,10 +2102,41 @@
   cursor: pointer;
 }
 
+.planter-hotbar-tile {
+  flex-wrap: wrap;
+}
+
 .planter-hotbar-tile .custom-select {
-  flex-shrink: 0;
-  width: 7.5rem !important;
-  margin: 0 !important;
+  width: 100%;
+}
+
+.planter-hotbar-tile .choice-list {
+  gap: 0.2rem;
+}
+
+.planter-hotbar-tile .choice-slots .option {
+  height: 1.85rem;
+}
+
+.planter-hotbar-tile .choice-slots .option:not([data-value="0"]) {
+  width: 1.85rem;
+  border-width: 0.17rem;
+  border-radius: 0.45rem;
+}
+
+.planter-hotbar-tile .choice-slots .option[data-value="0"] {
+  margin-right: 0.2rem;
+  padding: 0 0.45rem;
+  font-size: 0.72rem;
+}
+
+.planter-hotbar-tile .choice-slots .option img {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+
+.planter-hotbar-tile .choice-slots .option b {
+  font-size: 0.65rem;
 }
 
 /* fields, lit when the macro may use them */

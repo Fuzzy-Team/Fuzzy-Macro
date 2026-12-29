@@ -33,14 +33,39 @@ function settingDropdown(id, title, desc, data, triggerFunction = saveProfileTri
   return { id, title, desc, type };
 }
 
+// a few short options are all shown as buttons. Lists filled in later start empty and stay dropdowns.
+// choices: "" keeps a dropdown, for options whose names change
+function fitsButtons({ name, multiple, choices, data }) {
+  if (name !== "dropdown" || multiple || choices !== undefined) return false;
+  const labels = data.map((option) => stripHTMLTags(String(optionValueAndLabel(option)[1])));
+  return labels.length > 1 && labels.length < 6 && labels.join("").length <= 38;
+}
+
+// a choice that needs a picture and a line of explanation. cards: [{ value, name, icon, hint }]
+function settingCards(id, title, desc, cards, triggerFunction = saveProfileTriggerFunction) {
+  const data = cards.map(({ value, name, icon, hint }) => ({ value, label: `${icon}<b>${name}</b><small>${hint}</small>` }));
+  return { id, title, desc, type: { name: "dropdown", choices: "cards", data, triggerFunction, label: title } };
+}
+
+// a hotbar slot, picked from a small hotbar. find: the button that saves 0, which looks for the item instead
+function settingSlot(id, title, desc, find, triggerFunction = saveProfileTriggerFunction) {
+  return { id, title, desc, type: slotPickerType(title, find, triggerFunction) };
+}
+
+function slotPickerType(label, find, triggerFunction = saveProfileTriggerFunction) {
+  const data = slotArray.map((slot) => ({ value: slot, label: `<b>${slot}</b><img alt="" draggable="false" hidden>` }));
+  if (find) data.unshift({ value: 0, label: find });
+  return { name: "dropdown", choices: "slots", data, triggerFunction, label };
+}
+
 // a button in a row. It is outlined; main fills it, for the page's main action
 function settingButton(id, title, desc, text, triggerFunction, main = false) {
   return { id, title, desc, type: { name: "button", text, triggerFunction, main } };
 }
 
-// a second dropdown for a setting that lives elsewhere. Changing either changes both. settingId works on a textbox too
-function sharedDropdown(settingId, id, title, desc, data, triggerFunction) {
-  return { ...settingDropdown(id, title, desc, data, triggerFunction), settingId };
+// a second slot picker for a setting that lives elsewhere. Changing either changes both. settingId works on other inputs too
+function sharedSlot(settingId, id, title, desc, find, triggerFunction) {
+  return { ...settingSlot(id, title, desc, find, triggerFunction), settingId };
 }
 
 // Settings that only matter for some choices of another setting: they sit indented below it, and are hidden otherwise.
@@ -77,7 +102,8 @@ function settingMatches(value, wanted) {
         triggerFunction: "saveData()",
         length: 13, //in rem units, defaults to 10 if not included
         multiple: true, // optional multi-select behavior
-        maxSelections: 5 // optional max selected items for multi-select dropdowns
+        maxSelections: 5, // optional max selected items for multi-select dropdowns
+        choices: "buttons" // optional, shows every option: "buttons", "cards" or "slots"
     }
     textbox:
     type: {
@@ -161,6 +187,18 @@ function toggleMultiCheckOption(option, event) {
   input.dispatchEvent(new Event("change"));
 }
 
+// a dropdown with every option on show. It has the same parts, so the same code reads, sets and saves it
+function choicesHTML(id, { choices, data, triggerFunction, label, default: initial = "" }) {
+  return `
+        <div data-onchange="${triggerFunction}" id="${id}" class="custom-select choices choice-${choices} poppins-regular" data-default="${initial}" data-multiple="false">
+            <div hidden><div class="value" data-value="none">None</div></div>
+            <div><div class="choice-list" role="radiogroup" aria-label="${stripHTMLTags(label)}">${data.map((option, i) => {
+    const [value, display] = optionValueAndLabel(option);
+    return `<button type="button" class="option" role="radio" aria-checked="false" tabindex="${i ? -1 : 0}" data-value="${value}">${display}</button>`;
+  }).join("")}</div></div>
+        </div>`;
+}
+
 function buildInput(id, type) {
   if (type.name == "switch") {
     return switchHTML(id, type.label, type.triggerFunction);
@@ -169,6 +207,8 @@ function buildInput(id, type) {
                     <input type="checkbox" id = ${id} onchange="${type.triggerFunction}">
                     <span class="checkmark"></span>
                 </label>`;
+  } else if (type.choices) {
+    return choicesHTML(id, type);
   } else if (type.name == "dropdown") {
     const defaultDataValue = type.multiple ? "[]" : "none";
     const parts = [`
@@ -337,6 +377,7 @@ function settingRowHTML(e, i) {
     return `<div class="sub-group">${settingRowHTML(setting, i)}${subSettings.map((group) =>
       subSettingsHTML(group.conditions, group.settings.map(settingRowHTML).join(""))).join("")}</div>`;
   }
+  const type = fitsButtons(e.type) ? { ...e.type, choices: "buttons", label: e.title } : e.type;
   //adjust padding right on the form based on the input type
   const inputPadding = {
     checkbox: "10%",
@@ -360,17 +401,17 @@ function settingRowHTML(e, i) {
   //note: if i > 0, set a margin-top
   //if the control is a standalone button, vertically center the left text block
   const isSingleButton = e.type.name === "button";
-  const isMultiCheck = e.type.name === "multicheck";
+  const isMultiCheck = e.type.name === "multicheck" || type.choices === "cards";
   const alignItems = isSingleButton ? "center" : "flex-start";
   const leftDivStyle = isSingleButton ? "display:flex; flex-direction:column; justify-content:center;" : "";
   const formDirection = isMultiCheck ? "column" : "row";
   const formPaddingRight = isMultiCheck ? "0" : inputPadding[e.type.name];
   const leftWidth = isMultiCheck ? "100%" : "70%";
-  const elementTag = isMultiCheck ? "div" : "form";
-  const input = buildInput(e.id, e.type);
+  const elementTag = e.type.name === "multicheck" ? "div" : "form";
+  const input = buildInput(e.id, type);
   return `
       <${elementTag} style="display: flex; flex-direction:${formDirection}; align-items:${alignItems}; justify-content: space-between; padding-right: ${formPaddingRight
-      }; ${i ? "margin-top:1rem" : ""};" ${elementTag === "form" ? 'onsubmit="return false"' : ""}>
+      }; ${i ? "margin-top:1rem" : ""};" ${type.choices ? `class="${type.choices === "cards" ? "cards-row" : "choice-row"}"` : ""} ${elementTag === "form" ? 'onsubmit="return false"' : ""}>
         <div style="width: ${leftWidth}; ${leftDivStyle}">
           <label>${e.title}</label>
           <p>${e.desc}</p>

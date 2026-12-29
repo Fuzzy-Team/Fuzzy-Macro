@@ -58,10 +58,11 @@
       ]);
       document.getElementById("objective-gather-settings").parentElement.style.display = "none";
 
-      // Saved by the popup's Save button, so these rows have no trigger of their own.
+      // Saved by the popup's Save button, so these rows have no trigger of their own. Their Auto option is renamed
+      // to say what it does for the objective, so they stay dropdowns.
       const questGatherRow = (property, title, desc, data, length = 12) => ({
         id: `quest_mapping_${property}`, title, desc,
-        type: { name: "dropdown", data, triggerFunction: "", length },
+        type: { name: "dropdown", data, triggerFunction: "", length, choices: "" },
       });
       const questGatherToggle = (property, title, desc) => questGatherRow(property, title, desc, ["Auto", "On", "Off"]);
       const questGatherModal = document.createElement("div");
@@ -105,7 +106,7 @@
       buildStandardContainer(questPetalsParent, "", "Petal objectives use BloomsAI by default. Individual objective settings take priority.", [
         withSubSettings(settingSwitch("ignore_petal_quests", "Ignore Petal Quests", "Skip known petal quests instead of gathering bloom petals", saveGeneralTriggerFunction), false, [
           settingTextbox("petal_quest_gather_mins", "Time Limit", "Minutes to gather for petal objectives. 0 uses the field's time", "float", 4),
-          settingDropdown("petal_quest_gather_return", "Return To Hive", "How to get back to the hive after a petal gather", ["No Override", ...returnOptions]),
+          settingCards("petal_quest_gather_return", "Return To Hive", "How to get back to the hive after a petal gather", returnOverrideCards),
         ]),
       ]);
 

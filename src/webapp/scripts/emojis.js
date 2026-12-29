@@ -12,6 +12,33 @@ const returnOptions = [
     '<img src="./assets/icons/whirligig.png" class="icon-img">Whirligig',
 ]
 
+//the same ways as cards, for settings with room to say what each one does
+const returnCards = [
+    {
+        value: "reset", name: "Reset", hint: "Respawns at the hive, but loses your pollen",
+        icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9"/><path d="M4 3.5V8h4.5"/></svg>',
+    },
+    {
+        value: "walk", name: "Walk", hint: "Keeps your pollen and uses no items",
+        icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="4.5" r="1.8"/><path d="M12.5 8.5l-2 5.5 3.5 2.5 1 5M10.5 14L9 17.5l-3 3M12.5 8.5L9 10.5 8 13.5M12.5 8.5l2.5 3 3 1"/></svg>',
+    },
+    {
+        value: "whirligig", name: "Whirligig", hint: "Keeps your pollen and uses one Whirligig",
+        icon: '<img src="./assets/icons/whirligig.png" alt="">',
+    },
+    {
+        value: "rejoin", name: "Rejoin", hint: "Leaves the game and joins again",
+        icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5M4 12h10M10.5 8l4 4-4 4"/></svg>',
+    },
+]
+const returnOverrideCards = [
+    {
+        value: "no override", name: "No Override", hint: "Uses the field's own setting",
+        icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h14M5 15h14"/></svg>',
+    },
+    ...returnCards,
+]
+
 //utility function to convert them to an array of images and names
 //if v is null, no img is made
 //if right is true, image appears on the right of text
