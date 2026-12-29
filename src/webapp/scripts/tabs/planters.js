@@ -841,12 +841,14 @@ async function changePreset(ele){
         showPlanterPreset()
         return saveSetting(ele, "profile")
     }
+    const version = planterLoadVersion
+    const saved = (await loadSettings()).auto_preset
+    if (version !== planterLoadVersion) return //another profile is on the page now
     const changes = presetChanges(preset)
     if (!changes.nectars && !changes.fields.length){
         showPlanterPreset()
         return saveSetting(ele, "profile")
     }
-    const saved = (await loadSettings()).auto_preset
     const name = escapeHtml(planterName(preset))
     const now = readPlanterNectars()
     const nectarRow = (label, order, isChanged) => `<span>${label}</span>${order.map((x, i) =>

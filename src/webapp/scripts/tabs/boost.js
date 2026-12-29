@@ -91,7 +91,8 @@ function isHotbarLinkActive(link, settings) {
 
 //what else has to change to keep the hotbar and the slot settings together after changedId was saved, as
 //[type, id, value]. This never starts a slot by itself, and only stops the slot an item has moved out of.
-function hotbarSlotChanges(settings, changedId) {
+//filled is what fillHotbarItems showed in slots that have no item saved
+function hotbarSlotChanges(settings, changedId, filled = {}) {
     const next = { ...settings }
     const changes = new Map()
     const set = (type, id, value) => {
@@ -101,7 +102,7 @@ function hotbarSlotChanges(settings, changedId) {
     }
     const held = (slot) => (next[`hotbar${slot}_from_inventory`] ? "none" : String(next[`hotbar${slot}_item`] ?? "none"))
     const clearOthers = (item, slot) => slotArray.forEach((other) => {
-        if (other === slot || held(other) !== item) return
+        if (other === slot || (held(other) !== item && (held(other) !== "none" || filled[other] !== item))) return
         set("profile", `hotbar${other}_item`, "none")
         //its timer would press whatever is there now
         set("profile", `hotbar${other}_use_when`, "never")
@@ -221,10 +222,11 @@ function warnSlotOverlap(settings, id) {
 async function syncHotbarSlots(id) {
     const linked = /^hotbar\d_(item|from_inventory)$/.test(id) || id === "AFB_dice" || hotbarSlotLinks.some((x) => id in x.settings)
     if (!linked) return
+    const filled = Object.fromEntries(slotArray.map((slot) => [slot, document.getElementById(`hotbar${slot}_item`)?.dataset.filled]))
     try {
         const settings = await loadAllSettings()
         const saved = { [id]: settings[id] }
-        for (const [type, key, value] of hotbarSlotChanges(settings, id)) {
+        for (const [type, key, value] of hotbarSlotChanges(settings, id, filled)) {
             if (!(await saveSettingValue(type, key, value))) break
             saved[key] = value
         }

@@ -626,6 +626,7 @@ function drawGatherCard(number, field, enabled, data) {
   const html = `${itemIcon(TASK_ICONS, `gather_${String(field).replaceAll(" ", "_")}`, name)}<span class="split-card-text split-wide"><span>${escapeHtml(name)}</span><small><span>${escapeHtml(details)}</span>${escapeHtml(time)}</small></span>`;
   if (card.drawn !== html) card.innerHTML = html;
   card.drawn = html;
+  card.field = field;
   card.title = `${name} (${details}${time}). Drag or use Alt + ↑/↓ to reorder`;
   card.setAttribute("aria-label", card.title);
   card.classList.toggle("off", !enabled);
@@ -669,12 +670,12 @@ async function changeGatherOrder(from, to) {
   if (moving ? to < 0 || to >= count || from === to : count <= MIN_GATHER_FIELD_COUNT) return;
   //the wait below can outlast a profile switch, so what the user saw is what has to match
   const profile = gatherProfile;
-  const field = getSelectedGatherField();
+  const field = moving ? document.getElementById(`field-${from + 1}`).field : getSelectedGatherField();
   //a new task order from Home names entries by their place in this list, so it is saved first
   await taskListEditQueue;
   const { fields } = await loadSettings();
   try {
-    if (moving) await eel.moveGatherEntry(from, fields[from], to, profile)();
+    if (moving) await eel.moveGatherEntry(from, field, to, profile)();
     else await eel.removeGatherEntry(from, field, profile)();
   } catch (error) {
     await rejectSettingChange("fields", String(error?.errorText || error));

@@ -15,12 +15,12 @@ PAGE = """
 const fs = require("fs"), vm = require("vm");
 const script = fs.readFileSync(process.argv[1] + "/script.js", "utf8");
 const boost = fs.readFileSync(process.argv[1] + "/tabs/boost.js", "utf8");
-const settings = JSON.parse(process.argv[2]);
+const settings = JSON.parse(process.argv[2]), filled = JSON.parse(process.argv[4]);
 const shown = {}, rejected = [], alerts = [];
 const wait = () => new Promise((done) => setTimeout(done, 2));
 Object.assign(globalThis, {
   slotArray: [1, 2, 3, 4, 5, 6, 7],
-  document: { getElementById: () => null, querySelectorAll: () => [] },
+  document: { getElementById: (id) => (filled[id] ? { dataset: { filled: filled[id] } } : null), querySelectorAll: () => [] },
   getInputValueFromElement: (ele) => ele.value,
   loadAllSettings: async () => { await wait(); return { ...settings }; },
   saveSettingValue: async (type, id, value) => { await wait(); settings[id] = value; return true; },
@@ -39,10 +39,10 @@ Promise.all(JSON.parse(process.argv[3]).map(([id, value]) =>
 """
 
 
-def save(settings, *changes):
+def save(settings, *changes, filled={}):
     """Make the changes at once, as a quick user does, and return what was saved, shown and rejected."""
     settings = {"sprinkler_slot": 7, "AFB_dice": "field dice", **settings}
-    run = subprocess.run(["node", "-e", PAGE, str(SCRIPTS), json.dumps(settings), json.dumps(changes)],
+    run = subprocess.run(["node", "-e", PAGE, str(SCRIPTS), json.dumps(settings), json.dumps(changes), json.dumps(filled)],
                          capture_output=True, text=True, check=True)
     return json.loads(run.stdout)
 
@@ -93,6 +93,15 @@ def test_gumdrops_picked_in_a_second_slot_leave_the_first():
         assert settings["goo_slot"] == 5
         assert settings["hotbar2_item"] == "none"
         assert settings["hotbar2_use_when"] == "never"  # its timer kept pressing the slot
+
+
+@pytest.mark.parametrize("change", [["hotbar5_item", "gumdrops"], ["goo_slot", 5]])
+def test_gumdrops_only_shown_in_a_slot_stop_its_timer_too(change):
+    """An older profile names the slot in Gumdrop Slot alone, and Boost shows the item there."""
+    row = {"goo_slot": 3, "hotbar3_item": "none", "hotbar3_use_when": "gathering"}
+    settings = save(row, change, filled={"hotbar3_item": "gumdrops"})["settings"]
+    assert settings["goo_slot"] == 5
+    assert settings["hotbar3_use_when"] == "never"
 
 
 def test_a_copy_used_from_the_inventory_stays():

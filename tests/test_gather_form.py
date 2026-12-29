@@ -61,7 +61,7 @@ def test_the_defaults_take_what_the_form_shows():
 # Four entries on a page whose Home order is still being saved
 LIST = """
     globalThis.toTitleCase = (text) => text;
-    const sent = [], card = { focus() {} };
+    const sent = [], card = { focus() {}, field: "pine tree" };
     const once = () => { let done; return [new Promise((x) => { done = x; }), done]; };
     const [order, orderSaved] = once(), [home, homeDrawn] = once();
     globalThis.document = { getElementById: () => card, getElementsByClassName: () => [1, 2, 3, 4] };
@@ -105,3 +105,14 @@ def test_an_edit_is_saved_while_home_redraws_a_new_order():
         homeDrawn();
     """)
     assert saved == [0, 1, True, ["move", 0, "pine tree", 1, "one"]]
+
+
+def test_a_moved_field_is_the_one_on_the_card():
+    """Discord can swap the entry's field while the Home order is saving."""
+    saved, _ = run_page(LIST + """
+        changeGatherOrder(0, 1);
+        loadSettings = async () => ({ fields: ["sunflower", "rose", "clover", "bamboo"] });
+        orderSaved(); await settle();
+        saved.splice(0, saved.length, ...sent);
+    """)
+    assert saved == [["move", 0, "pine tree", 1, "one"]]
