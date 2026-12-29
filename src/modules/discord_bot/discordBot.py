@@ -2653,13 +2653,18 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.followup.send("The macro will post the player list here once it is between tasks or gather patterns. This can take a few minutes.")
                 return
             status = "stopped" if state == 3 else "paused"
+            def toolRunning():
+                return bool(getattr(remote_state, "toolRunning", False))
+            if toolRunning():
+                await interaction.followup.send("❌ A tool is running, and opening Roblox's menu would send its clicks there. Try again once the tool has stopped.")
+                return
             from modules.screen import virtual_display
             # Only the macro process knows when its keys may go to the virtual display
             if virtual_display.active():
                 await interaction.followup.send(f"❌ Macro is {status}. With the virtual display on, the player list can only be sent while the macro is running.")
                 return
             from modules.submacros.player_list import capturePlayerList
-            message, images = await loop.run_in_executor(None, capturePlayerList, lambda: run.value == state)
+            message, images = await loop.run_in_executor(None, capturePlayerList, lambda: run.value == state and not toolRunning())
             if not images:
                 await interaction.followup.send(f"❌ Macro was {status}. {message}")
                 return
