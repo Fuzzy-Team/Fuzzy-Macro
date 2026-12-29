@@ -229,11 +229,12 @@ class HourlyReport():
             self.sessionUptimeStride *= 2
 
     def generateEmbedFields(self, hourlyReportStats, sessionTime, sessionHoney, honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData, reportType="hourly", itemMonitorData=None):
-        """Build old-style Discord embed text fields for hybrid embed+image output."""
+        """Text sections for the report's Discord message. Discord puts three inline sections on a row, or stacks them on a phone."""
         def fmt(n):
             return millify(n, "compact")
         def fmtTime(s):
-            return self.hourlyReportDrawer.displayTime(s, ['h', 'm', 's']).replace(" ", "")
+            # a column is narrow, so seconds only show under an hour
+            return self.hourlyReportDrawer.displayTime(s, ['h', 'm'] if s >= 3600 else ['m', 's']).replace(" ", "")
         def fieldEmoji(fieldName):
             field_emojis = {
                 "sunflower": "🌻",
@@ -274,17 +275,17 @@ class HourlyReport():
         if reportType == "session":
             session_lines = [
                 f"🍯 Current: {fmt(currentHoney)}",
-                f"🍯 Honey Earned: {fmt(honeyThisHour)}",
-                f"🍯 Hourly Average: {fmt(avgHoney)}",
+                f"🍯 Earned: {fmt(honeyThisHour)}",
+                f"🍯 Per Hour{' (est.)' if sessionTime < 3600 else ''}: {fmt(avgHoney)}",
                 f"🕓 Duration: {fmtTime(sessionTime)}",
             ]
-            fields.append({"name": "Session", "value": "\n".join(session_lines), "inline": False})
+            fields.append({"name": "Session", "value": "\n".join(session_lines), "inline": True})
         else:
             honeyLines = [
-                f"🍯 Honey Earned: {fmt(honeyThisHour)}",
-                f"🍯 Hourly Average: {fmt(avgHoney)}",
+                f"🍯 Earned: {fmt(honeyThisHour)}",
+                f"🍯 Per Hour: {fmt(avgHoney)}",
             ]
-            fields.append({"name": "Hourly", "value": "\n".join(honeyLines), "inline": False})
+            fields.append({"name": "Hourly", "value": "\n".join(honeyLines), "inline": True})
 
             session_lines = [
                 f"🍯 Starting: {fmt(hourlyReportStats.get('start_honey', 0))}",
@@ -292,7 +293,7 @@ class HourlyReport():
                 f"🍯 Session: {fmt(sessionHoney)}",
                 f"🕓 Duration: {fmtTime(sessionTime)}",
             ]
-            fields.append({"name": "Session", "value": "\n".join(session_lines), "inline": False})
+            fields.append({"name": "Session", "value": "\n".join(session_lines), "inline": True})
 
         # Activity breakdown
         gath = hourlyReportStats.get("gathering_time", 0)
@@ -306,18 +307,7 @@ class HourlyReport():
         if bug > 0:
             activity_lines.append(f"🔴 Bug Run: {fmtTime(bug)}")
         activity_lines.append(f"🔵 Travelling: {fmtTime(misc)}")
-        fields.append({"name": "Activity", "value": "\n".join(activity_lines), "inline": False})
-
-        # Bugs / quests / vicious bees (compact inline)
-        stats_parts = []
-        if hourlyReportStats.get("bugs", 0):
-            stats_parts.append(f"🐛 Bugs: {hourlyReportStats['bugs']}")
-        if hourlyReportStats.get("quests_completed", 0):
-            stats_parts.append(f"📜 Quests: {hourlyReportStats['quests_completed']}")
-        if hourlyReportStats.get("vicious_bees", 0):
-            stats_parts.append(f"🐝 Vicious: {hourlyReportStats['vicious_bees']}")
-        if stats_parts:
-            fields.append({"name": "Stats", "value": "  •  ".join(stats_parts), "inline": False})
+        fields.append({"name": "Activity", "value": "\n".join(activity_lines), "inline": True})
 
         # Nectars (non-zero)
         nectar_parts = []
@@ -325,7 +315,7 @@ class HourlyReport():
             if level > 0:
                 nectar_parts.append(f"{nectarEmoji(name)} {name.title()}: {level}%")
         if nectar_parts:
-            fields.append({"name": "Nectar", "value": "\n".join(nectar_parts), "inline": False})
+            fields.append({"name": "Nectar", "value": "\n".join(nectar_parts), "inline": True})
 
         # Planters
         if planterData:
@@ -337,10 +327,21 @@ class HourlyReport():
                 field = planterData.get("fields", [])[i] if i < len(planterData.get("fields", [])) else ""
                 harvest = planterData.get("harvestTimes", [])[i] if i < len(planterData.get("harvestTimes", [])) else 0
                 remaining = harvest - time.time()
-                timeStr = self.hourlyReportDrawer.displayTime(max(0, remaining), ['h', 'm']) if remaining > 0 else "Ready!"
-                planter_parts.append(f"🪴 {pname.title()}: {timeStr} {fieldEmoji(field)}")
+                timeStr = self.hourlyReportDrawer.displayTime(max(0, remaining), ['h', 'm']).replace(" ", "") if remaining > 0 else "Ready!"
+                planter_parts.append(f"{fieldEmoji(field) or '🪴'} {pname.title()}: {timeStr}")
             if planter_parts:
-                fields.append({"name": "Planters", "value": "\n".join(planter_parts), "inline": False})
+                fields.append({"name": "Planters", "value": "\n".join(planter_parts), "inline": True})
+
+        # Bugs / quests / vicious bees
+        stats_parts = []
+        if hourlyReportStats.get("bugs", 0):
+            stats_parts.append(f"🐛 Bugs: {hourlyReportStats['bugs']}")
+        if hourlyReportStats.get("quests_completed", 0):
+            stats_parts.append(f"📜 Quests: {hourlyReportStats['quests_completed']}")
+        if hourlyReportStats.get("vicious_bees", 0):
+            stats_parts.append(f"🐝 Vicious: {hourlyReportStats['vicious_bees']}")
+        if stats_parts:
+            fields.append({"name": "Stats", "value": "\n".join(stats_parts), "inline": True})
 
         return fields
 

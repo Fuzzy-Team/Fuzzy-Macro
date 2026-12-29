@@ -776,7 +776,8 @@ class log:
     
     def finalReport(self, title, desc, color, time_format=None, fields=None):
         app_log.tell(title, desc, color)
-        self._deliver(title, desc, color, "finalReport.png", "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)
+        # the sections already have the runtime and honey
+        self._deliver(title, "" if fields else desc, color, "finalReport.png", "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)
 
     def replyToChannel(self, channel_id, desc, color, imagePath=None):
         """Answer a Discord command in the channel it was used in. The bot took the command, so this
