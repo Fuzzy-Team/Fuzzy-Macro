@@ -15,14 +15,16 @@ STICKER = "Tornado Sticker"
 
 
 class Macro:
-    def __init__(self, monkeypatch, folder):
+    def __init__(self, monkeypatch, folder, retina=True):
         self.loop = loop = HourlyLoop(monkeypatch, folder, "2026-01-01T10:05:00")
         monkeypatch.setattr(item_monitor.time, "time", lambda: loop.now)
         texts, self.release, self.sent, self.pop_up = {}, threading.Event(), [], None
         self.release.set()
+        self.reads = 0
 
         def read(image):
             assert self.release.wait(5)
+            self.reads += 1
             return [(None, (texts[image.getpixel((0, 0))[0]], 1))]
 
         ocr = SimpleNamespace(ocrRead=read)
@@ -33,7 +35,7 @@ class Macro:
         host.setdat = {"item_monitor": False, "ping_sticker_pickup": True}
         host.isGathering, host.location = True, "pine tree"
         host.logger.webhook = lambda title, desc, color, ss=None, **kw: self.sent.append((desc, ss, kw["ping_category"]))
-        monitor = host.itemMonitor = item_monitor.ItemMonitor(SimpleNamespace(isRetina=True, multi=2))
+        monitor = host.itemMonitor = item_monitor.ItemMonitor(SimpleNamespace(isRetina=retina, multi=2 if retina else 1))
         monitor.item_templates = {"unused": None}
         monitor._load_templates = lambda: None
         monitor._isolate_haystack = lambda haystack: None
@@ -60,7 +62,9 @@ class Macro:
 
     def finish_read(self):
         self.release.set()
-        self.host.itemMonitor._ocr_job["thread"].join(5)
+        job = self.host.itemMonitor._ocr_job  # a capture that was not read has none
+        if job:
+            job["thread"].join(5)
         self.step()
 
     @property
@@ -68,9 +72,9 @@ class Macro:
         return (self.host.hourlyReport.itemMonitorSnapshot or {}).get("collected_items", {})
 
 
-@pytest.fixture
-def macro(monkeypatch, tmp_path):
-    return Macro(monkeypatch, tmp_path)
+@pytest.fixture(params=[True, False], ids=["retina", "non-retina"])
+def macro(monkeypatch, tmp_path, request):
+    return Macro(monkeypatch, tmp_path, request.param)
 
 
 def test_one_ping_while_the_pop_up_stays_on_screen(macro):
@@ -149,13 +153,52 @@ def test_loot_seen_with_item_monitor_off_is_never_counted(macro):
 
 
 @pytest.mark.parametrize("was_on, counted", [(False, {}), (True, {"Treat": 1})])
-def test_a_slow_read_is_counted_by_the_item_monitor_setting_at_capture(macro, was_on, counted):
+def test_a_slow_read_is_counted_by_the_item_monitor_setting_at_capture(monkeypatch, tmp_path, was_on, counted):
+    macro = Macro(monkeypatch, tmp_path)
     macro.host.setdat["item_monitor"] = was_on
     macro.release.clear()
     macro.step("Treat")
     macro.host.setdat["item_monitor"] = True
     macro.finish_read()
     assert macro.counted == counted
+
+
+@pytest.mark.parametrize("off", [
+    lambda host: host.setdat.update(ping_sticker_pickup=False),
+    lambda host: setattr(host, "isGathering", False),
+])
+def test_non_retina_reads_no_text_unless_a_sticker_could_ping(monkeypatch, tmp_path, off):
+    macro = Macro(monkeypatch, tmp_path, retina=False)
+    macro.host.setdat["item_monitor"] = True
+    off(macro.host)
+    macro.step(STICKER)
+    macro.step()
+    assert macro.reads == 0
+
+
+def test_non_retina_item_counts_still_come_only_from_the_templates(monkeypatch, tmp_path):
+    macro = Macro(monkeypatch, tmp_path, retina=False)
+    macro.host.setdat["item_monitor"] = True
+    macro.step("Treat")
+    macro.step()
+    assert macro.reads == 1 and macro.counted == {}
+
+
+@pytest.mark.parametrize("retina", [True, False])
+def test_the_capture_is_read_at_retina_size(monkeypatch, retina):
+    scale = 2 if retina else 1
+    grabbed = []
+
+    def grab(left, top, w, h):
+        grabbed.append((w, h))
+        return Image.new("RGBA", (w, h))
+
+    monkeypatch.setattr(item_monitor, "mssScreenshotPillowRGBA", grab)
+    window = SimpleNamespace(isRetina=retina, multi=scale, mx=0, my=0, mw=1280, mh=720)
+    monitor = item_monitor.ItemMonitor(window)
+    haystack = monitor._create_haystack()
+    assert grabbed == [(349 * scale, 199 * scale)]
+    assert monitor._ocr_frame(haystack).size == (698, 398)
 
 
 def test_the_ping_is_off_by_default_and_reaches_the_user():

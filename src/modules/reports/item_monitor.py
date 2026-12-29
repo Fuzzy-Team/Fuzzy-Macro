@@ -27,7 +27,7 @@ from modules.screen.screenshot import mssScreenshotPillowRGBA
 # Capture size (client pixels at 1x). Retina uses * multi.
 HAYSTACK_W = 349
 HAYSTACK_H = 49
-OCR_EXTRA_H = 150  # Retina only: include stacked rows above the template area (~13 rows).
+OCR_EXTRA_H = 150  # Stacked rows above the template area (~13 rows), for text reading.
 QUICK_DETECTION_WINDOW_MS = 6000
 # An empty OCR read looks the same as a temporary backend failure, so retry it with a
 # growing delay instead of every second while the same crop is still on screen.
@@ -137,7 +137,7 @@ def _add_items(category, names, suffix=""):
         ITEM_META[key] = {"display": key, "category": category, "icon": _slug(key.replace("'", ""))}
 
 
-# Retina OCR only: allow possible drop names, not every inventory item.
+# OCR only: allow possible drop names, not every inventory item.
 # A named source is required, but item/source pairs aren't validated.
 _add_items("Currency", ("Snowflake", "Cog", "Brick",))
 _add_items("Material", (
@@ -351,8 +351,7 @@ class ItemMonitor:
     def get_snapshot(self, session=False):
         # The hourly report snapshots before detect_once. Never wait here: a
         # read still in flight at reset counts in the next hour and the session.
-        if self._scale() == 2:
-            self._poll_ocr_job()
+        self._poll_ocr_job()
         collected = self.session_collected_items if session else self.collected_items
         timeline = self.session_item_timeline if session else self.item_timeline
         return {
@@ -393,7 +392,7 @@ class ItemMonitor:
         rh = getattr(self.robloxWindow, "mh", 0) or 0
         if rw < w or rh < h:
             return None
-        if scale == 2 and rh >= (HAYSTACK_H + OCR_EXTRA_H) * scale:
+        if rh >= (HAYSTACK_H + OCR_EXTRA_H) * scale:
             h += OCR_EXTRA_H * scale
         left = int(self.robloxWindow.mx + rw - w)
         top = int(self.robloxWindow.my + rh - h)
@@ -411,8 +410,14 @@ class ItemMonitor:
             return None
         return haystack.crop((x, y, x + bw, y + bh))
 
+    def _ocr_frame(self, haystack: Image.Image) -> Image.Image:
+        """The capture at Retina size, which the text reading crop and clean-up are tuned for."""
+        if self._scale() == 2:
+            return haystack
+        return haystack.resize((haystack.width * 2, haystack.height * 2), Image.Resampling.LANCZOS)
+
     def _isolate_ocr_banner(self, haystack: Image.Image):
-        """Retina OCR crop using tolerant near-blue bounds across all stacked rows.
+        """OCR crop using tolerant near-blue bounds across all stacked rows.
 
         Uses OCR_BANNER_TOLERANCE so faded banners are still cropped, and spans
         from the first to last wide near-blue row so gaps between stacked bars
@@ -774,8 +779,12 @@ class ItemMonitor:
         self._last_ocr_banner = (digest, None, time.time() * 1000 + delay, delay)
 
     def _ocr_fallback(self, haystack: Image.Image, image=None, captured=None, wanted=COUNT_ONLY):
-        """OCR a Retina banner the templates missed. Returns immediately; a worker reads it."""
-        if self._scale() != 2 or self._ocr_unavailable:
+        """OCR a banner the templates missed. Returns immediately; a worker reads it.
+
+        Non-Retina screens read only for the sticker ping, and only keep sticker rows.
+        """
+        stickers_only = self._scale() != 2
+        if (stickers_only and not wanted[1]) or self._ocr_unavailable:
             return None
         if image is None:
             image = self._isolate_ocr_banner(haystack)
@@ -820,7 +829,7 @@ class ItemMonitor:
                 for amount, name, source in TOAST_RE.findall(text):
                     key = _item_key(name)
                     source = _compact(source)
-                    if key is not None and source:
+                    if key is not None and source and (not stickers_only or is_sticker(key)):
                         n = int(amount.replace(",", ""))
                         if n > 0:
                             rows.append((key, source, n))
@@ -891,26 +900,26 @@ class ItemMonitor:
         self._load_templates()
         # _record_ocr_rows prunes at capture time. Pruning here could expire
         # the preceding frame before a delayed worker has compared against it.
-        completed = self._poll_ocr_job() if self._scale() == 2 else None
+        completed = self._poll_ocr_job()
+        reading = self._scale() == 2 or bool(wanted[1])
         haystack = self._create_haystack()
         self.query_total += bool(wanted[0])
         previous_blank = self._ocr_blank
         self._ocr_blank = False
         if haystack is None or not self.item_templates:
-            if self._scale() == 2:
-                self._last_ocr_banner = None
+            self._last_ocr_banner = None
             return completed
 
         template_area = haystack
-        if self._scale() == 2:
-            # MSS may return points or backing pixels. Only trim an extended
-            # capture, never a legacy frame of the original height.
-            pixels = haystack.width // HAYSTACK_W
-            if pixels and haystack.height == (HAYSTACK_H + OCR_EXTRA_H) * pixels:
-                template_area = haystack.crop((0, OCR_EXTRA_H * pixels, haystack.width, haystack.height))
+        # MSS may return points or backing pixels. Only trim an extended
+        # capture, never a legacy frame of the original height.
+        pixels = haystack.width // HAYSTACK_W
+        if pixels and haystack.height == (HAYSTACK_H + OCR_EXTRA_H) * pixels:
+            template_area = haystack.crop((0, OCR_EXTRA_H * pixels, haystack.width, haystack.height))
         banner = self._isolate_haystack(template_area)
         if banner is None:
-            if self._scale() == 2:
+            if reading:
+                haystack = self._ocr_frame(haystack)
                 ocr_banner = self._isolate_ocr_banner(haystack)
                 if ocr_banner is not None:
                     self._ocr_fallback(haystack, ocr_banner, wanted=wanted)
@@ -956,13 +965,12 @@ class ItemMonitor:
         matched_key, n = cached
         if matched_key and n > 0:
             # The template path owns this toast; drop the OCR digest.
-            if scale == 2:
-                self._last_ocr_banner = None
+            self._last_ocr_banner = None
             return self._record_detection(matched_key, n, wanted)
 
-        if scale != 2:
+        if not reading:
             return None
-        self._ocr_fallback(haystack, wanted=wanted)
+        self._ocr_fallback(self._ocr_frame(haystack), wanted=wanted)
         return completed
 
     @staticmethod
