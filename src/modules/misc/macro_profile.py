@@ -624,13 +624,11 @@ class MacroProfileStore:
         """Spread Out Sprinklers and Sprinkler Spacing became field settings. Every field, and every
         gather-list entry with its own settings, starts with the choice the profile had."""
         saved = {}
-        profile_changed = False
         for data in (general_data, profile_data):
             for key in ("spread_sprinklers", "sprinkler_spacing"):
                 if key in data:
                     value = data.pop(key)
                     saved.setdefault(key, value)
-                    profile_changed = profile_changed or data is profile_data
         if not saved:
             return False, False
         copies = list(fields_data.values()) + list(profile_data.get("fields_settings") or [])
@@ -639,6 +637,11 @@ class MacroProfileStore:
         for settings in copies:
             if isinstance(settings, dict) and settings:
                 settings.update(saved)
+                # Presets generated on load already hold the defaults.
+                presets = settings.get("pattern_presets")
+                for preset in presets.values() if isinstance(presets, dict) else ():
+                    if isinstance(preset, dict):
+                        preset.update({key: value for key, value in saved.items() if key in preset})
         return True, True
 
     def _set_gather_entry(self, profile_data, fields_data, index, field, settings):

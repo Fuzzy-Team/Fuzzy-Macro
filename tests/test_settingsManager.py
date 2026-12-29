@@ -502,6 +502,14 @@ def test_gather_json_import_preserves_omitted_active_setting_on_same_shape(gathe
     assert saved["pattern_presets"][shape]["shift_lock"] is True
 
 
+def test_gather_json_import_without_sprinkler_spread_keeps_the_fields_choice(gather_profile):
+    target = settingsManager.loadSettings()["fields"][1]
+    _save_gather_shape(target, settingsManager.loadGatherEntry(1)["shape"], spread_sprinklers=False, sprinkler_spacing=12)
+    assert settingsManager.importFieldSettings(target, json.dumps({"shape": "squares"}), 1)["success"]
+    saved = settingsManager.loadGatherEntry(1)
+    assert (saved["shape"], saved["spread_sprinklers"], saved["sprinkler_spacing"]) == ("squares", False, 12)
+
+
 def test_gather_json_import_matches_nested_preset_for_renamed_shape(gather_profile, monkeypatch):
     target = settingsManager.loadSettings()["fields"][1]
     raw = json.dumps({"shape": "octo_v4", "pattern_presets": {"octo_v4": {"width": "7"}}})

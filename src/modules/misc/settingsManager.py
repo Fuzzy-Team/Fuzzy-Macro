@@ -1150,8 +1150,10 @@ def _mergeGatherImport(existing, settings, supplied):
         remembered = {**remembered, **_fieldSettingsWithoutPatternPresets(existing)}
 
     # Normalization fills gaps; only keys present in the JSON should override a preset.
+    # Patterns exported before 1.5.1 have no sprinkler spread, so the field keeps its own.
     merged = {
         **settings,
+        **{key: existing[key] for key in ("spread_sprinklers", "sprinkler_spacing") if key in existing},
         **remembered,
         **supplied_preset,
         **{key: value for key, value in settings.items() if key in supplied},
