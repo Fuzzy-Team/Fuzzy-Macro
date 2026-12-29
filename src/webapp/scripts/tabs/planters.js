@@ -298,7 +298,7 @@ async function openDropCooldowns(){
             <td>${planterName(drop.planter)}</td>
             <td>${fieldText(drop.fields)}</td>
             <td>${drop.drop}</td>
-            <td><input type="text" class="poppins-regular textbox" value="${drop.left}" data-drop="${drop.id}" data-days="${drop.days}" data-input-type="float" data-input-limit="4" onkeypress="return textboxRestriction(this, event)" aria-label="Days left on ${drop.drop} from ${fieldText(drop.fields)}"> of ${drop.days}</td>
+            <td><input type="text" class="poppins-regular textbox" value="${drop.left}" data-drop="${drop.id}" data-days="${drop.days}" data-input-type="float" data-input-limit="6" onfocus="this.select()" onkeypress="return textboxRestriction(this, event)" aria-label="Days left on ${drop.drop} from ${fieldText(drop.fields)}"> of ${drop.days}</td>
         </tr>`).join("")}
     </table>`
     document.getElementById("drop-cooldowns-list").innerHTML =
