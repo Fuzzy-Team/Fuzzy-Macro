@@ -16,7 +16,7 @@ self.keyboard.slowPress("e")
 self.keyboard.walk("w",4)
 self.keyboard.walk("s",0.2)
 self.keyboard.walk("d",4)
-self.keyboard.walk("w",1)
-self.keyboard.walk("s",0.6)
+# no push into hive 1 to line up here: the player can climb it, then misses every hive
+self.keyboard.walk("s",0.4)
 
     

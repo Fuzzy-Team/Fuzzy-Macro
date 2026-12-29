@@ -27,8 +27,8 @@ time.sleep(4)
 self.keyboard.keyUp("w")
 self.keyboard.walk("s",0.35)
 self.keyboard.walk("d",2, False)
-self.keyboard.walk("w",0.8)
-self.keyboard.multiWalk(["s","a"], 0.9)
-self.keyboard.walk("d",0.25)
+# no push into hive 1 to line up here: the player can climb it, then misses every hive
+self.keyboard.walk("s",0.29)
+self.keyboard.walk("a",0.39)
 
     
