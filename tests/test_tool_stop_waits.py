@@ -94,6 +94,8 @@ def tools(monkeypatch):
     ocr = ModuleType("modules.screen.ocr")
     ocr.ocrRead = lambda image: []  # nothing is in the part of the inventory that is showing
     monkeypatch.setitem(sys.modules, "modules.screen.ocr", ocr)
+    # once the real reader is loaded, imports take it from the package instead
+    monkeypatch.setattr("modules.screen.ocr", ocr, raising=False)
     monkeypatch.setattr(afb, "mouse", sent.mouse())
     monkeypatch.setattr(afb, "appManager", SimpleNamespace(isAppOpen=lambda name: True, openApp=lambda name: None))
     monkeypatch.setattr(afb, "RobloxWindowBounds", Window)
@@ -660,8 +662,8 @@ def test_next_start_after_an_interrupted_hop(tools, appLoop, monkeypatch, kind, 
         assert result["ok"]
         requests.append(mode)
 
-    def wait(service):
-        if proxy.waitForToolsToStop.call_count > 1:
+    def wait(service=None):
+        if service is None or proxy.waitForToolsToStop.call_count > 1:
             return True
         if outcome == "stop":
             gui.run.value = 0  # /stop does not call gui.stop()
@@ -752,7 +754,7 @@ def test_shutdown_during_claim_leaves_the_tool_its_claim(tools, appLoop, monkeyp
         else:
             assert "Tool Still Running" not in appLoop.runUntil(tick).titles
         assert not appLoop.started.exists()
-        proxy.waitForToolsToStop.assert_not_called()
+        assert all(not call.kwargs for call in proxy.waitForToolsToStop.call_args_list), "the start waited for the tools"
         proxy.releaseToolStarts.assert_not_called()
         assert not gui.claimToolStarts(timeout=0)
     finally:
@@ -957,10 +959,11 @@ def test_a_standby_command_queued_during_the_wait_cancels_the_start(appLoop, mon
     gui, asked, seen = appLoop.gui, [], {}
 
     def wait(service=None):
+        if service is None:
+            return True  # the standby's own wait
         queue, state = standbyLocals()
         queue.put({"action": "enable"})  # /standby enable arrives while the tools stop
-        if service is not None:
-            asked.append(service())
+        asked.append(service())
         seen["active"] = bool(state.active)
         return False  # a tool that never stops
 
@@ -988,6 +991,8 @@ def test_a_standby_command_that_arrives_with_the_last_poll_cancels_the_start(app
     gui, seen = appLoop.gui, {}
 
     def wait(service=None):
+        if service is None:
+            return True  # the standby's own wait
         queue, state = standbyLocals()
         queue.put({"action": "enable"})
         seen["activeAfterWait"] = bool(state.active)
@@ -1463,6 +1468,8 @@ def test_a_standby_during_a_start_records_stopped(appLoop, monkeypatch):
     gui, seen, started = appLoop.gui, {}, []
 
     def wait(service=None):
+        if service is None:
+            return True  # the standby's own wait
         standbyLocals()[0].put({"action": "enable"})  # /standby arrives while the tools stop
         return False  # a tool that never stops
 
@@ -1481,3 +1488,29 @@ def test_a_standby_during_a_start_records_stopped(appLoop, monkeypatch):
     answered = appLoop.runUntil(finished)
     assert "Tool Still Running" not in answered.titles
     assert seen["reason"] == "Stopped"
+
+
+@pytest.mark.parametrize("starting", [False, True])
+def test_standby_closes_roblox_only_after_a_tool_has_finished_its_step(tools, appLoop, monkeypatch, starting):
+    """Its remaining scrolls and clicks would go to the window behind Roblox. `starting`: a start is waiting for the tool too."""
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, closed, asked = tools.gui, [], []
+    callTheRealGui(gui, appLoop.gui)
+    monkeypatch.setattr(gui, "setRunState", lambda state: None)
+    appManager = sys.modules["modules.misc.appManager"]
+    appManager.closeApp.side_effect = lambda name: closed.append((time.monotonic(), gui.isAnyToolRunning()))
+    startScanningAutoGiftedBasicBee(tools)
+
+    def finished(run, macroStarted):
+        if not asked and run.value == 3:
+            asked.append(True)
+            if starting:
+                run.value = 1
+            standbyLocals()[0].put({"action": "enable"})
+            return False
+        return bool(closed) and not gui.isAnyToolRunning()
+
+    result = appLoop.runUntil(finished)
+    assert "Macro Standby Enabled" in result.titles and result.run == 3
+    assert [running for _, running in closed] == [False], "Roblox was closed under a working tool"
+    assert tools.input.after(closed[0][0]) == []

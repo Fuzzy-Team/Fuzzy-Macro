@@ -357,7 +357,7 @@ def _load():
     _stub("modules.misc.appManager", useSessionEventTap=nothing, robloxWindowGone=lambda: False,
           robloxInFront=lambda: True, getWindowSize=lambda *_: (0, 0, SCREEN_WIDTH, SCREEN_HEIGHT))
     # The real one measures the screen as it loads, and nothing here takes a screenshot.
-    _stub("modules.screen.screenshot", usePillow=False)
+    _stub("modules.screen.screenshot", usePillow=False, mssScreenshot=nothing)
     # The pattern imports what it needs itself and takes nothing from these names.
     _stub("modules.macro.pattern_environment")
 

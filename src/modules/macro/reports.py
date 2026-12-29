@@ -363,6 +363,11 @@ class ReportMixin:
                             x = candidate[0]
                             if self.buffDetector.detectBuffColorInImage(screen, 0x3052e3, (4, 3), x, 0, x+38*self.multi, 30*self.multi, variation=8):
                                 res = candidate
+                    if not res and j == "blessing" and self.robloxWindow.display_type == "built-in":
+                        # The tile is see-through, so scenery can shift both colours; the icon's shape stays the same.
+                        iconX = self.buffDetector.findBlessingIcon(screen)
+                        if iconX is not None:
+                            res = (iconX, 0, 38, screen.shape[0])
                     if res and j == "balloon_aura" and self.buffDetector.balloonAuraShare(screen, res[0] + res[2] // 2) < 0.04:
                         continue
                     if res:

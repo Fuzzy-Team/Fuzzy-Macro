@@ -91,7 +91,7 @@ It also rejoins after a disconnect, supports private servers, and saves separate
 <table>
   <tr>
     <td width="50%"><img src=".github/readme/gather.webp" alt="The Gather tab, with field and pattern settings for Pine Tree"></td>
-    <td width="50%"><img src=".github/readme/planters.webp" alt="The Planters tab in Auto mode, with harvest and loot settings"></td>
+    <td width="50%"><img src=".github/readme/planters.webp" alt="The Planters tab in Auto mode, with nectar priorities and presets"></td>
   </tr>
   <tr>
     <td align="center">Gather settings for each visit</td>

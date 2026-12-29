@@ -777,6 +777,8 @@ def runApp(macroTarget):
             # was using, just as the normal stop path does.
             displaySession.close()
             nextRestartAt = 0.0
+            # A tool finishes its step first, and with Roblox gone its clicks would land in whatever is behind it.
+            gui.waitForToolsToStop()
             try:
                 appManager.closeApp("Roblox")
             except RuntimeError as exc:

@@ -660,7 +660,7 @@ def test_two_animated_tiles_and_a_final_haste(monkeypatch, tmp_path, scale):
     loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T13:00:06")
     host = loop.host
     host.multi = scale
-    host.robloxWindow = SimpleNamespace(multi=scale, isRetina=scale == 2, yOffset=0)
+    host.robloxWindow = SimpleNamespace(multi=scale, isRetina=scale == 2, yOffset=0, display_type="retina")
     host.buffDetector = reader = BuffDetector(host.robloxWindow)
     host.setdat["hourly_report_uptime_buffs"] = ["blessing", "popstar", "bomb_combo", "haste", "melody"]
     host.hasteCompensation = SimpleNamespace(readHasteCount=lambda screen, x: 3 if 114 * scale <= x < 124 * scale else 9)
@@ -683,3 +683,25 @@ def test_two_animated_tiles_and_a_final_haste(monkeypatch, tmp_path, scale):
     assert reader.buffConditionsMet(["popstar"])
     frame[14:19, 50:55, :3] = 0
     assert not reader.buffConditionsMet(["popstar"])
+
+
+@pytest.mark.parametrize("row, count", [(0, 29), (1, 29), (2, 0)])
+def test_the_blessing_row_is_read_over_any_scenery(monkeypatch, tmp_path, row, count):
+    """Its tile is see-through: over yellow scenery the row stayed empty while the sidebar read the buff."""
+    monkeypatch.chdir(Path(__file__).parents[1] / "src")
+    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T13:00:06")
+    host = loop.host
+    host.multi = 1
+    host.robloxWindow = SimpleNamespace(multi=1, isRetina=False, yOffset=0, display_type="built-in")
+    host.buffDetector = reader = BuffDetector(host.robloxWindow)
+    host.setdat["hourly_report_uptime_buffs"] = ["blessing"]
+    sheet = cv2.imread(str(Path(__file__).parent / "buff-bar-blessing-standard.png"))
+    strip = cv2.cvtColor(sheet[45 * row:45 * (row + 1)], cv2.COLOR_BGR2BGRA)
+    reader.screenshotBuffArea = lambda: strip.copy()
+    slots = []
+    reader.getBuffQuantityFromImgOcrRobust = lambda *args, **kwargs: "29"
+    crop = reader._tileCropRight
+    reader._tileCropRight = lambda screen, cropX, iconX, buff: slots.append(iconX // 38) or crop(screen, cropX, iconX, buff)
+    host.hourlyReportBackgroundOnce()
+    assert loop.report.uptimeBuffsValues["blessing"][1] == count
+    assert slots == ([4] if count else [])
