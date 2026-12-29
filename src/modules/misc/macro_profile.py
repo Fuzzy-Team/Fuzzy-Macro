@@ -260,10 +260,12 @@ class MacroProfileStore:
                 changed[self.PROFILE_FILE] = changed[self.PROFILE_FILE] or profile_changed
                 changed[self.GENERAL_FILE] = changed[self.GENERAL_FILE] or general_changed
 
+            # Fields go first and general settings last. If the app closes in between, the general
+            # settings the fields were given are still there for the next start.
             for filename, data in (
+                (self.FIELDS_FILE, fields_data),
                 (self.PROFILE_FILE, profile_data),
                 (self.GENERAL_FILE, general_data),
-                (self.FIELDS_FILE, fields_data),
             ):
                 if filename in errors:
                     continue

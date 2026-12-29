@@ -502,12 +502,16 @@ def test_gather_json_import_preserves_omitted_active_setting_on_same_shape(gathe
     assert saved["pattern_presets"][shape]["shift_lock"] is True
 
 
-def test_gather_json_import_without_sprinkler_spread_keeps_the_fields_choice(gather_profile):
+@pytest.mark.parametrize("entry", [1, None])
+def test_gather_json_import_without_sprinkler_spread_keeps_the_fields_choice(gather_profile, entry):
     target = settingsManager.loadSettings()["fields"][1]
-    _save_gather_shape(target, settingsManager.loadGatherEntry(1)["shape"], spread_sprinklers=False, sprinkler_spacing=12)
-    assert settingsManager.importFieldSettings(target, json.dumps({"shape": "squares"}), 1)["success"]
-    saved = settingsManager.loadGatherEntry(1)
-    assert (saved["shape"], saved["spread_sprinklers"], saved["sprinkler_spacing"]) == ("squares", False, 12)
+    choice = {"spread_sprinklers": False, "sprinkler_spacing": 12}
+    settingsManager.updateGatherEntries(target, choice)
+    assert settingsManager.importFieldSettings(target, json.dumps({"shape": "squares"}), entry)["success"]
+    saved = settingsManager.loadFields()[target] if entry is None else settingsManager.loadGatherEntry(entry)
+    assert saved["shape"] == "squares"
+    for settings in (saved, saved["pattern_presets"]["blooms_ai"]):
+        assert {key: settings[key] for key in choice} == choice
 
 
 def test_gather_json_import_matches_nested_preset_for_renamed_shape(gather_profile, monkeypatch):
