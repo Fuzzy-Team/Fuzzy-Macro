@@ -31,6 +31,12 @@ const gatherFieldProperties = [
   "goo_interval",
   "pine_dupe_detection",
   "red_ai_stand_on_targets",
+  "red_ai_precision_stacks",
+  "red_ai_precision_seconds",
+  "red_ai_purple_only",
+  "red_ai_star_refresh",
+  "red_ai_star_purple",
+  "red_ai_star_marks",
 ];
 let activeGatherFieldData = {};
 

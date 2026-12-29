@@ -41,6 +41,7 @@ STACK_READ_INTERVAL = 4.0   # reading the number of Precision stacks takes about
 
 WHITE = globals().get("pattern_hive_color") == "white"
 ai = agc.AiPattern("white_ai_gather" if WHITE else "red_ai_gather", "red_ai_gather", globals())
+PLAN = red_ai.make_plan(ai.setting("red_ai_plan"))
 # the token lists never turn targets or marks off here
 ai.ignored_tokens -= {*red_ai.TARGET_KINDS, *red_ai.MARK_REACH}
 BACKPACK_LIMIT = ai.number("backpack_limit", 100.0)
@@ -148,7 +149,7 @@ def _read_precision(runtime, strip):
     left, share = found
     stacks = runtime["red_brain"].icon_stacks or 0
     # stacks only go away together with the icon, so a full count needs no second look
-    if (stacks < red_ai.PRECISION_FULL and time.monotonic() - runtime.get("stacks_read_at", -math.inf) >= STACK_READ_INTERVAL
+    if (stacks < PLAN.stacks and time.monotonic() - runtime.get("stacks_read_at", -math.inf) >= STACK_READ_INTERVAL
             and not _target_waiting(runtime)):
         runtime["stacks_read_at"] = time.monotonic()
         try:
@@ -363,7 +364,8 @@ def _step(runtime):
 def _prepare(runtime):
     if runtime.get("red_brain") is None:
         runtime["red_brain"] = red_ai.RedBrain(ai.preferred_tokens, ai.ignored_tokens, LEASH, FIELD, triangles=WHITE,
-                                              stand_on_hits=not WHITE and ai.flag("stand_on_targets"), token_area=TOKEN_AREA)
+                                              stand_on_hits=not WHITE and ai.flag("stand_on_targets"), token_area=TOKEN_AREA,
+                                              plan=PLAN)
         ai.log(f"leash={LEASH:.1f} field={FIELD}")
         runtime["red_path"] = deque(maxlen=PATH_POINTS)
         runtime["red_goal"] = None

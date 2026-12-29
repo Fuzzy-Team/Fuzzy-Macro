@@ -238,7 +238,125 @@ def test_star_stays_close():
     b.observe([(NEAR, 6, 0), ("Token Link", 0, 6)], 1)
     assert b.choose((0, 0), 1) is None
     b.observe([(NEAR, 2, 0)], 1)
-    assert b.choose((0, 0), 1).kind == "target"
+    assert b.choose((0, 0), 1 + red_ai.FAR_WAIT).kind == "target"
+
+
+def star_brain(precision=(10, 60), since=0.0, **plan):
+    """A brain with Precision read at 0 and a star that starts at since."""
+    b = RedBrain(RED_ORDER, leash=8, field=(-8, -13, 8, 13), plan=red_ai.Plan(**plan))
+    b.read_buffs(0, precision, False, False)
+    b.read_buffs(since, (precision[0], precision[1] - since), True, False)
+    return b
+
+
+def hits_in_star(b, now, targets=SET, marks=()):
+    """Which targets of a new set are walked to."""
+    b.star_seen = now
+    position, walked = (0, 0), []
+    for look in (0, 0.05):
+        b.observe([*targets, *marks], now + look)
+    for _ in targets:
+        goal = b.choose(position, now + 0.05)
+        if not goal or goal.kind != "target":
+            break
+        assert (goal.x, goal.y) not in b.obstacles(now + 0.05, goal)
+        walked.append(goal.name)
+        b.arrived(goal, now + 0.05)
+        position = goal.x, goal.y
+    b.targets.clear()
+    return walked
+
+
+ALL_THREE = ["far", "near", "near"]
+MARK = ("Precise Mark Station", 0, 0)
+
+
+def test_a_star_takes_only_the_far_target_until_a_mark_is_up():
+    b = star_brain()
+    assert hits_in_star(b, 1) == ["far"]
+    assert sorted(hits_in_star(b, 5, marks=[MARK])) == ALL_THREE
+    assert hits_in_star(b, 12) == ["far"]        # the mark ran out
+
+
+def test_a_star_with_two_marks_wanted_needs_both():
+    b = star_brain(star_marks=2)
+    assert hits_in_star(b, 1, marks=[MARK]) == ["far"]
+    assert sorted(hits_in_star(b, 5, marks=[MARK, ("Precise Mark Station", 3, 0)])) == ALL_THREE
+
+
+def test_a_star_with_no_marks_wanted_takes_all_three():
+    assert sorted(hits_in_star(star_brain(star_marks=0), 1)) == ALL_THREE
+
+
+def test_marks_that_are_never_seen_do_not_use_up_the_star():
+    b = star_brain()
+    played = [hits_in_star(b, 1 + 4 * turn) for turn in range(4)]
+    assert played[:3] == [["far"]] * 3
+    assert sorted(played[3]) == ALL_THREE
+
+
+def test_a_far_target_that_leaves_its_mark_out_of_reach_is_not_worth_the_near_ones():
+    b = star_brain()
+    away = [(NEAR, 2, 0), (NEAR, 0, 3), (FAR, 0, 12)]
+    assert hits_in_star(b, 1, away) == ["near", "near"]
+
+
+def test_far_targets_at_the_start_of_a_star_are_counted_wherever_they_are():
+    b = star_brain(star_far=2, star_marks=0)
+    away = [(NEAR, 2, 0), (NEAR, 0, 3), (FAR, 0, 12)]
+    assert hits_in_star(b, 1, away) == ["far"]
+    assert hits_in_star(b, 5) == ["far"]
+    assert sorted(hits_in_star(b, 9)) == ALL_THREE
+    b.read_buffs(60, (10, 60), True, False)     # the next star starts over
+    assert hits_in_star(b, 60) == ["far"]
+
+
+def test_the_rest_of_a_set_is_left_after_its_far_target_was_hit_for_a_mark():
+    b = star_brain(star_far=1, star_marks=0)
+    b.observe(SET, 1)
+    goal = b.choose((0, 0), 1)
+    assert goal.name == "far"
+    b.arrived(goal, 1)
+    assert b._star_play(1.1) == "close"
+    after = b.choose((-3, 1), 1.1)
+    assert after is None or after.kind != "target"
+    assert len(b.obstacles(1.1)) == 2
+
+
+@pytest.mark.parametrize("refresh, first", [(True, ALL_THREE), (False, ["far"])])
+def test_precision_is_refreshed_when_a_star_starts(refresh, first):
+    b = star_brain(since=20, star_refresh=refresh)
+    assert sorted(hits_in_star(b, 21)) == first
+    b.read_buffs(24, (10, 58), True, False)
+    assert hits_in_star(b, 25) == ["far"]
+
+
+def test_missing_precision_comes_first_in_a_star():
+    assert sorted(hits_in_star(star_brain((5, 60), star_far=3), 1)) == ALL_THREE
+
+
+def test_the_settings_decide_when_precision_needs_a_set():
+    def mode(precision, **plan):
+        b = RedBrain(RED_ORDER, plan=red_ai.Plan(**plan))
+        b.read_buffs(100, precision, False, False)
+        return b.mode(100)
+    assert mode((9, 60), stacks=10) == "fill"
+    assert mode((10, 25), refresh_at=20) == "marks"
+    assert mode((10, 19), refresh_at=20) == "fill"
+    assert mode((10, 60), far_only=False) == "fill"
+
+
+def test_unreadable_settings_keep_their_defaults():
+    assert red_ai.make_plan(None) == red_ai.make_plan({"red_ai_precision_stacks": "", "red_ai_star_marks": None}) == red_ai.Plan()
+    assert red_ai.make_plan({
+        "red_ai_precision_stacks": "99", "red_ai_precision_seconds": 20, "red_ai_purple_only": False,
+        "red_ai_star_refresh": False, "red_ai_star_purple": "3", "red_ai_star_marks": "2",
+    }) == red_ai.Plan(10, 20, False, False, 3, 2)
+
+
+def test_the_default_settings_are_the_default_plan():
+    from modules.misc.settings_defaults import DEFAULT_FIELDS
+    assert all(red_ai.make_plan(field) == red_ai.Plan() for field in DEFAULT_FIELDS.values())
 
 
 def test_stands_in_a_precise_mark_and_stays_still_there():

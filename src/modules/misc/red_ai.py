@@ -10,7 +10,8 @@ plans around them:
 - The bee then shoots the hit targets. Standing on one picks up every ability token and spends Flame Heat to convert
   the bag. Red AI does that when the bag is nearly full, or after every practice when the setting for it is on.
 
-So it fills all three while Precision is missing or about to run out, takes only the far one otherwise, finishes
+So it fills all three while Precision is missing or about to run out, takes only the far one otherwise, plays
+Scorching Star the way Plan says, finishes
 every set that already has a near one hit (hitting only some of them earns neither Precision nor a mark),
 stays inside marks, and stands still when nothing is worth walking to. The pattern file supplies the
 detections and does the walking; nothing here touches the screen or the keyboard.
@@ -27,6 +28,7 @@ import itertools
 import math
 import statistics
 from collections import deque, namedtuple
+from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -98,12 +100,45 @@ PRECISION_FULL = 8          # stacks that count as built up
 PRECISION_SECONDS = 60.0
 PRECISION_HOLD = 30.0       # fill a new set this long after the last one, so one missed set doesn't lose the stacks
 STAR_GRACE = 5.0            # the buff bar is read about once a second, but not during a run of targets
+STAR_APART = 15.0           # a star seen again after this long is a new one
+FRESH_PRECISION = 10.0      # a set this shortly before a star counts as its refresh
+FAR_WAIT = 0.5              # the far target of a set can be spotted a few frames after the near ones
+EXTRA_TRIES = 2             # far targets hit past the marks wanted without seeing those marks, before giving up on them
 BAG_HIT_SECONDS = 10.0
 
 TRIANGLE_TOKENS = ("Triangulate Token", "Duped Triangulate Token")
 TRIANGLE_SECONDS = 3.0
 
 Goal = namedtuple("Goal", "kind name x y")
+
+
+class Plan(NamedTuple):
+    """When to go for all three targets and when only for the far (purple) one, from the Red AI settings."""
+    stacks: int = PRECISION_FULL            # all three below this much Precision
+    refresh_at: float = PRECISION_SECONDS - PRECISION_HOLD  # and with this many seconds of it left
+    far_only: bool = True                   # otherwise only the far one while there is no star
+    star_refresh: bool = True               # one full set when a star starts
+    star_far: int = 0                       # then this many far ones
+    star_marks: int = 1                     # and only far ones while fewer Precise Marks than this are up
+
+
+def make_plan(settings):
+    """A Plan from a gather field's settings. A missing or unreadable one keeps its default."""
+    settings, default = settings or {}, Plan()
+
+    def number(name, fallback, low, high):
+        try:
+            return min(high, max(low, int(float(settings[f"red_ai_{name}"]))))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return int(fallback)
+    return Plan(
+        number("precision_stacks", default.stacks, 1, 10),
+        number("precision_seconds", default.refresh_at, 0, 55),
+        bool(settings.get("red_ai_purple_only", default.far_only)),
+        bool(settings.get("red_ai_star_refresh", default.star_refresh)),
+        number("star_purple", default.star_far, 0, 3),
+        number("star_marks", default.star_marks, 0, 3),
+    )
 
 
 def distance(a, b):
@@ -516,7 +551,7 @@ class RedBrain:
     on the gather's thread, so callers hold one lock around every call."""
 
     def __init__(self, token_order=(), ignored=(), leash=8.0, field=None, triangles=False, stand_on_hits=False,
-                 token_area=None):
+                 token_area=None, plan=Plan()):
         """leash: how far from the start tokens may be. field: the (left, bottom, right, top) targets and marks
         may be in, because a set is spread over the whole field. Without it they keep to the leash too.
         triangles: stretch the triangle after taking Triangulate.
@@ -529,7 +564,7 @@ class RedBrain:
         self.token_area = token_area
         self.practice_until = -math.inf
         self.version = 0
-        self.targets = []   # {kind, far, x, y, born, seen, spotted, sightings, missed, walked, counted, started}
+        self.targets = []   # {kind, far, x, y, born, seen, spotted, sightings, missed, walked, counted, started, alone}
         self.marks = []     # {name, x, y, seen, sightings}
         self.tokens = []    # {name, x, y, seen, sightings}
         self.taken = []     # tokens just walked over: (name, x, y, time)
@@ -545,6 +580,10 @@ class RedBrain:
         self.stand_on_hits = stand_on_hits
         self.triangles = triangles
         self.triangle = None        # {start, mark, end, until, reached} while one is open over a mark
+        self.plan = plan
+        self.star_began = -math.inf
+        self.star_far = 0           # far targets hit alone in this star
+        self.star_tries = 0         # and since enough marks were last up
 
     # --- what is on the field ---
 
@@ -588,6 +627,8 @@ class RedBrain:
             self.hits.clear()   # one was left, so that set gives no Precision
         self.targets = [t for t in self.targets if t not in gone]
         self.marks = [m for m in self.marks if now - m["seen"] <= MARK_MEMORY]
+        if self._marks_up() >= self.plan.star_marks:
+            self.star_tries = 0
         self.tokens = [t for t in self.tokens if now - t["seen"] <= TOKEN_MEMORY]
         # one that wasn't picked up isn't tried over and over
         self.taken = [t for t in self.taken if now - t[3] <= (PRACTICE_MEMORY if t[0] == PRACTICE_TOKEN else 1.0)]
@@ -631,7 +672,7 @@ class RedBrain:
         near = [t for t in self.targets if distance((t["x"], t["y"]), (x, y)) < SAME_TARGET]
         if not near:
             self.targets.append({"kind": kind, "far": kind == "far", "x": x, "y": y, "born": now, "seen": now, "spotted": now,
-                                 "sightings": 1, "unseen": 0, "missed": 0, "walked": now if kind == "hit" else None, "counted": False, "started": False})
+                                 "sightings": 1, "unseen": 0, "missed": 0, "walked": now if kind == "hit" else None, "counted": False, "started": False, "alone": False})
             return
         target = min(near, key=lambda t: distance((t["x"], t["y"]), (x, y)))
         self._see_again(target, x, y)
@@ -642,7 +683,10 @@ class RedBrain:
         elif target["walked"] is not None and now - target["walked"] > HIT_CONFIRM:
             target["missed"] += 1
             if target["missed"] >= SURE_SIGHTINGS:      # still not hit: walk over it again
-                target.update(kind=kind, walked=None, counted=False, missed=0)
+                if target["alone"]:
+                    self.star_far -= 1
+                    self.star_tries -= 1
+                target.update(kind=kind, walked=None, counted=False, missed=0, alone=False)
         elif target["kind"] == "near" and kind == "far":
             target["kind"] = "far"
         if kind == "far":
@@ -658,11 +702,11 @@ class RedBrain:
     def _count_full_set(self, now):
         """Count the targets seen turning green, and treat three with none left over as a full set. Far ones hit
         alone come from different sets, so they don't count."""
-        marks_only = self.mode(now) == "marks"
+        far_only = self.mode(now) == "marks"
         for target in self.targets:
             if target["kind"] == "hit" and not target["counted"] and now - target["walked"] > HIT_CONFIRM:
                 target["counted"] = True
-                if not marks_only or target["started"]:
+                if target["started"] or not (far_only or target["alone"]):
                     self.hits.append(target["walked"])
         while self.hits and now - self.hits[0] > SET_SECONDS:
             self.hits.popleft()
@@ -727,9 +771,14 @@ class RedBrain:
     def arrived(self, goal, now):
         """The player reached a goal."""
         if goal.kind == "target":
+            alone = self.mode(now) == "star" and self._star_play(now) in ("far", "marks")
             for target in self.targets:
                 if target["walked"] is None and distance((target["x"], target["y"]), (goal.x, goal.y)) < SAME_TARGET:
                     target["walked"] = now
+                    if alone and target["far"] and not target["started"]:
+                        target["alone"] = True
+                        self.star_far += 1
+                        self.star_tries += 1
             self._mark_started_sets()
         elif goal.kind == "search":
             self.search = None
@@ -760,6 +809,8 @@ class RedBrain:
             if self.icon_known:
                 self.stacks = 0
         if star:
+            if now - self.star_seen > STAR_APART:
+                self.star_began, self.star_far, self.star_tries = now, 0, 0
             self.star_seen = now
         if not bag_full:
             self.bag_full_since = None
@@ -767,7 +818,7 @@ class RedBrain:
             self.bag_full_since = now
 
     def precision_safe(self, now):
-        return self.stacks >= PRECISION_FULL and now - self.precision_at < PRECISION_HOLD
+        return self.stacks >= self.plan.stacks and now - self.precision_at < PRECISION_SECONDS - self.plan.refresh_at
 
     def star_active(self, now):
         return now - self.star_seen <= STAR_GRACE
@@ -779,7 +830,39 @@ class RedBrain:
             return "star"
         if self.bag_full_since is not None and now - self.bag_full_since <= BAG_HIT_SECONDS:
             return "convert"
-        return "marks" if self.precision_safe(now) else "fill"
+        return "marks" if self.plan.far_only and self.precision_safe(now) else "fill"
+
+    def _marks_up(self):
+        """How many Precise Marks are close enough to stand in during a star."""
+        return sum(m["name"] == "Precise Mark Station" and self._sure(m) and self._near_home(m) for m in self.marks)
+
+    def _star_play(self, now):
+        """What a star needs next: 'set' is all three wherever they are, 'far' only far ones, 'marks' only far ones that
+        put a mark close by, and 'close' all three close by."""
+        if not self.precision_safe(now) or (self.plan.star_refresh and self.precision_at < self.star_began - FRESH_PRECISION):
+            return "set"
+        if self.star_far < self.plan.star_far:
+            return "far"
+        if self._marks_up() < self.plan.star_marks and self.star_tries < self.plan.star_marks + EXTRA_TRIES:
+            return "marks"
+        return "close"
+
+    def _left_alone(self, now):
+        """The near targets not to hit, because only the far one of their set is wanted."""
+        mode = self.mode(now)
+        if mode not in ("marks", "star"):
+            return []
+        near = [t for t in self.open_targets() if t["kind"] == "near" and not t["started"]]
+        play = self._star_play(now) if mode == "star" else "far"
+        if play == "far":
+            return near
+
+        def left(target):
+            far = [t for t in self.targets if t["far"] and abs(t["born"] - target["born"]) <= SET_SPREAD]
+            if any(t["alone"] for t in far):
+                return True     # hitting the rest now would cost the mark
+            return play == "marks" and (any(self._near_home(t) for t in far) if far else now - target["born"] < FAR_WAIT)
+        return [t for t in near if left(t)]
 
     # --- where to go ---
 
@@ -789,9 +872,9 @@ class RedBrain:
 
     def obstacles(self, now, goal=None):
         """Targets a walk must not touch: the near ones, while they are being left for Red Boost."""
-        if self.mode(now) != "marks" or (goal and goal.kind == "target" and goal.name == "near"):
+        if goal and goal.kind == "target" and goal.name == "near":
             return []
-        return [(t["x"], t["y"]) for t in self.open_targets() if t["kind"] == "near" and not t["started"]]
+        return [(t["x"], t["y"]) for t in self._left_alone(now)]
 
     def choose(self, position, now, current=None):
         """The next Goal, or None to stand still. current is the goal being walked to; it is kept while it is
@@ -861,18 +944,19 @@ class RedBrain:
                 "until": now + TRIANGLE_SECONDS, "reached": False}
 
     def _target_goal(self, position, now, mode, current):
-        targets = self.open_targets()
-        if mode == "marks":
-            targets = [t for t in targets if t["kind"] == "far" or t["started"]]
-        elif mode == "convert" and any(t["walked"] is not None for t in self.targets):
+        left_alone = self._left_alone(now)
+        targets = [t for t in self.open_targets() if t not in left_alone]
+        play = self._star_play(now) if mode == "star" else None
+        if mode == "convert" and any(t["walked"] is not None for t in self.targets):
             # the hit ones are only shot when their time is up, so there is time to finish their set but not to start another
             hits = [t["born"] for t in self.targets if t["walked"] is not None]
             targets = [t for t in targets if t["started"] or (
                 not self.precision_safe(now) and any(abs(t["born"] - born) <= SET_SPREAD for born in hits))]
-        elif mode == "star" and self.precision_safe(now):
+        elif play in ("marks", "close"):
             centre = self._mark(position, now) or {"x": 0.0, "y": 0.0}
-            targets = [t for t in targets if self._near_home(t)
-                       and distance((t["x"], t["y"]), (centre["x"], centre["y"])) <= STAR_REACH]
+            targets = [t for t in targets if self._near_home(t) and (
+                (play == "marks" and t["kind"] == "far")
+                or distance((t["x"], t["y"]), (centre["x"], centre["y"])) <= STAR_REACH)]
         # one that is gone before the player gets there only costs the others
         targets = [t for t in targets
                    if now + distance((t["x"], t["y"]), position) / self.speed <= t["born"] + TARGET_SECONDS]
