@@ -722,14 +722,13 @@ def hotbarChatKey(name):
     _hotbar_buff_runner.input.key(name)
 
 
-def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None, bee_command=None, bee_command_lock=None):
+def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None, bee_command=None):
     global _tool_logger, _tool_status, _tool_presence
     _tool_logger = logger
     _tool_status = status
     _tool_presence = presence
     _ssa_roller_runner.command = ssa_command
     _auto_gifted_basic_bee_runner.command = bee_command
-    _auto_gifted_basic_bee_runner.command_lock = bee_command_lock
 
 
 _report_stream = None

@@ -1,5 +1,4 @@
 import base64
-from contextlib import nullcontext
 import io
 import re
 import threading
@@ -51,9 +50,9 @@ class AutoGiftedBasicBeeRunner:
         self._final_event_sent = False
         # Shared with the Discord bot (set by gui.configureToolRuntime), like the SSA Roller's. The tool
         # writes "waiting:<n>" and the bot answers "sent:<n>", "failed:<n>", "keep:<n>" or "reroll:<n>";
-        # "closed:<n>" means the tool stopped waiting, so the bot takes the buttons off the message.
+        # "stopping:<n>" is Discord's /stop, and "closed:<n>" means the tool stopped waiting, so the bot
+        # takes the buttons off the message.
         self.command = None
-        self.command_lock = None
         self._prompt_id = 0
 
     def _default_pause_settings(self):
@@ -520,38 +519,38 @@ class AutoGiftedBasicBeeRunner:
         with self._lock:
             self._prompt_id += 1
             prompt_id = self._prompt_id
-        command_lock = getattr(self, "command_lock", None)
-        with (command_lock if command_lock is not None else nullcontext()):
-            command.value = f"waiting:{prompt_id}"
+        command.value = f"waiting:{prompt_id}"
         if self._emit_event("question", detected=detected, prompt_id=prompt_id) is not True:
-            with (command_lock if command_lock is not None else nullcontext()):
-                command.value = ""
+            command.value = ""
             return None
         send_deadline = time.time() + self.DISCORD_SEND_TIMEOUT
         answer_deadline = None
-        answered = False
         try:
             while True:
                 self._raise_if_stopped()  # /stop, the Stop button and F3 end the wait with the bee kept
                 state = command.value
+                if state == f"stopping:{prompt_id}":
+                    self._stop_event.set()  # Discord's /stop: the same as the Stop button
+                    continue
                 if state in (f"keep:{prompt_id}", f"reroll:{prompt_id}"):
-                    answered = True
                     return state.startswith("keep"), "Stopped after a paused result was kept."
                 if state == f"failed:{prompt_id}":
                     return True, "Stopped and kept the bee because the question could not be sent to Discord."
                 now = time.time()
+                gave_up = None
                 if answer_deadline is None:
                     if now >= send_deadline:
-                        return True, "Stopped and kept the bee because the question could not be sent to Discord."
-                    if state == f"sent:{prompt_id}":
+                        gave_up = "Stopped and kept the bee because the question could not be sent to Discord."
+                    elif state == f"sent:{prompt_id}":
                         answer_deadline = now + self.DISCORD_ANSWER_TIMEOUT
                 elif now >= answer_deadline:
-                    return True, "Stopped and kept the bee because nobody answered in Discord."
+                    gave_up = "Stopped and kept the bee because nobody answered in Discord."
+                # An answer or a /stop that arrived since the read above wins: the next pass reads it.
+                if gave_up and command.move(prompt_id, ("waiting", "sent"), "closed"):
+                    return True, gave_up
                 time.sleep(0.1)
         finally:
-            if not answered:
-                with (command_lock if command_lock is not None else nullcontext()):
-                    command.value = f"closed:{prompt_id}"
+            command.move(prompt_id, ("waiting", "sent", "stopping", "failed"), "closed")  # never over an answer
 
     def _inspect_roll_result(self):
         import modules.screen.ocr as ocr

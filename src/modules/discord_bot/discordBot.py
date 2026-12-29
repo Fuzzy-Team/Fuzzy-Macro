@@ -14,7 +14,6 @@ import sys
 import os
 import re
 import asyncio
-from contextlib import nullcontext
 from concurrent.futures import ThreadPoolExecutor
 import json
 import ast
@@ -845,7 +844,7 @@ def send_with_fallback_webhook(data):
                 pass
 
 
-def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, player_list_queue=None, remote_state=None, bee_command=None, bee_command_lock=None):
+def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, player_list_queue=None, remote_state=None, bee_command=None):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
     _patch_discord_response_footers(legacyCommands.InteractionResponse if prefixMode else None)
@@ -1108,8 +1107,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if bee_prompt is not None and prefixMode:
             # Prefix mode has no buttons (see legacyCommands), so the question names the text commands that answer it.
             detected = str(data.get("desc", "")).partition("\n")[0]
-            data = dict(data, desc=f"{detected}\nAnswer with `{legacyCommands.PREFIX}bee keep` to keep it and stop, "
-                                  f"or `{legacyCommands.PREFIX}bee reroll` to continue rerolling.")
+            data = dict(data, desc=f"{detected}\nAnswer with `{legacyCommands.PREFIX}bee keep {bee_prompt}` to keep it and stop, "
+                                  f"or `{legacyCommands.PREFIX}bee reroll {bee_prompt}` to continue rerolling.")
         embed = _build_logger_embed(data)
         image_path = data.get("imagePath")
         file_obj = None
@@ -2664,8 +2663,14 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if run.value != 3:
             await interaction.response.send_message("Macro is not fully stopped yet")
             return
-        if open_bee_prompt_id() is not None:
-            how = f"{legacyCommands.PREFIX}bee keep or {legacyCommands.PREFIX}bee reroll" if prefixMode else "Keep the bee or Reroll"
+        if bee_command is not None and bee_command.value.startswith("stopping:"):
+            await interaction.response.send_message(
+                "The macro did not start: Auto Gifted Basic Bee is still stopping. Try again in a moment."
+            )
+            return
+        prompt_id = open_bee_prompt_id()
+        if prompt_id is not None:
+            how = f"{legacyCommands.PREFIX}bee keep {prompt_id} or {legacyCommands.PREFIX}bee reroll {prompt_id}" if prefixMode else "Keep the bee or Reroll"
             await interaction.response.send_message(
                 f"The macro did not start: Auto Gifted Basic Bee is waiting for an answer in Discord ({how})."
             )
@@ -2698,15 +2703,16 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @requires_discord_permission("macro_control")
     async def stop(interaction: discord.Interaction):
         if run.value == 3:
-            if open_bee_prompt_id() is not None:
-                standby_command_queue.put({"action": "stop_tools"})
+            # A refused start leaves a requested hop for the next one, and it lives in the app process
+            # where every other Stop clears it. The app loop owns it, so ask it to do the same.
+            standby_command_queue.put({"action": "cancel_hops"})
+            # Marking the question itself stops only the bee tool, and no later answer is accepted.
+            prompt_id = open_bee_prompt_id()
+            if prompt_id is not None and bee_command.move(prompt_id, ("waiting", "sent"), "stopping"):
                 await interaction.response.send_message(
                     "Macro is already stopped. Stopping Auto Gifted Basic Bee and keeping the bee."
                 )
                 return
-            # A refused start leaves a requested hop for the next one, and it lives in the app process
-            # where every other Stop clears it. The app loop owns it, so ask it to do the same.
-            standby_command_queue.put({"action": "cancel_hops"})
             await interaction.response.send_message("Macro is already stopped")
             return
         run.value = 0
@@ -3116,11 +3122,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     def _set_bee_prompt_state(prompt_id, state):
         """Tell the Auto Gifted Basic Bee tool how its question stands, unless it has stopped waiting."""
-        if bee_command is None:
-            return
-        with (bee_command_lock if bee_command_lock is not None else nullcontext()):
-            if bee_command.value in (f"waiting:{prompt_id}", f"sent:{prompt_id}"):
-                bee_command.value = f"{state}:{prompt_id}"
+        if bee_command is not None:
+            bee_command.move(prompt_id, ("waiting", "sent"), state)
 
     bee_prompt_messages = {}  # prefix mode: each posted question by number, as the shared value spells it
     bee_prompt_resolved = {}  # both modes: accepted answer per prompt id until close_bee_prompt finishes
@@ -3128,19 +3131,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     def answer_bee_prompt(prompt_id, action):
         """Pass a Keep the bee / Reroll press to the Auto Gifted Basic Bee tool. Returns (accepted, reply text).
         The tool polls bee_command, which it set to "waiting:<n>" or the bot set to "sent:<n>"."""
-        if bee_command is None:
+        if bee_command is None or not bee_command.move(prompt_id, ("waiting", "sent"), action):
             return False, "This question has already been answered or closed."
-        with (bee_command_lock if bee_command_lock is not None else nullcontext()):
-            if bee_command.value in (f"waiting:{prompt_id}", f"sent:{prompt_id}"):
-                bee_command.value = f"{action}:{prompt_id}"
-                accepted = True
-            else:
-                accepted = False
-        if accepted:
-            reply = "Kept the bee. The tool stops." if action == "keep" else "Rerolling."
-            bee_prompt_resolved[str(prompt_id)] = {"reply": reply, "edited": False, "edit_failed": False}
-            return True, reply
-        return False, "This question has already been answered or closed."
+        reply = "Kept the bee. The tool stops." if action == "keep" else "Rerolling."
+        bee_prompt_resolved[str(prompt_id)] = {"reply": reply, "edited": False, "edit_failed": False}
+        return True, reply
 
     class BeePromptButton(discord.ui.Button):
         def __init__(self, prompt_id, action, label, style):
@@ -3188,8 +3183,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             self.add_item(BeePromptButton(prompt_id, "reroll", "Reroll", discord.ButtonStyle.danger))
 
     def open_bee_prompt_id():
-        """The number of the question the tool is waiting to have answered, or None. A text command names no
-        question, unlike a button, which belongs to one message."""
+        """The number of the question the tool is waiting to have answered, or None."""
         state = bee_command.value if bee_command is not None else ""
         return state.split(":", 1)[1] if state.startswith(("waiting:", "sent:")) else None
 
@@ -3211,9 +3205,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     await asyncio.sleep(retry_delay)
         return False
 
-    async def answer_bee_prompt_by_text(action):
-        """Answer the open question the way a button press does; returns what answer_bee_prompt returns."""
-        prompt_id = open_bee_prompt_id()
+    async def answer_bee_prompt_by_text(action, prompt_id):
+        """Answer the question with this number the way its button would; returns what answer_bee_prompt returns."""
         accepted, reply = answer_bee_prompt(prompt_id, action)
         if accepted:
             key = str(prompt_id)
@@ -3258,13 +3251,14 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         # not the "reroll" command, which rerolls Auto Field Boost.
         @bot.tree.command(name="bee", description="Answer the Auto Gifted Basic Bee tool's question: keep the bee or reroll it")
         @requires_discord_permission("task_interrupts")
-        @app_commands.describe(action="keep the bee and stop the tool, or continue rerolling")
+        @app_commands.describe(action="keep the bee and stop the tool, or continue rerolling",
+                               question="the number shown in the question")
         @app_commands.choices(action=[
             app_commands.Choice(name="keep", value="keep"),
             app_commands.Choice(name="reroll", value="reroll"),
         ])
-        async def bee(interaction: discord.Interaction, action: str):
-            accepted, reply = await answer_bee_prompt_by_text(action)
+        async def bee(interaction: discord.Interaction, action: str, question: int):
+            accepted, reply = await answer_bee_prompt_by_text(action, question)
             if not accepted:
                 await interaction.response.send_message(reply, ephemeral=True)
 
@@ -4349,7 +4343,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         )
 
         if prefixMode:
-            embed.add_field(name="**Tools**", value=f"`{legacyCommands.PREFIX}bee <keep/reroll>` - Answer the Auto Gifted Basic Bee tool's keep-or-reroll question", inline=False)
+            embed.add_field(name="**Tools**", value=f"`{legacyCommands.PREFIX}bee <keep/reroll> <number>` - Answer the Auto Gifted Basic Bee tool's keep-or-reroll question", inline=False)
             for index, field in enumerate(embed.fields):
                 embed.set_field_at(index, name=field.name, value=field.value.replace("`/", f"`{legacyCommands.PREFIX}"), inline=field.inline)
         await interaction.response.send_message(embed=embed)

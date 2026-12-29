@@ -11,7 +11,7 @@ bot then also clears its old slash commands from Discord.
 
 One question needs an answer, not just a note: the Auto Gifted Basic Bee tool's keep-or-reroll
 question. In prefix mode discordBot.py posts it as text and takes the answer from the
-"fuzz!bee keep" / "fuzz!bee reroll" command instead of buttons.
+"fuzz!bee keep <n>" / "fuzz!bee reroll <n>" command instead of buttons.
 """
 import inspect
 import types

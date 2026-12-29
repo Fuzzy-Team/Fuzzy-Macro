@@ -1100,11 +1100,11 @@ def test_a_stop_during_a_wait_that_succeeds_leaves_the_real_stats_alone(appLoop,
 
 # --------------------------------- Keep or reroll from Discord ---------------------------------
 
-class Shared:
-    """Stands in for the value the app's manager shares between the bee tool and the Discord bot."""
+def Shared():
+    """The value the app's manager shares between the bee tool and the Discord bot."""
+    from modules.controls.bee_prompt_slot import BeePromptSlot
 
-    def __init__(self):
-        self.value = ""
+    return BeePromptSlot()
 
 
 BEE_SETTINGS = {"discord_delivery_mode": "discord_bot", "discord_bot_token": "token", "route_default": "123", "discord_command_style": "slash"}
@@ -1287,75 +1287,69 @@ def test_on_legacy_discord_py_the_bee_question_goes_to_discord_for_either_style(
     assert bee.runner.get_status()["result"] == "stopped"
 
 
-def test_ask_discord_holds_command_lock_when_writing_waiting_and_closed(monkeypatch):
+@pytest.mark.parametrize("answer, kept", [("reroll", False), ("keep", True)])
+def test_an_answer_that_lands_as_the_wait_times_out_is_honoured(monkeypatch, answer, kept):
+    from modules.controls.bee_prompt_slot import BeePromptSlot
     from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 
-    events = []
-
-    class TrackingLock:
-        def __init__(self):
-            self.held = False
-
-        def __enter__(self):
-            self.held = True
-            events.append("enter")
-            return self
-
-        def __exit__(self, *exc):
-            events.append("exit")
-            self.held = False
-
-    lock = TrackingLock()
-    writes = []
-
-    class TrackingCommand:
-        def __init__(self):
-            self._value = ""
-
-        @property
-        def value(self):
-            return self._value
-
-        @value.setter
-        def value(self, val):
-            writes.append((val, lock.held))
-            self._value = val
+    class AnsweredAtTheDeadline(BeePromptSlot):
+        def move(self, prompt_id, states, to):
+            if to == "closed" and self.value == f"waiting:{prompt_id}":
+                self.value = f"{answer}:{prompt_id}"  # accepted between the tool's read and its close
+            return super().move(prompt_id, states, to)
 
     runner = AutoGiftedBasicBeeRunner(event_callback=lambda *a, **k: True)
-    runner.command = TrackingCommand()
-    runner.command_lock = lock
-    monkeypatch.setattr(AutoGiftedBasicBeeRunner, "DISCORD_SEND_TIMEOUT", 0.05)
+    slot = runner.command = AnsweredAtTheDeadline()
+    monkeypatch.setattr(AutoGiftedBasicBeeRunner, "DISCORD_SEND_TIMEOUT", 0)
 
-    keep, reason = runner._ask_discord(runner.command, "Gifted Basic Bee detected.")
-    assert keep is True and "could not be sent" in reason
-    assert writes == [("waiting:1", True), ("closed:1", True)]
+    assert runner._ask_discord(slot, "Gifted Basic Bee detected.")[0] is kept
+    assert slot.value == f"{answer}:1"
 
 
-@pytest.mark.parametrize("action, run_value, stops_tools", [
-    ("stop_tools", 3, True),
-    ("stop_tools", 2, False),
-    ("cancel_hops", 3, False),
-], ids=["stop-tools-while-stopped", "stop-tools-ignored-when-running", "cancel-hops-unchanged"])
-def test_app_loop_handles_stop_tools_standby_command(appLoop, monkeypatch, action, run_value, stops_tools):
-    monkeypatch.delenv("FUZZY_AUTOSTART")
-    gui = appLoop.gui
-    queued = []
+def test_a_stop_from_discord_ends_only_the_bee_tool_with_the_bee_kept(rollingBee, monkeypatch):
+    bee = rollingBee
+    bee.deliver(BEE_SETTINGS)
+    shared, prompt_id = startAsking(bee, monkeypatch)
+    others = []
+    monkeypatch.setattr(bee.gui, "stopAllTools", lambda: others.append(True))
+    assert shared.move(prompt_id, ("waiting", "sent"), "stopping")
+    waitUntil(lambda: shared.value == f"closed:{prompt_id}")
+    waitUntil(lambda: not bee.gui._auto_gifted_basic_bee_runner.is_active())
+    assert bee.runner.get_status()["basic_eggs_used"] == 0, "the bee was rerolled after the Stop"
+    assert bee.dialogs == [] and others == []
 
-    def finished(run, macroStarted):
-        if not queued and run.value == 3:
-            queued.append(True)
-            if run_value != 3:
-                run.value = run_value
-            runAppLocals("standbyCommandQueue")["standbyCommandQueue"].put({"action": action})
-            return False
-        return bool(queued) and runAppLocals("standbyCommandQueue")["standbyCommandQueue"].empty()
 
-    appLoop.runUntil(finished)
-    if stops_tools:
-        assert gui.cancelHopRequests.called
-        assert gui.stopAllTools.called
-    else:
-        assert not gui.stopAllTools.called
+def test_spawned_clients_share_the_bee_slot_and_cannot_strand_it(monkeypatch):
+    import multiprocessing
+    from modules.controls.bee_prompt_slot import register_bee_prompt_slot
+
+    # A long TMPDIR can exceed the manager's Unix socket path limit.
+    monkeypatch.setenv("TMPDIR", "/tmp")
+    register_bee_prompt_slot()
+    ctx = multiprocessing.get_context("spawn")
+    with ctx.Manager() as manager:
+        slot = manager.BeePromptSlot()
+        slot.value = "sent:3"
+        proc = ctx.Process(target=_answerAndDie, args=(slot,))
+        proc.start()
+        try:
+            proc.join(20)
+            assert proc.exitcode == 0
+        finally:
+            if proc.is_alive():
+                proc.kill()
+                proc.join(5)
+        assert slot.value == "reroll:3"
+        assert slot.move(3, ("reroll",), "closed") is True
+
+
+def _answerAndDie(slot):
+    import os
+
+    slot.move(3, ("waiting", "sent"), "reroll")
+    os._exit(0)  # no client-side cleanup
+
+
 def remoteState():
     """The app loop's record of why the macro stopped and what a start waits for, as the bot reads it."""
     return runAppLocals("remoteState")["remoteState"]

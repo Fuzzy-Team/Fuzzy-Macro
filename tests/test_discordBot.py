@@ -1388,10 +1388,19 @@ def beeBotFixture(monkeypatch):
     from queue import Queue
     from modules.discord_bot import discordBot as module
 
-    shared, queue = SimpleNamespace(value=""), Queue()
+    shared, queue = beeSlot(""), Queue()
     inner = innerBotFunctions(botWithoutLogin(monkeypatch, bee_command=shared, discord_message_queue=queue))
     return SimpleNamespace(module=module, shared=shared, queue=queue, loop=inner["process_discord_messages"],
                            answer=inner["answer_bee_prompt"], view=inner["BeePromptView"], close=inner["close_bee_prompt"])
+
+
+def beeSlot(value=""):
+    """The value the app's manager shares between the bee tool and the bot."""
+    from modules.controls.bee_prompt_slot import BeePromptSlot
+
+    slot = BeePromptSlot()
+    slot.value = value
+    return slot
 
 
 def beeQuestion(queue, prompt_id):
@@ -1533,7 +1542,7 @@ def test_in_prefix_mode_the_bee_question_is_posted_as_text_that_names_the_answer
     """Prefix mode has no buttons, so the tool would otherwise keep every paused bee without being asked."""
     from queue import Queue
 
-    shared, queue = SimpleNamespace(value=before), Queue()
+    shared, queue = beeSlot(before), Queue()
     prefix = prefixBeeBot(monkeypatch, shared, queue)
     beeQuestion(queue, 7)
     channel = BeeChannel()
@@ -1541,7 +1550,7 @@ def test_in_prefix_mode_the_bee_question_is_posted_as_text_that_names_the_answer
     (posted,) = channel.posted
     assert "view" not in posted, "a view was attached in prefix mode, which cannot show it"
     assert "Keep the bee" not in posted["embed"].description, "the text still refers to buttons"
-    assert "Answer with `fuzz!bee keep` to keep it and stop, or `fuzz!bee reroll` to continue rerolling." in posted["embed"].description
+    assert "Answer with `fuzz!bee keep 7` to keep it and stop, or `fuzz!bee reroll 7` to continue rerolling." in posted["embed"].description
     assert "Gifted Basic Bee detected." in posted["embed"].description
     assert shared.value == after, "the tool was not told its question was posted"
 
@@ -1549,14 +1558,14 @@ def test_in_prefix_mode_the_bee_question_is_posted_as_text_that_names_the_answer
 def test_a_user_without_the_task_interrupt_permission_cannot_answer_by_text(monkeypatch):
     from queue import Queue
 
-    shared, queue = SimpleNamespace(value="sent:7"), Queue()
+    shared, queue = beeSlot("sent:7"), Queue()
     prefix = prefixBeeBot(monkeypatch, shared, queue)
     beeQuestion(queue, 7)
     channel = BeeChannel()
     runMessageLoop(prefix, monkeypatch, channel)
     allowTaskInterrupts(monkeypatch, "2")
 
-    refused = typeCommand(prefix.bot, "bee", 1, action="keep")
+    refused = typeCommand(prefix.bot, "bee", 1, action="keep", question=7)
     otherCommand = typeCommand(prefix.bot, "ssa", 1, action="go")  # refused the way every prefix command is refused
     assert refused.author.send.await_count == 1
     assert refused.author.send.await_args == otherCommand.author.send.await_args
@@ -1565,7 +1574,7 @@ def test_a_user_without_the_task_interrupt_permission_cannot_answer_by_text(monk
     assert shared.value == "sent:7", "a user without the Task Interrupts permission answered"
     channel.message.edit.assert_not_awaited()
 
-    kept = typeCommand(prefix.bot, "bee", 2, action="keep")
+    kept = typeCommand(prefix.bot, "bee", 2, action="keep", question=7)
     assert shared.value == "keep:7"
     channel.message.edit.assert_awaited_once_with(content="Kept the bee. The tool stops.")
     kept.author.send.assert_not_awaited()
@@ -1574,28 +1583,28 @@ def test_a_user_without_the_task_interrupt_permission_cannot_answer_by_text(monk
 def test_the_text_answers_match_the_buttons_and_a_closed_question_is_not_answered_again(monkeypatch):
     from queue import Queue
 
-    shared, queue = SimpleNamespace(value="waiting:7"), Queue()  # answered before the bot reported the message as sent
+    shared, queue = beeSlot("waiting:7"), Queue()  # answered before the bot reported the message as sent
     prefix = prefixBeeBot(monkeypatch, shared, queue)
     beeQuestion(queue, 7)
     channel = BeeChannel()
     runMessageLoop(prefix, monkeypatch, channel)
     allowTaskInterrupts(monkeypatch, "")
 
-    typeCommand(prefix.bot, "bee", 2, action="reroll")
+    typeCommand(prefix.bot, "bee", 2, action="reroll", question=7)
     assert shared.value == "reroll:7"
     channel.message.edit.assert_awaited_once_with(content="Rerolling.")
 
-    late = typeCommand(prefix.bot, "bee", 2, action="reroll")
+    late = typeCommand(prefix.bot, "bee", 2, action="reroll", question=7)
     assert "This question has already been answered or closed." in late.author.send.await_args.args[0]
     assert shared.value == "reroll:7", "a second answer was taken"
     channel.message.edit.assert_awaited_once()
 
     shared.value = ""  # no question was ever asked
-    unknown = typeCommand(prefix.bot, "bee", 2, action="keep")
+    unknown = typeCommand(prefix.bot, "bee", 2, action="keep", question=7)
     assert "This question has already been answered or closed." in unknown.author.send.await_args.args[0]
     assert shared.value == ""
 
-    unknownAction = typeCommand(prefix.bot, "bee", 2, action="keepbee")
+    unknownAction = typeCommand(prefix.bot, "bee", 2, action="keepbee", question=7)
     assert "must be one of" in unknownAction.send.await_args.args[0], "an unknown answer was not refused"
     assert shared.value == ""
 
@@ -1613,7 +1622,7 @@ def test_the_bee_answer_command_exists_only_in_prefix_mode(monkeypatch):
 def test_a_bee_question_nobody_answers_by_text_is_closed_in_place(monkeypatch):
     from queue import Queue
 
-    shared = SimpleNamespace(value="sent:7")
+    shared = beeSlot("sent:7")
     prefix = prefixBeeBot(monkeypatch, shared, Queue())
     message = SimpleNamespace(edit=AsyncMock())
 
@@ -1635,7 +1644,7 @@ def test_an_answer_typed_before_the_question_is_posted_ends_up_on_the_question(m
     from queue import Queue
     from modules.discord_bot import discordBot as module
 
-    shared, queue = SimpleNamespace(value="waiting:7"), Queue()
+    shared, queue = beeSlot("waiting:7"), Queue()
     prefix = prefixBeeBot(monkeypatch, shared, queue)
     allowTaskInterrupts(monkeypatch, "")
     beeQuestion(queue, 7)
@@ -1645,7 +1654,7 @@ def test_an_answer_typed_before_the_question_is_posted_ends_up_on_the_question(m
 
     async def run():
         monkeypatch.setattr(module.commands.Bot, "get_channel", lambda self, channelId: channel)
-        await prefix.bot.get_command("bee").callback(typedContext(prefix.bot, 2), action=action)  # before the bot posts it
+        await prefix.bot.get_command("bee").callback(typedContext(prefix.bot, 2), action=action, question=7)  # before the bot posts it
         assert shared.value == f"{action}:7"
         channel.message.edit.assert_not_awaited()
         await innerBotFunctions(prefix.bot)["send_logger_message"](queue.get_nowait())  # posts it and starts the watcher
@@ -1679,65 +1688,11 @@ def test_the_buttons_come_off_a_question_the_tool_stopped_waiting_for(beeBot, fi
         message.edit.assert_not_awaited(), "the watcher overwrote what the button or a new question did"
 
 
-@pytest.mark.parametrize("transition", ["sent", "keep", "reroll"])
-def test_bee_prompt_check_and_write_are_atomic_under_command_lock(monkeypatch, transition):
-    from queue import Queue
-
-    class TrackingLock:
-        def __init__(self):
-            self.held = False
-            self.enters = 0
-            self.reads = []
-            self.writes = []
-
-        def __enter__(self):
-            self.held = True
-            self.enters += 1
-            return self
-
-        def __exit__(self, *exc):
-            self.held = False
-
-    lock = TrackingLock()
-
-    class RacingValue:
-        def __init__(self, initial):
-            self._value = initial
-
-        @property
-        def value(self):
-            lock.reads.append((self._value, lock.held, lock.enters))
-            # Simulate the runner writing closed:7 between check and write when unlocked.
-            if not lock.held and self._value == "waiting:7":
-                self._value = "closed:7"
-            return self._value
-
-        @value.setter
-        def value(self, val):
-            lock.writes.append((val, lock.held, lock.enters))
-            self._value = val
-
-    shared = RacingValue("waiting:7")
-    bot = botWithoutLogin(monkeypatch, bee_command=shared, bee_command_lock=lock, discord_message_queue=Queue())
-    inner = innerBotFunctions(bot)
-    if transition == "sent":
-        inner["_set_bee_prompt_state"](7, "sent")
-        expected = "sent:7"
-    else:
-        accepted, _ = inner["answer_bee_prompt"](7, transition)
-        assert accepted is True
-        expected = f"{transition}:7"
-    assert shared._value == expected
-    assert lock.enters == 1
-    assert lock.reads == [("waiting:7", True, 1)]
-    assert lock.writes == [(expected, True, 1)]
-
-
 @pytest.mark.parametrize("recover_on_second", [True, False], ids=["recovers-on-retry", "all-retries-fail"])
 def test_failed_slash_button_edit_keeps_answer_and_watcher_retries_removal(monkeypatch, capsys, recover_on_second):
     from queue import Queue
 
-    shared, queue = SimpleNamespace(value="sent:7"), Queue()
+    shared, queue = beeSlot("sent:7"), Queue()
     bot = botWithoutLogin(monkeypatch, bee_command=shared, discord_message_queue=queue)
     inner = innerBotFunctions(bot)
     view = inner["BeePromptView"](7)
@@ -1783,7 +1738,7 @@ def test_failed_prefix_text_edit_keeps_answer_and_watcher_retries_without_view(m
     from queue import Queue
 
     real_sleep = asyncio.sleep
-    shared, queue = SimpleNamespace(value="sent:7"), Queue()
+    shared, queue = beeSlot("sent:7"), Queue()
     prefix = prefixBeeBot(monkeypatch, shared, queue)
     inner = innerBotFunctions(prefix.bot)
     beeQuestion(queue, 7)
@@ -1794,7 +1749,7 @@ def test_failed_prefix_text_edit_keeps_answer_and_watcher_retries_without_view(m
     allowTaskInterrupts(monkeypatch, "")
 
     async def run():
-        await prefix.bot.get_command("bee").callback(typedContext(prefix.bot, 2), action="reroll")
+        await prefix.bot.get_command("bee").callback(typedContext(prefix.bot, 2), action="reroll", question=7)
         assert shared.value == "reroll:7"
         assert channel.message.edit.await_count == 1
         await asyncio.wait_for(inner["close_bee_prompt"](channel.message, 7), 5)
@@ -1813,7 +1768,7 @@ def test_failed_prefix_text_edit_retries_when_watcher_already_exited(monkeypatch
     from queue import Queue
 
     real_sleep = asyncio.sleep
-    shared, queue = SimpleNamespace(value="sent:7"), Queue()
+    shared, queue = beeSlot("sent:7"), Queue()
     prefix = prefixBeeBot(monkeypatch, shared, queue)
     inner = innerBotFunctions(prefix.bot)
     beeQuestion(queue, 7)
@@ -1839,7 +1794,7 @@ def test_failed_prefix_text_edit_retries_when_watcher_already_exited(monkeypatch
 
         channel.message.edit.side_effect = slow_then_recover
         answer_task = asyncio.create_task(
-            prefix.bot.get_command("bee").callback(typedContext(prefix.bot, 2), action="reroll")
+            prefix.bot.get_command("bee").callback(typedContext(prefix.bot, 2), action="reroll", question=7)
         )
         await asyncio.wait_for(first_started.wait(), 5)
         assert shared.value == "reroll:7"
@@ -1862,7 +1817,7 @@ def test_failed_prefix_text_edit_retries_when_watcher_already_exited(monkeypatch
 def test_watcher_does_not_overwrite_answered_slash_question_after_next_prompt(monkeypatch):
     from queue import Queue
 
-    shared, queue = SimpleNamespace(value="sent:7"), Queue()
+    shared, queue = beeSlot("sent:7"), Queue()
     bot = botWithoutLogin(monkeypatch, bee_command=shared, discord_message_queue=queue)
     inner = innerBotFunctions(bot)
     view = inner["BeePromptView"](7)
@@ -1881,7 +1836,7 @@ def test_watcher_does_not_overwrite_answered_slash_question_after_next_prompt(mo
 def test_watcher_does_not_overwrite_answered_prefix_question_after_next_prompt(monkeypatch):
     from queue import Queue
 
-    shared, queue = SimpleNamespace(value="sent:7"), Queue()
+    shared, queue = beeSlot("sent:7"), Queue()
     prefix = prefixBeeBot(monkeypatch, shared, queue)
     inner = innerBotFunctions(prefix.bot)
     beeQuestion(queue, 7)
@@ -1889,7 +1844,7 @@ def test_watcher_does_not_overwrite_answered_prefix_question_after_next_prompt(m
     runMessageLoop(prefix, monkeypatch, channel)
     allowTaskInterrupts(monkeypatch, "")
 
-    typeCommand(prefix.bot, "bee", 2, action="reroll")
+    typeCommand(prefix.bot, "bee", 2, action="reroll", question=7)
     channel.message.edit.assert_awaited_once_with(content="Rerolling.")
     shared.value = "waiting:8"
     asyncio.run(asyncio.wait_for(inner["close_bee_prompt"](channel.message, 7), 5))
@@ -1901,7 +1856,7 @@ def test_watcher_does_not_overwrite_answered_prefix_question_after_next_prompt(m
 def test_failed_edit_recovers_with_reroll_text_even_after_next_prompt_started(monkeypatch, capsys):
     from queue import Queue
 
-    shared, queue = SimpleNamespace(value="sent:7"), Queue()
+    shared, queue = beeSlot("sent:7"), Queue()
     bot = botWithoutLogin(monkeypatch, bee_command=shared, discord_message_queue=queue)
     inner = innerBotFunctions(bot)
     view = inner["BeePromptView"](7)
@@ -1938,7 +1893,7 @@ def test_start_is_refused_while_bee_question_is_open(monkeypatch, bee_state, com
     monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class=None: None)
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
     run = AppRun(states=[1, 2], initial=3)
-    bee = SimpleNamespace(value=bee_state)
+    bee = beeSlot(bee_state)
     discordBot.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None,
                           command_style=command_style, bee_command=bee)
     bot = bots[0]
@@ -1959,7 +1914,7 @@ def test_start_is_refused_while_bee_question_is_open(monkeypatch, bee_state, com
     assert len(sent) == 1
     assert "Auto Gifted Basic Bee" in sent[0]
     if command_style == "prefix":
-        assert "fuzz!bee keep" in sent[0] and "fuzz!bee reroll" in sent[0]
+        assert "fuzz!bee keep 7" in sent[0] and "fuzz!bee reroll 7" in sent[0]
     else:
         assert "Keep the bee" in sent[0] and "Reroll" in sent[0]
 
@@ -1973,7 +1928,7 @@ def test_start_proceeds_when_no_bee_question_is_open(monkeypatch, bee_state):
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
     monkeypatch.setattr(discordBot, "START_OUTCOME_POLL", 0.01, raising=False)
     run = AppRun(states=[1, 2], initial=3)
-    bee = None if bee_state is None else SimpleNamespace(value=bee_state)
+    bee = None if bee_state is None else beeSlot(bee_state)
     discordBot.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None, bee_command=bee)
     sent, edited = [], AsyncMock()
 
@@ -1989,10 +1944,10 @@ def test_start_proceeds_when_no_bee_question_is_open(monkeypatch, bee_state):
 
 @pytest.mark.parametrize("bee_state", ["waiting:7", "sent:7"])
 @pytest.mark.parametrize("command_style", ["slash", "prefix"])
-def test_stop_while_bee_question_is_open_requests_tool_stop(profile, monkeypatch, bee_state, command_style):
+def test_stop_while_bee_question_is_open_stops_that_question(profile, monkeypatch, bee_state, command_style):
     from modules.discord_bot import discordBot
 
-    queue, run, bee = Queue(), SimpleNamespace(value=3), SimpleNamespace(value=bee_state)
+    queue, run, bee = Queue(), SimpleNamespace(value=3), beeSlot(bee_state)
     bots = []
     monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
@@ -2012,7 +1967,8 @@ def test_stop_while_bee_question_is_open_requests_tool_stop(profile, monkeypatch
         interaction = SimpleNamespace(user=SimpleNamespace(id=1), response=SimpleNamespace(send_message=send_message))
         asyncio.run(bot.tree.get_command("stop").callback(interaction))
     assert run.value == 3
-    assert queue.get_nowait() == {"action": "stop_tools"}
+    assert bee.value == "stopping:7"
+    assert queue.get_nowait() == {"action": "cancel_hops"}
     assert queue.empty()
     assert sent != ["Macro is already stopped"]
     assert "Auto Gifted Basic Bee" in sent[0]
@@ -2024,7 +1980,7 @@ def test_stop_when_no_bee_question_is_open_keeps_cancel_hops(profile, monkeypatc
     from modules.discord_bot import discordBot
 
     queue, run = Queue(), SimpleNamespace(value=3)
-    bee = None if bee_state is None else SimpleNamespace(value=bee_state)
+    bee = None if bee_state is None else beeSlot(bee_state)
     bots = []
     monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
@@ -2232,3 +2188,27 @@ def test_a_discord_stop_on_a_started_macro_stops_it_as_before(discordStop, state
     assert discordStop.stop() == "Stopping Macro"
     assert discordStop.run.value == 0
     assert discordStop.queue.empty()
+
+
+@pytest.mark.parametrize("typed", [6, 8])
+def test_a_text_answer_only_answers_the_question_it_names(monkeypatch, typed):
+    from queue import Queue
+
+    shared, queue = beeSlot("sent:7"), Queue()
+    prefix = prefixBeeBot(monkeypatch, shared, queue)
+    allowTaskInterrupts(monkeypatch, "2")
+    typeCommand(prefix.bot, "bee", 2, action="reroll", question=typed)
+    assert shared.value == "sent:7", "an answer to another question was accepted"
+
+
+def test_no_answer_is_accepted_once_stop_has_marked_the_question(beeBot):
+    beeBot.shared.value = "stopping:7"
+    assert beeBot.answer(7, "reroll")[0] is False
+    assert beeBot.shared.value == "stopping:7"
+
+
+@pytest.mark.parametrize("state, moved", [("waiting:7", True), ("sent:7", True), ("keep:7", False), ("sent:8", False)])
+def test_the_bee_slot_moves_only_the_named_question_from_an_allowed_state(state, moved):
+    slot = beeSlot(state)
+    assert slot.move(7, ("waiting", "sent"), "closed") is moved
+    assert slot.value == ("closed:7" if moved else state)
