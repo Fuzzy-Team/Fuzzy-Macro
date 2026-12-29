@@ -626,6 +626,30 @@ def test_wreath_claim_keeps_the_full_backpack():
     assert host.events == [("collect", "wreath"), ("reset", True)]
 
 
+def test_a_pause_does_not_count_toward_the_full_bag_wait():
+    from modules.gather_session import HeldCondition
+
+    path = os.path.join(SRC_DIR, "modules", "macro", "gather.py")
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read(), filename=path)
+    helper = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "isBagAtLimit")
+    timeout = next(n for n in ast.walk(tree) if isinstance(n, ast.If) and ast.unparse(n.test).startswith("fullBag.seconds > 0"))
+    timeout = ast.FunctionDef("timedOut", ast.arguments([], [], None, [], [], None, []), [ast.Return(timeout.test)], [])
+    owner = _FakeOwner(FakeKeyboard(), [])
+    owner.getBackpack = lambda: 100
+    clock = types.SimpleNamespace(now=1000, gathered=60)
+    env = dict(self=owner, fieldSetting={"backpack": 95}, bagAtLimit=HeldCondition(10), fullBag=HeldCondition(10),
+               getGatherTime=lambda: clock.gathered,
+               time=types.SimpleNamespace(monotonic=lambda: clock.now, time=lambda: clock.now))
+    module = ast.fix_missing_locations(ast.Module(body=[helper, timeout], type_ignores=[]))
+    exec(compile(module, path, "exec"), env)
+    assert not env["isBagAtLimit"]() and not env["timedOut"]()
+    clock.now += 600  # paused right after the bag first read full
+    assert not env["isBagAtLimit"]() and not env["timedOut"]()
+    clock.now, clock.gathered = clock.now + 10, clock.gathered + 10
+    assert env["isBagAtLimit"]() and env["timedOut"]()
+
+
 @pytest.mark.parametrize("elapsed, backpack, ready, wait, ends, claims", [
     (601, 50, True, 0, False, False),   # time is up, but the bag still has a while to fill
     (601, 95, True, 0, True, True),
