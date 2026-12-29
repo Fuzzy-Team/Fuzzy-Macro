@@ -2643,7 +2643,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             recordFieldDegradation(planter)
                             planterData[slot] = settingsManager.emptyAutoPlanterSlot()
                             currentNectarCache.clear()
-                            nectarBatchScreen = None
                             saveAutoPlanterData()
 
                     maxAllowedPlanters = 0
@@ -2712,7 +2711,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                     # The gather changes the buff bar, so the next placement
                                     # must not plan from the pre-gather nectar read.
                                     currentNectarCache.clear()
-                                    nectarBatchScreen = None
                                 continue
                             failure = getattr(macro, "lastPlanterPlacementFailure", None)
                             if failure == "maxplanters":
@@ -2934,10 +2932,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             savePlacedPlanter(slot, candidate["field"], candidate["planter_obj"], candidate["nectar"], placementPlan)
                             if gatherFlag:
                                 runTask(macro.gather, args=(candidate["field"],), resetAfter=False)
-                                # The gather changes the buff bar, so drop the cached read and
-                                # the frozen frame before the next placement.
+                                # The gather changes the buff bar, so drop the cached read
+                                # before the next placement.
                                 currentNectarCache.clear()
-                                nectarBatchScreen = None
                         else:
                             if stayInField and macro.location != "spawn":
                                 macro.reset(convert=False)

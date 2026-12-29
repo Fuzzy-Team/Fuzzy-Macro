@@ -591,9 +591,39 @@ def test_nectar_retries_a_tinted_fragment_but_keeps_a_low_fill(monkeypatch, scal
     monkeypatch.setattr(buffs.time, "sleep", lambda _: None)
     reader.nectars = {"comforting": reader.nectars["comforting"]}
     frame = np.zeros((45 * scale, 40 * scale, 4), np.uint8)
-    frame[38 * scale:40 * scale, :4 * scale] = (248, 218, 175, 255)
+    frame[38 * scale:40 * scale, :4 * scale] = (179, 158, 126, 255)
     low = frame.copy()
-    low[38 * scale:40 * scale] = (248, 218, 175, 255)
+    low[38 * scale:40 * scale] = (179, 158, 126, 255)
     frames = iter([frame, low])
     reader.screenshotBuffArea = lambda: next(frames)
     assert reader.getNectars() == [5]
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_two_animated_tiles_and_a_final_haste(monkeypatch, tmp_path, scale):
+    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T13:00:06")
+    host = loop.host
+    host.multi = scale
+    host.robloxWindow = SimpleNamespace(multi=scale, isRetina=scale == 2, yOffset=0)
+    host.buffDetector = reader = BuffDetector(host.robloxWindow)
+    host.setdat["hourly_report_uptime_buffs"] = ["blessing", "popstar", "bomb_combo", "haste", "melody"]
+    host.hasteCompensation = SimpleNamespace(readHasteCount=lambda screen, x: 3)
+    frame = np.zeros((45, 220, 4), np.uint8)
+    frame[6:44, :38, :3] = (42, 189, 182)
+    frame[10:25, 8:24, :3] = (227, 82, 48)
+    frame[:, 38:81, :3] = (114, 103, 81)
+    frame[12:30, 45:64, :3] = (220, 207, 142)
+    frame[14:19, 50:55, :3] = (241, 234, 201)
+    frame[6:44, 114:152, :3] = 240
+    frame[3:, 81:119, :3] = 39
+    frame[35:, 86:116, :3] = 243
+    reader.screenshotBuffArea = lambda: cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+    reader.getBuffQuantityFromDetectedRect = lambda screen, rect, **kw: {0: "45", 81 * scale: "10"}[rect[0]]
+    host.hourlyReportBackgroundOnce()
+    for key, count in (("blessing", 45), ("popstar", 1), ("bomb_combo", 10), ("haste", 3), ("melody", 0)):
+        assert loop.report.uptimeBuffsValues[key][1] == count
+
+    monkeypatch.setattr(buffs.virtual_display, "active", lambda: True)
+    assert reader.buffConditionsMet(["popstar"])
+    frame[14:19, 50:55, :3] = 0
+    assert not reader.buffConditionsMet(["popstar"])
