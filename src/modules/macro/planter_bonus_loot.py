@@ -8,8 +8,11 @@ then calls trackHarvest after every successful harvest. Cooldowns and chain prog
 data/user/planter_bonus_loot.json as {key: next eligible epoch time, name_counter: next field index}.
 '''
 import math
+import os
 import time
+from contextlib import contextmanager
 import modules.misc.settingsManager as settingsManager
+from modules.misc.macro_profile import fileLock
 from modules.misc.planter_clock import planterTime
 from modules.macro.game_data import nectarFields
 
@@ -183,6 +186,15 @@ def loadState():
     return state if isinstance(state, dict) else {}
 
 
+@contextmanager
+def stateLock():
+    '''Held from loading the state to saving it, so the GUI and a harvest can't undo each other's save.'''
+    path = settingsManager.getUserDataPath(STATE_FILE)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with fileLock(path + ".lock"):
+        yield
+
+
 def saveState(state):
     settingsManager.saveUserJson(STATE_FILE, state)
 
@@ -200,6 +212,7 @@ def dropCooldowns():
     } for setting, p, fields, key, stateKey, days in sorted(rows, key=lambda row: row[:2])]
 
 
+@stateLock()
 def setDropCooldowns(daysLeft):
     '''Save the days left on drops the player harvested without the macro: {id from dropCooldowns: days}'''
     limits = {row["id"]: row["days"] for row in dropCooldowns()}
@@ -399,6 +412,7 @@ def orderPicks(setdat, others, nectarHours, degradationHours):
     return [(row["planter"], row["field"]) for row in ordered]
 
 
+@stateLock()
 def trackHarvest(planter, field, isFullyGrown, placedTime=None):
     '''
     Call after a successful harvest. isFullyGrown is None when the placement time is unknown,
