@@ -119,7 +119,7 @@ def walk_that_misses_the_hive(monkeypatch, owner, events, whirligig):
             "fieldSetting": {"turn": "none", "turn_times": 0, "use_whirlwig_fallback": whirligig}}
 
 
-@pytest.mark.parametrize("missed", ["walk", "whirligig", "conversion not due", "honey wreath"])
+@pytest.mark.parametrize("missed", ["walk", "stuck walk", "whirligig", "conversion not due", "honey wreath"])
 @pytest.mark.parametrize("conversion", ["finished", "timed out", "failed"])
 def test_quest_mobs_are_fought_after_a_missed_hive_is_recovered(monkeypatch, missed, conversion):
     owner, events = macro(monkeypatch)
@@ -132,6 +132,12 @@ def test_quest_mobs_are_fought_after_a_missed_hive_is_recovered(monkeypatch, mis
     owner.convert = lambda **kwargs: "whirligig" in events and convert()
     owner.reset = lambda **kwargs: convert() if kwargs.get("convert", True) else True
     owner.killReadyQuestMobs = lambda mobs: events.append("fight")
+    if missed == "stuck walk":
+        def stuck(name):
+            events.append("walk home")
+            raise gather.WalkBlocked(9.0)
+        owner.runPath = stuck
+        owner.walkBlocked = lambda blocked, place: None
     end_of_gather(owner, "walk", None, LADYBUGS, honeyWreathPending=missed == "honey wreath", **gatherLocals)
     assert "walk home" in events
     assert ("fight" in events) == (conversion != "failed")

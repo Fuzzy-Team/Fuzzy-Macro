@@ -1295,7 +1295,7 @@ class GatherMixin:
             except WalkBlocked as blocked:
                 self.walkBlocked(blocked, "the hive")
                 # The reset empties the backpack, so wait on the balloon like when the hive can't be found.
-                self.reset(forced_convert_balloon=convertAtHive)
+                self.hiveRecovered = self.reset(forced_convert_balloon=convertAtHive)
                 return False
             finally:
                 self.canDetectNight = True
