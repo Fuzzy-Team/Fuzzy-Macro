@@ -27,6 +27,7 @@ from modules.macro.game_data import (
     regularMobTypesInFields,
     fieldFlowerSizes,
     startLocationDimensions,
+    turnedFieldSize,
 )
 
 
@@ -633,6 +634,9 @@ class GatherMixin:
         # gathers keep the check.
         if startingPatternYaw % 8:
             aiPatternVariables["pattern_field_center"] = None
+            aiPatternVariables["pattern_field_size"] = turnedFieldSize(
+                aiPatternVariables.get("pattern_field_size"), startingPatternYaw
+            )
         # Before the gather timer starts, so inventory time isn't counted as gathering, and before
         # the quest watch opens the menu, since using an item closes it. The Hive Hub has no field
         # to use them in, and a sprout gather has already planted its bean.

@@ -518,6 +518,16 @@ def test_blooms_ai_fills_the_bag_by_default_but_keeps_a_saved_limit(profiles, mo
     assert settingsManager.normalizeFieldSettings("rose", rose)["pattern_presets"]["blooms_ai"]["backpack"] == 95
 
 
+def test_an_old_profile_without_pattern_presets_keeps_its_limit_for_blooms_ai(profiles, monkeypatch):
+    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
+    monkeypatch.setattr(settingsManager, "profileName", "old")
+    (profiles / "old").mkdir()
+    (profiles / "old" / "fields.txt").write_text(repr({"rose": {"shape": "e_lol", "backpack": 80}}))
+    settingsManager.initializeMacroProfile("old")
+    rose = settingsManager.loadFields()["rose"]
+    assert rose["backpack"] == rose["pattern_presets"]["blooms_ai"]["backpack"] == 80
+
+
 @pytest.mark.parametrize("entry", [1, None])
 def test_gather_json_import_without_sprinkler_spread_keeps_the_fields_choice(gather_profile, entry):
     target = settingsManager.loadSettings()["fields"][1]

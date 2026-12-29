@@ -346,6 +346,13 @@ fieldFlowerSizes = {
     "coconut": [21, 30],
 }
 
+def turnedFieldSize(size, yaw):
+    """A fieldFlowerSizes entry as the camera sees it after yaw 45 degree turns.
+    None on a diagonal, where no side of the field lines up with the walking directions."""
+    if size is None or yaw % 2:
+        return None
+    return size[::-1] if yaw % 4 else size
+
 hiveHubStartLocationOffsets = {
     "center": [],
     "right": [("d", 2)],

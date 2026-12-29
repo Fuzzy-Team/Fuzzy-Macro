@@ -61,7 +61,6 @@ BLOOM_SPRINKLER_ANCHOR_INTERVAL = 0.35
 TILES_PER_FLOWER = 3.908 / 4.0
 # The start spot can be a couple of tiles off the middle. A bloom is always on its field, so reach that much further for one.
 FIELD_LANDING_ERROR = 1.5
-FIELD_EDGE_MARGIN = 0.75
 BLOOM_FORCE_ANCHOR_DISTANCE = 4.0
 BLOOM_CONTACT_DEAD_ZONE = 0.5
 BLOOM_CONTACT_MAX_MOVE = 0.3
@@ -482,6 +481,7 @@ def _find_best_token(runtime, detections):
             "score": 0.0,
             "confidence": confidence,
             "seen_at": scan_time,
+            "pose": (current_x, current_y),
         }
         visible_blooms.append(bloom)
 
@@ -522,7 +522,7 @@ class _WalkKeys:
 
     def __init__(self, keyboard):
         self._keyboard = keyboard
-        self._down = 0
+        self._down = []
         self._since = 0.0
         self._event = 0.0
 
@@ -533,28 +533,28 @@ class _WalkKeys:
         if not self._down:
             # The first read after a rest waits on the screen, so do it before the walk starts.
             self._keyboard.currentSpeed()
+        self._down.append(key)
         self._keyboard.keyDown(key, pause)
-        self._down += 1
-        if self._down == 1:
+        if len(self._down) == 1:
             self._since = time.perf_counter()
 
     def keyUp(self, key, pause=True):
+        # Release in the order they were pressed, so both keys of a diagonal are down for equally long.
+        if self._down:
+            key = self._down.pop(0)
         started = time.perf_counter()
         try:
             self._keyboard.keyUp(key, pause)
         finally:
             self._event = min(time.perf_counter() - started, 0.03)
-            self._down = max(self._down - 1, 0)
 
     def tileWait(self, tiles, *args, **kwargs):
-        # The first key went down one event before keyDown returned, and the last one
-        # comes up one event after each key released before it.
-        uncounted = time.perf_counter() - self._since + self._event * self._down
+        # Pressing and releasing each cost part of a key event outside the timed walk.
+        uncounted = time.perf_counter() - self._since + self._event
         head = uncounted * self._keyboard.currentSpeed() / 4.0
         return self._keyboard.tileWait(max(tiles - head, 0.05), *args, **kwargs)
 
 
-# The warm-up runs before there is a keyboard.
 walk_keys = _WalkKeys(getattr(self, "keyboard", None))
 
 
@@ -748,6 +748,14 @@ def _execute_sprinkler_patrol(runtime):
         runtime["idle_patrol_active"] = False
 
 
+def _placed(runtime, bloom):
+    """The bloom, moved along with any correction of the tracked position since its pose.
+    A walk is not a correction, so it has to update the pose."""
+    pose = (float(runtime.get("current_x", 0.0)), float(runtime.get("current_y", 0.0)))
+    old_x, old_y = bloom.get("pose") or pose
+    return {**agc.shift_target_dict(bloom, pose[0] - old_x, pose[1] - old_y), "pose": pose}
+
+
 def _active_bloom_detection(runtime):
     if runtime.get("movement_requires_fresh_scan"):
         return None
@@ -755,17 +763,26 @@ def _active_bloom_detection(runtime):
     active = runtime.get("active_bloom")
     if not isinstance(active, dict):
         return None
+    active = runtime["active_bloom"] = _placed(runtime, active)
     candidates = runtime.get("latest_bloom_candidates", [])
     for candidate in candidates if isinstance(candidates, list) else []:
+        candidate = _placed(runtime, candidate)
         if agc.same_token_candidate(active, candidate, TARGET_LOCK_SWITCH_DISTANCE):
             runtime["active_bloom"] = dict(candidate)
             return dict(candidate)
     return None
 
 
+def _reached_bloom(runtime, target):
+    """Close enough for the petals to land around the character. A lost target can still be far away."""
+    return math.hypot(
+        float(target["future_x"]) - runtime["current_x"], float(target["future_y"]) - runtime["current_y"]
+    ) <= PETAL_ORBIT_RADIUS
+
+
 def _start_bloom_work(runtime, target):
     runtime["bloom_mode"] = "work"
-    runtime["active_bloom"] = dict(target)
+    runtime["active_bloom"] = {**target, "pose": (runtime["current_x"], runtime["current_y"])}
     runtime["bloom_work_started"] = time.time()
     # A bloom that popped during the approach was last seen before now.
     runtime["bloom_last_visible_time"] = float(target.get("seen_at") or time.time())
@@ -787,16 +804,11 @@ def _start_petal_orbit(runtime):
     active_bloom = runtime.get("active_bloom")
     if not isinstance(active_bloom, dict):
         return False
+    active_bloom = _placed(runtime, active_bloom)
     runtime["bloom_mode"] = "orbit"
     runtime["petal_orbit_center"] = (
         agc.coerce_float(active_bloom.get("future_x"), float(runtime.get("current_x", 0.0))),
         agc.coerce_float(active_bloom.get("future_y"), float(runtime.get("current_y", 0.0))),
-    )
-    # Keep the flower's last position so the orbit can keep the clipped ring
-    # where a fitted one would no longer contain it.
-    runtime["petal_orbit_bloom"] = (
-        agc.coerce_float(active_bloom.get("future_x"), float("nan")),
-        agc.coerce_float(active_bloom.get("future_y"), float("nan")),
     )
     runtime["petal_orbit_deadline"] = time.time() + PETAL_ORBIT_DURATION
     runtime["petal_orbit_index"] = None
@@ -809,7 +821,6 @@ def _finish_petal_orbit(runtime):
     runtime["bloom_mode"] = "patrol"
     runtime["active_bloom"] = None
     runtime["petal_orbit_center"] = None
-    runtime["petal_orbit_bloom"] = None
     runtime["petal_orbit_deadline"] = 0.0
     runtime["petal_orbit_index"] = None
     agc.clear_locked_target(runtime)
@@ -844,18 +855,9 @@ def _execute_petal_orbit(runtime):
     except (TypeError, ValueError):
         max_x = max_y = None
     if max_x is not None and FIELD_SIZE:
-        # Sweep inside the field's real edges, stretched only as far as the bloom itself.
-        max_x = max(right * TILES_PER_FLOWER / 2.0 - FIELD_EDGE_MARGIN, abs(center[0]))
-        max_y = max(forward * TILES_PER_FLOWER / 2.0 - FIELD_EDGE_MARGIN, abs(center[1]))
-    # The flower's last known position decides whether a fitted ring still
-    # contains it; without that position the fit runs exactly as before.
-    bloom_x = bloom_y = None
-    bloom = runtime.get("petal_orbit_bloom")
-    if isinstance(bloom, (tuple, list)) and len(bloom) == 2:
-        raw_x = agc.coerce_float(bloom[0], float("nan"))
-        raw_y = agc.coerce_float(bloom[1], float("nan"))
-        if math.isfinite(raw_x) and math.isfinite(raw_y):
-            bloom_x, bloom_y = raw_x - field_center_x, raw_y - field_center_y
+        # Stay on the field even when the start spot was off the middle, stretched only as far as the bloom itself.
+        max_x = max(right * TILES_PER_FLOWER / 2.0 - FIELD_LANDING_ERROR, abs(center[0]))
+        max_y = max(forward * TILES_PER_FLOWER / 2.0 - FIELD_LANDING_ERROR, abs(center[1]))
 
     corners = PETAL_ORBIT_CORNERS
     # Fit the six corners inside the leash instead of clipping them onto it:
@@ -873,7 +875,7 @@ def _execute_petal_orbit(runtime):
             # In the leash corner triangles no in-leash ring can hold the flower,
             # and the clipped ring still passes through it where the fitted one
             # can sit over a tile away; keep the clipped ring there.
-            if bloom_x is None or _ring_contains(bloom_x, bloom_y, fitted_x, fitted_y, fit_radius, corners):
+            if _ring_contains(center[0], center[1], fitted_x, fitted_y, fit_radius, corners):
                 radius, orbit_x, orbit_y = fit_radius, fitted_x, fitted_y
     # The first lap must reach all six corners even if a slow walk pushes it
     # past the deadline; later laps keep the original time guard.
@@ -992,7 +994,9 @@ def _execute_bloom_sequence(runtime):
             runtime["bloom_contact_confirmations"] = 0
             runtime["bloom_contact_last_move_time"] = now
             runtime["bloom_contact_distance"] += move_distance
-            return _execute_movement(filtered_tx * scale, filtered_ty * scale)
+            moved = _execute_movement(filtered_tx * scale, filtered_ty * scale)
+            runtime["active_bloom"]["pose"] = (runtime["current_x"], runtime["current_y"])
+            return moved
 
         if now - runtime.get("bloom_last_visible_time", now) < BLOOM_POPPED_TIMEOUT:
             return True
@@ -1246,7 +1250,6 @@ def _initialise_runtime():
         "bloom_contact_last_move_time": 0.0,
         "bloom_contact_distance": 0.0,
         "petal_orbit_center": None,
-        "petal_orbit_bloom": None,
         "petal_orbit_deadline": 0.0,
         "petal_orbit_index": None,
         "annotate_recording_frame": _annotate_recording_frame,
@@ -1304,7 +1307,11 @@ else:
             if not _execute_planned_movement(runtime):
                 # After a step the old detections are stale. Wait for a fresh scan
                 # instead of treating the pause as arriving at the bloom.
-                if target.get("name") == BLOOM_LABEL and not runtime.get("movement_requires_fresh_scan"):
+                if (
+                    target.get("name") == BLOOM_LABEL
+                    and not runtime.get("movement_requires_fresh_scan")
+                    and _reached_bloom(runtime, target)
+                ):
                     _start_bloom_work(runtime, target)
                     _execute_bloom_sequence(runtime)
         else:

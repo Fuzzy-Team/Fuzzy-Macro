@@ -798,7 +798,9 @@ class MacroProfileStore:
                 current = copy.deepcopy(defaults)
             else:
                 for key, value in defaults.items():
-                    current.setdefault(key, copy.deepcopy(value))
+                    # Missing presets start from the field's saved limits, not from a new profile's.
+                    if key != "pattern_presets":
+                        current.setdefault(key, copy.deepcopy(value))
             fields_data[field] = self._normalize_field(field, current)
             shape = fields_data[field].get("shape")
             if isinstance(shape, str):
