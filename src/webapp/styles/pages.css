@@ -810,9 +810,14 @@
 }
 
 /* a tiny window: the sidebar closes (themes.js), and what no longer fits moves to its own line */
+.tiny .app-icon,
 .tiny .app-name,
 .tiny .settings-search input:placeholder-shown + kbd {
   display: none;
+}
+
+.tiny .app-bar {
+  padding: 0 0.875rem;
 }
 
 .tiny .gather-actions,

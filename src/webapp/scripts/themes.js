@@ -155,7 +155,7 @@ function markNarrow() {
   root.classList.toggle("narrow", width < 75);
   root.classList.toggle("icon-tabs", width < 62);
   root.classList.toggle("very-narrow", width < 56);
-  root.classList.toggle("tiny", width < 44);
+  root.classList.toggle("tiny", width < 47);
   if (window.fitSidebar) fitSidebar(); // not in the mini window
 }
 addEventListener("resize", markNarrow);
