@@ -848,6 +848,8 @@ class GatherMixin:
 
         #a gather that ignores the backpack limit ends once the bag has stayed full this long (0 never ends it)
         fullBag = HeldCondition(0 if altMode or isHiveHubField else self.setdat.get("full_bag_timeout", 0))
+        #one misread can show a full bag, so a gather can wait for it to stay at the limit
+        bagAtLimit = HeldCondition(self.setdat.get("full_bag_wait", 0))
         endedForBalloon = False
         endedForFullBag = False
         gatherStopped = False
@@ -1194,8 +1196,9 @@ class GatherMixin:
                         keepGathering = False
                     continue
                 else:
-                    backpack = self.getBackpack()
-                    if backpack >= fieldSetting["backpack"]:
+                    atLimit = self.getBackpack() >= fieldSetting["backpack"]
+                    held = bagAtLimit.update(atLimit, time.time())
+                    if atLimit and (bagAtLimit.seconds <= 0 or held):
                         if honeyWreathReturnEnabled and isHoneyWreathReady():
                             self.logger.webhook(
                                 "Gathering: Ended",
