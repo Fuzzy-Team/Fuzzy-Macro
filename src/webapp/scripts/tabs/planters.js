@@ -951,7 +951,7 @@ $("#planters-placeholder")
         if (jsonSettings){
             const metadata = JSON.parse(jsonSettings).metadata || {}
 
-            await navigator.clipboard.writeText(jsonSettings)
+            if (!(await copyText(jsonSettings))) throw new Error("The clipboard is not available")
 
             let successMsg = "Planter settings exported and copied to clipboard!"
             if (metadata.macro_version){

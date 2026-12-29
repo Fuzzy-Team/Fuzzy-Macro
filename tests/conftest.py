@@ -2,7 +2,12 @@ from importlib.util import find_spec
 import os
 import sys
 
+from hypothesis import HealthCheck, settings
 import pytest
+
+# A busy computer makes the examples slow to generate, which says nothing about the code
+settings.register_profile("tests", suppress_health_check=[HealthCheck.too_slow], deadline=None)
+settings.load_profile("tests")
 
 # The macro imports its modules as `modules.*` and reads ./data files at import, so run from src/.
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
@@ -27,12 +32,17 @@ if find_spec("mss") and find_spec("pyautogui"):
 @pytest.fixture(autouse=True)
 def statisticsFile(tmp_path, monkeypatch):
     """Keep recorded statistics out of the real user data."""
+    from modules.controls import sleep
     from modules.reports import statistics
     path = tmp_path / "statistics" / statistics.FILENAME
     monkeypatch.setattr(statistics, "_path", lambda: str(path))
     monkeypatch.setattr(statistics, "_pending", {})
     monkeypatch.setattr(statistics, "_counted", type(statistics._counted)(maxlen=64))
     monkeypatch.setattr(statistics, "_lastFlush", 0.0)
+    # Recorded times leave out pauses, so one from an earlier test must not count
+    monkeypatch.setattr(sleep, "_pauses", type(sleep._pauses)(maxlen=64))
+    monkeypatch.setattr(sleep, "_pausedSince", None)
+    monkeypatch.setattr(sleep, "_pausedTotal", 0.0)
     return path
 
 

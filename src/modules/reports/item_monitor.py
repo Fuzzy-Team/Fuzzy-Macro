@@ -111,6 +111,24 @@ def _slug(name: str) -> str:
     return name.replace(" ", "_").replace("-", "_").lower()
 
 
+def icon_path(key: str):
+    """The image the reports draw for an item, or None when the repo has none."""
+    meta = ITEM_META.get(key, {})
+    slug = meta.get("icon", _slug(key))
+    paths = [f"{folder}/{slug}.png" for folder in
+             ("hourly_report/assets/items", "webapp/assets/icons", "webapp/assets/items")]
+    # Sticker files are hyphenated, and cub skins end in "-skin".
+    name = key.lower()
+    sticker = name[:-len(" sticker")] if name.endswith(" sticker") else name
+    if name.endswith(" cub"):
+        sticker += " skin"
+    paths.append(f"webapp/assets/stickers/{sticker.replace(' ', '-')}.png")
+    # Memory Match tiles are named after the item, some in the plural.
+    paths += [f"images/memorymatch/{size}/{tile}.webp"
+              for size in ("winter", "extreme", "mega", "normal") for tile in (name, f"{name}s")]
+    return next((path for path in paths if Path(path).exists()), None)
+
+
 def _in_range_mask(arr: np.ndarray, rgb, tol: int) -> np.ndarray:
     r, g, b = rgb
     lo = (max(0, r - tol), max(0, g - tol), max(0, b - tol))
@@ -1155,7 +1173,6 @@ class ItemReportDrawer:
         self.itemCardColor = base.itemCardColor
         self.itemCardTopColor = base.itemCardTopColor
         self.time_format = time_format
-        self.assetPath = "hourly_report/assets"
         self._base = base
 
     def getFont(self, weight, fontSize):
@@ -1260,6 +1277,11 @@ class ItemReportDrawer:
         )
         return self.canvas
 
+    @staticmethod
+    def _itemIcon(key, size):
+        path = icon_path(key)
+        return _loadIcon(path, (size, size), Image.Resampling.LANCZOS) if path else None
+
     def _drawCardName(self, name, x, y, width, has_icon, top=False):
         weight, size, minimum = ("bold", 30, 16) if top else ("semibold", 28, 14)
         font = self._fitText(name, width - 20, weight, size, minimum)
@@ -1295,7 +1317,7 @@ class ItemReportDrawer:
             )
 
             icon_size = 100
-            icon = _loadIcon(f"{self.assetPath}/items/{item['icon']}.png", (icon_size, icon_size), Image.Resampling.LANCZOS)
+            icon = self._itemIcon(item["key"], icon_size)
             if icon is not None:
                 self.canvas.paste(icon, (cx + (card_w - icon_size) // 2, cy + 50), icon)
 
@@ -1405,7 +1427,7 @@ class ItemReportDrawer:
             )
 
             icon_size = 100
-            icon = _loadIcon(f"{self.assetPath}/items/{item['icon']}.png", (icon_size, icon_size), Image.Resampling.LANCZOS)
+            icon = self._itemIcon(item["key"], icon_size)
             if icon is not None:
                 self.canvas.paste(icon, (int(cx + (card_w - icon_size) / 2), int(cy + 40)), icon)
 

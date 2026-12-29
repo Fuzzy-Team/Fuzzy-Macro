@@ -15,6 +15,7 @@ from modules.gather_session import (
 from modules.quest_planning import BEESMAS_QUESTS, quest_check_due, kill_objective_mob
 from modules.reports import pattern_trips
 from modules.screen import virtual_display
+from modules.screen.screenshot import mssScreenshot
 from modules.submacros import patternSync
 from modules.submacros.focus_pause import FocusPauseWatcher
 from modules.submacros.tadAltSync import field_alt_leave_reason, is_field_alt, main_field_for_alt
@@ -848,6 +849,13 @@ class GatherMixin:
 
         #a gather that ignores the backpack limit ends once the bag has stayed full this long (0 never ends it)
         fullBag = HeldCondition(0 if altMode or isHiveHubField else self.setdat.get("full_bag_timeout", 0))
+        #one misread can show a full bag, so a gather can wait for it to stay at the limit
+        bagAtLimit = HeldCondition(self.setdat.get("full_bag_wait", 0))
+
+        def isBagAtLimit():
+            atLimit = self.getBackpack() >= fieldSetting["backpack"]
+            held = bagAtLimit.update(atLimit, time.monotonic())
+            return held or (atLimit and bagAtLimit.seconds <= 0)
         endedForBalloon = False
         endedForFullBag = False
         gatherStopped = False
@@ -1164,7 +1172,7 @@ class GatherMixin:
                     keepGathering = False
                 elif not infiniteGather and not stopWhen and getGatherTime() > maxGatherTime:
                     if honeyWreathReturnEnabled and isHoneyWreathReady():
-                        backpackFull = self.getBackpack() >= fieldSetting["backpack"]
+                        backpackFull = isBagAtLimit()
                         # A slow or misread bag may never fill, so wait one more time limit at most and claim anyway
                         if backpackFull or getGatherTime() > maxGatherTime * 2:
                             self.logger.webhook(
@@ -1194,8 +1202,7 @@ class GatherMixin:
                         keepGathering = False
                     continue
                 else:
-                    backpack = self.getBackpack()
-                    if backpack >= fieldSetting["backpack"]:
+                    if isBagAtLimit():
                         if honeyWreathReturnEnabled and isHoneyWreathReady():
                             self.logger.webhook(
                                 "Gathering: Ended",
@@ -1294,7 +1301,23 @@ class GatherMixin:
                 self.canDetectNight = True
             if pathResult is False or is_stopped():
                 return False
+            #where the route ended, saved if the hive isn't found from here so the route can be corrected
+            try:
+                window = self.robloxWindow
+                walkEnd = mssScreenshot(window.mx, window.my, window.mw, window.mh, hide_notifications=True)
+            except Exception:
+                walkEnd = None
+
+            seenHive = False
+            def seesHive():
+                nonlocal seenHive
+                seenHive = bool(self.isBesideEImage("makehoney"))
+                return seenHive
+
             #find hive and convert
+            #a Pause or Stop can arrive while the screen is read, so deal with both before pressing a key
+            if self.checkPauseAndWait() or is_stopped():
+                return False
             try:
                 self.keyboard.keyDown("a")
                 st = time.time()
@@ -1306,7 +1329,7 @@ class GatherMixin:
                     wasPaused = paused_seconds() > pausedBefore
                     if wasPaused:
                         st += time.time() - checkStart
-                    if self.isBesideEImage("makehoney"):
+                    if seesHive():
                         break
                     if time.time() - st >= 10:
                         break
@@ -1320,7 +1343,36 @@ class GatherMixin:
             time.sleep(0.4)
             if is_stopped():
                 return False
-            if self.isBesideEImage("makehoney"):
+            backTowardsHive = "d" #the way to nudge after overrunning
+            atHive = self.isBesideEImage("makehoney")
+            #a prompt that was seen and overrun is nudged back to below, so only sweep on when there was none
+            missed = not (seenHive or atHive)
+            if missed:
+                if self.checkPauseAndWait() or is_stopped():
+                    return False
+                if walkEnd:
+                    try:
+                        walkEnd.save(settingsManager.getUserDataPath(f"missed_walk_home_{field}.png"))
+                    except Exception:
+                        terminal.exception("Could not save where the walk home ended")
+                self.logger.webhook("", "No hive to the left, sweeping back to the right", "orange", "screen")
+            walkEnd = None #a full screen image, so not held through the conversion
+            if missed:
+                if self.checkPauseAndWait() or is_stopped():
+                    return False
+                try:
+                    self.keyboard.keyDown("d")
+                    #the width of the six hive slots: enough from anywhere along them, or one slot short of the first
+                    #the walk itself doesn't look for a Skip or Reset, so ask on each tick like the sweep left does
+                    self.keyboard.tileWait(6 * self.hiveSlotTiles, until=lambda: self.raiseIfInterrupted() or seesHive())
+                finally:
+                    self.keyboard.keyUp("d")
+                time.sleep(0.4)
+                if is_stopped():
+                    return False
+                backTowardsHive = "a"
+                atHive = self.isBesideEImage("makehoney")
+            if atHive:
                 if walkCheck:
                     walkCheck.arrived()
                 if is_stopped():
@@ -1343,7 +1395,7 @@ class GatherMixin:
                     return False
                 if converted:
                     return True
-                self.keyboard.walk("d",0.1)
+                self.keyboard.walk(backTowardsHive,0.1)
                 time.sleep(0.2) #add a delay so that the E can popup
             if is_stopped():
                 return False
