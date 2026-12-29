@@ -416,6 +416,7 @@ class BuffDetector():
                     y1=30*self.robloxWindow.multi, y2=50*self.robloxWindow.multi,
                     variation=UPTIME_BUFF_COLOR_VARIATIONS.get(key, 0), searchDirection=7,
                 )
+                or (key == "popstar" and self.findDrainedPopStar(screen))
                 for key in conditions
             )
         except Exception as error:
@@ -443,13 +444,17 @@ class BuffDetector():
         def hasBottom(left):
             return left in lefts and edges[:, left + scale:left + width - scale].mean(axis=1).max() >= 0.85
 
+        def hasSide(x):
+            sides = screen[12 * scale:32 * scale, x - 6 * scale:x + 6 * scale, :3].astype(int)
+            return (np.abs(np.diff(sides, axis=1)).sum(axis=2) > 18).mean(axis=0).max() >= 0.9
+
         def followed(left):
             sides = screen[12 * scale:32 * scale, left + width - 1:left + width + 1, :3].astype(int)
             return hasBottom(left + width) and (np.abs(np.diff(sides, axis=1)).sum(axis=2) > 18).mean() >= 0.9
 
         end = missed = 0
         for left in lefts:
-            if hasBottom(left) and (missed < 2 or followed(left)):
+            if hasBottom(left) and (missed < 2 or followed(left) or (hasSide(left - width) and hasSide(left) and hasSide(left + width))):
                 end, missed = left + width, 0
             else:
                 missed += 1
@@ -462,6 +467,18 @@ class BuffDetector():
                 end += width // 4 + int(np.flatnonzero(isSide)[-1]) + 1
         return end
 
+    def findDrainedPopStar(self, screen):
+        # The blue fill drains away, leaving the teal star and pale bubbles.
+        scale = self._stripScale(screen)
+        width = BUFF_TILE_WIDTH * scale
+        for left in range(0, self.buffBarWidth(screen), width):
+            tile = screen[:36 * scale, left:left + width, :3]
+            star = cv2.inRange(tile, (212, 199, 134), (228, 215, 150))
+            bubbles = cv2.inRange(tile, (233, 226, 193), (249, 242, 209))
+            if cv2.countNonZero(star) >= 50 * scale**2 and cv2.countNonZero(bubbles) >= 8 * scale**2:
+                return (left, 0, width, width)
+        return None
+
     def findFillTile(self, screen, key):
         """The tile of a TILE_FILL_COLORS buff as (x, y, w, h), or None."""
         scale = self._stripScale(screen)
@@ -470,6 +487,14 @@ class BuffDetector():
         colour = np.array([TILE_FILL_COLORS[key] >> shift & 0xFF for shift in (0, 8, 16)])
         for left in range(0, self.buffBarWidth(screen), width):
             tile = screen[max(0, height - 41 * scale):height - 3 * scale, left:left + width, :3]
+            if key == "bomb_combo":
+                # An animated tile can shift right and carry its bottom below the strip.
+                top = screen[3 * scale:7 * scale, left:left + width + 6 * scale, :3]
+                dark = cv2.inRange(top, (31, 31, 31), (47, 47, 47))
+                if (dark > 0).sum(axis=1).max() >= 32 * scale:
+                    offset = int(np.flatnonzero(dark.any(axis=0))[0])
+                    if 0 < offset <= 6 * scale:
+                        return (left + offset, height - 41 * scale, width, width)
             bottom = tile[-2 * scale:, 2 * scale:-2 * scale].astype(int)
             if (np.abs(bottom - colour).max(axis=2) <= 8).mean(axis=1).max() < 0.25:
                 continue
@@ -991,6 +1016,10 @@ class BuffDetector():
                     bottom = max(bottom, ry + rh)
                     expanded = True
         buffH = bottom - top
+        # A short fill lies under the icon, so it crosses the tile. A tint leaves only a few blended
+        # pixels of the fill's edge in range, which is not a low nectar.
+        if buffH < h * 0.15 and mainW < w // 2:
+            return 0
         quantity = max(min(100, (buffH/h*100)), 1)
         return quantity
 
@@ -998,12 +1027,24 @@ class BuffDetector():
     def getNectars(self):
         # one missed icon would show an active nectar as 0%, so look again for the ones not found
         nectarQuantity = dict.fromkeys(self.nectars, 0)
+        failure, anyRead = None, False
         for attempt in range(3):
             if attempt:
                 time.sleep(0.5)
-            screen = self.screenshotBuffArea()
+            try:
+                screen = self.screenshotBuffArea()
+            except Exception as error:
+                failure = error
+                continue
             for nectar in [name for name, quantity in nectarQuantity.items() if not quantity]:
-                nectarQuantity[nectar] = self.getNectar(nectar, screen)
+                try:
+                    nectarQuantity[nectar] = self.getNectar(nectar, screen)
+                    anyRead = True
+                except Exception as error:
+                    failure = error
             if all(nectarQuantity.values()):
                 break
+        # one failure keeps the nectars that were read; with none read, callers must know it failed
+        if failure and not anyRead:
+            raise failure
         return list(nectarQuantity.values())

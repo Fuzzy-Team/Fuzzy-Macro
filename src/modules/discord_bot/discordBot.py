@@ -2863,6 +2863,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         def read_nectar():
             from modules.screen.robloxWindow import RobloxWindowBounds
             from modules.reports.buffs import BuffDetector
+            from modules.macro.planter_plan import readNectar
             from modules.screen.screenshot import screenshotRobloxWindow
             from PIL import ImageDraw, ImageFont
             import modules.macro as macroModule
@@ -2874,12 +2875,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 pass  # the window may not be found; read with the default bounds
             bd = BuffDetector(robloxWindow)
             nectar_names = macroModule.nectarNames
-            values = {}
-            for n in nectar_names:
-                try:
-                    values[n] = round(float(bd.getNectar(n)), 1)
-                except Exception:
-                    values[n] = 0.0
+            try:
+                levels = readNectar(bd)
+            except Exception:
+                levels = {}
+            values = {n: round(levels.get(n, 0.0), 1) for n in nectar_names}
 
             png = None
             try:

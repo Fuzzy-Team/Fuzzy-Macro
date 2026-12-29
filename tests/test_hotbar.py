@@ -397,6 +397,9 @@ def test_a_skip_inside_a_pattern_still_turns_shift_lock_off(monkeypatch):
             GatherMixin.gather(host, "pine tree", {"skip_travel": True})
     finally:
         sleep.disarm_interrupts()
+    host.hourlyReport.addHourlyStat.assert_called_once()
+    stat, elapsed = host.hourlyReport.addHourlyStat.call_args.args
+    assert stat == "gathering_time" and elapsed >= 0
     assert host.disableShiftLock.call_count == 1
     assert host._gatherShiftLockEnabled is False
     assert host.moveMouseToDefault.called

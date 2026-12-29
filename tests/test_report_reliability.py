@@ -581,3 +581,86 @@ def test_without_a_pause_each_hour_is_reported_when_it_ends(monkeypatch, tmp_pat
     assert loop.hours()[0] == 39  # the first hour has no hour before it to start from
     assert loop.report.sessionHoney() / B == 100
     assert len(loop.report.sessionReportStats["honey_per_min"]) == 101
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_nectar_retries_a_tinted_fragment_but_keeps_a_low_fill(monkeypatch, scale):
+    reader = BuffDetector(SimpleNamespace(multi=scale, isRetina=scale == 2, display_type="retina"))
+    monkeypatch.setattr(buffs, "adjustImage", lambda *args: None)
+    monkeypatch.setattr(buffs, "locateTransparentImage", lambda *args: (1, (2 * scale, 0)))
+    monkeypatch.setattr(buffs.time, "sleep", lambda _: None)
+    reader.nectars = {"comforting": reader.nectars["comforting"]}
+    frame = np.zeros((45 * scale, 40 * scale, 4), np.uint8)
+    frame[38 * scale:40 * scale, :4 * scale] = (179, 158, 126, 255)
+    low = frame.copy()
+    low[36 * scale:40 * scale] = (179, 158, 126, 255)
+    frames = iter([frame, low])
+    reader.screenshotBuffArea = lambda: next(frames)
+    assert reader.getNectars() == [10]
+
+
+def test_a_nectar_that_fails_to_read_keeps_the_others(monkeypatch):
+    reader = BuffDetector(SimpleNamespace(multi=1, isRetina=False, display_type="retina"))
+    monkeypatch.setattr(buffs.time, "sleep", lambda _: None)
+    captures = []
+
+    def capture():
+        captures.append(1)
+        if len(captures) == 2:
+            raise OSError("capture")
+
+    def read(name, screen):
+        if name in broken:
+            raise ValueError(name)
+        return level
+
+    reader.screenshotBuffArea, reader.getNectar = capture, read
+    level, broken = 0, set()
+    assert reader.getNectars() == [0] * 5  # a failed capture doesn't hide that the bar has no nectar
+    captures.clear()
+    level, broken = 99, {"invigorating"}
+    assert dict(zip(reader.nectars, reader.getNectars())) == {name: 0 if name in broken else 99 for name in reader.nectars}
+    broken = set(reader.nectars)
+    with pytest.raises(ValueError):
+        reader.getNectars()
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("image, tile", [("buff-bar-retina", 10), ("buff-bar-beesmas-retina", 12), ("buff-bar-puppy-retina", None)])
+def test_pop_star_is_found_on_real_buff_bars(image, tile, scale):
+    reader = BuffDetector(SimpleNamespace(multi=scale, isRetina=scale == 2, display_type="retina"))
+    bar = cv2.imread(str(Path(__file__).parent / f"{image}.png"))
+    if scale == 1:
+        bar = cv2.resize(bar, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    found = reader.findDrainedPopStar(bar)
+    assert (found and found[0]) == (tile and tile * 38 * scale)
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_two_animated_tiles_and_a_final_haste(monkeypatch, tmp_path, scale):
+    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T13:00:06")
+    host = loop.host
+    host.multi = scale
+    host.robloxWindow = SimpleNamespace(multi=scale, isRetina=scale == 2, yOffset=0)
+    host.buffDetector = reader = BuffDetector(host.robloxWindow)
+    host.setdat["hourly_report_uptime_buffs"] = ["blessing", "popstar", "bomb_combo", "haste", "melody"]
+    host.hasteCompensation = SimpleNamespace(readHasteCount=lambda screen, x: 3 if 114 * scale <= x < 124 * scale else 9)
+    frame = np.zeros((45, 220, 4), np.uint8)
+    frame[6:44, :38, :3] = (42, 189, 182)
+    frame[10:25, 8:24, :3] = (227, 82, 48)
+    frame[:, 38:81, :3] = (114, 103, 81)
+    frame[12:30, 45:64, :3] = (220, 207, 142)
+    frame[14:19, 50:55, :3] = (241, 234, 201)
+    frame[6:44, 114:152, :3] = 240
+    frame[3:, 81:119, :3] = 39
+    frame[35:, 86:116, :3] = 243
+    reader.screenshotBuffArea = lambda: cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+    reader.getBuffQuantityFromDetectedRect = lambda screen, rect, **kw: {0: "45", 81 * scale: "10"}[rect[0]]
+    host.hourlyReportBackgroundOnce()
+    for key, count in (("blessing", 45), ("popstar", 1), ("bomb_combo", 10), ("haste", 3), ("melody", 0)):
+        assert loop.report.uptimeBuffsValues[key][1] == count
+
+    monkeypatch.setattr(buffs.virtual_display, "active", lambda: True)
+    assert reader.buffConditionsMet(["popstar"])
+    frame[14:19, 50:55, :3] = 0
+    assert not reader.buffConditionsMet(["popstar"])

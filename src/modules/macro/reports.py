@@ -360,6 +360,15 @@ class ReportMixin:
 
                 for j in [key for key in selectedUptimeRows if key in uptimeBuffsColors and key not in {"baby_love", "haste", "melody", "boost", "bear", *ICON_UPTIME_BUFFS, *TILE_FILL_COLORS}]:
                     res = self.buffDetector.detectBuffColorInImage(screen, uptimeBuffsColors[j][0], uptimeBuffsColors[j][1], y1=30*self.multi, y2=50*self.multi, variation=uptimeBuffsColorVariations.get(j, 0), searchDirection=7)
+                    if not res and j == "popstar":
+                        res = self.buffDetector.findDrainedPopStar(screen)
+                    if not res and j == "blessing":
+                        # The drained yellow is darker. Confirm the blue balloon above it.
+                        candidate = self.buffDetector.detectBuffColorInImage(screen, 0xb6bd2a, (12, 2), y1=30*self.multi, variation=6)
+                        if candidate:
+                            x = candidate[0]
+                            if self.buffDetector.detectBuffColorInImage(screen, 0x3052e3, (4, 3), x, 0, x+38*self.multi, 30*self.multi, variation=8):
+                                res = candidate
                     if res and j == "balloon_aura" and self.buffDetector.balloonAuraShare(screen, res[0] + res[2] // 2) < 0.04:
                         continue
                     if res:
@@ -391,6 +400,11 @@ class ReportMixin:
                         if not res:
                             break
                         x = res[0]
+                        # Enlarged white Bomb Combo digits can span the width of a Haste bar.
+                        bomb = self.buffDetector.findFillTile(screen, "bomb_combo") if 20*self.multi < res[2] < 38*self.multi else None
+                        if bomb and bomb[0] <= x < bomb[0] + bomb[2]:
+                            x = bomb[0] + bomb[2]
+                            continue
                         if "melody" in monitoredBuffs and self.buffDetector.detectBuffColorInImage(screen, uptimeBuffsColors["melody"][0], uptimeBuffsColors["melody"][1], x+2*self.multi, 30*self.multi, x+34*self.multi, 40*self.multi, max(12, uptimeBuffsColorVariations.get("melody", 0))):
                             sampleValues["melody"] = 1
                         elif "haste" in monitoredBuffs:
