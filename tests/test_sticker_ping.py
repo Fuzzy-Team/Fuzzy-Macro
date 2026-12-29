@@ -53,6 +53,8 @@ class Macro:
                 return None
             if self.pop_up == "faded":  # still on screen, but nothing can be read
                 texts[len(texts)] = ""
+            elif self.pop_up.startswith("+"):  # the whole text of a stack
+                texts[len(texts)] = self.pop_up
             else:
                 texts[len(texts)] = f"+1 {self.pop_up} (from {self.source})"
             return Image.new("RGB", (100, 20), (len(texts) - 1, 0, 0))
@@ -335,6 +337,82 @@ def test_a_sticker_stacked_above_a_template_match_pings(monkeypatch, tmp_path, r
     assert len(reads) == 1
     assert [desc for desc, *_ in macro.sent] == ["Tornado Sticker while gathering in Pine Tree"]
     assert macro.counted == {"Treat": 1, STICKER: 1}
+
+
+def test_a_read_finished_after_the_screen_clears_counts_only_stickers_beside_a_match(monkeypatch, tmp_path):
+    macro = Macro(monkeypatch, tmp_path)
+    macro.host.setdat["item_monitor"] = True
+    monitor = macro.host.itemMonitor
+    stack = " ".join(f"+1 {name} (from {SOURCE})" for name in ("Treat", "Glitter", STICKER))
+    monitor._isolate_haystack = lambda haystack: Image.new("RGB", (10, 10)) if macro.pop_up else None
+    monitor._isolate_digits = lambda banner, hit: banner
+    monitor._detect_digits = lambda digits: 1
+    monitor.item_templates = {"Treat": Image.new("RGB", (1, 1))}
+    monkeypatch.setattr(item_monitor.bitmap_matcher, "find_bitmap_cython", lambda *args, **kwargs: (0, 0))
+    macro.release.clear()
+    macro.step(stack)
+    macro.step()
+    macro.step()
+    macro.finish_read()
+    macro.step()
+    assert macro.counted == {"Treat": 1, STICKER: 1}
+
+
+@pytest.mark.parametrize("by_template", [True, False])
+def test_an_item_seen_with_item_monitor_off_does_not_hide_the_next_one(monkeypatch, tmp_path, by_template):
+    macro = Macro(monkeypatch, tmp_path)
+    monitor = macro.host.itemMonitor
+    if by_template:
+        monitor._isolate_haystack = lambda haystack: Image.new("RGB", (10, 10)) if macro.pop_up else None
+        monitor._isolate_digits = lambda banner, hit: banner
+        monitor._detect_digits = lambda digits: 1
+        monitor.item_templates = {"Treat": Image.new("RGB", (1, 1))}
+        monkeypatch.setattr(item_monitor.bitmap_matcher, "find_bitmap_cython", lambda *args, **kwargs: (0, 0))
+    macro.step("Treat")
+    macro.step()  # one empty capture, too few to end a series
+    macro.host.setdat["item_monitor"] = True
+    macro.step("Treat")
+    macro.step()
+    assert macro.counted == {"Treat": 1}
+
+
+def test_a_later_pop_up_does_not_push_a_waiting_voucher_out(macro):
+    macro.release.clear()
+    macro.step(STICKER)
+    macro.step("Cub Buddy Voucher")
+    for _ in range(3):
+        macro.step("Treat")
+    macro.finish_read()
+    for _ in range(4):
+        macro.step()
+    assert [desc.split(" while")[0] for desc, *_ in macro.sent] == [STICKER, "Cub Buddy Voucher"]
+
+
+def test_the_waiting_list_stays_small_when_every_capture_differs(macro):
+    macro.release.clear()
+    macro.step(STICKER)
+    macro.step("Cub Buddy Voucher")
+    for amount in range(1, 9):
+        macro.step(f"+{amount} Treat (from {SOURCE})")
+    assert len(macro.host.itemMonitor._ocr_job["waiting"]) == item_monitor.OCR_WAITING_MAX
+    macro.finish_read()
+    for _ in range(5):
+        macro.step()
+    assert [desc.split(" while")[0] for desc, *_ in macro.sent] == [STICKER, "Cub Buddy Voucher"]
+
+
+def test_a_gap_behind_a_slow_read_does_not_count_the_waiting_pop_up_twice(monkeypatch, tmp_path):
+    macro = Macro(monkeypatch, tmp_path)
+    macro.host.setdat["item_monitor"] = True
+    macro.release.clear()
+    macro.step("Treat")
+    macro.step("Treat")  # the same pop-up, waiting behind its own read
+    macro.step()
+    macro.step()
+    macro.finish_read()
+    macro.step()
+    macro.step()
+    assert macro.counted == {"Treat": 1}
 
 
 def test_the_ping_is_off_by_default_and_reaches_the_user():

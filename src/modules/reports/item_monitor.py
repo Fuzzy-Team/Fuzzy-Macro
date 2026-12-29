@@ -45,6 +45,8 @@ OCR_ABSENT_MS = 2800
 # prune old sources and cap the dict so memory stays bounded.
 OCR_SERIES_TTL_MS = 120000
 OCR_SERIES_MAX = 256
+# Captures kept for reading while the reader is busy.
+OCR_WAITING_MAX = 3
 # Padding around the banner crop keeps descenders (p, y) and closing parens intact
 # when Apple Vision falls back to fast mode.
 OCR_BANNER_PAD = 16
@@ -598,7 +600,7 @@ class ItemMonitor:
             return 0, False, high
         return amount, True, new_high
 
-    def _record_ocr_series(self, key, source, amounts, now, continuous=False, wanted=COUNT_ONLY):
+    def _record_ocr_series(self, key, source, amounts, now, continuous=False):
         """Count one (item, source) stream from the rows visible in this check."""
         amounts = tuple(sorted(amounts))
         series = self._ocr_series.get((key, source))
@@ -672,7 +674,7 @@ class ItemMonitor:
         self._ocr_series[(key, source)] = (high, prev, last_seen, missed)
         if amount <= 0:
             return None
-        self._record(key, amount, captured=now / 1000, wanted=wanted)
+        self._record(key, amount, captured=now / 1000)
         return key, amount
 
     def _canonical_ocr_source(self, key, source, now, extra=()):
@@ -716,6 +718,8 @@ class ItemMonitor:
         self._sticker_toasts = seen + [t for t in live if not rows or captured - t[3] < OCR_ABSENT_MS]
 
     def _record_ocr_rows(self, rows, continuous=False, now=None, wanted=COUNT_ONLY):
+        if not wanted[0]:
+            return None
         if now is None:
             now = time.time() * 1000
         if self._scale() != 2:
@@ -733,7 +737,7 @@ class ItemMonitor:
         self._continue_template_series(by_source, now)
         recorded = None
         for (key, source), amounts in by_source.items():
-            result = self._record_ocr_series(key, source, amounts, now, continuous, wanted)
+            result = self._record_ocr_series(key, source, amounts, now, continuous)
             if recorded is None and result is not None:
                 recorded = result
         return recorded
@@ -777,26 +781,20 @@ class ItemMonitor:
         if job is None or job["thread"].is_alive():
             return None
         self._ocr_job = None
-        self._note_stickers(job["rows"] or (), job["captured"], job["wanted"][1])
-        if job.get("ended"):
-            # Finish against the old totals, then retire them without caching
-            # this pre-gap result. Keep at most one new crop behind a slow read.
-            result = self._record_ocr_rows(job["rows"] or (), continuous=True, now=job["captured"],
-                                           wanted=job["wanted"])
-            self._ocr_series.clear()
-            self._template_seen.clear()
-            self._last_ocr_banner = None
-            self._read_waiting_banner(job)
-            return result
         digest = job["digest"]
         rows = job["rows"]
+        self._note_stickers(rows or (), job["captured"], job["wanted"][1])
+        # Beside a template match only the stickers count: the templates counted the rest.
+        counted = tuple(row for row in rows or () if not job["extra"] or is_sticker(row[0]))
         result = None
-        if job["extra"]:
-            # Only the stickers: the templates counted the rest of this capture.
+        if job.get("ended"):
+            # Finish against the old totals, then retire them without caching this pre-gap result.
+            result = self._record_ocr_rows(counted, continuous=True, now=job["captured"], wanted=job["wanted"])
+            self._end_ocr_series()
+        elif job["extra"]:
             self._extra_banner = (digest, rows or (), job["captured"] + OCR_RETRY_MS)
-            stickers = tuple(row for row in rows or () if is_sticker(row[0]))
-            if stickers:
-                result = self._record_ocr_rows(stickers, now=job["captured"], wanted=job["wanted"])
+            if counted:
+                result = self._record_ocr_rows(counted, now=job["captured"], wanted=job["wanted"])
         elif rows:
             previous = self._last_ocr_banner
             # Any empty read on a visible banner is retry continuation, even when
@@ -808,15 +806,43 @@ class ItemMonitor:
         else:
             # A worker exception, unlike an import failure, can be transient.
             self._schedule_ocr_retry(digest)
-        self._read_waiting_banner(job)
+        self._read_waiting_banners(job)
         return result
 
-    def _read_waiting_banner(self, job):
-        """Read the capture that arrived while this job was busy."""
-        if "next_banner" in job:
-            self._ocr_fallback(None, *job["next_banner"])
-            if self._ocr_job is not None and job.get("next_ended"):
-                self._ocr_job["ended"] = True
+    def _end_ocr_series(self):
+        self._ocr_series.clear()
+        self._template_seen.clear()
+        self._last_ocr_banner = None
+
+    def _read_waiting_banners(self, job):
+        """Read the captures that arrived while this job was busy, oldest first."""
+        waiting = job.get("waiting")
+        while waiting:
+            banner, ended = waiting.popleft()
+            self._ocr_fallback(None, *banner)
+            if self._ocr_job is not None:
+                self._ocr_job["waiting"] = waiting
+                self._ocr_job["ended"] = ended
+                return
+            if ended:
+                self._end_ocr_series()
+
+    def _wait_for_reader(self, banner):
+        """Queue a capture behind the busy job. ``banner`` is the arguments for _ocr_fallback."""
+        job = self._ocr_job
+        waiting = job.setdefault("waiting", deque())
+        image, _now, wanted, extra = banner
+        # With no ping to catch, only the first crop after a gap is worth keeping.
+        if not wanted[1] and (waiting or not job.get("ended")):
+            return
+        if waiting and not waiting[-1][1]:
+            last_image, _, last_wanted, last_extra = waiting[-1][0]
+            # A still pop-up must not push out others, and a full list gives up its newest.
+            if ((last_wanted, last_extra) == (wanted, extra) and last_image.tobytes() == image.tobytes()) \
+                    or len(waiting) >= OCR_WAITING_MAX:
+                waiting.pop()
+        if len(waiting) < OCR_WAITING_MAX:
+            waiting.append([banner, False])
 
     def _schedule_ocr_retry(self, digest):
         delay = OCR_RETRY_MS
@@ -837,13 +863,8 @@ class ItemMonitor:
             return None
         now = time.time() * 1000 if captured is None else captured
         if self._ocr_job is not None:
-            waiting = (image, now, wanted, extra)
-            if wanted[1]:
-                # A sticker can show and go during a slow read, so keep the newest capture.
-                self._ocr_job["next_banner"] = waiting
-                self._ocr_job["next_ended"] = False
-            elif self._ocr_job.get("ended"):
-                self._ocr_job.setdefault("next_banner", waiting)
+            # A sticker can show and go during a slow read.
+            self._wait_for_reader((image, now, wanted, extra))
             return None
         digest = hash(image.tobytes())
         if extra:
@@ -910,7 +931,7 @@ class ItemMonitor:
 
     def _record_detection(self, key, n, wanted=COUNT_ONLY):
         """Dedup a toast still on screen, then record what it adds. Returns (key, amount)."""
-        if n <= 0:
+        if n <= 0 or not wanted[0]:
             # Nothing to record, so leave the dedup state alone: resetting last_detected_value
             # to 0 here would let the next +4 read of the same toast count four more.
             return None
@@ -928,12 +949,10 @@ class ItemMonitor:
         if amount <= 0:
             return None
 
-        self._record(key, amount, wanted=wanted)
+        self._record(key, amount)
         return key, amount
 
-    def _record(self, key, amount, captured=None, wanted=COUNT_ONLY):
-        if not wanted[0]:
-            return
+    def _record(self, key, amount, captured=None):
         self.collected_items[key] = self.collected_items.get(key, 0) + amount
         self.session_collected_items[key] = self.session_collected_items.get(key, 0) + amount
         if captured is None:
@@ -997,9 +1016,10 @@ class ItemMonitor:
                     if self._ocr_job is None:
                         self._ocr_series.clear()
                         self._template_seen.clear()
+                    elif self._ocr_job.get("waiting"):
+                        self._ocr_job["waiting"][-1][1] = True  # the gap follows the newest capture
                     else:
                         self._ocr_job["ended"] = True
-                        self._ocr_job["next_ended"] = "next_banner" in self._ocr_job
             return completed
 
         scale = self._scale()
