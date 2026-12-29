@@ -4,7 +4,6 @@ import hashlib
 import re
 from collections import OrderedDict
 from threading import Lock
-import sys
 import cv2
 import numpy as np
 import time
