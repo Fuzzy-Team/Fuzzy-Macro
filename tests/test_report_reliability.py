@@ -119,9 +119,9 @@ def test_interactive_report_shows_the_honey_held_after_spending():
 
 @pytest.mark.parametrize("gatherMinutes, bag, hint", [
     # the guide's charts: the bag at each minute of a gather, then of the trip home
-    (3, [35, 70, 97, 30, 0], "Likely overfilling: the bag was full in under 6 minutes in"),
-    (10, [2, 5, 5, 8, 10, 12, 12, 10, 18, 98, 50, 0], "Likely underfilling: the bag was still under 50% near the end of"),
-    (11, [2, 5, 5, 8, 10, 12, 12, 20, 24, 24, 28, 10], "Likely underfilling: the bag was still under 50% near the end of"),
+    (3, [35, 70, 97, 30, 0], "Likely overfilling: the bag was full in under 6 minutes in 5 of 5 gathers"),
+    (10, [2, 5, 5, 8, 10, 12, 12, 10, 18, 98, 50, 0], "Likely underfilling: the bag was still under 50% near the end of 5 of 5 gathers"),
+    (11, [2, 5, 5, 8, 10, 12, 12, 20, 24, 24, 28, 10], "Likely underfilling: the bag was still under 50% near the end of 5 of 5 gathers"),
     (9, [10, 15, 25, 35, 45, 55, 62, 70, 98, 40, 0], None),  # ideal
     (3, [10, 15, 20, 5, 0], None),  # cut short by something else
     (10, [0] * 12, None),  # the bag was never read
@@ -131,8 +131,7 @@ def test_the_interactive_report_says_when_the_bag_fills_too_fast_or_too_slowly(g
         gather = [0] * 10 + ([1] * gatherMinutes * 10 + [0] * (len(bag) - gatherMinutes) * 10) * cycles
         return interactive._fillHint({"t0": 60, "step": 60, "values": [0] + bag * cycles}, {"t0": 0, "step": 6, "gather": gather})
 
-    assert (report(5) or "").startswith(hint or "")
-    assert bool(report(5)) == bool(hint)
+    assert report(5) == hint
     assert report(2) is None  # too few gathers to say
 
 
