@@ -15,8 +15,8 @@ def test_stops_walking_once_the_prompt_shows(prompt_after, expected):
     assert approach(prompt_after=prompt_after) == (expected, len(expected) + (prompt_after is not None))
 
 
-def test_stop_ends_the_approach():
-    assert approach(stop_after=2) == (["d"] * 2, 2)
+def test_stop_during_a_prompt_check_ends_the_approach():
+    assert approach(stop_after=2) == (["d"] * 2, 3)
 
 
 def approach(prompt_after=None, stop_after=None):
@@ -45,7 +45,8 @@ def approach(prompt_after=None, stop_after=None):
     exec(PATH.read_text(encoding="utf-8"), {
         "self": Macro(),
         "sleep": lambda seconds: None,
-        "is_stopped": lambda: len(walks) - 2 == stop_after,
+        # Stop is pressed while the prompt is being read
+        "is_stopped": lambda: stop_after is not None and len(scans) > stop_after,
     })
 
     # the walks into the platform and past the leaderboard post come first

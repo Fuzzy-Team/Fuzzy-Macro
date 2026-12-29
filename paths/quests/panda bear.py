@@ -12,6 +12,6 @@ for _ in range(2):
 self.keyboard.tileWalk("s", 6)
 for key in ["d"] * 6 + ["s"] * 5:
     sleep(0.3)
-    if is_stopped() or self.isBesideE(["talk", "panda"]):
+    if self.isBesideE(["talk", "panda"]) or is_stopped():
         break
     self.keyboard.tileWalk(key, 1)
