@@ -1,5 +1,6 @@
 """Short lists show every option, and still read and save as a dropdown does."""
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -55,3 +56,23 @@ def test_a_slot_picker_offers_zero_only_when_the_item_can_be_found():
     named, found = run(f'["", "Find it for me"].map((find) => settingRowHTML(settingSlot("x", "Slot", "", find), 0)).map({values})')
     assert named == [1, 2, 3, 4, 5, 6, 7]
     assert found == [0, *named]
+
+
+def test_the_start_location_pad_saves_every_location_the_macro_knows():
+    from modules.quest_planning import OBJECTIVE_SETTING_CHOICES
+    html = run('settingRowHTML(settingStartLocation("start_location", "distance", "field"), 0)')
+    pad, distance = html.split('id="distance"')
+    values = lambda part: re.findall(r' data-value="([^"]+)" title|class="option"[^>]* data-value="(\d+)"', part)
+    assert {name for name, _ in values(pad)} == set(OBJECTIVE_SETTING_CHOICES["start_location"])
+    assert [number for _, number in values(distance)] == list(OBJECTIVE_SETTING_CHOICES["distance"])
+
+
+def test_the_flower_count_uses_the_macros_field_sizes():
+    from modules.macro.game_data import startLocationDimensions
+    source = (SCRIPTS / "script.js").read_text(encoding="utf8")
+    start, end = source.index("const fieldWalkTimes"), source.index("// say what the start location settings add up to")
+    sizes, *texts = run(source[start:end] + """;
+        [fieldWalkTimes, startLocationFlowers("strawberry", "lower right", 7), startLocationFlowers("strawberry", "top", 10),
+         startLocationFlowers("dandelion", "left", 1), startLocationFlowers("rose", "center", 5), startLocationFlowers("hive hub", "left", 5)]""")
+    assert sizes == {field: size for field, size in startLocationDimensions.items() if field != "hive hub"}
+    assert texts == ["6 flowers right and 5 down", "7 flowers up", "1 flower left", "", ""]

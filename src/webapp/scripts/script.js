@@ -653,6 +653,7 @@ function runWithBatchedDependentFields(fn) {
 function updateDependentFields() {
   if (dependentFieldsBatchDepth > 0) return;
   updateSubSettings();
+  updateStartLocations();
   updateHiveSlotFields();
   updateQuestCards();
   updateBoostHotbarIcons();
@@ -669,6 +670,52 @@ function updateSubSettings() {
 }
 
 document.addEventListener("change", updateSubSettings);
+
+// ms walked from a field's center to its edges: [up and down, left and right], as in startLocationDimensions in game_data.py
+const fieldWalkTimes = {
+  "sunflower": [1250, 2000],
+  "dandelion": [2500, 1000],
+  "mushroom": [1250, 1750],
+  "blue flower": [2750, 750],
+  "clover": [2000, 1500],
+  "strawberry": [1500, 2000],
+  "spider": [2000, 2000],
+  "bamboo": [3000, 1250],
+  "pineapple": [1750, 3000],
+  "stump": [1500, 1500],
+  "cactus": [1500, 2500],
+  "pumpkin": [1500, 2500],
+  "pine tree": [2500, 1700],
+  "rose": [2500, 1500],
+  "mountain top": [2250, 1500],
+  "pepper": [1500, 2250],
+  "coconut": [1500, 2250],
+};
+
+// where a start location and distance put the player, in flowers: "6 flowers right and 5 down". Empty for the center and the Hive Hub
+function startLocationFlowers(field, location, distance) {
+  const times = fieldWalkTimes[field];
+  if (!times) return "";
+  // the times are for 18 studs a second, and a flower is 3.908 studs wide
+  const [length, width] = times.map((ms) => Math.max(1, Math.round(ms * 0.018 * distance / 10 / 3.908)));
+  const side = location.match(/left|right/)?.[0];
+  const way = /upper|top/.test(location) ? "up" : /lower|bottom/.test(location) ? "down" : "";
+  const parts = [side && [width, side], way && [length, way]].filter(Boolean);
+  return parts.map(([count, word], i) => `${count}${i ? "" : count === 1 ? " flower" : " flowers"} ${word}`).join(" and ");
+}
+
+// say what the start location settings add up to (see settingStartLocation)
+function updateStartLocations() {
+  const value = (id) => String(getDropdownValue(document.getElementById(id)));
+  document.querySelectorAll("[data-start-name]").forEach((ele) => {
+    ele.textContent = toTitleCase(value(ele.dataset.startName));
+  });
+  document.querySelectorAll("[data-start-flowers]").forEach((ele) => {
+    const [location, distance, field] = JSON.parse(ele.dataset.startFlowers).map(value);
+    const flowers = startLocationFlowers(field, location, Number(distance));
+    ele.textContent = flowers && `. Now about ${flowers} from the center`;
+  });
+}
 
 // With Always Rejoin off the macro never claims a hive at startup, so the user sets their hive slot instead of a preferred one
 function updateHiveSlotFields() {
@@ -1081,7 +1128,10 @@ function choiceKeydown(event) {
   if (!option || !step || keybindRecording || event.ctrlKey || event.metaKey || event.altKey) return;
   event.preventDefault();
   const options = Array.from(option.parentElement.children);
-  options[(options.indexOf(option) + step + options.length) % options.length].focus();
+  // up and down move a row on the start location pad
+  const vertical = event.key === "ArrowUp" || event.key === "ArrowDown";
+  const move = vertical && option.closest(".choice-pad") ? step * 3 : step;
+  options[(options.indexOf(option) + move + options.length) % options.length].focus();
 }
 
 function dropdownClicked(event) {

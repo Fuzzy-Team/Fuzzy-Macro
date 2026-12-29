@@ -1051,6 +1051,52 @@
   padding: 0.38rem 0.4rem;
 }
 
+/* the start location's arrows (see settingStartLocation) */
+.choice-pad .choice-list {
+  display: grid;
+  grid-template-columns: repeat(3, 2.35rem);
+  grid-auto-rows: 2.35rem;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background-color: var(--textbox-bg);
+}
+
+.choice-pad .option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--control-radius) - 2px);
+  background: none;
+}
+
+.choice-pad .option.hovered {
+  background-color: var(--surface-hover);
+}
+
+.choice-pad .option.selected {
+  background-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.choice-pad .option svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+[data-start-name] {
+  color: var(--text-main);
+  font-weight: 500;
+}
+
 .split-settings form.cards-row > .custom-select.choice-cards {
   width: 100% !important;
 }

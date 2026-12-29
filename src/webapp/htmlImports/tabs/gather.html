@@ -99,19 +99,7 @@
         "Start Location",
         "",
         [
-          withSubSettings(settingDropdown("start_location", "Start Location", "Part of the field to start gathering in", [
-            "Center",
-            "Upper Right",
-            "Right",
-            "Lower Right",
-            "Bottom",
-            "Lower Left",
-            "Left",
-            "Upper Left",
-            "Top",
-          ], triggerFunction), "!center", [
-            settingDropdown("distance", "Distance", "How far to go from the center toward the start location", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], triggerFunction),
-          ]),
+          settingStartLocation("start_location", "distance", "field", triggerFunction),
           settingTextbox("sprinkler_offset_x", "Sprinkler Offset X", "Flowers to move the sprinkler right of the start location before placing it (negative moves it left). Leave at 0 unless lag makes the sprinkler land off center", "float", 6, triggerFunction, { allowNegative: true }),
           settingTextbox("sprinkler_offset_y", "Sprinkler Offset Y", "Flowers to move the sprinkler up from the start location before placing it (negative moves it down)", "float", 6, triggerFunction, { allowNegative: true }),
         ]

@@ -222,9 +222,7 @@
         withSubSettings(settingDropdown("tad_alt_gather_turn", "Turn Direction", "Direction to turn the camera in before gathering", ["None", "Left", "Right"]), "!none", [
           settingDropdown("tad_alt_gather_turn_times", "Turns", "Number of times to turn in that direction", [1, 2, 3, 4]),
         ]),
-        withSubSettings(settingDropdown("tad_alt_gather_start_location", "Start Location", "Part of the field to start gathering in", ["Center", "Upper Right", "Right", "Lower Right", "Bottom", "Lower Left", "Left", "Upper Left", "Top"]), "!center", [
-          settingDropdown("tad_alt_gather_distance", "Distance", "How far to go from the center toward the start location", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
-        ]),
+        settingStartLocation("tad_alt_gather_start_location", "tad_alt_gather_distance", "tad_alt_default_field"),
         withSubSettings(settingSwitch("tad_alt_gather_goo", "Use Goo", "Use goo while the alt gathers"), true, [
           settingTextbox("tad_alt_gather_goo_interval", "Goo Interval", "Seconds between goo uses", "int", 3),
         ]),

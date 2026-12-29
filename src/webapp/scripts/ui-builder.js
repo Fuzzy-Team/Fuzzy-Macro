@@ -58,6 +58,25 @@ function slotPickerType(label, find, triggerFunction = saveProfileTriggerFunctio
   return { name: "dropdown", choices: "slots", data, triggerFunction, label };
 }
 
+// where in the field to start: the direction from the center on a pad of arrows, then how far to go that way.
+// fieldId: the setting that names the field, for the distance in flowers (see updateStartLocations)
+function settingStartLocation(id, distanceId, fieldId, triggerFunction = saveProfileTriggerFunction) {
+  const data = ["Upper Left", "Top", "Upper Right", "Left", "Center", "Right", "Lower Left", "Bottom", "Lower Right"].map((name, i) => {
+    const angle = Math.atan2(Math.floor(i / 3) - 1, i % 3 - 1) * 180 / Math.PI;
+    const icon = name === "Center" ? '<circle cx="12" cy="12" r="3.5"/>' : `<path transform="rotate(${angle} 12 12)" d="M5 12h14M13 6l6 6-6 6"/>`;
+    return { value: name.toLowerCase(), title: name, label: `<svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>` };
+  });
+  const distances = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  return withSubSettings({
+    id, title: "Start Location", desc: `Direction to walk from the center of the field: <b data-start-name="${id}"></b>`,
+    type: { name: "dropdown", choices: "pad", data, triggerFunction, label: "Start Location" },
+  }, "!center", [{
+    id: distanceId, title: "Distance",
+    desc: `How far to walk that way. 10 is the edge of the field<span data-start-flowers='${JSON.stringify([id, distanceId, fieldId])}'></span>`,
+    type: { name: "dropdown", choices: "buttons", data: distances, triggerFunction, label: "Distance" },
+  }]);
+}
+
 // a button in a row. It is outlined; main fills it, for the page's main action
 function settingButton(id, title, desc, text, triggerFunction, main = false) {
   return { id, title, desc, type: { name: "button", text, triggerFunction, main } };
@@ -103,7 +122,7 @@ function settingMatches(value, wanted) {
         length: 13, //in rem units, defaults to 10 if not included
         multiple: true, // optional multi-select behavior
         maxSelections: 5, // optional max selected items for multi-select dropdowns
-        choices: "buttons" // optional, shows every option: "buttons", "cards" or "slots"
+        choices: "buttons" // optional, shows every option: "buttons", "cards", "slots" or "pad"
     }
     textbox:
     type: {
@@ -194,7 +213,7 @@ function choicesHTML(id, { choices, data, triggerFunction, label, default: initi
             <div hidden><div class="value" data-value="none">None</div></div>
             <div><div class="choice-list" role="radiogroup" aria-label="${stripHTMLTags(label)}">${data.map((option, i) => {
     const [value, display] = optionValueAndLabel(option);
-    return `<button type="button" class="option" role="radio" aria-checked="false" tabindex="${i ? -1 : 0}" data-value="${value}">${display}</button>`;
+    return `<button type="button" class="option" role="radio" aria-checked="false" tabindex="${i ? -1 : 0}" data-value="${value}"${option.title ? ` title="${option.title}" aria-label="${option.title}"` : ""}>${display}</button>`;
   }).join("")}</div></div>
         </div>`;
 }
@@ -402,7 +421,7 @@ function settingRowHTML(e, i) {
   //if the control is a standalone button, vertically center the left text block
   const isSingleButton = e.type.name === "button";
   const isMultiCheck = e.type.name === "multicheck" || type.choices === "cards";
-  const alignItems = isSingleButton ? "center" : "flex-start";
+  const alignItems = isSingleButton || type.choices === "pad" ? "center" : "flex-start";
   const leftDivStyle = isSingleButton ? "display:flex; flex-direction:column; justify-content:center;" : "";
   const formDirection = isMultiCheck ? "column" : "row";
   const formPaddingRight = isMultiCheck ? "0" : inputPadding[e.type.name];
