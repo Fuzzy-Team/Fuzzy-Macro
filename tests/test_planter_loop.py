@@ -396,7 +396,7 @@ def _run_brown_bear_row(monkeypatch, tmp_path, action, mode, settings, title="br
 
     def start(self):
         self.manualQuestNotices, self.questItemShort, self.questCollectBackoff = {}, {}, {}
-        self.questVicHopped = self.questMenuOpen = False
+        self.questMenuOpen = False
         self.buffDetector = SimpleNamespace(nectars=list(planter_plan.nectarNames), screenshotBuffArea=lambda: None,
                                             getNectar=lambda *_args: 0.0, getNectars=lambda: [0.0] * 5)
 

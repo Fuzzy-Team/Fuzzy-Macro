@@ -34,7 +34,6 @@ const MINI_MODE_LABELS = {
   bug: "Bug Run Mode",
   boost: "Boost Mode",
   resources: "Resources Mode",
-  vic: "Vic Hop Mode",
 };
 const HOTBAR_LABELS = { running: "Running", paused: "Paused", stopping: "Stopping…" };
 let miniRunState = null;

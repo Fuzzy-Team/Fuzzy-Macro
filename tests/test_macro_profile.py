@@ -57,6 +57,17 @@ def test_priority_migration_ignores_non_list_order(value):
     assert profile["task_priority_order"] == value and not changed
 
 
+def test_a_profile_left_in_vic_hop_mode_opens_in_normal():
+    """Vic Hop was removed. Its mode and settings go; Stinger Hunt and every other mode stay as they were."""
+    profile = {"quest_hunt_vicious": True, "stinger_hunt": True}
+    general = {"macro_mode": "vic", "vic_hop_per_night": 5, "vic_hop_minutes_per_server": 3, "vic_hop_loss_backoff_secs": 9}
+    assert _store()._migrate_vic_hop(profile, general, {}) == (True, True)
+    assert (profile, general) == ({"stinger_hunt": True}, {"macro_mode": "normal"})
+    general = {"macro_mode": "quest"}
+    assert _store()._migrate_vic_hop(profile, general, {}) == (False, False)
+    assert general == {"macro_mode": "quest"}
+
+
 @given(st.sampled_from([True, False]), st.sampled_from(["list", "text"]))
 def test_hive_skin_toggle_moves_into_the_sticker_keep_list(enabled, form):
     """Use Hive Skins was removed: profiles that had it on must stop keeping hive skins."""

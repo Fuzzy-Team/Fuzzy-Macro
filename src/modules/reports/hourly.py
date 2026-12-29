@@ -144,8 +144,6 @@ class HourlyReport():
         self.hourlyReportStats = {**self._defaultSessionReportStats(), "start_time": 0, "start_honey": 0}
         self.sampleRanges = {}
         self.sessionReportStats = self._defaultSessionReportStats()
-        self.vicLastSession = {}
-        self.vicCompletedTotals = {}
         self.reportHour = 0  # start of the clock hour the hourly stats belong to
         self.uptimeBuffsValues = self._defaultHourlyUptimeBuffs()
         self.buffGatherIntervals = [0]*600
@@ -167,7 +165,6 @@ class HourlyReport():
             "vicious_bees": 0,
             "bosses": 0,
             "disconnects": 0,
-            **dict.fromkeys(("vic_servers", "vic_nights", "vic_sightings", "vic_defeats", "vic_stingers", "vic_deaths", "vic_returns"), 0),
             "gathering_time": 0,
             "converting_time": 0,
             "bug_run_time": 0,
@@ -446,8 +443,8 @@ class HourlyReport():
         return hourlyReportStats
 
     def recordHourSlot(self, hour, count, index):
-        # Minute readings and six-second buff samples need not start or stop together. Vic Hop can take its first
-        # reading an hour before its first night server, and that reading must not widen this hour's range.
+        # Minute readings and six-second buff samples need not start or stop together. A session can take
+        # its first reading in the hour before it starts, and that reading must not widen this hour's range.
         # When reportHour is still the old hour, its report hasn't been sent yet and needs its ranges.
         if not self.sampleRanges or (self.sampleRanges.setdefault("hour", self.reportHour) != hour and hour == self.reportHour):
             self.sampleRanges = {"hour": hour}
@@ -478,11 +475,6 @@ class HourlyReport():
             terminal.warn(f"Could not load previous report statistics: {exc}")
         from modules.reports.interactive import archiveSession
         archiveSession(self)
-        from modules.reports.vicious import METRICS
-        if self.sessionReportStats.get("vic_servers", 0):
-            self.vicLastSession = {key: self.sessionReportStats.get(key, 0) for key, _ in METRICS}
-            for key, _ in METRICS:
-                self.vicCompletedTotals[key] = self.vicCompletedTotals.get(key, 0) + self.sessionReportStats.get(key, 0)
         self.hourlyReportStats["start_time"] = 0
         self.hourlyReportStats["start_honey"] = 0
         self.sessionReportStats = self._defaultSessionReportStats()
@@ -574,8 +566,6 @@ class HourlyReport():
         data = pickle.dumps({
             "hourlyReportStats": self.hourlyReportStats,
             "sessionReportStats": self.sessionReportStats,
-            "vicLastSession": self.vicLastSession,
-            "vicCompletedTotals": self.vicCompletedTotals,
             "uptimeBuffsValues": self.uptimeBuffsValues,
             "buffGatherIntervals": self.buffGatherIntervals,
             "sessionUptimeBuffsValues": self.sessionUptimeBuffsValues,
@@ -632,8 +622,6 @@ class HourlyReport():
                     savedAt = 0
             if not isinstance(data, dict):
                 raise ValueError("expected a dictionary")
-            self.vicLastSession = data.get("vicLastSession", {})
-            self.vicCompletedTotals = data.get("vicCompletedTotals", {})
             self.hourlyReportStats = data["hourlyReportStats"]
             self.sessionReportStats = data["sessionReportStats"] if "sessionReportStats" in data else self._defaultSessionReportStats()
             # Backfill stats added after older saves were written.

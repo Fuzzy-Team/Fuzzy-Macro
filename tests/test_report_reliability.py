@@ -552,21 +552,6 @@ def test_starting_around_the_hour_sends_no_empty_report(monkeypatch, tmp_path, s
     assert loop.sent == [("16:00", "15:00")]
 
 
-def test_vic_hop_reports_an_hour_without_a_night_server(monkeypatch, tmp_path):
-    """Vic Hop only sets the session's start time at its first night server."""
-    from modules.reports import vicious
-    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T14:41:05")
-    reports = []
-    monkeypatch.setattr(vicious, "send_report", lambda logger, report: reports.append(report.hourlyReportStats["vic_servers"]))
-    loop.report.addHourlyStat("vic_servers", 3)
-    loop.runUntil("2026-12-26T15:05:00")
-    loop.report.addHourlyStat("vic_servers", 2)
-    loop.begin()
-    loop.runUntil("2026-12-26T16:01:00")
-    assert reports == [3, 2]
-    assert [covers for _, covers in loop.sent] == ["14:00", "15:00"]
-
-
 def test_an_hour_without_a_readable_honey_does_not_carry_the_start_over(monkeypatch, tmp_path):
     loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T13:00:05")
     loop.begin()

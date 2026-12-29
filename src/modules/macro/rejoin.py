@@ -433,7 +433,7 @@ class RejoinMixin:
     def _hopTitle(self):
         if os.environ.get("FUZZY_SERVER_HOP"):
             return "Server Hop"
-        return "Night Hop" if self.setdat.get("macro_mode") == "night" else "Vic Hop"
+        return "Night Hop"
 
     def _publicServerDeeplink(self, placeId):
         """Consume random Bee Swarm instance IDs, keeping the last five out."""
@@ -668,7 +668,7 @@ class RejoinMixin:
         self.location = "spawn"
         self.cannonFromHive = False
         # Until a hive is claimed, resets only count as missing one when this join is meant to claim it.
-        self.resetsWithoutHive = 0 if claimHive and not nightOnly else None
+        self.resetsWithoutHive = 0 if claimHive else None
         placeId = str(placeId or MAIN_GAME_PLACE_ID)
         privateServerLinks = self._getRejoinServerLinks(usePrivateServer)
         self.logger.webhook("",rejoinMsg, "dark brown")
@@ -1047,7 +1047,7 @@ class RejoinMixin:
             # Both load paths skip the loop's join-error and disconnect checks.
             # Only re-check when no hive claim follows to catch a dialog instead. A night
             # hop can leave before its claim, because a dialog hides the sky like daytime does.
-            if gameLoaded and rejoinSuccess and (nightOnly or not claimHive) and not is_stopped():
+            if gameLoaded and rejoinSuccess and not claimHive and not is_stopped():
                 # A deeplink is asynchronous, so an old join-error dialog can
                 # still be up; wait out the loop's own settle window first,
                 # letting pauses push the deadline out rather than count.
@@ -1177,15 +1177,11 @@ class RejoinMixin:
 
             self.startDetect()
             if nightOnly:
-                self.recordVicStat("servers")
                 if self.checkPauseAndWait():
                     return self._finish_rejoin(False)
                 if not self.viciousSkyIsNight():
                     self.logger.webhook(self._hopTitle(), "Daytime, moving to the next server", "light blue", "screen")
                     return self._finish_rejoin(False)
-                self.recordVicStat("nights")
-                if claimHive:
-                    self.logger.webhook(self._hopTitle(), "Night detected, claiming a hive", "dark brown", "screen")
             if not claimHive:
                 mouse.click()
                 return self._finish_rejoin(True)
@@ -1277,17 +1273,11 @@ class RejoinMixin:
             time.sleep(1)
             if is_stopped():
                 return self._finish_rejoin(False)
-            if nightOnly:
-                # Start the reference field route at the hive, without running
-                # conversion's normal-mode night tasks before the hop callback.
-                if not self.reset(convert=False):
-                    return self._finish_rejoin(False)
-            else:
-                # The convert itself can travel (Auto Field Boost), and it starts on the claimed pad. Without
-                # this, Windows walked to the cannon as if the hive had never been found, and missed it.
-                if sys.platform == "win32":
-                    self.cannonFromHive = True
-                self.convert(bypass=True, forced_convert_balloon=forced_convert_balloon)
+            # The convert itself can travel (Auto Field Boost), and it starts on the claimed pad. Without
+            # this, Windows walked to the cannon as if the hive had never been found, and missed it.
+            if sys.platform == "win32":
+                self.cannonFromHive = True
+            self.convert(bypass=True, forced_convert_balloon=forced_convert_balloon)
             self.cannonFromHive = True
             return self._finish_rejoin(True)
         # Server Hop picks its next server with this one's pop-up still open, and the app would restart the macro for it.

@@ -29,7 +29,7 @@ class MobMixin:
     def isMondoHopOn(self):
         return bool(self.setdat.get("mondo_buff_hop") and self.setdat["mondo_buff_loot"]
                     and not self.setdat["mondo_buff_damage"]
-                    and self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic"))
+                    and self.setdat.get("macro_mode", "normal") not in ("quest", "alt"))
 
     def isMondoPrepWindow(self):
         #the last "mondo_prep_time" seconds before the hour, when mondo is about to spawn
@@ -64,7 +64,7 @@ class MobMixin:
 
     #after the last hopped mondo, go back to the private server (if there is one; otherwise stay where we are)
     def mondoHopReturn(self):
-        if self.setdat.get("macro_mode", "normal") == "vic" or not self._getRejoinServerLinks(True):
+        if not self._getRejoinServerLinks(True):
             self.mondoHopped = False
             return False
         # Keep the hop state on a failed return so runTask() in macro_loop.py can retry mondoHopReturn().

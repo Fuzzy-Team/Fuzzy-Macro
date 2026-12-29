@@ -200,8 +200,8 @@ class ReportMixin:
             #check if its time to send hourly report. A pause can cover the start of the hour, so compare hours, not minutes
             hour = hourStart(time.time())
             stats = self.hourlyReport.hourlyReportStats
-            if not stats["start_time"] and not stats.get("vic_servers"):
-                # the session is still starting, so the hour before has nothing to report. Vic Hop starts it at its first night server
+            if not stats["start_time"]:
+                # the session is still starting, so the hour before has nothing to report
                 self.hourlyReport.reportHour = hour
             elif hour != self.hourlyReport.reportHour and time.time() - self.lastHourlyReport > 120:
                 # mark first so a failing report is not retried every second
@@ -210,12 +210,6 @@ class ReportMixin:
                 lastHoney = 0
                 try:
                     itemSnapshot = self.itemMonitor.get_snapshot() if self.setdat.get("item_monitor", True) else None
-                    try:
-                        from modules.reports.vicious import send_report
-                        send_report(self.logger, self.hourlyReport)
-                    except Exception:
-                        self.logger.webhook("Vic Hop Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors",
-                                            appLog=("Vic Hop report", f"It could not be made. The macro keeps running. The reason is in {app_log.detailsPlace()}."))
                     hourlyReportData = self.hourlyReport.generateHourlyReport(self.setdat, hourStart=endedHour)
                     if any(self.hourlyReport.hourlyReportStats["honey_per_min"]):
                         lastHoney = hourlyReportData["current_honey"]

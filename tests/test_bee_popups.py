@@ -10,6 +10,8 @@ from modules.macro.screen import ScreenMixin
 from modules.macro.sprouts import SproutMixin
 from modules.macro.vicious import ViciousMixin
 
+ALL_FIELDS = ["pepper", "mountain top", "rose", "cactus", "spider"]
+
 ATTACK = "Vicious Bee is attacking"
 
 
@@ -102,9 +104,9 @@ def test_fight_check_counts_a_defeat_after_a_bracketed_icon(monkeypatch):
 
 
 @pytest.mark.parametrize("prefix", ("", "TA ", "[A] "))
-def test_fight_check_counts_defeats_and_stingers(monkeypatch, prefix):
+def test_fight_check_counts_a_defeat_and_its_reward_once(monkeypatch, prefix):
     counts = fight(monkeypatch, [line(prefix + "Vicious Bee has been defeated!", 100, 100), line("+12 Stingers (from Vicious Bee)", 100, 140)])
-    assert (counts["vicdead"], counts["stingers"]) == (1, 12)
+    assert counts["vicdead"] == 1
 
 
 @pytest.mark.parametrize("text, field", (
@@ -121,14 +123,14 @@ def test_fight_check_counts_defeats_and_stingers(monkeypatch, prefix):
 ))
 def test_vicious_announcement(text, field):
     macro = ViciousMixin()
-    macro.viciousSearchesAllFields = lambda: True
+    macro.vicFields = ALL_FIELDS
     macro.detectViciousAnnouncement(text, 5)
     assert macro._viciousAttackTarget == (field, 5)
 
 
 def test_misread_popup_and_corner_message_are_one_attack():
     macro = ViciousMixin()
-    macro.viciousSearchesAllFields = lambda: True
+    macro.vicFields = ALL_FIELDS
     corner = "vicious bee is attacking player1 in the spider field!"
     macro.detectViciousAnnouncement("vicious bee is attackingplayer1 in the splder fieldl" + corner, 5)
     assert macro._viciousAttackTarget == ("spider", 5)
@@ -139,7 +141,7 @@ def test_misread_popup_and_corner_message_are_one_attack():
 
 def test_the_same_attack_with_numbers_read_before_a_short_name():
     macro = ViciousMixin()
-    macro.viciousSearchesAllFields = lambda: True
+    macro.vicFields = ALL_FIELDS
     macro.detectViciousAnnouncement("vicious bee is attacking bob in the spider field!", 5)
     macro._viciousAttackTarget = None
     macro.detectViciousAnnouncement("vicious bee is attacking20 23bob in the spider field!", 6)
@@ -153,7 +155,7 @@ def test_the_same_attack_with_numbers_read_before_a_short_name():
 ))
 def test_the_same_attack_with_the_player_misread(second, isNew):
     macro = ViciousMixin()
-    macro.viciousSearchesAllFields = lambda: True
+    macro.vicFields = ALL_FIELDS
     macro.detectViciousAnnouncement("vicious bee is attackinghowsiang221z in the spider fieldl", 5)
     macro._viciousAttackTarget = None
     macro.detectViciousAnnouncement(second, 6)
@@ -174,7 +176,7 @@ def test_the_same_attack_with_the_player_misread(second, isNew):
 ))
 def test_misread_popup_does_not_take_another_message_field(popup, corner):
     macro = ViciousMixin()
-    macro.viciousSearchesAllFields = lambda: True
+    macro.vicFields = ALL_FIELDS
     macro.detectViciousAnnouncement("vicious bee is attacking" + popup + corner, 5)
     assert getattr(macro, "_viciousAttackTarget", None) is None
 
@@ -182,7 +184,7 @@ def test_misread_popup_does_not_take_another_message_field(popup, corner):
 @pytest.mark.parametrize("player", ("sprout123", "abcdefghij_klmnopqrs", "implanted_", "windybee123", "sprouthaswings", "viciousbeefan", "foundwindy", "planted_a_sprout"))
 def test_player_names_that_look_like_messages(player):
     macro = ViciousMixin()
-    macro.viciousSearchesAllFields = lambda: True
+    macro.vicFields = ALL_FIELDS
     macro.detectViciousAnnouncement(f"vicious bee is attacking{player}in the spider field!", 5)
     assert macro._viciousAttackTarget == ("spider", 5)
     # The corner message is one line with spaces, and it is still the same attack.
@@ -194,7 +196,7 @@ def test_player_names_that_look_like_messages(player):
 def test_popup_and_corner_message_are_one_attack():
     """The corner message can stay after the popup closes, and it must not send the macro back to the same bee."""
     macro = ViciousMixin()
-    macro.viciousSearchesAllFields = lambda: True
+    macro.vicFields = ALL_FIELDS
     macro.detectViciousAnnouncement("vicious bee is attackingplayer1 in the spider field!", 5)
     macro._viciousAttackTarget = None
     macro.detectViciousAnnouncement("vicious bee is attacking player1 20in the spider field!", 6)
@@ -278,7 +280,7 @@ def test_popup_text_never_reaches_the_sprout_check(monkeypatch):
 
 def test_a_defeated_bee_is_not_travelled_to():
     macro = ViciousMixin()
-    macro.viciousSearchesAllFields = lambda: True
+    macro.vicFields = ALL_FIELDS
     # Both strings are the popup area as read in a live game, 32 seconds apart.
     macro.detectViciousAnnouncement("65:09:38:17es₴a vicious bee is attacking luckyduckling56 in the pepper patch! a", 5)
     assert macro._viciousAttackTarget == ("pepper", 5)
@@ -288,19 +290,19 @@ def test_a_defeated_bee_is_not_travelled_to():
 
 def test_only_a_defeat_after_the_attack_cancels_it():
     macro = ViciousMixin()
-    macro.viciousSearchesAllFields = lambda: True
+    macro.vicFields = ALL_FIELDS
     attack = "vicious bee is attacking bob in the rose field!"
     macro.detectViciousAnnouncement("vicious bee has been defeated!" + attack, 5)
     assert macro._viciousAttackTarget == ("rose", 5)
     macro = ViciousMixin()
-    macro.viciousSearchesAllFields = lambda: True
+    macro.vicFields = ALL_FIELDS
     macro.detectViciousAnnouncement(attack + "vicious bee has been defeated!", 5)
     assert getattr(macro, "_viciousAttackTarget", None) is None
 
 
 def test_a_new_attack_above_an_old_defeat_is_kept():
     macro = ViciousMixin()
-    macro.viciousSearchesAllFields = lambda: True
+    macro.vicFields = ALL_FIELDS
     defeat = "vicious bee has been defeated!"
     macro.detectViciousAnnouncement(defeat, 5)
     macro.detectViciousAnnouncement("vicious bee is attacking bob in the rose field!" + defeat, 9)

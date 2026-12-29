@@ -254,7 +254,7 @@ def test_a_skipped_quest_field_leaves_quest_mode_idle(monkeypatch, tmp_path, coo
         stubs={"findQuest": findQuest, "gather": gather, "timingSnapshot": lambda self: nullcontext(),
                "captureQuestScreenshots": lambda self, **kwargs: None, "pendingQuestRows": lambda self, giver: [row["action"]],
                "questFieldSettings": lambda self: {} if skipped[0] else self.fieldSettings,
-               "questVicHopped": False, "questWantsVicHop": lambda self: False, "questMenuOpen": False})
+               "questMenuOpen": False})
     if cooldownField == "none":
         assert len(sleeps) == 4 and len(scans) == 1  # each pass waits, on the one read of the quest
     else:
@@ -537,8 +537,6 @@ def test_a_beesmas_ant_row_runs_the_challenge_only_when_it_is_on(monkeypatch, tm
         "antChallenge": lambda self: fought.append(1),
         "questCollectBackoff": {},
         "captureQuestScreenshots": lambda self, **kwargs: None,
-        "questVicHopped": False,
-        "returnFromQuestVicHop": lambda self: None,
     }
     settings = {**_settings(["collect_wealth_clock"], {}), "macro_mode": "quest", "ant_challenge": enabled,
                 "ant_pass_dispenser": False}
