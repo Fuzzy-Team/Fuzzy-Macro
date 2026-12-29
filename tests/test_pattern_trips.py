@@ -290,6 +290,7 @@ def test_only_a_gather_that_ran_to_its_own_limit_counts(monkeypatch, ending, cou
     env = {**vars(gather), "isSproutGather": False, "infiniteGather": False, "stopWhen": None, "isHiveHubField": False,
            "getGatherTime": lambda: 60 if ending == "balloon" else 601, "maxGatherTime": 600, "gatherTime": "", "returnType": "walk",
            "honeyWreathReturnEnabled": ending == "wreath", "fieldSetting": {"backpack": 95}, "isHoneyWreathReady": lambda: True, "isHoneyWreathBackpackReady": lambda bag: True,
+           "isBagAtLimit": lambda: True,
            "stopGather": lambda: None, "patternRunner": types.SimpleNamespace(active_pattern="skillet")}
     exec(compile(ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[])), "gather", "exec"), env)
     host = Host.__new__(Host)
