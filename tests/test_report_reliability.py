@@ -230,6 +230,7 @@ def test_the_converting_message_says_where_the_balloon_honey_comes_from():
     start, end = 15236907330975, 15278461330975
     made = ["Honey made from the balloon: 41.554B", "Your honey went from 15,236,907,330,975 to 15,278,461,330,975"]
     assert convertReport("3m 10s", None, start, end) == ("Finished converting (Time: 3m 10s)", made)
+    assert convertReport("3m 10s", None, start, end, exact=True)[1] == ["Honey made from the balloon: 41,554,000,000", made[1]]
     title, lines = convertReport("5m 01s", 5, start, end)
     assert title == "Stopped converting at the 5 min limit (Time: 5m 01s)"
     assert lines == made + ["The balloon isn't finished. The number on it is the honey still left in it."]
