@@ -779,3 +779,20 @@ def test_separate_gather_slots_obey_field_rules(monkeypatch, tmp_path):
                          fields=["rose", "rose"], fields_enabled=[True, True])
     calls, _, _ = _run(monkeypatch, tmp_path, settings)
     assert calls == [CLOCK]
+
+
+@pytest.mark.parametrize("mode", ["normal", "bug"])
+def test_the_ant_challenge_waits_while_out_of_passes(monkeypatch, tmp_path, mode):
+    """With no pass and the free dispenser off, every pass walked there again for nothing."""
+    trips, backoff = [], {}
+
+    def antChallenge(self):
+        trips.append(1)
+        backoff["ant_challenge"] = macro_loop.time.time()
+
+    settings = {**_settings(["ant_challenge"], {}), "macro_mode": mode, "ant_challenge": True}
+    _run(monkeypatch, tmp_path, settings, passes=3, stubs={"antChallenge": antChallenge, "questCollectBackoff": backoff})
+    assert trips == [1]
+    backoff["ant_challenge"] -= 30 * 60
+    _run(monkeypatch, tmp_path, settings, stubs={"antChallenge": antChallenge, "questCollectBackoff": backoff})
+    assert trips == [1, 1]
