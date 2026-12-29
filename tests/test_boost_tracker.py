@@ -69,6 +69,16 @@ def test_precision_is_found_with_its_own_tile(scale):
     assert image.shape == (38 * scale, 38 * scale, 3)
 
 
+def test_precision_stacks_are_read_by_the_digit_reader():
+    """A real x10 tile with its background recoloured to Precision's purple."""
+    bar = capture("buff-bar-puppy-retina").copy()
+    focus = next(left for left in range(0, bar.shape[1], 76)
+                 if (np.abs(bar[-12:-10, left + 8:left + 20].astype(int) - (6, 255, 34)).max(axis=2) <= 10).all())
+    tile = bar[-82:-6, focus:focus + 76]
+    tile[np.abs(tile.astype(int) - 243).max(axis=2) > 1] = cv2.imread("images/buffs/precision_10x.png")[18, 1]
+    assert stacks(reader().read(bar))["precision"] == 10
+
+
 def test_super_smoothie_uses_the_speed_readers_bitmap():
     pytest.importorskip("PIL")
     subject = reader()
