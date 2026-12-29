@@ -25,6 +25,7 @@ def rejoining(monkeypatch):
     macro._loadingScreenShowing.side_effect = itertools.chain([True], itertools.repeat(False))
     macro._robloxHomeShowing.return_value = False
     macro._detectJoinError.return_value = macro._joinErrorFromDialog.return_value = None
+    macro._loadingCard = False
     macro._applyJoinError.side_effect = lambda *args: rejoin.RejoinMixin._applyJoinError(macro, *args)
     macro.checkPauseAndWait.return_value = False
     macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=800, mh=600)

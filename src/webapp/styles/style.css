@@ -2051,6 +2051,25 @@ select:focus {
   max-width: 14rem;
 }
 
+#drop-cooldowns-list {
+  max-height: 48vh;
+  overflow-y: auto;
+}
+
+.drop-cooldowns-table caption {
+  padding: 0.75rem 0.5rem 0.25rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+.drop-cooldowns-table td:last-child {
+  white-space: nowrap;
+}
+
+.drop-cooldowns-table .textbox {
+  width: 3.5rem;
+}
+
 /* Planter timers */
 #planter-timers-container {
   display: none;

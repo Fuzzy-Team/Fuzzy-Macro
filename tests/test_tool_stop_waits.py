@@ -279,7 +279,7 @@ def appLoop(monkeypatch, tmp_path):
     plan = tmp_path / "plan.json"
     monkeypatch.setenv(PLAN, str(plan))
 
-    def runUntil(finished):
+    def runUntil(finished, target=fakeMacro):
         plan.write_text("[]")
         deadline = time.monotonic() + 60
         state = []
@@ -294,7 +294,7 @@ def appLoop(monkeypatch, tmp_path):
         monkeypatch.setattr(app, "eel", SimpleNamespace(sleep=tick, loadTasks=lambda: None))
         try:
             with pytest.raises(Done):
-                app.runApp(fakeMacro)
+                app.runApp(target)
         finally:
             gui.run.value = 0
         return SimpleNamespace(
@@ -515,6 +515,127 @@ def test_a_requested_hop_survives_a_refused_start(appLoop, monkeypatch):
     gui.takeServerHopRequest.assert_not_called()
     gui.takeNightHopRequest.assert_not_called()
     assert not appLoop.started.exists()
+
+
+def discordStop(monkeypatch, run, queue):
+    """The real /stop command, on a bot that never connects and shares the app loop's run state and queue.
+    Returns a function that answers it with the text the bot sends."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from modules.discord_bot import discordBot as botModule
+
+    bots = []
+    monkeypatch.setattr(botModule, "_patch_discord_response_footers", lambda response_class: None)
+    monkeypatch.setattr(botModule.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    botModule.clear_settings_cache()
+    botModule.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None, standby_command_queue=queue)
+
+    def send():
+        response = SimpleNamespace(send_message=AsyncMock())
+        interaction = SimpleNamespace(user=SimpleNamespace(id=1), response=response)
+        asyncio.run(bots[0].tree.get_command("stop").callback(interaction))
+        return response.send_message.call_args[0][0]
+
+    return send
+
+
+@pytest.mark.parametrize("kind", ["night", "server"])
+def test_a_discord_stop_on_a_stopped_macro_clears_the_hop_a_refused_start_left(tools, appLoop, monkeypatch, kind):
+    """The hop request lives in the app process, so the bot's /stop has to reach the app loop with it."""
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    from modules.discord_bot import discordBot as botModule
+    from modules.reports.session_end import SessionWatch
+
+    monkeypatch.setattr(SessionWatch, "begin", lambda self: None)
+    for key in ("FUZZY_NIGHT_HOP", "FUZZY_SERVER_HOP"):
+        monkeypatch.setenv(key, "")
+    gui, proxy = tools.gui, appLoop.gui
+    callTheRealGui(gui, proxy)
+    for name in ("run", "_night_hop_requested", "_server_hop_request", "_night_hop_active", "_server_hop_run"):
+        monkeypatch.setattr(gui, name, getattr(gui, name))
+    seen = {}
+
+    def wait(**kwargs):
+        return proxy.waitForToolsToStop.call_count > 1  # the first start is refused; the next one goes on
+
+    proxy.waitForToolsToStop.side_effect = wait
+
+    def tick(run, started):
+        gui.run = run
+        if "requested" not in seen and run.value == 3:
+            seen["requested"] = (gui.startNightHopTool() if kind == "night" else gui.startServerHopTool("emptiest"))["ok"]
+            return False
+        if "requested" in seen and "stop" not in seen and run.value == 3:
+            assert gui._night_hop_requested or gui._server_hop_request, "the refused start did not leave its hop"
+            seen["stop"] = discordStop(monkeypatch, run, standbyLocals()[0])()
+            return False
+        if "stop" in seen and "cleared" not in seen and run.value == 3:
+            seen["cleared"] = not gui._night_hop_requested and gui._server_hop_request is None
+            assert gui.start()["ok"], "the macro was not still stopped"
+            return False
+        return started and run.value == 2
+
+    try:
+        result = appLoop.runUntil(tick)
+    finally:
+        botModule.clear_settings_cache()
+    assert seen["requested"] is True
+    assert seen["stop"] == "Macro is already stopped"
+    assert seen["cleared"], "the next Start still had the hop that /stop should have cancelled"
+    assert not os.environ.get("FUZZY_NIGHT_HOP") and not os.environ.get("FUZZY_SERVER_HOP"), "the next start was a hop"
+    assert "Macro Started" in result.titles
+
+
+def test_a_discord_stop_during_standby_keeps_the_standby(appLoop, monkeypatch):
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, seen = appLoop.gui, {}
+
+    def tick(run, started):
+        if "standby" not in seen:
+            run.value = 3
+            standbyLocals()[0].put({"action": "enable"})
+            seen["standby"] = True
+            return False
+        if "stop" not in seen:
+            assert standbyLocals()[1].active
+            seen["stop"] = discordStop(monkeypatch, run, standbyLocals()[0])()
+            return False
+        seen["after"] = bool(standbyLocals()[1].active), run.value
+        return True
+
+    result = appLoop.runUntil(tick)
+    assert seen["stop"] == "Macro is already stopped"
+    assert seen["after"] == (True, 3), "/stop while stopped ended the standby"
+    assert "Macro Standby Disabled" not in result.titles and "Macro Standby Enabled" in result.titles
+    assert not appLoop.started.exists()
+
+
+def test_a_start_asked_for_after_a_discord_stop_keeps_its_own_hop(tools, appLoop, monkeypatch):
+    """The app loop only sees the stop later; a hop asked for meanwhile is newer than it."""
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    from modules.reports.session_end import SessionWatch
+
+    monkeypatch.setattr(SessionWatch, "begin", lambda self: None)
+    for key in ("FUZZY_NIGHT_HOP", "FUZZY_SERVER_HOP"):
+        monkeypatch.setenv(key, "")
+    gui, proxy = tools.gui, appLoop.gui
+    callTheRealGui(gui, proxy)
+    for name in ("run", "_night_hop_requested", "_server_hop_request", "_night_hop_active", "_server_hop_run"):
+        monkeypatch.setattr(gui, name, getattr(gui, name))
+    seen = {}
+
+    def tick(run, started):
+        gui.run = run
+        if "requested" not in seen and run.value == 3:
+            standbyLocals()[0].put({"action": "cancel_hops"})  # what /stop queued a moment earlier
+            seen["requested"] = gui.startServerHopTool("emptiest")["ok"]
+            return False
+        return started and run.value == 2
+
+    appLoop.runUntil(tick)
+    assert seen["requested"] is True
+    assert os.environ.get("FUZZY_SERVER_HOP"), "the newer start lost its hop to the older stop"
 
 
 @pytest.mark.parametrize("kind", ["night", "server"])
@@ -1149,3 +1270,134 @@ def test_without_a_logger_the_local_dialog_asks_as_before(rollingBee):
     assert bee.start(1)["ok"]
     waitUntil(lambda: not bee.gui.isAnyToolRunning())
     assert len(bee.dialogs) == 1 and bee.runner.get_status()["result"] == "stopped"
+def remoteState():
+    """The app loop's record of why the macro stopped and what a start waits for, as the bot reads it."""
+    return runAppLocals("remoteState")["remoteState"]
+
+
+def test_a_refused_start_records_for_discord_the_text_its_alert_carries(appLoop, monkeypatch):
+    """The bot's /start reply quotes the refusal, so the record must hold the alert's own text and
+    be there before the stopped state is."""
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    from modules import app
+
+    gui, seen, asked = appLoop.gui, {}, []
+    gui.waitForToolsToStop.return_value = False  # a tool that never stops
+
+    # The record takes the app's clock when it is written: if the state is already 3 at that
+    # moment, the bot could have read the old reason.
+    clock = app.time
+
+    def now():
+        if asked and not seen.get("done"):
+            seen.setdefault("stateWhenTimed", []).append(gui.run.value)
+        return clock.time()
+
+    monkeypatch.setattr(app, "time", SimpleNamespace(time=now, monotonic=clock.monotonic, sleep=clock.sleep))
+
+    def finished(run, macroStarted):
+        if not asked and run.value == 3:
+            asked.append(True)
+            run.value = 1  # all that /start does
+            return False
+        if gui.waitForToolsToStop.called and run.value == 3:
+            seen["reasonWhenStopped"] = remoteState().reason
+            logger = runAppLocals("logger")["logger"]
+            seen["alert"] = [call.args[1] for call in logger.webhook.call_args_list if call.args[0] == "Tool Still Running"]
+            seen["done"] = True
+            return True
+        return False
+
+    appLoop.runUntil(finished)
+    assert seen["alert"], "the app sent no alert for the refused start"
+    assert seen["reasonWhenStopped"] == "Tool Still Running: " + seen["alert"][-1]
+    assert 3 not in seen["stateWhenTimed"], "the reason was recorded after the state said stopped"
+
+
+def test_a_stop_requested_by_the_user_replaces_an_old_reason_with_stopped(appLoop):
+    """A refusal must not stay the last reason once a later run was stopped by hand."""
+    seen, stopped = {}, []
+
+    def finished(run, macroStarted):
+        if "state" not in seen:
+            state = seen["state"] = remoteState()
+            state.reason = "Missing Permission: an earlier refusal"
+        if macroStarted and run.value == 2:
+            stopped.append(True)
+            run.value = 0  # /stop or the stop hotkey
+        if stopped and run.value == 3:
+            seen["reasonAfterStop"] = seen["state"].reason
+            return True
+        return False
+
+    answered = appLoop.runUntil(finished)
+    assert "Macro Stopped" in answered.titles
+    assert seen["reasonAfterStop"] == "Stopped"
+
+
+def test_the_tool_wait_is_shared_as_what_a_start_is_waiting_for(appLoop, monkeypatch):
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, seen, started = appLoop.gui, {}, []
+
+    def wait(**kwargs):
+        seen["duringTheWait"] = remoteState().waitingTool
+        return True  # the tool stopped in time
+
+    gui.waitForToolsToStop.side_effect = wait
+
+    def finished(run, macroStarted):
+        if not started and run.value == 3:
+            started.append(True)
+            run.value = 1  # all that /start does
+            return False
+        seen["afterTheWait"] = remoteState().waitingTool
+        return macroStarted
+
+    appLoop.runUntil(finished)
+    assert seen == {"duringTheWait": True, "afterTheWait": False}
+
+
+def signInMacro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue,
+                skipServer, signInPending, playerListQueue, **kwargs):
+    """The macro process during a rejoin that waits for the user to sign in to Roblox."""
+    signInPending.value = 1
+    fakeMacro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer,
+              signInPending, playerListQueue)
+
+
+def test_a_pending_sign_in_is_shared_with_the_discord_bot(appLoop):
+    """The sign-in wait is the macro process's; /status shows it while the macro runs."""
+    seen = {}
+
+    def finished(run, macroStarted):
+        seen["signInPending"] = remoteState().signInPending
+        return bool(seen["signInPending"])
+
+    appLoop.runUntil(finished, signInMacro)
+    assert seen["signInPending"] is True
+
+
+def test_a_standby_during_a_start_records_stopped(appLoop, monkeypatch):
+    """/standby while the macro starts ends it on the stopped state like a refused start does."""
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, seen, started = appLoop.gui, {}, []
+
+    def wait(service=None):
+        standbyLocals()[0].put({"action": "enable"})  # /standby arrives while the tools stop
+        return False  # a tool that never stops
+
+    gui.waitForToolsToStop.side_effect = wait
+
+    def finished(run, macroStarted):
+        if not started and run.value == 3:
+            started.append(True)
+            run.value = 1  # all that /start does
+            return False
+        if gui.waitForToolsToStop.called and run.value == 3:
+            seen["reason"] = remoteState().reason
+            return True
+        return False
+
+    answered = appLoop.runUntil(finished)
+    assert "Tool Still Running" not in answered.titles
+    assert seen["reason"] == "Stopped"

@@ -71,6 +71,14 @@
         settingTextbox("convert_wait", "Wait X secs after converting", "Wait for X seconds after converting before moving. Useful for converting the last amount of pollen", "int", 3, saveGeneralTriggerFunction),
         settingTextbox("max_convert_time", "Max Convert Time (Mins)", "If the macro has been converting for over X minutes, it will trigger the timeout behavior.", "int", 2, saveGeneralTriggerFunction),
         settingDropdown("convert_timeout_behavior", "Timeout Behavior", "Choose whether to move on to the next task or rejoin the game when the convert timeout is reached.", ["Move On", "Rejoin"], saveGeneralTriggerFunction),
+        settingCheckbox("convert_exact_honey", "Exact Balloon Honey", "Show the honey made from the balloon as the full number in the Discord message, like 41,554,000,000 instead of 41.554B", saveGeneralTriggerFunction),
+      ]);
+
+      buildStandardContainer(parentBSS, "Buff Sounds", "Play a sound on this computer when a buff appears. Separate from the Discord pings.", [
+        settingDropdown("buff_sound", "Gummyball Sound", "Once plays when the buff appears. Repeat plays every 10 seconds until it is gone", ["Off", "Once", "Repeat"], saveGeneralTriggerFunction),
+        settingDropdown("buff_sound_gummyball", "Gummyball Level", "The level to play the sound for", [{ label: "8x or 9x", value: "8x" }, { label: "9x only", value: "9x" }], saveGeneralTriggerFunction),
+        settingDropdown("buff_sound_tone", "Sound", "The sound to play", ["Chime", "Beep", "Alarm"], saveGeneralTriggerFunction),
+        settingTextbox("buff_sound_volume", "Volume %", "How loud the sound is, from 1 to 100. Your computer's volume applies too", "int", 3, saveGeneralTriggerFunction),
       ]);
 
       buildStandardContainer(parentBSS, "AI Models", "", [
@@ -198,7 +206,7 @@
         settingCheckbox("ai_detection_overlay", "Show AI detections over Roblox", "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. " + (isMac ? "" : "Needs Windows 10 version 2004 or newer. ") + "Applies from the next gather.", saveGeneralTriggerFunction),
       ]);
       document.getElementById("ai_detection_overlay").setAttribute("aria-label", "Show AI detections over Roblox");
-      // the Mac runs these models through Core ML
+      // the choice is between DirectML and the processor, so Windows only
       if (!isMac) buildStandardContainer(parentOther, "AI Detection", "", [
         {
           id: "inference_backend",
@@ -702,7 +710,7 @@
         [
           "discord_permission_profile_access_ids",
           "Profile Access",
-          "Commands: /privateserver, /swapprofile.",
+          "Commands: /backupserver, /privateserver, /swapprofile.",
         ],
         [
           "discord_permission_streaming_ids",
@@ -719,7 +727,7 @@
       buildStandardContainer(
         advancedDiscord,
         "Bot Command Permissions",
-        "Enter Discord user IDs allowed to use each category. Separate multiple IDs with commas. Leave a category blank to allow everyone.",
+        "Enter Discord user IDs allowed to use each category. Separate multiple IDs with commas. Leave a category blank to allow everyone who can message the bot, including on a shared server.",
         discordPermissionCategories.map(([id, title, desc]) => ({
           id,
           title,

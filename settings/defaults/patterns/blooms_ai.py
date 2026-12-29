@@ -1088,19 +1088,17 @@ def _initialise_runtime():
     agc.require_vision_deps()
 
     model_label, model_coreml, model_onnx, model_size, model_output = BLOOM_MODEL_VARIANTS[BLOOM_MODEL_SELECTION]
-    bloom_candidates = [
+    all_candidates = [
         (MODEL_DIR / model_coreml, "coreml"),
         (MODEL_DIR / model_onnx, "opencv_onnx"),
     ]
-    bloom_candidates = [candidate for candidate in bloom_candidates if candidate[0].exists()]
+    if not agc.coreml_available():
+        all_candidates = all_candidates[1:]  # a leftover Core ML model must not stop the ONNX download
+    bloom_candidates = [candidate for candidate in all_candidates if candidate[0].exists()]
     download_result = {}
     if not bloom_candidates:
-        download_result = agc.check_missing_models("blooms_ai", [model_coreml, model_onnx])
-        bloom_candidates = [
-            (MODEL_DIR / model_coreml, "coreml"),
-            (MODEL_DIR / model_onnx, "opencv_onnx"),
-        ]
-        bloom_candidates = [candidate for candidate in bloom_candidates if candidate[0].exists()]
+        download_result = agc.check_missing_models("blooms_ai", [path.name for path, _ in all_candidates])
+        bloom_candidates = [candidate for candidate in all_candidates if candidate[0].exists()]
     if not bloom_candidates:
         failures = download_result.get("failures", {})
         detail = f" Download attempt failed: {'; '.join(failures.values())}" if failures else ""

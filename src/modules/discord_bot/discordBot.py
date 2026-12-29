@@ -359,7 +359,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
         "setting": "discord_permission_configuration_ids",
         "commands": [
             "collectible", "collectibles", "disablegoo", "enablegoo", "field", "fields",
-            "goostatus", "hiveslot", "macromode", "mob", "mobs", "planters", "quest",
+            "goostatus", "hiveslot", "macromode", "mob", "mobs", "movetask", "planters", "quest",
             "quests", "setmaxplanters", "setplantermode", "settings", "shiftlock", "swapfield",
         ],
     },
@@ -371,7 +371,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
     "profile_access": {
         "label": "Profile Access",
         "setting": "discord_permission_profile_access_ids",
-        "commands": ["privateserver", "swapprofile"],
+        "commands": ["backupserver", "privateserver", "swapprofile"],
     },
     "streaming": {
         "label": "Streaming",
@@ -774,6 +774,39 @@ async def answer_unserved_player_requests(bot, requests, state):
             terminal.warn(f"Could not answer a players request in channel {channel_id}: {e}")
 
 
+# A start waits up to 15 s for a tool to finish its step, so the reply follows it for longer.
+START_OUTCOME_SECONDS = 25.0
+START_OUTCOME_POLL = 0.5
+# Discord drops an embed whose field is longer than 1024 characters
+REASON_FIELD_LIMIT = 980
+
+
+def last_stop(remote_state, notBefore=0.0):
+    """(reason, time) the app recorded for its last stop or refused start, or ("", 0.0) when it
+    recorded none since `notBefore`. The app records the reason before it publishes the stopped
+    state, so a reason from before then belongs to an earlier stop."""
+    if remote_state is None:
+        return "", 0.0
+    reason = str(getattr(remote_state, "reason", "") or "")
+    at = float(getattr(remote_state, "at", 0.0) or 0.0)
+    if not reason or at < notBefore:
+        return "", 0.0
+    return reason, at
+
+
+def waiting_for(remote_state, run_value):
+    """What the macro is waiting for, or "" when it is waiting for nothing."""
+    if remote_state is None:
+        return ""
+    if run_value == 1:
+        if getattr(remote_state, "waitingTool", False):
+            return "A tool still finishing its current step"
+    elif run_value in (2, 4, 6):
+        if getattr(remote_state, "signInPending", False):
+            return "You to sign in to Roblox, so the rejoin can continue"
+    return ""
+
+
 # One worker, so a slow webhook doesn't hold up the bot's other messages and refused ones stay in order
 _fallbackExecutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="webhook-fallback")
 # The executor's queue has no limit, so a rate-limited webhook would pile up messages and their screenshots
@@ -811,7 +844,7 @@ def send_with_fallback_webhook(data):
                 pass
 
 
-def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, player_list_queue=None, bee_command=None):
+def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, player_list_queue=None, remote_state=None, bee_command=None):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
     _patch_discord_response_footers(legacyCommands.InteractionResponse if prefixMode else None)
@@ -2619,13 +2652,37 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if run.value != 3:
             await interaction.response.send_message("Macro is not fully stopped yet")
             return 
+        requestedAt = time.time()
         run.value = 1
         await interaction.response.send_message("Starting Macro")
+        # The app takes the request on its next pass and can still refuse it, so the reply
+        # follows the outcome rather than leaving "Starting Macro" as the last word.
+        deadline = time.monotonic() + START_OUTCOME_SECONDS
+        while True:
+            if run.value == 2:
+                outcome = "The macro is running."
+                break
+            if run.value == 3:
+                # Only a reason recorded since this request explains this refusal
+                outcome = "The macro did not start: " + (last_stop(remote_state, requestedAt)[0] or "Stopped")[:REASON_FIELD_LIMIT]
+                break
+            if time.monotonic() >= deadline:
+                outcome = f"The macro is still starting. Check what it is waiting for with {legacyCommands.PREFIX if prefixMode else '/'}status."
+                break
+            await asyncio.sleep(START_OUTCOME_POLL)
+        if prefixMode:
+            # A prefix command's reply is an ordinary message it cannot edit
+            await interaction.followup.send(outcome)
+        else:
+            await interaction.edit_original_response(embed=_build_response_embed(outcome))
 
     @bot.tree.command(name = "stop", description = "Stop the macro")
     @requires_discord_permission("macro_control")
     async def stop(interaction: discord.Interaction):
         if run.value == 3:
+            # A refused start leaves a requested hop for the next one, and it lives in the app process
+            # where every other Stop clears it. The app loop owns it, so ask it to do the same.
+            standby_command_queue.put({"action": "cancel_hops"})
             await interaction.response.send_message("Macro is already stopped")
             return
         run.value = 0
@@ -2803,6 +2860,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         embed.add_field(name="Current Task", value=current_task.replace('_', ' ').title(), inline=True)
         if until:
             embed.add_field(name="Standby", value=until, inline=True)
+        reason, stoppedAt = last_stop(remote_state)
+        if reason:
+            # Discord shows <t:...:R> as "5 minutes ago" in the reader's time zone
+            embed.add_field(name="Last stop", value=f"{reason[:REASON_FIELD_LIMIT]}\n<t:{int(stoppedAt)}:R>", inline=False)
+        else:
+            embed.add_field(name="Last stop", value="Nothing recorded yet", inline=False)
+        embed.add_field(name="Waiting for", value=waiting_for(remote_state, run.value) or "Nothing", inline=False)
         
         await interaction.response.send_message(embed=embed)
 
@@ -2866,6 +2930,40 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             await interaction.response.send_message(f"❌ Error retrieving task list: {str(e)}")
 
+    async def movable_task_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
+        """Auto-complete function for the tasks /tasklist shows"""
+        names = [(task_id, _format_task_name(task_id)) for task_id in _get_enabled_task_order(get_cached_settings())]
+        return [app_commands.Choice(name=name, value=task_id) for task_id, name in names if current.lower() in name.lower()][:25]
+
+    @bot.tree.command(name="movetask", description="Move an enabled task to another place in the task list")
+    @requires_discord_permission("configuration")
+    @app_commands.describe(task="Task to move, such as kill_ladybug", position="Its new number in /tasklist")
+    @app_commands.autocomplete(task=movable_task_autocomplete)
+    async def move_task(interaction: discord.Interaction, task: str, position: int):
+        """Move an enabled task to another place in the task list"""
+        clear_settings_cache()
+        settings = get_cached_settings()
+        order = list(settings.get("task_priority_order", []) or [])
+        shown = [task_id for task_id in _get_enabled_task_order(settings) if task_id in order]
+        wanted = task.strip().lower().replace(": ", "_").replace(" ", "_")
+        if wanted not in shown:
+            await interaction.response.send_message("❌ That task is not in the task list. The tasklist command shows the enabled tasks.")
+            return
+        if not 1 <= position <= len(shown):
+            await interaction.response.send_message(f"❌ Position must be from 1 to {len(shown)}.")
+            return
+        # Tasks that are off keep their places: only the slots of the enabled ones are filled again.
+        slots = [i for i, task_id in enumerate(order) if task_id in shown]
+        shown.remove(wanted)
+        shown.insert(position - 1, wanted)
+        for slot, task_id in zip(slots, shown):
+            order[slot] = task_id
+        success, _ = update_setting("task_priority_order", order)
+        if success:
+            _refresh_app()
+        await interaction.response.send_message(
+            f"✅ Moved {_format_task_name(wanted)} to number {position}" if success else "❌ Could not save the task order.")
+
     @bot.tree.command(name="nectar", description="Show current nectar percentages")
     @requires_discord_permission("observation")
     async def show_nectar(interaction: discord.Interaction):
@@ -2875,6 +2973,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         def read_nectar():
             from modules.screen.robloxWindow import RobloxWindowBounds
             from modules.reports.buffs import BuffDetector
+            from modules.macro.planter_plan import readNectar
             from modules.screen.screenshot import screenshotRobloxWindow
             from PIL import ImageDraw, ImageFont
             import modules.macro as macroModule
@@ -2886,12 +2985,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 pass  # the window may not be found; read with the default bounds
             bd = BuffDetector(robloxWindow)
             nectar_names = macroModule.nectarNames
-            values = {}
-            for n in nectar_names:
-                try:
-                    values[n] = round(float(bd.getNectar(n)), 1)
-                except Exception:
-                    values[n] = 0.0
+            try:
+                levels = readNectar(bd)
+            except Exception:
+                levels = {}
+            values = {n: round(levels.get(n, 0.0), 1) for n in nectar_names}
 
             png = None
             try:
@@ -3408,6 +3506,29 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message(message)
         except Exception as e:
             await interaction.response.send_message(f"❌ Error retrieving/updating private server link: {str(e)}")
+
+    @bot.tree.command(name="backupserver", description="Show, set or clear the backup private servers")
+    @requires_discord_permission("profile_access")
+    @app_commands.describe(slot="Which backup server to change", link='Private server link to save, or "none" to clear it')
+    @app_commands.choices(slot=[app_commands.Choice(name=f"Backup server {n}", value=n) for n in (1, 2, 3)])
+    async def backup_server(interaction: discord.Interaction, slot: Optional[int] = None, link: Optional[str] = None):
+        """Show the backup servers, or save `link` as one of them. Only the sender sees the replies, as they hold links."""
+        link = (link or "").strip()
+        if not link:
+            settings = get_cached_settings()
+            shown = [f"**Backup server {n}:** {str(settings.get(f'fallback_private_server_link_{n}') or '').strip() or 'Not set'}"
+                     for n in ([slot] if slot else (1, 2, 3))]
+            await interaction.response.send_message("\n".join(shown), ephemeral=True)
+            return
+        if slot is None:
+            await interaction.response.send_message("❌ Choose which backup server to change.", ephemeral=True)
+            return
+        clear = link.lower() == "none"
+        success, message = update_setting(f"fallback_private_server_link_{slot}", "" if clear else link)
+        if success:
+            _refresh_app()
+            message = f"✅ Backup server {slot} cleared." if clear else f"✅ Backup server {slot} updated.\n🔗 {link}"
+        await interaction.response.send_message(message, ephemeral=True)
 
     # === COMPREHENSIVE SETTINGS MANAGEMENT COMMANDS ===
 
@@ -4077,7 +4198,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Profile Management**", value="`/swapprofile <name>` - Switch to a different profile (macro must be stopped)", inline=False)
 
-        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/vicstats` - Show current Vic Hop statistics\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
+        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/movetask <task> <position>` - Move a task in the task list\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/vicstats` - Show current Vic Hop statistics\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
         
         embed.add_field(name="**Advanced**", value="`/amulet <keep/replace>` - Choose amulet action\n`/close <both/roblox/macro>` - Close both, Roblox only, or macro only", inline=False)
 
