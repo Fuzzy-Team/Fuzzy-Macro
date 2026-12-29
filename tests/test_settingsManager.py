@@ -502,6 +502,18 @@ def test_gather_json_import_preserves_omitted_active_setting_on_same_shape(gathe
     assert saved["pattern_presets"][shape]["shift_lock"] is True
 
 
+@pytest.mark.parametrize("entry", [1, None])
+def test_gather_json_import_without_sprinkler_spread_keeps_the_fields_choice(gather_profile, entry):
+    target = settingsManager.loadSettings()["fields"][1]
+    choice = {"spread_sprinklers": False, "sprinkler_spacing": 12}
+    settingsManager.updateGatherEntries(target, choice)
+    assert settingsManager.importFieldSettings(target, json.dumps({"shape": "squares"}), entry)["success"]
+    saved = settingsManager.loadFields()[target] if entry is None else settingsManager.loadGatherEntry(entry)
+    assert saved["shape"] == "squares"
+    for settings in (saved, saved["pattern_presets"]["blooms_ai"]):
+        assert {key: settings[key] for key in choice} == choice
+
+
 def test_gather_json_import_matches_nested_preset_for_renamed_shape(gather_profile, monkeypatch):
     target = settingsManager.loadSettings()["fields"][1]
     raw = json.dumps({"shape": "octo_v4", "pattern_presets": {"octo_v4": {"width": "7"}}})

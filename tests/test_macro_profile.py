@@ -1,3 +1,4 @@
+import pytest
 from hypothesis import given, strategies as st
 
 from modules.misc import settingsManager
@@ -79,3 +80,42 @@ def test_hive_skin_toggle_moves_into_the_sticker_keep_list(enabled, form):
         assert profile["sticker_stack_keep"] == ["bee cub skin"]
     else:
         assert profile["sticker_stack_keep"] == (names if form == "list" else ", ".join(names))
+
+
+@pytest.mark.parametrize("files_written", [0, 1, 2])
+def test_closing_during_the_sprinkler_migration_keeps_the_choice(tmp_path, monkeypatch, files_written):
+    (tmp_path / "old").mkdir()
+    (tmp_path / "old" / "generalsettings.txt").write_text("spread_sprinklers=False\nsprinkler_spacing=12\n")
+    fields = {"rose": {"spread_sprinklers": True, "sprinkler_spacing": 0}}
+    write, written = MacroProfileStore._write_file, []
+
+    def stop_early(self, path, *args, **kwargs):
+        if len(written) == files_written:
+            raise KeyboardInterrupt
+        written.append(path)
+        return write(self, path, *args, **kwargs)
+
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(MacroProfileStore, "_write_file", stop_early)
+        MacroProfileStore(str(tmp_path), {}, {}, fields).initialize("old")
+    loaded = MacroProfileStore(str(tmp_path), {}, {}, fields).initialize("old")
+    assert loaded["fields"]["rose"] == {"spread_sprinklers": False, "sprinkler_spacing": 12}
+
+
+def test_sprinkler_spread_moves_into_every_field():
+    """Spread Out Sprinklers was one switch for all fields. Each field and gather-list entry keeps what it did."""
+    general = {"spread_sprinklers": False, "sprinkler_spacing": 12, "sprinkler_type": "diamond"}
+    fields = {"rose": {"size": "m", "spread_sprinklers": True, "sprinkler_spacing": 0, "pattern_presets": {
+        "blooms_ai": {"spread_sprinklers": True, "sprinkler_spacing": 0}, "lines": {"size": "s"}}}}
+    profile = {"fields_settings": [{"size": "s"}, {}], "fields_remembered": [{"clover": {"size": "l"}, "rose": {}}]}
+    assert _store()._migrate_sprinkler_spread(profile, general, fields) == (True, True)
+    choice = {"spread_sprinklers": False, "sprinkler_spacing": 12}
+    assert general == {"sprinkler_type": "diamond"}
+    assert fields == {"rose": {"size": "m", **choice, "pattern_presets": {"blooms_ai": choice, "lines": {"size": "s"}}}}
+    # {} takes its field's settings, or marks an entry as edited, so it stays empty
+    assert profile == {"fields_settings": [{"size": "s", **choice}, {}],
+                       "fields_remembered": [{"clover": {"size": "l", **choice}, "rose": {}}]}
+    # A newer profile that is imported runs the migrations again; its field choices stay.
+    fields["rose"]["spread_sprinklers"] = True
+    assert _store()._migrate_sprinkler_spread(profile, general, fields) == (False, False)
+    assert fields["rose"]["spread_sprinklers"] is True
