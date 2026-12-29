@@ -798,6 +798,9 @@ class MacroProfileStore:
                 current = copy.deepcopy(defaults)
             else:
                 for key, value in defaults.items():
+                    if key == "pattern_presets":
+                        # Without a saved Blooms AI preset, it starts from the field's own limits.
+                        value = {name: preset for name, preset in value.items() if name != "blooms_ai"}
                     current.setdefault(key, copy.deepcopy(value))
             fields_data[field] = self._normalize_field(field, current)
             shape = fields_data[field].get("shape")

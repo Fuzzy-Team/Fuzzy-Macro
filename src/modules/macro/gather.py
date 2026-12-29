@@ -25,7 +25,9 @@ from modules.macro.game_data import (
     collectData,
     MAIN_GAME_PLACE_ID,
     regularMobTypesInFields,
+    fieldFlowerSizes,
     startLocationDimensions,
+    turnedFieldSize,
 )
 
 
@@ -279,6 +281,7 @@ class GatherMixin:
             "pattern_live_overlay": bool(self.setdat.get("ai_detection_overlay", False)),
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
             "pattern_field_dimensions": startLocationDimensions.get(field.replace("_", " ")),
+            "pattern_field_size": fieldFlowerSizes.get(field.replace("_", " ")),
             "pattern_sprinkler_spots": list(getattr(self, "placedSprinklerSpots", [(0.0, 0.0)])),
             "pattern_field_center": (
                 [-self.gatherStartTiles[0], -self.gatherStartTiles[1]]
@@ -631,6 +634,9 @@ class GatherMixin:
         # gathers keep the check.
         if startingPatternYaw % 8:
             aiPatternVariables["pattern_field_center"] = None
+            aiPatternVariables["pattern_field_size"] = turnedFieldSize(
+                aiPatternVariables.get("pattern_field_size"), startingPatternYaw
+            )
         # Before the gather timer starts, so inventory time isn't counted as gathering, and before
         # the quest watch opens the menu, since using an item closes it. The Hive Hub has no field
         # to use them in, and a sprout gather has already planted its bean.
