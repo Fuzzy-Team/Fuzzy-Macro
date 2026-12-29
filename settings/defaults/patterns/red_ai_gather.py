@@ -55,6 +55,7 @@ LIVE_OVERLAY = agc.coerce_bool(globals().get("pattern_live_overlay"), False)
 CONFIDENCE_THRESHOLD = agc.coerce_float(globals().get("pattern_confidence_threshold"), 0.3)
 BACKPACK_LIMIT = agc.coerce_float(globals().get("pattern_backpack_limit"), 100.0)
 STAND_ON_TARGETS = agc.coerce_bool(globals().get("pattern_stand_on_targets"), False)
+PLAN = red_ai.make_plan(globals().get("pattern_red_ai_plan"))
 TOKEN_ORDER = tuple(agc.preferred_token_weights(globals().get("pattern_preferred_tokens"), {}))
 # the token lists never turn targets or marks off here
 IGNORED_TOKENS = agc.ignored_token_names(globals().get("pattern_ignored_tokens"), set()) - set(red_ai.TARGET_KINDS) - set(red_ai.MARK_REACH)
@@ -188,7 +189,7 @@ def _read_precision(runtime, strip):
     left, share = found
     stacks = runtime["red_brain"].icon_stacks or 0
     # stacks only go away together with the icon, so a full count needs no second look
-    if (stacks < red_ai.PRECISION_FULL and time.monotonic() - runtime.get("stacks_read_at", -math.inf) >= STACK_READ_INTERVAL
+    if (stacks < PLAN.stacks and time.monotonic() - runtime.get("stacks_read_at", -math.inf) >= STACK_READ_INTERVAL
             and not _target_waiting(runtime)):
         runtime["stacks_read_at"] = time.monotonic()
         try:
@@ -424,7 +425,7 @@ if not runtime.get("ready"):
 elif not warmup_only:
     try:
         if runtime.get("red_brain") is None:
-            runtime["red_brain"] = red_ai.RedBrain(TOKEN_ORDER, IGNORED_TOKENS, LEASH, FIELD, STAND_ON_TARGETS, TOKEN_AREA)
+            runtime["red_brain"] = red_ai.RedBrain(TOKEN_ORDER, IGNORED_TOKENS, LEASH, FIELD, STAND_ON_TARGETS, TOKEN_AREA, PLAN)
             _debug_log(f"leash={LEASH:.1f} field={FIELD}")
             runtime["red_path"] = deque(maxlen=PATH_POINTS)
             runtime["red_goal"] = None
