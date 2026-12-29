@@ -1094,10 +1094,7 @@ class GatherMixin:
                     self.AFB(gatherInterrupt=True)
                     return
                 #check for gather interrupts
-                elif (
-                    self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "boost")
-                    and self.stingerHuntDue()
-                ):
+                elif self.stingerHuntDue():
                     #rely on task function in main to execute the stinger hunt
                     stopGather()
                     self.logger.webhook("Gathering: interrupted","Stinger Hunt","orange")

@@ -791,12 +791,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.reset(convert=convertAfter)
             
             #do priority tasks
-            # Quest and Alt modes stay isolated from priority tasks, except a Mondo a quest needs.
-            if not is_stopped() and (
-                macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "night")
-                and modeRuns("stinger_hunt")
-                and viciousBeeIsOut()
-            ):
+            # Quest and Alt modes stay isolated from priority tasks, except a Stinger Hunt or Mondo a quest needs.
+            if not is_stopped() and viciousBeeIsOut():
                 macro.closeQuestMenu()
                 macro.stingerHunt()
                 taskCompleted = True
@@ -1168,7 +1164,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     def viciousBeeIsOut():
         # Read once: the background reader can clear it at any moment.
         attackedAt = (getattr(macro, "_viciousAttackTarget", None) or (None, 0))[1]
-        if macro.setdat["stinger_hunt"] and macro.vicFields and time.time() - attackedAt <= 180:
+        if time.time() - attackedAt <= 180 and macro.vicFields and macro.stingerHuntOn():
             return True
         return macro.stingerHuntDue() and macro.confirmNight()
 
@@ -2943,7 +2939,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     # Harvesting leaves the player in the planter's field.
                     if taskId == "planters" and not is_stopped() and macro.location != "spawn":
                         runTask(macro.reset, resetAfter=False, allowAFB=False)
-            if run.value != 0 and macro.questTaskWatchers.get("mondo_buff"):
+            if run.value != 0 and (macro.questTaskWatchers.get("mondo_buff") or macro.stingerHuntDue()):
                 # The check at the start of the pass came before the quests were read.
                 runTask(resetAfter=False, allowAFB=False)
             if run.value != 0:

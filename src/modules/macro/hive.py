@@ -188,7 +188,8 @@ class HiveMixin:
             balloonStartHoney = 0
             inactiveHoneyChecks = 0
 
-            if self.enableNightDetection:
+            watchNight = self.enableNightDetection or self.stingerHuntOn()
+            if watchNight:
                 self.keyboard.press(",")
         
             while True:
@@ -222,7 +223,7 @@ class HiveMixin:
                             if liveGatherReport:
                                 liveGatherReport.stop()
                                 liveGatherReport = None
-                            if self.enableNightDetection:
+                            if watchNight:
                                 self.keyboard.press(".")
                             self.converting = False
                             try:
@@ -239,10 +240,7 @@ class HiveMixin:
 
                 self.useInventoryTimers()
 
-                if (
-                    self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "boost")
-                    and self.stingerHuntDue()
-                ):
+                if self.stingerHuntDue():
                     self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
                     if liveGatherReport:
                         liveGatherReport.stop()
@@ -385,7 +383,7 @@ class HiveMixin:
                 self.logger.webhook("", f'Waiting for an additional {wait} seconds', "light green")
             time.sleep(wait)
 
-            if self.enableNightDetection:
+            if watchNight:
                 self.keyboard.press(".")
             self.converting = False
             if not timedOut:

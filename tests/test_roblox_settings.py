@@ -109,9 +109,20 @@ def test_a_quest_override_turns_shift_lock_on():
     {"macro_mode": "bug", "stinger_hunt": True},
     {"macro_mode": "field", "stinger_hunt": True},
     {"macro_mode": "resources", "stinger_hunt": True},
+    {"macro_mode": "normal", "panda_bear_quest": True},
+    {"macro_mode": "quest", "science_bear_quest": True},
 ])
 def test_stinger_hunt_is_checked_in_every_mode_that_runs_it(setdat):
     assert any("Camera Sensitivity" in problem for problem in problems(HUNTS, setdat))
+
+
+@pytest.mark.parametrize("setdat", [
+    {"macro_mode": "normal", "panda_bear_quest": True, "quest_stinger_hunt": False},
+    {"macro_mode": "normal", "polar_bear_quest": True},
+    {"macro_mode": "field", "panda_bear_quest": True},
+])
+def test_quests_that_never_hunt_do_not_need_the_camera_setting(setdat):
+    assert not any("Camera Sensitivity" in problem for problem in problems(HUNTS, setdat))
 
 
 def test_a_profile_sensitivity_of_zero_is_reported():

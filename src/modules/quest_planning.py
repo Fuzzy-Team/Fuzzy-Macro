@@ -197,7 +197,7 @@ def quest_item(objective):
 
 
 def objective_allowed(objective, settings):
-    """False for rows the user keeps to themselves: manual and Vicious Bee rows, and rows whose own setting is off."""
+    """False for rows the user keeps to themselves: manual rows, and rows whose own setting is off."""
     kind = objective["kind"]
     if kind == "use":
         return bool(settings.get(QUEST_ITEMS[quest_item(objective)][1]))
@@ -214,7 +214,9 @@ def objective_allowed(objective, settings):
     if kind == "quest":
         # Done by working that giver's own quests, so it needs that giver switched on.
         return bool(settings.get(objective["action"].partition("_")[2].replace("-", "_") + "_quest"))
-    return kind not in ("manual", "vicious")
+    if kind == "vicious":
+        return bool(settings.get("quest_stinger_hunt", True))
+    return kind != "manual"
 
 
 def loot_tasks(row, settings):

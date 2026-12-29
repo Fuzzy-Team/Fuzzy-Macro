@@ -85,6 +85,9 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
             clock[0] += 600.0
             return True
 
+        def stingerHuntOn(self):
+            return self.setdat["stinger_hunt"]
+
         def stingerHuntDue(self):
             return self.setdat["stinger_hunt"] and self.night
 

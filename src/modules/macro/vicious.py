@@ -641,9 +641,16 @@ class ViciousMixin:
                 return
             sleep(min(1, max(0, until - time.time())))
 
+    def stingerHuntOn(self):
+        """The Stinger Hunt task is on, or a quest asks for Vicious Bees. Quest Mode only hunts for quests."""
+        mode = self.setdat.get("macro_mode", "normal")
+        if mode in ("alt", "boost", "night"):
+            return False
+        return bool((mode != "quest" and self.setdat.get("stinger_hunt")) or self.pendingQuestObjectives("vicious"))
+
     def stingerHuntDue(self):
         """True when it is night, there is a field to search and this night's hunt hasn't been done."""
-        return bool(self.setdat["stinger_hunt"] and self.vicFields and self.night and not self.huntedThisNight)
+        return bool(self.vicFields and self.night and not self.huntedThisNight and self.stingerHuntOn())
 
     def stingerHunt(self, forced_convert_balloon=False):
         if not self.vicFields:

@@ -72,6 +72,9 @@ def _camera_features(setdat, field_settings, hop_only):
         return False, False
     quests = mode == "quest" or (mode == "normal" and bool(quest_giver_order(setdat)))
     vic = mode not in ("quest", "alt", "boost") and bool(setdat.get("stinger_hunt"))
+    if quests and setdat.get("quest_stinger_hunt", True):
+        # the givers whose quests ask for Vicious Bees
+        vic = vic or not {"panda bear", "science bear"}.isdisjoint(quest_giver_order(setdat))
     fields = []
     if mode in ("normal", "field", "boost"):
         fields += [field for _, field in gather_entries(setdat, field_settings)]

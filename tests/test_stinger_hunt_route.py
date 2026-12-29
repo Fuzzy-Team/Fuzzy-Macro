@@ -1,6 +1,8 @@
 import re
 from types import SimpleNamespace
 
+import pytest
+
 from modules.macro import vicious
 
 ALL_FIELDS = ["pepper", "mountain top", "rose", "cactus", "spider"]
@@ -45,3 +47,43 @@ def test_every_chosen_field_is_checked(monkeypatch):
 def test_an_announced_bee_ends_the_search(monkeypatch):
     # Two paths in: Pepper is done and the macro is walking to Mountain Top.
     assert search_route(monkeypatch, ALL_FIELDS, announced_after=2) == (True, ["Pepper"])
+
+
+def night_macro(status="incomplete", **settings):
+    from modules.macro.quests import QuestMixin
+    from modules.quest_planning import make_quest_objectives
+
+    class Macro(vicious.ViciousMixin, QuestMixin):
+        setdat = {"stinger_hunt": False, "panda_bear_quest": True, **settings}
+        vicFields, night, huntedThisNight = ["rose"], True, False
+        questItemUses, questItemShort = {}, {}
+        questObservations = {"panda bear": make_quest_objectives("panda bear", "panda bear's snowbear", ["vicious_5"], [status])}
+
+    return Macro()
+
+
+@pytest.mark.parametrize("mode", ["normal", "quest"])
+def test_a_quest_for_vicious_bees_hunts_with_the_task_off(mode):
+    macro = night_macro(macro_mode=mode)
+    assert macro.stingerHuntDue() and macro.setdat["stinger_hunt"] is False
+    macro.huntedThisNight = True
+    assert not macro.stingerHuntDue()  # one hunt a night
+    macro.night = macro.huntedThisNight = False
+    assert not macro.stingerHuntDue()
+
+
+@pytest.mark.parametrize("status, settings", [
+    ("complete", {}),
+    ("unknown", {}),
+    ("incomplete", {"quest_stinger_hunt": False}),
+    ("incomplete", {"panda_bear_quest": False}),
+    ("incomplete", {"macro_mode": "alt"}),
+    ("incomplete", {"macro_mode": "boost"}),
+    ("complete", {"macro_mode": "quest", "stinger_hunt": True}),
+])
+def test_no_hunt_when_no_quest_needs_one(status, settings):
+    assert not night_macro(status, **settings).stingerHuntDue()
+
+
+def test_the_task_still_hunts_without_a_quest():
+    assert night_macro("complete", stinger_hunt=True).stingerHuntDue()

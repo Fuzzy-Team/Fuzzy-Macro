@@ -498,7 +498,7 @@ class macro(
         self.checkEmergencyBalloon()
         if virtual_display.active() and (self.status.value == "rejoining" or not virtual_display.state().get("window_ready")):
             return
-        if self.enableNightDetection:
+        if self.enableNightDetection or self.stingerHuntOn():
             self.detectNight()
         self.scanBlueTextAnnouncements()
         self.buffBandScreen = None #captured on first use by captureBuffBand

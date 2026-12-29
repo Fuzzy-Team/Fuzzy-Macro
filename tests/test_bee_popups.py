@@ -244,6 +244,9 @@ def test_only_the_announcement_scan_reads_the_popup_area(monkeypatch, left, top)
         def detectWindyBeeAnnouncement(self, text, now):
             pass
 
+        def stingerHuntOn(self):
+            return False
+
     ocr.readBlueText(window)
     Macro().readBlueText()
     Macro().scanBlueTextAnnouncements()

@@ -276,7 +276,7 @@ class EventDetectionMixin:
         if self.status.value == "rejoining":
             return
         detectors = []  # (detector, seconds between scans)
-        if self.setdat.get("stinger_hunt", False):
+        if self.setdat.get("stinger_hunt", False) or self.stingerHuntOn():
             detectors.append((self.detectViciousAnnouncement, 1))
         if self.setdat.get("ping_guiding_star", False) or self.setdat.get("stump_tap", False):
             detectors.append((self.detectGuidingStarAnnouncement, 10))

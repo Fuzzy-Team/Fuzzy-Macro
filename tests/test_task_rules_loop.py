@@ -171,7 +171,7 @@ def test_only_a_task_the_queue_would_run_ends_a_cooldown_gather(monkeypatch, tmp
     assert cooldown_gather_ends({"collect_wealth_clock": {"before_gather": True}}) == [False]
 
 
-@pytest.mark.parametrize("mode", ["normal", "bug"])
+@pytest.mark.parametrize("mode", ["normal", "bug", "quest"])
 @pytest.mark.parametrize("night, confirmed, hunts", [(False, True, 0), (True, False, 0), (True, True, 1)],
                          ids=["day", "shade", "night"])
 def test_the_queue_hunts_stingers_only_at_night(monkeypatch, tmp_path, mode, night, confirmed, hunts):
