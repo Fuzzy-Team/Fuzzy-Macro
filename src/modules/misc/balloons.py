@@ -87,7 +87,14 @@ def _boxes(strips):
 
 def find_balloons(frame):
     """The points under the balloons in a frame, as tiles (right, forward) from the player."""
+    return [spot for spot, _bar in find_bars(frame)]
+
+
+def find_bars(frame):
+    """The balloons in a frame, as the point under each and its pollen bar's (x, y, width) in the picture, from the bar's
+    middle."""
     frame_height, frame_width = frame.shape[:2]
+    scale = 1.0
     if frame_height > _MAX_FRAME_HEIGHT:
         scale = _MAX_FRAME_HEIGHT / frame_height
         frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
@@ -111,7 +118,9 @@ def find_balloons(frame):
         text = frame[y:y + height, x:x + width].min(axis=2) > 110
         if text.mean() < 0.05:   # the amount of pollen is written on it in white
             continue
-        found.append((right, depth * math.cos(_PITCH) - down * math.sin(_PITCH) - _CAMERA_BACK))
+        found.append((
+            (right, depth * math.cos(_PITCH) - down * math.sin(_PITCH) - _CAMERA_BACK),
+            ((x + width / 2) / scale, (y + height / 2) / scale, width / scale)))
     return found
 
 

@@ -33,15 +33,28 @@ def load_model(tag):
     return {"bubble_session": None}
 
 
+def _is_balloon(box, bar):
+    """Whether a gold find is really a gold balloon: those have their pollen bar in the middle."""
+    x1, y1, x2, y2 = box
+    return 0.3 < (bar[0] - x1) / (x2 - x1) < 0.7 and 0.25 < (bar[1] - y1) / (y2 - y1) < 0.7
+
+
 def find_bubbles(runtime, frame):
     """The bubbles in a frame as (right, forward, gold), in tiles from the player."""
     preprocess = agc.preprocess_coreml_image if runtime["bubble_model_kind"] == "coreml" else agc.preprocess_onnx_image
     output = agc.run_model(runtime, "bubble", preprocess(frame, _INPUT_WIDTH, _INPUT_HEIGHT))
     height, width = frame.shape[:2]
+    scale_x, scale_y = width / _INPUT_WIDTH, height / _INPUT_HEIGHT
     found = []
+    bars = None
     for (x1, y1, x2, y2), class_id, _confidence in agc.postprocess(output, CONFIDENCE):
-        spot = balloons.spot_at_height(
-            (x1 + x2) / 2 * width / _INPUT_WIDTH, (y1 + y2) / 2 * height / _INPUT_HEIGHT, width, height, _CENTER_HEIGHT)
+        box = x1 * scale_x, y1 * scale_y, x2 * scale_x, y2 * scale_y
+        if class_id == _GOLD:
+            if bars is None:
+                bars = [bar for _spot, bar in balloons.find_bars(frame)]
+            if any(_is_balloon(box, bar) for bar in bars):
+                continue
+        spot = balloons.spot_at_height((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, width, height, _CENTER_HEIGHT)
         if spot:
             found.append((*spot, class_id == _GOLD))
     return found
@@ -65,17 +78,19 @@ def _popped(runtime):
     return [(x + dx, y + dy) for x, y, when in runtime.get("popped_bubbles", []) if now - when <= POPPED_SECONDS]
 
 
-def next_bubble(runtime, over_field, x, y, allowed):
-    """The bubble to walk to: by the balloons, if there are any, the gold ones first and then the nearest. Or None."""
+def next_bubble(runtime, over_field, x, y, allowed, reach):
+    """The bubble to walk to, or None. By the balloons, if there are any.
+
+    Those within reach tiles come first, because bubbles last only a few seconds, then the gold ones, then the nearest."""
     popped = _popped(runtime)
     choices = [
-        (not gold, math.hypot(bx - x, by - y), (bx, by))
+        (math.hypot(bx - x, by - y) > reach, not gold, math.hypot(bx - x, by - y), (bx, by))
         for bx, by, gold in balloons.known(runtime, "bubbles")
         if allowed(bx, by)
         and (not over_field or balloons.shade_at(over_field, bx, by, balloons.SHADE_RADIUS + balloons.NEAR_SHADE))
         and not balloons.shade_at(popped, bx, by, POPPED_RADIUS)
     ]
-    return min(choices)[2] if choices else None
+    return min(choices)[3] if choices else None
 
 
 def pop(runtime, x, y):

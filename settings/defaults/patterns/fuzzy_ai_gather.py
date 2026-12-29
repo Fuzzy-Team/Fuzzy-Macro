@@ -16,7 +16,7 @@ Requirements:
 - sprinkler_detection_standard.mlmodelc or sprinkler_detection_standard.onnx
 - bubble_detection.mlmodelc or bubble_detection.onnx, only for the bubbles
 
-- Version 2.5
+- Version 2.6
 """
 
 import heapq
@@ -287,7 +287,7 @@ def _walk_under_balloons(runtime, metrics, step_index):
     def allowed(px, py):
         return not _beyond_leash(metrics, px, py, math.inf)
 
-    bubble = bubbles.next_bubble(runtime, over_field, x, y, allowed)
+    bubble = bubbles.next_bubble(runtime, over_field, x, y, allowed, BALLOON_WALK_STEP)
     point = bubble or balloons.next_step(over_field, x, y, step_index, allowed)
     if point is None:
         return False

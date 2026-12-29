@@ -220,22 +220,22 @@ def put_bubbles(runtime, *spots):
 
 def test_blue_ai_pops_the_bubbles_by_the_balloons_gold_ones_first(monkeypatch):
     ns, runtime = pattern(monkeypatch, [(3.0, 0.0)])
-    put_bubbles(runtime, (1.0, 0.0, False), (3.0, 3.0, True), (-9.0, 0.0, True), (3.0, 60.0, True))
-    places = walk_without_tokens(ns, runtime, 4)
-    # gold one in two steps, then the blue one. Not the one away from the balloons, nor the one outside the field
-    assert places[1] == pytest.approx((3.0, 3.0)) and places[2] == pytest.approx((1.0, 0.0))
+    put_bubbles(runtime, (1.0, 0.0, False), (2.0, 3.0, True), (-9.0, 0.0, True), (3.0, 60.0, True))
+    places = walk_without_tokens(ns, runtime, 3)
+    # the gold one, then the blue one. Not the one away from the balloons, nor the one outside the field
+    assert places[0] == pytest.approx((2.0, 3.0)) and places[1] == pytest.approx((1.0, 0.0))
     # each only once, although the last look still has them, and then it circles again
-    assert math.dist(places[3], (3.0, 0.0)) == pytest.approx(balloons.CIRCLE_RADIUS)
+    assert math.dist(places[2], (3.0, 0.0)) == pytest.approx(balloons.CIRCLE_RADIUS)
 
 
 def test_a_popped_bubble_follows_position_corrections(monkeypatch):
     ns, runtime = pattern(monkeypatch, [])
     put_bubbles(runtime, (2.0, 0.0, False))
-    assert bubbles.next_bubble(runtime, [], 0, 0, lambda *_: True) == (2.0, 0.0)   # no balloons: any bubble
+    assert bubbles.next_bubble(runtime, [], 0, 0, lambda *_: True, 4.0) == (2.0, 0.0)   # no balloons: any bubble
     bubbles.pop(runtime, 2.0, 0.0)
     runtime["_anchor_shift"] = (5.0, 0.0)
     assert balloons.known(runtime, "bubbles") == [(7.0, 0.0, False)]
-    assert bubbles.next_bubble(runtime, [], 0, 0, lambda *_: True) is None
+    assert bubbles.next_bubble(runtime, [], 0, 0, lambda *_: True, 4.0) is None
 
 
 def test_general_ai_ignores_bubbles(monkeypatch):
@@ -261,3 +261,25 @@ def test_a_bubble_model_that_fails_is_not_run_again(monkeypatch):
     runtime = runtime_at({**bubble_model(), "bubble_session": SimpleNamespace(setInput=lambda _image: 1 / 0)})
     bubbles.look(runtime, np.zeros((1080, 1920, 4), np.uint8))
     assert runtime["bubble_session"] is None
+
+
+def test_bubbles_in_reach_come_before_a_gold_one_farther_away(monkeypatch):
+    ns, runtime = pattern(monkeypatch, [(3.0, 0.0)])
+    put_bubbles(runtime, (-1.0, 0.0, False), (8.0, 0.0, True), (0.0, 7.0, False))
+    places = walk_without_tokens(ns, runtime, 4)
+    assert places[0] == pytest.approx((-1.0, 0.0))
+    # then it keeps going to the gold one until it is there
+    assert places[1:] == [pytest.approx(spot) for spot in ((3.0, 0.0), (7.0, 0.0), (8.0, 0.0))]
+
+
+@pytest.mark.parametrize("size", [(1364, 732), (1920, 1080), (2560, 1440)])
+def test_a_gold_balloon_is_not_a_gold_bubble(size):
+    frame = picture([(0, 1)], *size)
+    x, y, depth = pixel(0, 1, 5.5, *size)
+    balloon = 2.6 / depth * balloons._FOCAL * size[1]
+    for gold, offset, count in ((1, 0, 0), (0, 0, 1), (1, balloon, 1)):   # a blue find, or a bar beside it, changes nothing
+        model = bubble_model()
+        output = model["bubble_session"].forward()
+        output[0, :4, 0] = (x + offset) * 640 / size[0], y * 384 / size[1], balloon * 640 / size[0], balloon * 384 / size[1]
+        output[0, 4 + gold, 0] = 0.8
+        assert len(bubbles.find_bubbles(model, frame)) == count
