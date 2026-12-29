@@ -185,3 +185,18 @@ def test_scorching_star_is_found_behind_its_count_and_flame_heat_is_not_it(scale
     detector = reader(scale)
     assert not detector.findBuffColour(red_bar(scale, [slot for slot in range(11) if slot != 4])[0], "scorching_star")
     assert detector.findBuffColour(red_bar(scale, [9, 4])[0], "scorching_star")
+
+
+@pytest.mark.parametrize("text, expected", [("×4", 4), ("x101", 1), ("4", 1)])
+def test_small_dark_heat_count_against_the_flame(monkeypatch, text, expected):
+    detector = reader(1)
+    screen, _ = red_bar(1)
+    monkeypatch.setattr(detector, "getBuffQuantityFromImgOcrRobust", lambda *args, **kwargs: "1")
+
+    def read(image):
+        assert image.size == (176, 96)
+        assert np.asarray(image).min() == 0
+        return text
+
+    monkeypatch.setattr(detector, "_readText", read)
+    assert detector.readBuffTile(screen, "dark_heat") == expected
