@@ -231,7 +231,7 @@ function renderPlanterDropRanking(){
     const names = Object.fromEntries(planterDrops.map(drop => [drop.id, drop.name]))
     planterDropOrder = planterDropOrder.filter(id => names[id])
     document.getElementById("planter-drop-hint").textContent = planterDropOrder.length
-        ? "Bonus Loot and Monthly Waxes only plant for the drops on this list, highest first."
+        ? "Bonus Loot and Monthly Waxes only plant for the drops on this list, highest first. A chain that has already started is finished before the rest."
         : "Bonus Loot and Monthly Waxes plant for every drop they cover, ordered by the nectar you need. Add drops to choose and rank them."
     document.getElementById("planter-drop-ranking").innerHTML = planterDropOrder.map((id, i) => `<li>
         <span>${names[id]}</span>
