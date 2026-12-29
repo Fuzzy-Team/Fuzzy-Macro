@@ -277,7 +277,7 @@ def appLoop(monkeypatch, tmp_path):
     plan = tmp_path / "plan.json"
     monkeypatch.setenv(PLAN, str(plan))
 
-    def runUntil(finished):
+    def runUntil(finished, target=fakeMacro):
         plan.write_text("[]")
         deadline = time.monotonic() + 60
         state = []
@@ -292,7 +292,7 @@ def appLoop(monkeypatch, tmp_path):
         monkeypatch.setattr(app, "eel", SimpleNamespace(sleep=tick, loadTasks=lambda: None))
         try:
             with pytest.raises(Done):
-                app.runApp(fakeMacro)
+                app.runApp(target)
         finally:
             gui.run.value = 0
         return SimpleNamespace(
@@ -1094,3 +1094,136 @@ def test_a_stop_during_a_wait_that_succeeds_leaves_the_real_stats_alone(appLoop,
     assert "kept" in historyPath.read_text(), "the real hourly report was archived and reset after the Stop"
     assert not appLoop.started.exists()
     assert "Tool Still Running" not in answered.titles
+
+
+def remoteState():
+    """The app loop's record of why the macro stopped and what a start waits for, as the bot reads it."""
+    return runAppLocals("remoteState")["remoteState"]
+
+
+def test_a_refused_start_records_for_discord_the_text_its_alert_carries(appLoop, monkeypatch):
+    """The bot's /start reply quotes the refusal, so the record must hold the alert's own text and
+    be there before the stopped state is."""
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    from modules import app
+
+    gui, seen, asked = appLoop.gui, {}, []
+    gui.waitForToolsToStop.return_value = False  # a tool that never stops
+
+    # The record takes the app's clock when it is written: if the state is already 3 at that
+    # moment, the bot could have read the old reason.
+    clock = app.time
+
+    def now():
+        if asked and not seen.get("done"):
+            seen.setdefault("stateWhenTimed", []).append(gui.run.value)
+        return clock.time()
+
+    monkeypatch.setattr(app, "time", SimpleNamespace(time=now, monotonic=clock.monotonic, sleep=clock.sleep))
+
+    def finished(run, macroStarted):
+        if not asked and run.value == 3:
+            asked.append(True)
+            run.value = 1  # all that /start does
+            return False
+        if gui.waitForToolsToStop.called and run.value == 3:
+            seen["reasonWhenStopped"] = remoteState().reason
+            logger = runAppLocals("logger")["logger"]
+            seen["alert"] = [call.args[1] for call in logger.webhook.call_args_list if call.args[0] == "Tool Still Running"]
+            seen["done"] = True
+            return True
+        return False
+
+    appLoop.runUntil(finished)
+    assert seen["alert"], "the app sent no alert for the refused start"
+    assert seen["reasonWhenStopped"] == "Tool Still Running: " + seen["alert"][-1]
+    assert 3 not in seen["stateWhenTimed"], "the reason was recorded after the state said stopped"
+
+
+def test_a_stop_requested_by_the_user_replaces_an_old_reason_with_stopped(appLoop):
+    """A refusal must not stay the last reason once a later run was stopped by hand."""
+    seen, stopped = {}, []
+
+    def finished(run, macroStarted):
+        if "state" not in seen:
+            state = seen["state"] = remoteState()
+            state.reason = "Missing Permission: an earlier refusal"
+        if macroStarted and run.value == 2:
+            stopped.append(True)
+            run.value = 0  # /stop or the stop hotkey
+        if stopped and run.value == 3:
+            seen["reasonAfterStop"] = seen["state"].reason
+            return True
+        return False
+
+    answered = appLoop.runUntil(finished)
+    assert "Macro Stopped" in answered.titles
+    assert seen["reasonAfterStop"] == "Stopped"
+
+
+def test_the_tool_wait_is_shared_as_what_a_start_is_waiting_for(appLoop, monkeypatch):
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, seen, started = appLoop.gui, {}, []
+
+    def wait(**kwargs):
+        seen["duringTheWait"] = remoteState().waitingTool
+        return True  # the tool stopped in time
+
+    gui.waitForToolsToStop.side_effect = wait
+
+    def finished(run, macroStarted):
+        if not started and run.value == 3:
+            started.append(True)
+            run.value = 1  # all that /start does
+            return False
+        seen["afterTheWait"] = remoteState().waitingTool
+        return macroStarted
+
+    appLoop.runUntil(finished)
+    assert seen == {"duringTheWait": True, "afterTheWait": False}
+
+
+def signInMacro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue,
+                skipServer, signInPending, playerListQueue, **kwargs):
+    """The macro process during a rejoin that waits for the user to sign in to Roblox."""
+    signInPending.value = 1
+    fakeMacro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer,
+              signInPending, playerListQueue)
+
+
+def test_a_pending_sign_in_is_shared_with_the_discord_bot(appLoop):
+    """The sign-in wait is the macro process's; /status shows it while the macro runs."""
+    seen = {}
+
+    def finished(run, macroStarted):
+        seen["signInPending"] = remoteState().signInPending
+        return bool(seen["signInPending"])
+
+    appLoop.runUntil(finished, signInMacro)
+    assert seen["signInPending"] is True
+
+
+def test_a_standby_during_a_start_records_stopped(appLoop, monkeypatch):
+    """/standby while the macro starts ends it on the stopped state like a refused start does."""
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, seen, started = appLoop.gui, {}, []
+
+    def wait(service=None):
+        standbyLocals()[0].put({"action": "enable"})  # /standby arrives while the tools stop
+        return False  # a tool that never stops
+
+    gui.waitForToolsToStop.side_effect = wait
+
+    def finished(run, macroStarted):
+        if not started and run.value == 3:
+            started.append(True)
+            run.value = 1  # all that /start does
+            return False
+        if gui.waitForToolsToStop.called and run.value == 3:
+            seen["reason"] = remoteState().reason
+            return True
+        return False
+
+    answered = appLoop.runUntil(finished)
+    assert "Tool Still Running" not in answered.titles
+    assert seen["reason"] == "Stopped"
