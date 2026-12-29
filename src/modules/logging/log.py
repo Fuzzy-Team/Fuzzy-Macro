@@ -661,6 +661,13 @@ class log:
             return route
         return ""
 
+    def can_send(self, title, ping_category):
+        """Whether a message of this kind would go out, to skip work done only to send it."""
+        if self.hourlyReportOnly:
+            return False
+        route, _, resolved_type = self._resolve_delivery(title, "", ping_category)
+        return self._can_deliver_route(route, resolved_type)
+
     def _resolve_delivery(self, title, desc, ping_category=None, route_category=None):
         category = normalize_route_category(route_category) or normalize_route_category(ping_category) or infer_route_category(title, desc)
         if self.enableWebhook and not self.enableDiscordBot:

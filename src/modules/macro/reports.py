@@ -9,7 +9,7 @@ import modules.logging.log as logModule
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.logging import app_log, terminal
-from modules.controls.sleep import is_stopped, pause_aware_time as time
+from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time
 from modules.screen.imageSearch import captureRegionBGR, locateMaskedImage
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.macro.events import BUFF_BAND_HEIGHT
@@ -291,9 +291,15 @@ class ReportMixin:
                 and currSec != getattr(self, "prevItemMonitorSec", -1)
             ):
                 self.prevItemMonitorSec = currSec
-                field = self.location if pinging and getattr(self, "isGathering", False) else None
+
+                def atCapture():
+                    # A pick-up while paused is the player's own, and there is no point reading what can't be sent
+                    ping = (pinging and getattr(self, "isGathering", False) and not is_paused() and not is_stopped()
+                            and self.logger.can_send("Sticker Picked Up", "ping_sticker_pickup"))
+                    return counting, self.location if ping else None
+
                 try:
-                    self.itemMonitor.detect_once((counting, field))
+                    self.itemMonitor.detect_once(atCapture)
                     if counting:
                         self.hourlyReport.itemMonitorSnapshot = self.itemMonitor.get_snapshot()
                     self.sendStickerPings()
@@ -468,8 +474,14 @@ class ReportMixin:
     def sendStickerPings(self):
         for name, amount, field in self.itemMonitor.take_stickers():
             count = f" (x{amount})" if amount > 1 else ""
-            self.logger.webhook("Sticker Picked Up", f"{name}{count} while gathering in {str(field).title()}",
-                                "purple", "screen", ping_category="ping_sticker_pickup")
+            desc = f"{name}{count} while gathering in {str(field).title()}"
+            # One failure must not lose the other stickers. A failed screenshot still sends the text.
+            for screenshot in ("screen", None):
+                try:
+                    self.logger.webhook("Sticker Picked Up", desc, "purple", screenshot, ping_category="ping_sticker_pickup")
+                    break
+                except Exception:
+                    terminal.warn(f"Sticker ping failed for {name}:\n{traceback.format_exc()}")
 
     def hourlyReportBackground(self):
         while True:

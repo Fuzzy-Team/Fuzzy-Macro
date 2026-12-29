@@ -1,6 +1,7 @@
 """A sticker picked up while gathering sends one ping. Driven through the report loop with a made-up screen and text reads."""
 import sys
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -8,10 +9,13 @@ from PIL import Image
 
 import modules.screen
 from modules.logging import log
+from modules.macro import reports
 from modules.reports import item_monitor
 from test_report_reliability import HourlyLoop
 
 STICKER = "Tornado Sticker"
+SOURCE = "Pine Tree Forest"
+SRC = Path(__file__).resolve().parents[1] / "src"
 
 
 class Macro:
@@ -19,6 +23,9 @@ class Macro:
         self.loop = loop = HourlyLoop(monkeypatch, folder, "2026-01-01T10:05:00")
         monkeypatch.setattr(item_monitor.time, "time", lambda: loop.now)
         texts, self.release, self.sent, self.pop_up = {}, threading.Event(), [], None
+        self.source, self.paused, self.stopped = SOURCE, False, False
+        monkeypatch.setattr(reports, "is_paused", lambda: self.paused)
+        monkeypatch.setattr(reports, "is_stopped", lambda: self.stopped)
         self.release.set()
         self.reads = 0
 
@@ -35,6 +42,7 @@ class Macro:
         host.setdat = {"item_monitor": False, "ping_sticker_pickup": True}
         host.isGathering, host.location = True, "pine tree"
         host.logger.webhook = lambda title, desc, color, ss=None, **kw: self.sent.append((desc, ss, kw["ping_category"]))
+        host.logger.can_send = lambda title, ping_category: True
         monitor = host.itemMonitor = item_monitor.ItemMonitor(SimpleNamespace(isRetina=retina, multi=2 if retina else 1))
         monitor.item_templates = {"unused": None}
         monitor._load_templates = lambda: None
@@ -43,10 +51,13 @@ class Macro:
         def banner(haystack):
             if not self.pop_up:
                 return None
-            texts[len(texts)] = f"+1 {self.pop_up} (from Pine Tree Forest)"
+            if self.pop_up == "faded":  # still on screen, but nothing can be read
+                texts[len(texts)] = ""
+            else:
+                texts[len(texts)] = f"+1 {self.pop_up} (from {self.source})"
             return Image.new("RGB", (100, 20), (len(texts) - 1, 0, 0))
 
-        monitor._create_haystack = lambda: Image.new("RGBA", (698, 98))
+        monitor._create_haystack = lambda *args: Image.new("RGBA", (698, 98))
         monitor._isolate_ocr_banner = banner
         loop.begin()
 
@@ -196,9 +207,134 @@ def test_the_capture_is_read_at_retina_size(monkeypatch, retina):
     monkeypatch.setattr(item_monitor, "mssScreenshotPillowRGBA", grab)
     window = SimpleNamespace(isRetina=retina, multi=scale, mx=0, my=0, mw=1280, mh=720)
     monitor = item_monitor.ItemMonitor(window)
-    haystack = monitor._create_haystack()
+    haystack = monitor._create_haystack(True)
     assert grabbed == [(349 * scale, 199 * scale)]
     assert monitor._ocr_frame(haystack).size == (698, 398)
+    monitor._create_haystack()  # pings off: non-Retina screens keep the small capture
+    assert grabbed[-1] == ((698, 398) if retina else (349, 49))
+
+
+def test_a_source_read_differently_does_not_ping_again(macro):
+    macro.step(STICKER)
+    macro.source = "Pine Trce Forcst"
+    for _ in range(12):
+        macro.step(STICKER)
+    assert len(macro.sent) == 1
+
+
+@pytest.mark.parametrize("between", [None, "Treat"], ids=["empty screen", "other loot"])
+def test_two_pick_ups_a_few_seconds_apart_both_ping(macro, between):
+    macro.step(STICKER)
+    macro.step(STICKER)
+    for _ in range(3):
+        macro.step(between)
+    macro.step(STICKER)
+    macro.step()
+    assert len(macro.sent) == 2
+
+
+def test_a_faded_pop_up_that_stays_on_screen_pings_once(macro):
+    macro.step(STICKER)
+    for _ in range(4):
+        macro.step("faded")
+    macro.step(STICKER)
+    macro.step()
+    assert len(macro.sent) == 1
+
+
+def test_a_sticker_that_comes_and_goes_during_a_slow_read_still_pings(macro):
+    macro.release.clear()
+    macro.step(STICKER)
+    macro.host.location = "clover"
+    macro.step("Cub Buddy Voucher")
+    macro.step()
+    macro.step()
+    macro.finish_read()
+    macro.step()
+    assert [desc for desc, *_ in macro.sent] == [
+        "Tornado Sticker while gathering in Pine Tree", "Cub Buddy Voucher while gathering in Clover",
+    ]
+
+
+@pytest.mark.parametrize("state", ["paused", "stopped"])
+def test_a_pick_up_while_paused_or_stopped_sends_nothing(macro, state):
+    setattr(macro, state, True)
+    macro.step(STICKER)
+    macro.step()
+    setattr(macro, state, False)
+    macro.step()
+    assert macro.sent == [] and macro.reads == 0
+
+
+@pytest.mark.parametrize("retina", [True, False])
+def test_nothing_is_read_when_a_ping_could_not_be_sent(monkeypatch, tmp_path, retina):
+    macro = Macro(monkeypatch, tmp_path, retina)
+    macro.host.logger.can_send = lambda title, ping_category: False
+    macro.step(STICKER)
+    macro.step()
+    assert macro.reads == 0 and macro.sent == []
+
+
+@pytest.mark.parametrize("settings, can_send", [
+    ({}, False),
+    ({"enableWebhook": True, "webhookURL": "https://discord.com/api/webhooks/1/token"}, True),
+    ({"enableWebhook": True, "webhookURL": "https://discord.com/api/webhooks/1/token", "hourlyReportOnly": True}, False),
+])
+def test_can_send(settings, can_send):
+    logger = log.log.__new__(log.log)
+    vars(logger).update(enableWebhook=False, enableDiscordBot=False, webhookURL="", routeSettings={},
+                        hourlyReportOnly=False, discordMessageQueue=None)
+    vars(logger).update(settings)
+    assert logger.can_send("Sticker Picked Up", "ping_sticker_pickup") is can_send
+
+
+@pytest.mark.parametrize("fails", ["screenshot", "send"])
+def test_a_failed_send_does_not_lose_the_other_stickers(macro, fails):
+    send = macro.host.logger.webhook
+
+    def webhook(title, desc, color, ss=None, **kw):
+        if desc.startswith("Tornado") and (ss or fails == "send"):
+            raise OSError("no capture")
+        send(title, desc, color, ss, **kw)
+
+    macro.host.logger.webhook = webhook
+    macro.host.itemMonitor._new_stickers = [(STICKER, 1, "clover"), ("Stick Cub", 1, "clover")]
+    macro.step()
+    sent = [(desc.split(" while")[0], ss) for desc, ss, _ in macro.sent]
+    assert sent == ([(STICKER, None)] if fails == "screenshot" else []) + [("Stick Cub", "screen")]
+
+
+@pytest.mark.parametrize("retina", [True, False])
+def test_a_sticker_stacked_above_a_template_match_pings(monkeypatch, tmp_path, retina):
+    """Real template matching on a drawn "+1 Treat" pop-up, with a sticker row above it."""
+    macro = Macro(monkeypatch, tmp_path, retina)
+    monkeypatch.chdir(SRC)
+    monitor, scale = macro.host.itemMonitor, 2 if retina else 1
+    del monitor._load_templates, monitor._isolate_haystack, monitor._isolate_ocr_banner
+    monitor.item_templates = {}
+    macro.host.setdat["item_monitor"] = True
+
+    frame = Image.new("RGBA", (349 * scale, 199 * scale), (30, 90, 40, 255))
+    blue = (*item_monitor.BANNER_RGB, 255)
+    frame.paste(blue, (20 * scale, 130 * scale, 340 * scale, 145 * scale))  # the sticker's row
+    for x in range(30, 300, 4):
+        frame.paste((255, 255, 255, 255), (x * scale, 133 * scale, (x + 2) * scale, 142 * scale))
+    frame.paste(blue, (150 * scale, 165 * scale, 320 * scale, 185 * scale))
+    x = 160 * scale
+    for name, gap in (("plus", 1), ("digit_1", 4), ("item_treat", 0)):
+        template = item_monitor._load_template(SRC / "images" / "itemmonitor" / f"{name}.png", scale)
+        frame.alpha_composite(template, (x, 168 * scale))
+        x += template.width + gap * scale
+    monitor._create_haystack = lambda *args: frame
+
+    reads = []
+    both = f"+1 {STICKER} (from Pine Tree Forest) +1 Treat (from Pine Tree Forest)"
+    modules.screen.ocr.ocrRead = lambda image: reads.append(image) or [(None, (both, 1))]
+    for _ in range(12):
+        macro.step()
+    assert len(reads) == 1
+    assert [desc for desc, *_ in macro.sent] == ["Tornado Sticker while gathering in Pine Tree"]
+    assert macro.counted == {"Treat": 1, STICKER: 1}
 
 
 def test_the_ping_is_off_by_default_and_reaches_the_user():
