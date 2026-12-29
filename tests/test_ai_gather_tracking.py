@@ -1168,6 +1168,26 @@ def test_blooms_reaches_the_real_field_edges(monkeypatch, field_size, x, y, reac
     assert (ns["_leash_distance"](x, y) <= ns["_token_metrics"]()["hard_leash"]) == reached
 
 
+@pytest.mark.parametrize("bloom", [(0.0, 20.0), (0.0, -20.0), (7.0, 0.0)])
+def test_blooms_petal_sweep_stays_on_a_long_field(monkeypatch, bloom):
+    ns = _load_blooms_pattern(monkeypatch, pattern_field_size=[43, 17])
+    runtime = dict(current_x=bloom[0], current_y=bloom[1], petal_orbit_center=bloom, petal_orbit_bloom=bloom,
+                   petal_orbit_deadline=time.time() + 0.01)
+    corners = []
+
+    def walk(tx, ty):
+        runtime["current_x"] += tx
+        runtime["current_y"] += ty
+        corners.append((runtime["current_x"], runtime["current_y"]))
+        return True
+
+    ns.update(_execute_movement=walk, _finish_petal_orbit=lambda _runtime: None)
+    ns["_execute_petal_orbit"](runtime)
+    assert len(corners) >= 6
+    # The field is 42 by 16.6 tiles.
+    assert all(abs(x) < 8.3 and abs(y) < 21.0 for x, y in corners)
+
+
 @pytest.mark.parametrize("keys", [["w"], ["w", "d"]])
 def test_blooms_walks_count_the_time_spent_sending_keys(monkeypatch, keys):
     clock = _Clock(100.0)
@@ -1198,5 +1218,5 @@ def test_blooms_walks_count_the_time_spent_sending_keys(monkeypatch, keys):
     agc.tile_multi_walk(walker, keys, 3.0)  # learns how long a key takes
     held.clear()
     agc.tile_multi_walk(walker, keys, 3.0)
-    # Without the correction a diagonal covers about 3.3 tiles.
-    assert sum(held) / len(held) * 40.0 / 4 == pytest.approx(3.0, abs=0.21)
+    # Without the correction one key covers 3.1 tiles and a diagonal about 3.3.
+    assert sum(held) / len(held) * 40.0 / 4 == pytest.approx(3.0, abs=0.05 if len(keys) == 1 else 0.21)

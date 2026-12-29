@@ -540,9 +540,11 @@ class _WalkKeys:
 
     def keyUp(self, key, pause=True):
         started = time.perf_counter()
-        self._keyboard.keyUp(key, pause)
-        self._event = min(time.perf_counter() - started, 0.03)
-        self._down = max(self._down - 1, 0)
+        try:
+            self._keyboard.keyUp(key, pause)
+        finally:
+            self._event = min(time.perf_counter() - started, 0.03)
+            self._down = max(self._down - 1, 0)
 
     def tileWait(self, tiles, *args, **kwargs):
         # The first key went down one event before keyDown returned, and the last one
@@ -843,9 +845,8 @@ def _execute_petal_orbit(runtime):
         max_x = max_y = None
     if max_x is not None and FIELD_SIZE:
         # Sweep inside the field's real edges, stretched only as far as the bloom itself.
-        inset = FIELD_LANDING_ERROR + FIELD_EDGE_MARGIN
-        max_x = max(max_x - inset, abs(center[0]))
-        max_y = max(max_y - inset, abs(center[1]))
+        max_x = max(right * TILES_PER_FLOWER / 2.0 - FIELD_EDGE_MARGIN, abs(center[0]))
+        max_y = max(forward * TILES_PER_FLOWER / 2.0 - FIELD_EDGE_MARGIN, abs(center[1]))
     # The flower's last known position decides whether a fitted ring still
     # contains it; without that position the fit runs exactly as before.
     bloom_x = bloom_y = None
