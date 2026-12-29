@@ -73,3 +73,14 @@ def test_the_page_shows_the_last_of_two_quick_changes():
     for id in ("glitter_slot", "AFB_slotG", "hotbar5_item", "hotbar2_item"):
         assert result["shown"][id] == result["settings"][id]
     assert result["settings"]["glitter_slot"] == 5 and result["settings"]["hotbar2_item"] == "none"
+
+
+@pytest.mark.parametrize("slots, expected", [
+    ({"AFB_slotD": 2}, 2),  # Field Dice is saved in the sprinkler's slot, so it isn't followed there
+    ({"AFB_slotD": 7}, 0),  # Smooth Dice had the slot the sprinkler is in now
+    ({"AFB_slotD": 2, "hotbar4_item": "field dice"}, 4),
+])
+def test_auto_field_boost_never_takes_the_sprinklers_slot(slots, expected):
+    result = save({"hotbar7_item": "field dice", **slots}, ["AFB_dice", "field dice"])
+    assert result["settings"]["AFB_slotD"] == expected
+    assert result["settings"]["sprinkler_slot"] == 7

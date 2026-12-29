@@ -103,7 +103,9 @@ function hotbarSlotChanges(settings, changedId) {
     const clearOthers = (item, slot) => slotArray.forEach((other) => {
         if (other !== slot && held(other) === item) set("profile", `hotbar${other}_item`, "none")
     })
-    const slotOf = (item) => slotArray.find((slot) => held(slot) === item)
+    //an old profile can have another item saved in the sprinkler's slot. Nothing may be pointed at it there
+    const slotOf = (item) => slotArray.find((slot) =>
+        held(slot) === item && (item === sprinklerItem || slot !== Number(next.sprinkler_slot)))
     const point = (link, slot) => Object.entries(link.settings).forEach(([id, type]) => set(type, id, slot))
     //settings of other items that still name this slot move to where their item is
     const release = (slot, item) => hotbarSlotLinks.forEach((link) => {
@@ -134,8 +136,8 @@ function hotbarSlotChanges(settings, changedId) {
 
     if (changedId === "AFB_dice") {
         const link = hotbarSlotLinks.find((x) => "AFB_slotD" in x.settings)
-        const slot = slotOf(link.item)
-        if (slot && isHotbarLinkActive(link, next)) point(link, slot)
+        const slot = slotOf(link.item) ?? (Number(next.AFB_slotD) === Number(next.sprinkler_slot) ? 0 : undefined)
+        if (slot !== undefined && isHotbarLinkActive(link, next)) point(link, slot)
         return [...changes.values()]
     }
 

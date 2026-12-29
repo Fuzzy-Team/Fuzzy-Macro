@@ -1182,10 +1182,8 @@ function closeAllDropdowns(ele) {
 function highlightDropdownOption(selectArea, options, option) {
   options.forEach((x) => x.classList.toggle("hovered", x === option));
   if (!option) return;
-  option.parentElement.setAttribute("role", "listbox");
   options.forEach((x, i) => {
     x.id = `${selectArea.parentElement.id}-option-${i}`;
-    x.setAttribute("role", "option");
     x.setAttribute("aria-selected", x.classList.contains("selected"));
   });
   selectArea.setAttribute("aria-activedescendant", option.id);

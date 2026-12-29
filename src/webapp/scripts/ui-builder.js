@@ -132,7 +132,7 @@ function setDropdownData(id, data) {
   const parts = [];
   data.forEach((x) => {
     const [value, display] = optionValueAndLabel(x);
-    parts.push(`<div class = "option" data-value = "${value}">${display}</div>`);
+    parts.push(`<div class = "option" role="option" data-value = "${value}">${display}</div>`);
   });
   const container = document.getElementById(id);
   if (container && container.children[1] && container.children[1].children[0]) {
@@ -175,16 +175,16 @@ function buildInput(id, type) {
         <div data-onchange="${type.triggerFunction
       }" id = ${id} class="custom-select poppins-regular" data-default="${type.default ?? ""}" data-multiple="${type.multiple ? "true" : "false"}" data-max-selections="${type.maxSelections ? type.maxSelections : 0}" style="width: ${type.length ? type.length : 10
       }rem; margin-top: 0.6rem;">
-            <div class="select-area" tabindex="0" role="combobox" aria-haspopup="listbox" aria-expanded="false"${type.label ? ` aria-label="${type.label}"` : ""}>
+            <div class="select-area" tabindex="0" role="combobox" aria-haspopup="listbox" aria-controls="${id}-options" aria-expanded="false"${type.label ? ` aria-label="${type.label}"` : ""}>
                 <div class = "value" data-value='${defaultDataValue}'>None</div>
                 <div class = "chevron"></div>
             </div>
             <div class="select-menu-relative">
-                <div class="select-menu" style="display: none;">
+                <div class="select-menu" id="${id}-options" role="listbox" style="display: none;">
         `];
     for (let i = 0; i < type.data.length; i++) {
       const [value, display] = optionValueAndLabel(type.data[i]);
-      parts.push(`<div class = "option" data-value = "${value}">${display}</div>`);
+      parts.push(`<div class = "option" role="option" data-value = "${value}">${display}</div>`);
     }
     parts.push(`</div>
             </div>
