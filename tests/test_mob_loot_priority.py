@@ -41,9 +41,9 @@ def pattern_setting(monkeypatch, tmp_path, mob, **setdat):
     return host.seen
 
 
-def test_defaults_are_each_mobs_drops_with_token_link_last():
+def test_defaults_are_each_mobs_drops_with_snowflakes_first_and_token_link_last():
     assert set(MOB_LOOT_TOKEN_PRIORITY) == set(REGULAR_MOBS)
-    assert MOB_LOOT_TOKEN_PRIORITY["mantis"] == ["Treat", "Pineapple", "Blueberry", "Honey Token", "Token Link"]
+    assert MOB_LOOT_TOKEN_PRIORITY["mantis"] == ["Snowflake", "Treat", "Pineapple", "Blueberry", "Honey Token", "Token Link"]
     assert MOB_LOOT_TOKEN_PRIORITY["ladybug"] == ["Gingerbread Bear", "Treat", "Strawberry", "Honey Token", "Token Link"]
     for order in MOB_LOOT_TOKEN_PRIORITY.values():
         assert order[-2:] == ["Honey Token", "Token Link"]
@@ -94,7 +94,7 @@ def test_a_further_higher_token_beats_a_closer_lower_one_in_the_real_pattern(mon
     def seen(name, x):
         return (x, 0.0, x, 0.0), ids[name], 0.9
 
-    for near, far in (("Token Link", "Treat"), ("Honey Token", "Pineapple"), ("Pineapple", "Treat")):
+    for near, far in (("Token Link", "Snowflake"), ("Token Link", "Treat"), ("Treat", "Snowflake")):
         assert ns["_find_best_token"](runtime, [seen(near, 0.5), seen(far, 3.0)])["name"] == far
 
 

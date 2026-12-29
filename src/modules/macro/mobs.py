@@ -384,8 +384,47 @@ class MobMixin:
         if is_stopped():
             self.mobRunStatus = "done"
 
+    def tokenLinkLines(self):
+        """The (height, score) of each Token Link message in the blue text area, top first, faint ones included."""
+        template = self.adjustImage("./images/blue", "tokenlink")
+        height = template.shape[0]
+        screen = self.blueTextScreen().copy()
+        lines = []
+        for _ in range(6):  # the feed holds only a few messages
+            match = self.blueTextImageSearch("tokenlink", self.TOKEN_LINK_FAINT, screen=screen)
+            if not match:
+                break
+            score, (_, y) = match
+            lines.append((y, score))
+            screen[y:y + height] = 0  # look for the next message
+        return sorted(lines)
+
+    def followTokenLinks(self, known, lines):
+        """Whether `lines` holds a Token Link message that isn't one of `known`, the heights seen on the last look,
+        and the heights to remember. Messages only ever move up, so an older one is level with or below where it is
+        now. A faint match keeps a known message known but never counts as a new one."""
+        if known is None:  # already on screen when looting started
+            return False, [y for y, _ in lines]
+        slack = self.adjustImage("./images/blue", "tokenlink").shape[0] // 2
+        known = sorted(known)
+        heights, new = [], False
+        for y, score in sorted(lines, key=lambda line: (line[1] < self.TOKEN_LINK_SURE, line[0])):
+            older = next((i for i, old in enumerate(known) if old >= y - slack), None)
+            if older is not None:
+                known.pop(older)
+            elif score >= self.TOKEN_LINK_SURE:
+                new = True
+            else:
+                continue
+            heights.append(y)
+        return new, heights
+
+    TOKEN_LINK_SURE = 0.8
+    TOKEN_LINK_FAINT = 0.65
+
     #background thread to check if token link is collected or the macro runs out of time (max 20s)
     def mobRunLootingBackground(self):
+        known = None
         st = time.time()
         pausedAtStart = paused_seconds()
         while (
@@ -395,7 +434,8 @@ class MobMixin:
         ):
             if wait_while_paused():
                 break
-            if self.blueTextImageSearch("tokenlink", 0.8):
+            new, known = self.followTokenLinks(known, self.tokenLinkLines())
+            if new:
                 time.sleep(0.5)
                 if is_stopped():
                     break
