@@ -270,7 +270,6 @@ def ensureUserFile(filename):
         "planter_schedule.json": lambda: _writeJsonFile(path, {}),
         "nectar_reading.json": lambda: _writeJsonFile(path, {}),
         "alt_buff_states.txt": lambda: _writeLiteralFile(path, {}),
-        "beesmas_off.txt": lambda: _writeTextFile(path, ""),
         "hourly_report_history.txt": lambda: _writeLiteralFile(path, copy.deepcopy(DEFAULT_HOURLY_REPORT_HISTORY)),
         "last_roblox_player.txt": lambda: _writeTextFile(path, ""),
         "fuzzy_ai_token_rankings.json": lambda: _writeJsonFile(path, copy.deepcopy(DEFAULT_FUZZY_AI_TOKEN_RANKINGS)),

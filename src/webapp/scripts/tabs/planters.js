@@ -504,7 +504,7 @@ function togglePlanterEnabledStyle(planterName){
 
 function changePreset(ele){
     const presetMins = {
-        auto_priority_0_min: 70,
+        auto_priority_0_min: 80,
         auto_priority_1_min: 80,
         auto_priority_2_min: 80,
         auto_priority_3_min: 80,
@@ -529,21 +529,22 @@ function changePreset(ele){
     };
     const presetData = {
         blue: {
-            auto_priority_0_nectar: "comforting",
-            auto_priority_1_nectar: "motivating",
+            auto_priority_0_nectar: "motivating",
+            auto_priority_1_nectar: "comforting",
             auto_priority_2_nectar: "satisfying",
             auto_priority_3_nectar: "refreshing",
             auto_priority_4_nectar: "invigorating",
             ...presetMins,
             ...presetFields,
+            auto_field_mushroom: true,
             auto_field_bamboo: false,
             auto_field_pumpkin: false,
         },
         red: {
             auto_priority_0_nectar: "invigorating",
             auto_priority_1_nectar: "refreshing",
-            auto_priority_2_nectar: "motivating",
-            auto_priority_3_nectar: "satisfying",
+            auto_priority_2_nectar: "satisfying",
+            auto_priority_3_nectar: "motivating",
             auto_priority_4_nectar: "comforting",
             ...presetMins,
             ...presetFields,
@@ -554,8 +555,8 @@ function changePreset(ele){
             auto_priority_0_nectar: "satisfying",
             auto_priority_1_nectar: "motivating",
             auto_priority_2_nectar: "refreshing",
-            auto_priority_3_nectar: "comforting",
-            auto_priority_4_nectar: "invigorating",
+            auto_priority_3_nectar: "invigorating",
+            auto_priority_4_nectar: "comforting",
             ...presetMins,
             ...presetFields,
             auto_field_bamboo: true,

@@ -936,10 +936,13 @@ def _initialise_runtime():
     agc.require_vision_deps()
 
     model_label, model_coreml, model_onnx, model_size, model_output = BLOOM_MODEL_VARIANTS[BLOOM_MODEL_SELECTION]
-    bloom_candidates, detail = agc.existing_models("blooms_ai", [
+    bloom_models = [
         (agc.MODEL_DIR / model_coreml, "coreml"),
         (agc.MODEL_DIR / model_onnx, "opencv_onnx"),
-    ], [model_coreml, model_onnx])
+    ]
+    if not agc.coreml_available():
+        bloom_models = bloom_models[1:]  # a leftover Core ML model must not stop the ONNX download
+    bloom_candidates, detail = agc.existing_models("blooms_ai", bloom_models, [path.name for path, _ in bloom_models])
     if not bloom_candidates:
         raise FileNotFoundError(
             f"No Bloom-only AI model was found for {model_label} "

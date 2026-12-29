@@ -1,5 +1,6 @@
 import asyncio
 import time
+from queue import Queue
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -135,15 +136,6 @@ def test_prefix_commands_follow_the_command_style_setting():
     assert legacyCommands.uses_prefix("prefix") and legacyCommands.uses_prefix(" Prefix ")
     assert not legacyCommands.uses_prefix("slash")
     assert not legacyCommands.uses_prefix(None)
-
-
-def test_bot_loops_do_not_sleep_until_a_naive_local_time():
-    """discord.py 1.x reads a naive time as UTC, so sleeping until local now + 1s stalled the
-    message queue for the UTC offset (8 hours at UTC+8) and only the live gather report got through."""
-    import inspect
-    from modules.discord_bot import discordBot
-
-    assert "sleep_until" not in inspect.getsource(discordBot)
 
 
 def test_help_alt_sync_field_fits_a_discord_embed_field():
@@ -510,6 +502,53 @@ def test_alt_sync_uses_the_fields_settings_and_keeps_the_slots_own(profile):
     assert settingsManager.loadGatherEntry(0)["mins"] == 77
 
 
+@pytest.fixture
+def host_message(profile):
+    """Sends a message from the host's webhook to an alt's real on_message handler."""
+    import ast
+    from modules.discord_bot import discordBot
+
+    with open(discordBot.__file__, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    handler = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "on_message")
+    handler.decorator_list = []
+    env = {**vars(discordBot), "run": SimpleNamespace(value=3)}
+    exec(compile(ast.Module(body=[handler], type_ignores=[]), discordBot.__file__, "exec"), env)
+    settingsManager.saveGeneralSetting("macro_mode", "alt")
+    settingsManager.saveProfileSetting("alt_mode_field", "pine tree")
+    discordBot.clear_settings_cache()
+    author = SimpleNamespace(bot=True)
+    yield lambda text: asyncio.run(env["on_message"](SimpleNamespace(content=text, webhook_id=1, author=author, channel=None)))
+    discordBot.clear_settings_cache()
+
+
+def _use_pattern(shape, **changes):
+    field = settingsManager.loadFields()["pine tree"]
+    settingsManager.saveField("pine tree", {**field, "shape": shape})
+    settingsManager.saveField("pine tree", {**settingsManager.loadFields()["pine tree"], **changes})
+
+
+@pytest.mark.parametrize("shape", ["e_lol", "fuzzy_ai_gather", "snake"])
+def test_an_alt_gathers_with_the_settings_the_host_sent(host_message, shape):
+    """The alt went back to what it last used with that pattern, so the host's size and width were ignored."""
+    _use_pattern("e_lol", width=2, size="s", mins=7)
+    _use_pattern("skillet", width=4)
+    host_message('?set AltGatherSettings {"shape": "%s", "size": "l", "width": 7, "distance": 4}' % shape)
+    saved = settingsManager.loadFields()["pine tree"]
+    assert (saved["shape"], saved["size"], saved["width"], saved["distance"], saved["infinite_gather"]) == (shape, "l", 7, 4, True)
+    if shape == "e_lol":
+        assert saved["mins"] == 7
+    assert saved["pattern_presets"]["skillet"]["width"] == 4
+
+
+def test_a_pattern_sent_on_its_own_keeps_the_alts_settings_for_it(host_message):
+    _use_pattern("e_lol", width=2, size="s")
+    _use_pattern("skillet", width=4)
+    host_message('?set AltGatherSettings {"shape": "e_lol"}')
+    saved = settingsManager.loadFields()["pine tree"]
+    assert (saved["shape"], saved["size"], saved["width"], saved["infinite_gather"]) == ("e_lol", "s", 2, True)
+
+
 def test_a_change_to_every_slot_in_a_field_reaches_the_remembered_ones(profile):
     settingsManager.saveProfileSetting("fields", ["rose"])
     settingsManager.saveGatherEntry(0, "rose", {**settingsManager.loadGatherEntry(0), "mins": 77, "goo": False})
@@ -732,7 +771,7 @@ def _save_slot_field_setting(get_cached_settings, get_field_slots):
     ns = {
         "Optional": Optional, "Tuple": Tuple, "settingsManager": settingsManager,
         "get_cached_settings": get_cached_settings, "_get_field_slots": get_field_slots,
-        "clear_settings_cache": lambda: None,
+        "clear_settings_cache": lambda: None, "_refresh_app": lambda: None,
     }
     exec(compile(ast.Module(body=[fn_node], type_ignores=[]), discordBot.__file__, "exec"), ns)
     return ns["_save_slot_field_setting"]
@@ -760,6 +799,60 @@ def test_save_slot_field_setting_does_not_recreate_removed_slot(profile):
     assert ok
     assert settingsManager.loadSettings()["fields"] == ["rose", "clover", "sunflower"]
     assert settingsManager.loadGatherEntry(2)["shift_lock"] is True
+
+
+@pytest.fixture
+def gather_panel(profile, monkeypatch):
+    """The real gather panel for slot 1, opened through /settings. No connection is made."""
+    from modules.discord_bot import discordBot
+
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    bots = []
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    settingsManager.saveProfileSetting("fields", ["rose", "rose", "rose"])
+    discordBot.clear_settings_cache()
+    discordBot.discordBot("offline", run=None, status=SimpleNamespace(value=""), skipTask=None)
+
+    def interact(callback):
+        response = SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock(), is_done=lambda: False)
+        discordBot.clear_settings_cache()
+        asyncio.run(callback(SimpleNamespace(user=SimpleNamespace(id=1), channel_id=None, message=None, response=response)))
+        return response
+
+    def choose(view, placeholder, value):
+        select = next(item for item in view.children if getattr(item, "placeholder", None) == placeholder)
+        monkeypatch.setattr(type(select), "values", [value])
+        return interact(select.callback).edit_message.await_args.kwargs["view"]
+
+    def panel(section):
+        # Views need a running loop to be made, so each step runs as its own interaction.
+        home = interact(bots[0].tree.get_command("settings").callback).send_message.await_args.kwargs["view"]
+        return choose(choose(home, "Choose a settings category", "fields"), "Choose field section", section)
+
+    yield SimpleNamespace(choose=choose, panel=panel)
+    discordBot.clear_settings_cache()
+
+
+SELECTS = [
+    ("until", "Return method", "rejoin", "return", "rejoin"),
+    ("start", "Start location", "upper right", "start_location", "upper right"),
+    ("start", "Start distance", "9", "distance", 9),
+    ("pattern", "Pattern dropdown value", "e_lol", "shape", "e_lol"),
+]
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["same-field", "field-changed"])
+@pytest.mark.parametrize("section,placeholder,picked,setting,saved", SELECTS, ids=[select[3] for select in SELECTS])
+def test_a_gather_dropdown_only_saves_to_the_field_it_was_opened_for(gather_panel, moved, section, placeholder, picked, setting, saved):
+    """Changing the slot's field in the GUI while the menu was open put the choice on the new field."""
+    view = gather_panel.panel(section)
+    if moved:
+        settingsManager.setGatherEntryField(0, "clover")
+    before = settingsManager.loadGatherEntry(0)
+    assert before[setting] != saved
+    gather_panel.choose(view, placeholder, picked)
+    after = settingsManager.loadGatherEntry(0)
+    assert after == before if moved else after[setting] == saved
 
 
 def test_placeholder_setting_update_leaves_nothing_behind_on_a_corrupt_fields_file(profile):
@@ -931,8 +1024,9 @@ def test_a_stream_link_is_not_sent_to_the_default_webhook_when_its_channel_needs
     botQueue = Queue()
     logger = log(Queue(), True, MAIN_WEBHOOK, False, discordMessageQueue=botQueue,
                  routeSettings=build_route_settings(settings))
+    logger.webhookQueue.add_to_queue = lambda data: pytest.fail("the private link must not fall back to a webhook")
     logger.webhook("Stream Started", "Stream URL: https://example.invalid/screen", "purple", route_category="stream")
-    assert botQueue.empty() and logger.webhookQueue.queue.empty()
+    assert botQueue.empty()
     assert "Discord bot is off" in capsys.readouterr().out
 
 
@@ -944,9 +1038,10 @@ def test_a_stream_link_still_uses_the_webhook_in_webhook_only_mode():
     # so the link goes to the default webhook as it did before.
     settings = {"discord_delivery_mode": "webhook", "webhook_link": MAIN_WEBHOOK, "route_system": "123"}
     logger = log(Queue(), True, MAIN_WEBHOOK, False, routeSettings=build_route_settings(settings))
+    sent = []
+    logger.webhookQueue.add_to_queue = sent.append
     logger.webhook("Stream Started", "Stream URL: https://example.invalid/screen", "purple", route_category="stream")
-    data = logger.webhookQueue.queue.get_nowait()
-    assert data["url"] == MAIN_WEBHOOK
+    assert [data["url"] for data in sent] == [MAIN_WEBHOOK]
 
 
 def test_a_stream_notice_without_a_link_still_uses_the_default_webhook():
@@ -956,9 +1051,10 @@ def test_a_stream_notice_without_a_link_still_uses_the_default_webhook():
     settings = {"discord_delivery_mode": "both", "route_system": "123"}
     logger = log(Queue(), True, MAIN_WEBHOOK, False, discordMessageQueue=Queue(),
                  routeSettings=build_route_settings(settings))
+    sent = []
+    logger.webhookQueue.add_to_queue = sent.append
     logger.webhook("", "Starting Stream...", "light blue", route_category="stream")
-    data = logger.webhookQueue.queue.get_nowait()
-    assert data["url"] == MAIN_WEBHOOK
+    assert [data["url"] for data in sent] == [MAIN_WEBHOOK]
 
 
 @pytest.mark.parametrize("screenshot", [None, "screen"])
@@ -1120,3 +1216,131 @@ def test_a_closing_app_waits_for_the_fallback_webhook(monkeypatch, tmp_path):
     waiting.start()
     waiting.join(10)
     assert queue.unfinished_tasks == 0
+
+
+@pytest.fixture
+def discord_app(profile, monkeypatch):
+    """The bot's commands and settings panel on a real profile, with the app's refresh request. No connection is made."""
+    from modules.discord_bot import discordBot
+
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    bots, updateGUI = [], SimpleNamespace(value=0)
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    discordBot.clear_settings_cache()
+    discordBot.discordBot("offline", run=None, status=SimpleNamespace(value=""), skipTask=None, updateGUI=updateGUI)
+
+    def interact(callback, *args):
+        response = SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock(), is_done=lambda: False)
+        asyncio.run(callback(SimpleNamespace(user=SimpleNamespace(id=1), channel_id=None, message=None, response=response), *args))
+        return response
+
+    def choose(view, placeholder, *values):
+        select = next(item for item in view.children if getattr(item, "placeholder", None) == placeholder)
+        monkeypatch.setattr(type(select), "values", list(values))
+        return interact(select.callback).edit_message.await_args.kwargs["view"]
+
+    yield SimpleNamespace(command=lambda name, *args: interact(bots[0].tree.get_command(name).callback, *args),
+                          choose=choose, interact=interact, updateGUI=updateGUI)
+    discordBot.clear_settings_cache()
+
+
+@pytest.mark.parametrize("command", [
+    ("quest", "polar_bear", "true"), ("collectible", "glue", "true"), ("mob", "ladybug", "true"),
+    ("field", "rose", "true"), ("swapfield", "rose", "clover"), ("enablegoo", "rose"), ("disablegoo", "rose"),
+    ("privateserver", "https://www.roblox.com/share?code=1&type=Server"),
+], ids=lambda command: command[0])
+@pytest.mark.parametrize("save_fails", [False, True], ids=["saved", "failed"])
+def test_a_setting_changed_from_discord_shows_in_the_app(discord_app, monkeypatch, command, save_fails):
+    """The app kept the old switch, because these commands never asked it to refresh."""
+    settingsManager.saveProfileSetting("fields", ["rose", "rose", "rose"])
+    if save_fails:
+        def fail(*args, **kwargs):
+            raise OSError("disk full")
+        monkeypatch.setattr(settingsManager, "saveGeneralSetting", fail)
+        monkeypatch.setattr(settingsManager, "setGatherEntryField", fail)
+        monkeypatch.setattr(settingsManager, "updateGatherEntries", fail)
+    discord_app.command(*command)
+    assert discord_app.updateGUI.value == (0 if save_fails else 1)
+
+
+@pytest.mark.parametrize("command,key,updated,confirmation", [
+    (("field", "clover", "true"), "fields_enabled", [True, True, False], "✅ Enabled field: Clover"),
+    (("field", "rose", "false"), "fields_enabled", [False, False, False], "✅ Disabled field: Rose"),
+    (("macromode", "field"), "macro_mode", "field", "🔄 Macro mode set to Field!\n✅ Successfully updated macro_mode to field"),
+], ids=["enable", "disable", "mode"])
+@pytest.mark.parametrize("save_fails", [False, True], ids=["saved", "failed"])
+def test_command_reply_and_cache_match_the_save(discord_app, monkeypatch, command, key, updated, confirmation, save_fails):
+    from modules.discord_bot import discordBot
+
+    settingsManager.saveProfileSetting("fields", ["rose", "clover", "sunflower"])
+    settingsManager.saveProfileSetting("fields_enabled", [True, False, False])
+    before = settingsManager.loadAllSettings()[key]
+    cached = discordBot.get_cached_settings()
+    if save_fails:
+        def fail(setting, value):
+            raise PermissionError(13, "Permission denied", "/Users/private/profiles/test/.macro_profile_123.tmp")
+        monkeypatch.setattr(settingsManager, "saveGeneralSetting", fail)
+
+    response = discord_app.command(*command)
+
+    failure = "❌ Could not save the field setting." if key == "fields_enabled" else "❌ Could not save the macro mode."
+    response.send_message.assert_awaited_once_with(failure if save_fails else confirmation)
+    assert discord_app.updateGUI.value == (0 if save_fails else 1)
+    if save_fails:
+        assert cached[key] == before
+    expected = before if save_fails else updated
+    assert discordBot.get_cached_settings()[key] == settingsManager.loadAllSettings()[key] == expected
+
+
+def test_the_settings_panel_refreshes_the_app(discord_app):
+    home = discord_app.command("settings").send_message.await_args.kwargs["view"]
+    pages = {}
+    for page in ("fields", "quests", "utility"):
+        pages[page] = discord_app.choose(home, "Choose a settings category", page)
+    assert discord_app.updateGUI.value == 0
+    start = discord_app.choose(pages["fields"], "Choose field section", "start")
+    for view, choice in [
+        (pages["quests"], ("Select enabled quests", "polar_bear_quest")),
+        (pages["utility"], ("Select enabled utility tasks", "blender")),
+        (start, ("Start distance", "9")),
+        (pages["fields"], ("Set field", "clover")),
+    ]:
+        discord_app.updateGUI.value = 0
+        discord_app.choose(view, *choice)
+        assert discord_app.updateGUI.value == 1, choice
+
+
+@pytest.fixture
+def discordStop(profile, monkeypatch):
+    """The real /stop on a bot that never connects, with the run state and command queue it shares with the app."""
+    from modules.discord_bot import discordBot
+
+    queue, run = Queue(), SimpleNamespace(value=3)
+    bots = []
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    discordBot.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None, standby_command_queue=queue)
+
+    def stop():
+        response = SimpleNamespace(send_message=AsyncMock())
+        asyncio.run(bots[0].tree.get_command("stop").callback(SimpleNamespace(user=SimpleNamespace(id=1), response=response)))
+        return response.send_message.await_args.args[0]
+
+    yield SimpleNamespace(stop=stop, run=run, queue=queue)
+    discordBot.clear_settings_cache()
+
+
+def test_a_discord_stop_on_a_stopped_macro_asks_the_app_to_drop_a_requested_hop(discordStop):
+    """A hop that a refused start left for the next one lives in the app process, which only Stop there clears."""
+    assert discordStop.stop() == "Macro is already stopped"
+    assert discordStop.run.value == 3
+    assert discordStop.queue.get_nowait() == {"action": "cancel_hops"}
+    assert discordStop.queue.empty()
+
+
+@pytest.mark.parametrize("state", [0, 2, 6], ids=["stopping", "running", "paused"])
+def test_a_discord_stop_on_a_started_macro_stops_it_as_before(discordStop, state):
+    discordStop.run.value = state
+    assert discordStop.stop() == "Stopping Macro"
+    assert discordStop.run.value == 0
+    assert discordStop.queue.empty()

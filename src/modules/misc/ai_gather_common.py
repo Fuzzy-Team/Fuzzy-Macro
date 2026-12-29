@@ -963,7 +963,7 @@ def update_detection_fps(runtime, elapsed):
 
 def load_coreml_model(model_path, compiled_output_name="var_1445"):
     if ct is None:
-        raise RuntimeError("Core ML needs macOS 12.3 or later.")
+        raise RuntimeError("Core ML needs an Apple Silicon Mac on macOS 12.3 or later.")
     return CoreMLModel(model_path), "image", compiled_output_name
 
 
@@ -1684,6 +1684,9 @@ def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None):
     finally:
         for key in reversed(keys):
             keyboard.keyUp(key, False)
+    # tileWait takes off a 1/8 stud head start, which isn't progress when the move never started.
+    if not finished and keyboard.walkLeft >= tiles * 4 - 1 / 8:
+        return 0.0, True
     # Stop can arrive on the final sleep or while releasing the keys.
     return tiles - keyboard.walkLeft / 4, not finished or is_stopped()
 
@@ -1924,7 +1927,7 @@ def require_vision_deps():
 
 def require_coreml_or_raise():
     if ct is None:
-        raise RuntimeError("CoreML AI gathering needs macOS 12.3 or later.")
+        raise RuntimeError("CoreML AI gathering needs an Apple Silicon Mac on macOS 12.3 or later.")
     return ct
 
 
@@ -2235,7 +2238,7 @@ def initialise_token_runtime(viewport, capture_backend, tag, debug_log_fn, annot
         (MODEL_DIR / "token_detection_standard.onnx", "opencv_onnx", LABELS_TOKENS, "Standard", INPUT_WIDTH, INPUT_HEIGHT),
     ]
     if not coreml_ok:
-        standard_candidates.reverse()
+        standard_candidates = standard_candidates[1:]  # a leftover Core ML model must not stop the ONNX download
     download_names = ["token_detection_standard.onnx"] + (["token_detection_standard.mlmodelc"] if coreml_ok else [])
     token_candidates, detail = existing_models(tag, standard_candidates, download_names)
     if not token_candidates:
@@ -2247,7 +2250,7 @@ def initialise_token_runtime(viewport, capture_backend, tag, debug_log_fn, annot
     if token_model_kind == "coreml":
         require_coreml_or_raise()
 
-    sprinkler_path, sprinkler_model_kind = resolve_sprinkler_model(tag=tag, download=False)
+    sprinkler_path, sprinkler_model_kind = resolve_sprinkler_model(tag=tag)
 
     capture = build_capture(viewport, capture_backend)
     token_crop_info = token_crop_for_capture(capture)

@@ -236,3 +236,58 @@ def test_a_failed_start_honey_check_does_not_stop_the_conversion(statisticsFile,
     saved = HourlyReport()
     saved.loadHourlyReportData()
     assert saved.hourlyReportStats["start_honey"] == report.hourlyReportStats["start_honey"]
+
+
+@pytest.mark.parametrize("stat", statistics.DURATIONS)
+def test_report_durations_leave_out_pauses_like_the_statistics(statisticsFile, monkeypatch, stat):
+    """A 30 minute pause in the middle of a pattern used to be 30 more minutes of gathering in the reports."""
+    now = statistics.time.monotonic()
+    monkeypatch.setattr(statistics, "pauses_since", lambda start: [(now - 2000, now - 200)])
+    report = HourlyReport()
+    report.addHourlyStat(stat, 2100, save=False)
+    statistics.flush()
+    assert report.hourlyReportStats[stat] == pytest.approx(300, abs=2)
+    assert report.sessionReportStats[stat] == report.hourlyReportStats[stat]
+    assert json.loads(statisticsFile.read_text())["session"]["totals"][stat] == report.hourlyReportStats[stat]
+
+
+def test_a_convert_inside_a_planter_trip_is_counted_once_in_the_report(statisticsFile, monkeypatch):
+    monkeypatch.setattr(statistics, "pauses_since", lambda start: [])
+    report = HourlyReport()
+    report.addHourlyStat("converting_time", 50, save=False)
+    report.addHourlyStat("misc_time", 600, save=False)
+    report.addHourlyStat("bug_run_time", 500, save=False)  # all of it is counted already
+    assert report.hourlyReportStats["converting_time"] == 50
+    assert report.hourlyReportStats["misc_time"] == pytest.approx(550, abs=1)
+    assert report.hourlyReportStats["bug_run_time"] == pytest.approx(0, abs=1)
+
+
+def test_durations_that_follow_each_other_are_each_added_once(statisticsFile, monkeypatch):
+    now = [statistics.time.monotonic()]
+    monkeypatch.setattr(statistics.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(statistics, "pauses_since", lambda start: [])
+    report = HourlyReport()
+    for _ in range(3):
+        now[0] += 2
+        report.addHourlyStat("converting_time", 2, save=False)
+    assert report.hourlyReportStats["converting_time"] == pytest.approx(6, abs=0.1)
+
+
+def test_report_stats_without_a_pause_are_added_as_they_are(statisticsFile, monkeypatch):
+    monkeypatch.setattr(statistics, "pauses_since", lambda start: [])
+    report = HourlyReport()
+    report.addHourlyStat("gathering_time", 60, save=False)
+    report.addHourlyStat("bosses", 2, save=False)
+    report.addHourlyStat("vic_defeats", 1, save=False)
+    report.addHourlyStat("honey_per_min", 5000, save=False)
+    for stats in (report.hourlyReportStats, report.sessionReportStats):
+        assert (stats["gathering_time"], stats["bosses"], stats["vic_defeats"], stats["honey_per_min"]) == (60, 2, 1, [5000])
+
+
+def test_report_durations_are_kept_when_the_statistics_fail(statisticsFile, monkeypatch):
+    def fail(start):
+        raise OSError("no clock")
+    monkeypatch.setattr(statistics, "pauses_since", fail)
+    report = HourlyReport()
+    report.addHourlyStat("gathering_time", 60, save=False)
+    assert report.hourlyReportStats["gathering_time"] == 60

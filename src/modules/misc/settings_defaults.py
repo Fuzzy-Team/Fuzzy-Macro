@@ -88,6 +88,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'ladybug_fields': ['strawberry', 'mushroom', 'clover'],
  'rhinobeetle_fields': ['clover', 'blue flower', 'bamboo', 'pineapple'],
  'mantis_fields': ['pineapple', 'pine tree'],
+ 'bug_run_ai_loot': True,
  'ladybug_loot': True,
  'ladybug_min_kill_interval': 0,
  'rhinobeetle_loot': True,
@@ -172,6 +173,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'pine_tap_duration_mult': 1.0,
  'tad_alt_sync_enabled': False,
  'tad_alt_1_enabled': False,
+ 'alt_material_webhook_id': '',
  'tad_alt_1_webhook': '',
  'tad_alt_2_enabled': False,
  'tad_alt_2_webhook': '',
@@ -333,12 +335,12 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'auto_degradation_weight': 1.0,
  'auto_upkeep_nectars': 5,
  'auto_preset': 'blue',
- 'auto_priority_0_nectar': 'comforting',
- 'auto_priority_1_nectar': 'motivating',
+ 'auto_priority_0_nectar': 'motivating',
+ 'auto_priority_1_nectar': 'comforting',
  'auto_priority_2_nectar': 'satisfying',
  'auto_priority_3_nectar': 'refreshing',
  'auto_priority_4_nectar': 'invigorating',
- 'auto_priority_0_min': 70,
+ 'auto_priority_0_min': 80,
  'auto_priority_1_min': 80,
  'auto_priority_2_min': 80,
  'auto_priority_3_min': 80,
@@ -534,6 +536,7 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'inactive_honey_reset': True,
  'inactive_honey_timeout': 30,
  'full_bag_timeout': 0,
+ 'blocked_walk_check': False,
  'pause_when_unfocused': False,
  'pause_when_unfocused_limit': 10,
  'cannon_hive_resync_attempts': 0,
@@ -621,6 +624,7 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'start_keybind': 'F1',
  'stop_keybind': 'F3',
  'pause_keybind': 'F2',
+ 'alt_material_keybind': '',
  'hotbar_buff_start_keybind': 'F4',
  'autoclicker_keybind': '',
  'auto_gifted_basic_bee_start_keybind': '',
@@ -691,10 +695,14 @@ for _slot in range(1, 8):
         f"hotbar{_slot}_buff_conditions": [],
         f"hotbar{_slot}_activity_timers": {},
         f"hotbar{_slot}_from_inventory": False,
+        f"hotbar{_slot}_daily_limit": 0,
+        f"hotbar_buff_tool_slot{_slot}_item": "none",
         f"hotbar_buff_tool_slot{_slot}_enabled": False,
         f"hotbar_buff_tool_slot{_slot}_use_every_value": 30,
         f"hotbar_buff_tool_slot{_slot}_use_every_format": "secs",
         f"hotbar_buff_tool_slot{_slot}_delay": 0,
+        f"hotbar_buff_tool_slot{_slot}_presses": 2,
+        f"hotbar_buff_tool_slot{_slot}_gap_ms": 400,
         f"hotbar_buff_tool_slot{_slot}_buff_conditions": [],
     })
 
@@ -941,8 +949,16 @@ AI_TOKEN_ORDERS = {
 }
 
 
+def hotbar_slot_for(settings, item):
+    """The hotbar slot (1-7) the user set this item in on the Hotbar tab, or 0 if there is none."""
+    for slot in range(1, 8):
+        if settings.get(f"hotbar{slot}_item") == str(item).lower() and not settings.get(f"hotbar{slot}_from_inventory"):
+            return slot
+    return 0
+
+
 def glitter_slot(settings, key="glitter_slot"):
-    """Glitter's hotbar slot (1-7), or 0 to find Glitter in the inventory."""
+    """Glitter's hotbar slot (1-7), or 0 for the hotbar slot Glitter is set in, else the inventory."""
     try:
         slot = int(settings.get(key, 1))
     except (TypeError, ValueError):
