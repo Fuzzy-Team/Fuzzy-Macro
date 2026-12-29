@@ -10,6 +10,7 @@ import threading
 import time
 
 import cv2
+import numpy as np
 from PIL import Image
 
 from modules import bitmap_matcher
@@ -44,6 +45,8 @@ ICON_FILES = {
 READ_SECONDS = 1.0
 MISSES_TO_END = 2  # one missed read doesn't end a buff
 HOLD_SECONDS = 10  # after the bar has been unreadable this long, the old times can't be trusted
+STAR_RED = np.array((0, 52, 255))  # BGR, the Scorching Star's own red
+STAR_PIXELS = 50  # at 1x. Its tile has about 100 to 135; X-Flame, the nearest, has about 6
 
 
 class Unreadable(Exception):
@@ -116,6 +119,8 @@ class BoostReader:
         return found
 
     def _find(self, screen, key):
+        if key == "scorching_star":
+            return self._findStar(screen)
         if key in TILE_FILL_COLORS:
             return self.detector.findFillTile(screen, key)
         scale = self.robloxWindow.multi
@@ -128,6 +133,17 @@ class BoostReader:
         if rect and key == "balloon_aura" and self.detector.balloonAuraShare(screen, rect[0] + rect[2] // 2) < 0.04:
             return None
         return rect
+
+    def _findStar(self, screen):
+        """The Scorching Star's tile as (x, y, w, h), or None. The star is in the upper part of its tile,
+        above where the reports' colour search looks."""
+        scale = self.robloxWindow.multi
+        width = BUFF_TILE_WIDTH * scale
+        red = np.abs(screen[4 * scale:34 * scale].astype(int) - STAR_RED).max(axis=2) <= 30
+        for left in range(0, screen.shape[1] - width + 1, width):
+            if red[:, left:left + width].sum() >= STAR_PIXELS * scale * scale:
+                return (left, 4 * scale, width, 30 * scale)
+        return None
 
     def _hasSmoothie(self, screen):
         image = Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGR2RGBA))

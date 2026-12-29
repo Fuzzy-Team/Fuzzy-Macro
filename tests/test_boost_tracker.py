@@ -423,3 +423,22 @@ def test_a_buff_missed_on_the_last_read_is_not_listed_as_up():
     assert times.listed(1) == []
     times.update({"balloon_aura": 3}, 2)
     assert seconds(times, 2) == {"balloon_aura": 2}
+
+
+def gameTile(name):
+    """A buff tile cut from a 1x Windows recording of the game."""
+    return reader(1).read(barWith(cv2.imread(str(TESTS / f"boost-tile-{name}.png")), 1))
+
+
+def test_a_scorching_star_from_the_game_is_found():
+    assert "scorching_star" in gameTile("scorching-star")
+
+
+def test_x_flame_is_not_taken_for_a_scorching_star():
+    assert "scorching_star" not in gameTile("x-flame")
+
+
+def test_a_single_balloon_aura_from_the_game_reads_one_stack():
+    strip = np.zeros((45, 38, 3), np.uint8)
+    strip[4:42] = cv2.imread(str(TESTS / "boost-tile-balloon-aura-single.png"))
+    assert reader(1).haste.readStackCount(strip, 0, unmarked=1) == 1
