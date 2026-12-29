@@ -33,7 +33,7 @@ function boostRow(buff) {
   const row = document.createElement("li");
   row.className = "boost-row";
   const icon = document.createElement("img");
-  icon.src = buff.icon || boostIcons[buff.key];
+  icon.src = boostIcons[buff.key];
   icon.alt = "";
   const name = document.createElement("span");
   name.className = "boost-name";

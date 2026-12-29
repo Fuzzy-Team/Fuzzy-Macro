@@ -34,11 +34,11 @@ TRACKED_BUFFS = (
     ("balloon_aura", "Balloon Aura", True),
 )
 
-# Relative to src/. Precision has no icon picture, so its own tile from the buff bar is shown.
+# relative to src/
 ICON_FILES = {
     "super_smoothie": "webapp/assets/icons/super_smoothie.png",
     **{key: f"hourly_report/assets/{key}_buff.png"
-       for key in ("scorching_star", "popstar", "gummy_star", "focus", "bomb_combo", "balloon_aura")},
+       for key in ("precision", "scorching_star", "popstar", "gummy_star", "focus", "bomb_combo", "balloon_aura")},
 }
 
 READ_SECONDS = 1.0
@@ -88,7 +88,7 @@ class BoostReader:
         return cv2.cvtColor(self.detector.screenshotBuffArea(), cv2.COLOR_BGRA2BGR)
 
     def read(self, screen):
-        """{key: (stacks or None, tile image or None)} for the tracked buffs on this buff bar."""
+        """{key: stacks or None} for the tracked buffs on this buff bar."""
         scale = self.robloxWindow.multi
         if self.detector._stripScale(screen) != scale:
             raise Unreadable("Roblox is on a screen with a different scale from the main one.")
@@ -102,7 +102,7 @@ class BoostReader:
         for key, _, stacked in TRACKED_BUFFS:
             if key == "super_smoothie":
                 if self._hasSmoothie(screen):
-                    found[key] = (None, None)
+                    found[key] = None
                 continue
             rect = self._find(screen, key)
             if not rect:
@@ -110,8 +110,7 @@ class BoostReader:
             width = BUFF_TILE_WIDTH * scale
             left = int(rect[0] + rect[2] // 2) // width * width
             stacks = self.haste.readStackCount(screen, left) if stacked else None
-            tile = None if key in ICON_FILES else screen[-41 * scale:-3 * scale, left:left + width].copy()
-            found[key] = (stacks, tile)
+            found[key] = stacks
         return found
 
     def _find(self, screen, key):
@@ -148,13 +147,11 @@ class BoostTimes:
         if found is None:
             return
         self._lastRead = now
-        for key, (stacks, tile) in found.items():
-            buff = self.active.setdefault(key, {"since": now, "stacks": None, "tile": None})
+        for key, stacks in found.items():
+            buff = self.active.setdefault(key, {"since": now, "stacks": None})
             buff["misses"] = 0
             if stacks is not None:
                 buff["stacks"] = stacks
-            if tile is not None:
-                buff["tile"] = tile
         for key in [key for key in self.active if key not in found]:
             self.active[key]["misses"] += 1
             if self.active[key]["misses"] >= MISSES_TO_END:
@@ -166,13 +163,8 @@ class BoostTimes:
             buff = self.active.get(key)
             if not buff:
                 continue
-            entry = {"key": key, "name": name, "stacked": stacked, "stacks": buff["stacks"],
-                     "seconds": int(now - buff["since"])}
-            if buff["tile"] is not None:
-                ok, png = cv2.imencode(".png", buff["tile"])
-                if ok:
-                    entry["icon"] = dataUrl(png.tobytes())
-            buffs.append(entry)
+            buffs.append({"key": key, "name": name, "stacked": stacked, "stacks": buff["stacks"],
+                          "seconds": int(now - buff["since"])})
         return buffs
 
 

@@ -30,17 +30,13 @@ def capture(name, scale=2):
     return image if scale == 2 else cv2.resize(image, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
 
 
-def stacks(found):
-    return {key: count for key, (count, _) in found.items()}
-
-
 @pytest.mark.parametrize("name, expected", [
     ("buff-bar-retina", {"popstar": None, "focus": 10, "bomb_combo": 10, "balloon_aura": 6}),
     ("buff-bar-beesmas-retina", {"popstar": None, "focus": 10, "bomb_combo": 10}),
     ("buff-bar-puppy-retina", {"focus": 10, "bomb_combo": 8, "balloon_aura": 2}),
 ])
 def test_saved_buff_bars(name, expected):
-    assert stacks(reader().read(capture(name))) == expected
+    assert reader().read(capture(name)) == expected
 
 
 def barWith(tile, scale):
@@ -60,17 +56,16 @@ def test_colour_buffs(key, bgr, scale):
     tile[10:] = bgr
     tile[14:24, 12:26] = (255, 255, 255)
     found = reader(scale).read(barWith(tile, scale))
-    assert key in found and found[key] == (None, None)
+    assert key in found and found[key] is None
 
 
 @pytest.mark.parametrize("scale", [1, 2])
-def test_precision_is_found_with_its_own_tile(scale):
+def test_precision_is_found_by_its_colour(scale):
     """No saved capture has Precision; its fill is the colour of the repo's Precision crops."""
     strip = cv2.imread("images/buffs/precision_10x.png")
     tile = np.zeros((38, 38, 3), np.uint8)
     tile[:] = strip[18, 1]
-    count, image = reader(scale).read(barWith(tile, scale))["precision"]
-    assert image.shape == (38 * scale, 38 * scale, 3)
+    assert "precision" in reader(scale).read(barWith(tile, scale))
 
 
 def test_precision_stacks_are_read_by_the_digit_reader():
@@ -80,7 +75,7 @@ def test_precision_stacks_are_read_by_the_digit_reader():
                  if (np.abs(bar[-12:-10, left + 8:left + 20].astype(int) - (6, 255, 34)).max(axis=2) <= 10).all())
     tile = bar[-82:-6, focus:focus + 76]
     tile[np.abs(tile.astype(int) - 243).max(axis=2) > 1] = cv2.imread("images/buffs/precision_10x.png")[18, 1]
-    assert stacks(reader().read(bar))["precision"] == 10
+    assert reader().read(bar)["precision"] == 10
 
 
 def test_super_smoothie_uses_the_speed_readers_bitmap():
@@ -117,41 +112,41 @@ def seconds(times, now):
 def test_time_starts_when_a_buff_appears_and_ends_when_it_goes():
     times = BoostTimes()
     times.update({}, 0)
-    times.update({"focus": (3, None)}, 1)
-    times.update({"focus": (None, None)}, 5)
+    times.update({"focus": 3}, 1)
+    times.update({"focus": None}, 5)
     assert seconds(times, 5) == {"focus": 4}
     assert times.listed(5)[0]["stacks"] == 3  # an unsettled count keeps the last one read
     times.update({}, 6)
     times.update({}, 7)
     assert seconds(times, 7) == {}
-    times.update({"focus": (1, None)}, 8)
+    times.update({"focus": 1}, 8)
     assert seconds(times, 9) == {"focus": 1}
 
 
 def test_one_missed_read_does_not_reset_the_time():
     times = BoostTimes()
-    times.update({"popstar": (None, None)}, 0)
+    times.update({"popstar": None}, 0)
     times.update({}, 1)
-    times.update({"popstar": (None, None)}, 2)
+    times.update({"popstar": None}, 2)
     times.update({}, 3)
     assert seconds(times, 3) == {"popstar": 3}
 
 
 def test_a_long_unreadable_stretch_forgets_the_old_time():
     times = BoostTimes()
-    times.update({"popstar": (None, None)}, 0)
+    times.update({"popstar": None}, 0)
     times.update(None, 5)
-    times.update({"popstar": (None, None)}, 8)
+    times.update({"popstar": None}, 8)
     assert seconds(times, 8) == {"popstar": 8}
     for now in range(9, 30):
         times.update(None, now)
-    times.update({"popstar": (None, None)}, 30)
+    times.update({"popstar": None}, 30)
     assert seconds(times, 30) == {"popstar": 0}
 
 
 class FakeReader:
     def __init__(self):
-        self.result = {"focus": (4, None)}
+        self.result = {"focus": 4}
 
     def current(self):
         return True
@@ -197,9 +192,9 @@ def test_stop_ends_the_thread_and_a_late_read_changes_nothing():
     assert tracker.status() == {"running": False, "state": "off", "reason": "", "buffs": []}
 
 
-def test_every_tracked_buff_but_precision_has_an_icon():
+def test_every_tracked_buff_has_an_icon():
     icons = boostTracker.iconData()
-    assert set(icons) == {key for key, _, _ in boostTracker.TRACKED_BUFFS} - {"precision"}
+    assert set(icons) == {key for key, _, _ in boostTracker.TRACKED_BUFFS}
 
 
 @pytest.mark.parametrize("macroStarts", [True, False])
@@ -261,7 +256,7 @@ def test_a_windowed_roblox_is_read_below_its_title_bar(monkeypatch, titleBar):
     window = boostTracker.RobloxWindowBounds()
     window.multi, window.isRetina, window.display_type, window.yOffset = 2, True, "retina", 21
     subject = BoostReader(window)
-    assert stacks(subject.read(subject.capture()))["bomb_combo"] == 8
+    assert subject.read(subject.capture())["bomb_combo"] == 8
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Accessibility is macOS only")
