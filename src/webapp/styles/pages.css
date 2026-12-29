@@ -1092,6 +1092,20 @@
   stroke-width: 2;
 }
 
+/* the pad sits beside both the direction and the distance, so its height leaves no gap between them */
+:root:not(.narrow) .pad-group {
+  position: relative;
+  box-sizing: border-box;
+  min-height: 7.8rem;
+  padding-right: 9rem;
+}
+
+:root:not(.narrow) .pad-group .choice-pad {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
 [data-start-name],
 [data-start-flowers] {
   display: block;

@@ -393,7 +393,7 @@ function buildStandardContainer(parentElement, title, desc, settings) {
 function settingRowHTML(e, i) {
   if (e.subSettings) {
     const { subSettings, ...setting } = e;
-    return `<div class="sub-group">${settingRowHTML(setting, i)}${subSettings.map((group) =>
+    return `<div class="sub-group${e.type.choices === "pad" ? " pad-group" : ""}">${settingRowHTML(setting, i)}${subSettings.map((group) =>
       subSettingsHTML(group.conditions, group.settings.map(settingRowHTML).join(""))).join("")}</div>`;
   }
   const type = fitsButtons(e.type) ? { ...e.type, choices: "buttons", label: e.title } : e.type;
@@ -421,7 +421,7 @@ function settingRowHTML(e, i) {
   //if the control is a standalone button, vertically center the left text block
   const isSingleButton = e.type.name === "button";
   const isMultiCheck = e.type.name === "multicheck" || type.choices === "cards";
-  const alignItems = isSingleButton || type.choices === "pad" ? "center" : "flex-start";
+  const alignItems = isSingleButton ? "center" : "flex-start";
   const leftDivStyle = isSingleButton ? "display:flex; flex-direction:column; justify-content:center;" : "";
   const formDirection = isMultiCheck ? "column" : "row";
   const formPaddingRight = isMultiCheck ? "0" : inputPadding[e.type.name];
