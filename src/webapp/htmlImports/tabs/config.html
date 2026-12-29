@@ -71,6 +71,7 @@
         settingTextbox("convert_wait", "Wait X secs after converting", "Wait for X seconds after converting before moving. Useful for converting the last amount of pollen", "int", 3, saveGeneralTriggerFunction),
         settingTextbox("max_convert_time", "Max Convert Time (Mins)", "If the macro has been converting for over X minutes, it will trigger the timeout behavior.", "int", 2, saveGeneralTriggerFunction),
         settingDropdown("convert_timeout_behavior", "Timeout Behavior", "Choose whether to move on to the next task or rejoin the game when the convert timeout is reached.", ["Move On", "Rejoin"], saveGeneralTriggerFunction),
+        settingCheckbox("convert_exact_honey", "Exact Balloon Honey", "Show the honey made from the balloon as the full number in the Discord message, like 41,554,000,000 instead of 41.554B", saveGeneralTriggerFunction),
       ]);
 
       buildStandardContainer(parentBSS, "AI Models", "", [
