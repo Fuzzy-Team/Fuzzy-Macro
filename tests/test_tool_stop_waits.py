@@ -1450,6 +1450,25 @@ def signInMacro(status, logQueue, updateGUI, run, skipTask, presence, discordMes
               signInPending, playerListQueue)
 
 
+def test_the_bot_is_told_while_a_tool_runs(appLoop, monkeypatch):
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    running, seen = [True], []
+    appLoop.gui.isAnyToolRunning.side_effect = lambda: running[0]
+
+    def finished(run, macroStarted):
+        frame_ = sys._getframe()
+        while "remoteState" not in frame_.f_locals:
+            frame_ = frame_.f_back
+        shared = frame_.f_locals["remoteState"].toolRunning
+        if not seen or seen[-1] != shared:
+            seen.append(shared)
+        if shared:
+            running[0] = False
+        return seen == [False, True, False]
+
+    appLoop.runUntil(finished)
+
+
 def test_a_pending_sign_in_is_shared_with_the_discord_bot(appLoop):
     """The sign-in wait is the macro process's; /status shows it while the macro runs."""
     seen = {}

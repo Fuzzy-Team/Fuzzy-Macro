@@ -208,6 +208,7 @@ def runApp(macroTarget):
     remoteState.at = 0.0
     remoteState.waitingTool = False
     remoteState.signInPending = False
+    remoteState.toolRunning = False
     pin_requests = manager.StreamPin()
     start_keyboard_listener_fn = watch_for_hotkeys(run)
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
@@ -820,6 +821,7 @@ def runApp(macroTarget):
         run.value = 1
     claimedToolStarts = False  # set while a start pass holds the tools' input
     signInPendingShared = False  # the last sign-in wait copied into remoteState for /status
+    toolRunningShared = False  # the same for a tool, which /players must not press Esc under
 
     while True:
         if claimedToolStarts:
@@ -836,6 +838,10 @@ def runApp(macroTarget):
         if pending != signInPendingShared:
             signInPendingShared = pending
             remoteState.signInPending = pending
+        toolRunning = bool(gui.isAnyToolRunning())
+        if toolRunning != toolRunningShared:
+            toolRunningShared = toolRunning
+            remoteState.toolRunning = toolRunning
         processStandbyCommands()
         standby_active = standbyState.active
 
