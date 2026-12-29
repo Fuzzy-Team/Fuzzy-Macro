@@ -57,6 +57,9 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
         def checkAndReloadSettings(self):
             return False
 
+        def onlyBeesmasQuests(self, _giver):
+            return False
+
         def clear_task_status(self):
             pass
 
@@ -81,6 +84,9 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
                 return task_hooks["gather"](self, field, skip_task, clock, calls)
             clock[0] += 600.0
             return True
+
+        def stingerHuntOn(self):
+            return self.setdat["stinger_hunt"]
 
         def stingerHuntDue(self):
             return self.setdat["stinger_hunt"] and self.night
@@ -409,25 +415,21 @@ def test_a_hop_joins_before_anything_looks_at_the_game(monkeypatch):
     # With Fuzzy Display on and no game open, reading the screen raises and the hop never starts.
     import modules.macro as real_macro_module
 
-    def hop(name):
-        def run_hop(self):
-            hopped.append(name)
-            raise _StopAfterPasses()
-        run_hop.__name__ = name
-        return run_hop
+    def nightHop(self):
+        hopped.append("nightHop")
+        raise _StopAfterPasses()
 
     hopped = []
-    for mode, name in (("night", "nightHop"), ("vic", "viciousHop")):
-        run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(
-            monkeypatch, {**_booster_settings(), "macro_mode": mode}, {})
-        monkeypatch.setattr(real_macro_module.macro, name, hop(name), raising=False)
-        monkeypatch.setattr(real_macro_module.macro, "clearBlockingPopups",
-                            mock.Mock(side_effect=RuntimeError("no verified game area")))
-        try:
-            macro_loop._run_macro(status, None, update_gui, run, skip_task)
-        except _StopAfterPasses:
-            pass
-    assert hopped == ["nightHop", "viciousHop"]
+    run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(
+        monkeypatch, {**_booster_settings(), "macro_mode": "night"}, {})
+    monkeypatch.setattr(real_macro_module.macro, "nightHop", nightHop, raising=False)
+    monkeypatch.setattr(real_macro_module.macro, "clearBlockingPopups",
+                        mock.Mock(side_effect=RuntimeError("no verified game area")))
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+    except _StopAfterPasses:
+        pass
+    assert hopped == ["nightHop"]
 
 
 def test_players_requests_wait_for_the_task_and_survive_a_finditem_and_startup(monkeypatch):

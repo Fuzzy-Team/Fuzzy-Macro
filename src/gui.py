@@ -1,5 +1,5 @@
 import eel
-from modules.gather_session import PATTERN_FIELDS
+from modules.gather_session import PATTERN_FIELDS, unused_pattern_settings
 from modules.misc.settings_defaults import PATTERN_SCRIPTS
 import gevent
 import gevent.lock
@@ -35,6 +35,7 @@ from modules.submacros.alarms import AlarmClock
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 import modules.controls.keyboard as keyboardModule
+from modules.macro.hotbar import isSprinklerSlot
 from modules.reports import pattern_trips
 from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.screen.robloxWindow import RobloxWindowBounds
@@ -151,14 +152,37 @@ def _clear_tool_presence(presence_key=None):
         pass
 
 
-def _send_tool_webhook(title, desc, color="light blue", ss=None, image_path=None, route_category=None):
+def _send_tool_webhook(title, desc, color="light blue", ss=None, image_path=None, route_category=None, extra=None):
     if _tool_logger is None:
         return
     _refresh_tool_logger_settings()
     try:
-        _tool_logger.webhook(title, desc, color, ss, imagePath=image_path, route_category=route_category)
+        _tool_logger.webhook(title, desc, color, ss, imagePath=image_path, route_category=route_category, extra=extra)
     except Exception:
         pass
+
+
+def _discord_can_ask(title, desc):
+    """Whether the bot will post this question to Discord instead of opening a local dialog.
+    discord.py 2.x prefix mode keeps the local dialog; discord.py 1.x takes fuzz!bee answers."""
+    _refresh_tool_logger_settings()
+    if _tool_logger is None:
+        return False
+    try:
+        settings = settingsManager.loadAllSettings()
+    except Exception:
+        settings = {}
+    style = settings.get("discord_command_style")
+    try:
+        from modules.discord_bot import legacyCommands
+        uses_prefix = legacyCommands.uses_prefix(style)
+        is_legacy = legacyCommands.IS_LEGACY
+    except ImportError:
+        uses_prefix = str(style or "").strip().lower() == "prefix"
+        is_legacy = False
+    if uses_prefix and not is_legacy:
+        return False
+    return bool(_tool_logger.bot_text_route(title, desc, "default"))
 
 
 def _handle_auto_gifted_basic_bee_event(event_name, payload=None):
@@ -166,6 +190,15 @@ def _handle_auto_gifted_basic_bee_event(event_name, payload=None):
         _set_tool_presence("tool_auto_gifted_basic_bee")
         _send_tool_webhook("Tool Started", "Auto Gifted Basic Bee started.", "purple")
         return
+
+    if event_name == "question":
+        # True tells the tool that Discord is asking, so it waits for a button instead of opening a dialog.
+        title, desc = "Auto Gifted Basic Bee", f"{payload['detected']}\nPress **Keep the bee** to keep it and stop, or **Reroll** to continue rerolling."
+        if not _discord_can_ask(title, desc):
+            return False
+        # route_category="default": the question's text must not pick the channel
+        _send_tool_webhook(title, desc, "purple", route_category="default", extra={"_beePrompt": payload["prompt_id"]})
+        return True
 
     if event_name != "finished":
         return
@@ -595,7 +628,7 @@ class HotbarBuffRunner:
                 for slot in range(1, 8):
                     if self._stop_event.is_set() or self._paused_at is not None:
                         break
-                    if not settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False):
+                    if not settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False) or isSprinklerSlot(settings, slot):
                         continue
                     enabled_count += 1
 
@@ -623,6 +656,8 @@ class HotbarBuffRunner:
                     for index in range(count):
                         if self._stop_event.is_set() or self._paused_at is not None:
                             break
+                        if isSprinklerSlot(settingsManager.loadAllSettings(), slot):
+                            break # the sprinkler was moved here since the settings were read
                         sent = []
                         send = lambda: sent.append(keyboardModule.keyboard.pagPress(str(slot), allowed=self._can_press)) or sent[0]
                         if not hotbar_limit.press(settings, slot, send) or not sent[0]:
@@ -691,12 +726,13 @@ def hotbarChatKey(name):
     _hotbar_buff_runner.input.key(name)
 
 
-def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None):
+def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None, bee_command=None):
     global _tool_logger, _tool_status, _tool_presence
     _tool_logger = logger
     _tool_status = status
     _tool_presence = presence
     _ssa_roller_runner.command = ssa_command
+    _auto_gifted_basic_bee_runner.command = bee_command
 
 
 _report_stream = None
@@ -705,6 +741,13 @@ _report_stream = None
 def configureInteractiveReport(stream):
     global _report_stream
     _report_stream = stream
+
+
+@eel.expose
+def getSessionSummary():
+    """The Home page's figures for the last session the macro ran."""
+    from modules.reports.interactive import sessionSummary
+    return sessionSummary()
 
 
 @eel.expose
@@ -875,6 +918,13 @@ def getPatterns():
             # an imported .ahk pattern sits beside the .py it was converted to
             if ext.lower() == ".ahk" and root.lower() in python_patterns:
                 continue
+            unused = []
+            if ext.lower() == ".py":
+                try:
+                    with open(os.path.join(patterns_dir, x), encoding="utf-8") as pattern_file:
+                        unused = unused_pattern_settings(pattern_file.read())
+                except (OSError, ValueError):
+                    pass
             patterns.append(
                 {
                     "name": root,
@@ -882,6 +932,7 @@ def getPatterns():
                     "value": root,
                     "type": ext.lstrip(".").lower(),
                     "supported_fields": sorted(PATTERN_FIELDS[root.lower()]) if root.lower() in PATTERN_FIELDS else None,
+                    "unused_settings": unused,
                 }
             )
         scripts = {pattern["name"]: pattern for pattern in patterns}
@@ -1104,6 +1155,14 @@ def getPlanterDrops():
 @eel.expose
 def getPlanterDropPlanters():
     return planterBonusLoot.dropPlanters()
+
+@eel.expose
+def getDropCooldowns():
+    return planterBonusLoot.dropCooldowns()
+
+@eel.expose
+def setDropCooldowns(daysLeft):
+    planterBonusLoot.setDropCooldowns(daysLeft)
 
 @eel.expose
 def clearAutoPlanters():
@@ -1871,6 +1930,7 @@ eel.expose(settingsManager.saveGatherEntry)
 eel.expose(settingsManager.setGatherEntryField)
 eel.expose(settingsManager.addGatherEntry)
 eel.expose(settingsManager.removeGatherEntry)
+eel.expose(settingsManager.moveGatherEntry)
 eel.expose(settingsManager.loadSettings)
 eel.expose(settingsManager.loadAllSettings)
 eel.expose(settingsManager.applyMacroProfileChange)
@@ -2138,11 +2198,3 @@ def sendTadAltToField(number, field):
 def getTadAltStatus():
     """Last command batch sent to each alt. Alts can't report back, so this only says what was sent."""
     return tadAltSync.read_status()
-
-
-@eel.expose
-def getVicHopStats():
-    """Return the last completed session alongside lifetime Vic Hop totals."""
-    from modules.reports.vicious import rows, saved_stats
-    current, last, total = saved_stats()
-    return rows(last, total)

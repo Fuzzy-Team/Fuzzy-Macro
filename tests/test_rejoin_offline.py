@@ -45,6 +45,8 @@ def rejoining(monkeypatch, online, joins=None):
     macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
     macro._robloxHomeShowing.side_effect = lambda: not joins(now[0])
     macro._detectJoinError.return_value = macro._joinErrorFromDialog.return_value = None
+    macro._loadingCard = False
+    macro._queuePosition.return_value = None
     macro._finish_rejoin.side_effect = lambda result, **kwargs: result
     return macro, now
 

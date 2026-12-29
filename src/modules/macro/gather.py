@@ -16,6 +16,7 @@ from modules.gather_session import (
 from modules.quest_planning import BEESMAS_QUESTS, ai_pattern_for_field, quest_check_due, kill_objective_mob
 from modules.reports import pattern_trips
 from modules.screen import virtual_display
+from modules.screen.screenshot import mssScreenshot
 from modules.submacros import patternSync
 from modules.submacros.focus_pause import FocusPauseWatcher
 from modules.submacros.tadAltSync import field_alt_leave_reason, is_field_alt, main_field_for_alt
@@ -126,9 +127,10 @@ class GatherMixin:
 
     #place sprinklers by jumping up and down and placing them middair
     #fieldDimensions and startOffset (right, up tiles from the field center) spread sprinklers that place more than one
-    #across the field. Without them, or with the spread_sprinklers setting off, they are all placed where the player stands
+    #across the field. Without them, or with spread off, they are all placed where the player stands
     #sprinklerOffset (right, up tiles) is the field's sprinkler offset, already included in startOffset. It shifts the spread
-    def placeSprinkler(self, fieldDimensions=None, startOffset=(0, 0), sprinklerOffset=(0, 0)):
+    #spread and spacing are the field's spread_sprinklers and sprinkler_spacing settings
+    def placeSprinkler(self, fieldDimensions=None, startOffset=(0, 0), sprinklerOffset=(0, 0), spread=True, spacing=0):
         sprinklerSlot = str(self.setdat['sprinkler_slot'])
         sprinklerType = str(self.setdat.get("sprinkler_type", "")).strip().lower()
         times = sprinklerCount.get(sprinklerType, 1)
@@ -136,10 +138,10 @@ class GatherMixin:
         self.placedSprinklerSpots = [(0.0, 0.0)]
         if is_stopped():
             return False
-        if times > 1 and fieldDimensions and self.setdat.get("spread_sprinklers", True):
+        if times > 1 and fieldDimensions and spread:
             base = (startOffset[0] - sprinklerOffset[0], startOffset[1] - sprinklerOffset[1])
             try:
-                spacing = max(0.0, float(self.setdat.get("sprinkler_spacing", 0) or 0))
+                spacing = max(0.0, float(spacing or 0))
             except (TypeError, ValueError):
                 spacing = 0.0
             if spacing > 0:
@@ -520,7 +522,8 @@ class GatherMixin:
                 #place sprinkler + check if in field. Sprinklers that place more than one are spread across the field
                 startTiles = (startRight*STUDS_PER_MS/STUDS_PER_TILE + sprinklerOffset[0], startUp*STUDS_PER_MS/STUDS_PER_TILE + sprinklerOffset[1])
                 self.gatherStartTiles = startTiles
-                if self.placeSprinkler(startLocationDimensions[normalized_field], startTiles, sprinklerOffset):
+                if self.placeSprinkler(startLocationDimensions[normalized_field], startTiles, sprinklerOffset,
+                                       fieldSetting.get("spread_sprinklers", True), fieldSetting.get("sprinkler_spacing", 0)):
                     landedInField = True
                     if walkCheck:
                         walkCheck.arrived()
@@ -865,6 +868,13 @@ class GatherMixin:
 
         #a gather that ignores the backpack limit ends once the bag has stayed full this long (0 never ends it)
         fullBag = HeldCondition(0 if altMode or isHiveHubField else self.setdat.get("full_bag_timeout", 0))
+        #one misread can show a full bag, so a gather can wait for it to stay at the limit
+        bagAtLimit = HeldCondition(self.setdat.get("full_bag_wait", 0))
+
+        def isBagAtLimit():
+            atLimit = self.getBackpack() >= fieldSetting["backpack"]
+            held = bagAtLimit.update(atLimit, time.monotonic())
+            return held or (atLimit and bagAtLimit.seconds <= 0)
         endedForBalloon = False
         endedForFullBag = False
         gatherStopped = False
@@ -1113,10 +1123,7 @@ class GatherMixin:
                     self.AFB(gatherInterrupt=True)
                     return
                 #check for gather interrupts
-                elif (
-                    self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "boost")
-                    and self.stingerHuntDue()
-                ):
+                elif self.stingerHuntDue():
                     #rely on task function in main to execute the stinger hunt
                     stopGather()
                     self.logger.webhook("Gathering: interrupted","Stinger Hunt","orange")
@@ -1184,7 +1191,7 @@ class GatherMixin:
                     keepGathering = False
                 elif not infiniteGather and not stopWhen and getGatherTime() > maxGatherTime:
                     if honeyWreathReturnEnabled and isHoneyWreathReady():
-                        backpackFull = self.getBackpack() >= fieldSetting["backpack"]
+                        backpackFull = isBagAtLimit()
                         # A slow or misread bag may never fill, so wait one more time limit at most and claim anyway
                         if backpackFull or getGatherTime() > maxGatherTime * 2:
                             self.logger.webhook(
@@ -1214,8 +1221,7 @@ class GatherMixin:
                         keepGathering = False
                     continue
                 else:
-                    backpack = self.getBackpack()
-                    if backpack >= fieldSetting["backpack"]:
+                    if isBagAtLimit():
                         if honeyWreathReturnEnabled and isHoneyWreathReady():
                             self.logger.webhook(
                                 "Gathering: Ended",
@@ -1314,7 +1320,23 @@ class GatherMixin:
                 self.canDetectNight = True
             if pathResult is False or is_stopped():
                 return False
+            #where the route ended, saved if the hive isn't found from here so the route can be corrected
+            try:
+                window = self.robloxWindow
+                walkEnd = mssScreenshot(window.mx, window.my, window.mw, window.mh, hide_notifications=True)
+            except Exception:
+                walkEnd = None
+
+            seenHive = False
+            def seesHive():
+                nonlocal seenHive
+                seenHive = bool(self.isBesideEImage("makehoney"))
+                return seenHive
+
             #find hive and convert
+            #a Pause or Stop can arrive while the screen is read, so deal with both before pressing a key
+            if self.checkPauseAndWait() or is_stopped():
+                return False
             try:
                 self.keyboard.keyDown("a")
                 st = time.time()
@@ -1326,7 +1348,7 @@ class GatherMixin:
                     wasPaused = paused_seconds() > pausedBefore
                     if wasPaused:
                         st += time.time() - checkStart
-                    if self.isBesideEImage("makehoney"):
+                    if seesHive():
                         break
                     if time.time() - st >= 10:
                         break
@@ -1340,7 +1362,36 @@ class GatherMixin:
             time.sleep(0.4)
             if is_stopped():
                 return False
-            if self.isBesideEImage("makehoney"):
+            backTowardsHive = "d" #the way to nudge after overrunning
+            atHive = self.isBesideEImage("makehoney")
+            #a prompt that was seen and overrun is nudged back to below, so only sweep on when there was none
+            missed = not (seenHive or atHive)
+            if missed:
+                if self.checkPauseAndWait() or is_stopped():
+                    return False
+                if walkEnd:
+                    try:
+                        walkEnd.save(settingsManager.getUserDataPath(f"missed_walk_home_{field}.png"))
+                    except Exception:
+                        terminal.exception("Could not save where the walk home ended")
+                self.logger.webhook("", "No hive to the left, sweeping back to the right", "orange", "screen")
+            walkEnd = None #a full screen image, so not held through the conversion
+            if missed:
+                if self.checkPauseAndWait() or is_stopped():
+                    return False
+                try:
+                    self.keyboard.keyDown("d")
+                    #the width of the six hive slots: enough from anywhere along them, or one slot short of the first
+                    #the walk itself doesn't look for a Skip or Reset, so ask on each tick like the sweep left does
+                    self.keyboard.tileWait(6 * self.hiveSlotTiles, until=lambda: self.raiseIfInterrupted() or seesHive())
+                finally:
+                    self.keyboard.keyUp("d")
+                time.sleep(0.4)
+                if is_stopped():
+                    return False
+                backTowardsHive = "a"
+                atHive = self.isBesideEImage("makehoney")
+            if atHive:
                 if walkCheck:
                     walkCheck.arrived()
                 if is_stopped():
@@ -1363,7 +1414,7 @@ class GatherMixin:
                     return False
                 if converted:
                     return True
-                self.keyboard.walk("d",0.1)
+                self.keyboard.walk(backTowardsHive,0.1)
                 time.sleep(0.2) #add a delay so that the E can popup
             if is_stopped():
                 return False

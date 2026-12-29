@@ -1,5 +1,6 @@
 import ast
 import copy
+import filecmp
 import os
 import shutil
 import json
@@ -43,6 +44,10 @@ from .settings_defaults import (
     FIELD_PATTERN_PRESETS_KEY,
     PATTERN_SCRIPTS,
 )
+
+# The same patterns as update.py's PATTERN_OVERWRITE_EXCEPTIONS. Importing that file here would load requests
+# before the app can say what is wrong with a damaged package.
+BUILT_IN_AI_PATTERNS = {"blooms_ai.py", "fuzzy_ai_gather.py", "red_ai_gather.py"}
 
 profileName = DEFAULT_CURRENT_PROFILE
 _macro_profile_store = None
@@ -281,7 +286,11 @@ def ensureUserFile(filename):
     return path
 
 def ensureDefaultPatterns():
-    """Copy shipped patterns missing from settings/patterns. Existing user files are never replaced."""
+    """Copy shipped patterns missing from settings/patterns.
+
+    The built-in AI patterns must match the modules they import, so an older copy of one is replaced,
+    as the updater does. Every other existing file is left alone.
+    """
     defaults_dir = os.path.join(getSettingsDir(), "defaults", "patterns")
     patterns_dir = getPatternsDir()
     if not os.path.isdir(defaults_dir):
@@ -290,9 +299,17 @@ def ensureDefaultPatterns():
     for filename in os.listdir(defaults_dir):
         if os.path.splitext(filename)[1].lower() not in (".py", ".ahk"):
             continue
+        source = os.path.join(defaults_dir, filename)
         target = os.path.join(patterns_dir, filename)
         if not os.path.exists(target):
-            shutil.copy2(os.path.join(defaults_dir, filename), target)
+            shutil.copy2(source, target)
+        elif filename in BUILT_IN_AI_PATTERNS and os.path.getmtime(source) > os.path.getmtime(target):
+            try:
+                if not filecmp.cmp(source, target, shallow=False):
+                    shutil.copy2(source, target + ".new") # a copy cut short must not replace the working one
+                    os.replace(target + ".new", target)
+            except OSError as e:
+                terminal.warn(f"Could not update the built-in pattern {filename}: {e}")
 
 def migrateProfilesToGeneralSettings():
     """Give each profile its own generalsettings.txt, copied from the old global one.
@@ -1062,25 +1079,53 @@ def addGatherEntry():
     _getMacroProfileStore().apply_changes(profileName, "profile", changes)
     return count
 
-def removeGatherEntry(index, current):
-    """Remove a gather-list entry. Refused if it is no longer in the current field or too few would be left.
-    Returns how many entries there are."""
+def _rearrangeGatherEntries(index, current, to=None, profile=None):
+    """Move a gather-list entry to another place, or remove it if to is None. Everything saved by position
+    goes with it, including its own place in the task order. Returns how many entries there are."""
     loadCurrentProfile()
+    name = profileName
+    if profile and profile != name:
+        raise MacroProfileError(f"The profile is now {name}, not {profile}")
     count = 0
 
     def changes(settings):
         nonlocal count
         fields = settings.get("fields") or []
         if not isinstance(index, int) or not 0 <= index < len(fields) or fields[index] != current:
-            raise MacroProfileError(f"The field to remove is no longer {current}")
-        if len(fields) <= MIN_GATHER_ENTRIES:
-            raise MacroProfileError(f"The gather list needs at least {MIN_GATHER_ENTRIES} fields")
-        count = len(fields) - 1
-        return {setting: [value for i, value in enumerate((settings.get(setting) or [])[:len(fields)]) if i != index]
-                for setting in ("fields", "fields_enabled", "fields_settings", "fields_remembered")}
+            raise MacroProfileError(f"The field to {'remove' if to is None else 'move'} is no longer {current}")
+        places = list(range(len(fields)))
+        places.remove(index)
+        if to is None:
+            if len(fields) <= MIN_GATHER_ENTRIES:
+                raise MacroProfileError(f"The gather list needs at least {MIN_GATHER_ENTRIES} fields")
+        elif isinstance(to, int) and 0 <= to < len(fields):
+            places.insert(to, index)
+        else:
+            raise MacroProfileError("That place is not in the gather list")
+        count = len(places)
+        result = {}
+        for setting, filler in (("fields", None), ("fields_enabled", False), ("fields_settings", {}), ("fields_remembered", {})):
+            values = settings.get(setting) or []
+            result[setting] = [values[i] if i < len(values) else copy.deepcopy(filler) for i in places]
+        order = settings.get("task_priority_order") or []
+        slots = {f"slot:{old}": f"slot:{new}" for new, old in enumerate(places)}
+        if any(task.startswith("slot:") for task in order):
+            result["task_priority_order"] = [slots.get(task, task) for task in order
+                                             if not task.startswith("slot:") or task in slots]
+        return result
 
-    _getMacroProfileStore().apply_changes(profileName, "profile", changes)
+    _getMacroProfileStore().apply_changes(name, "profile", changes)
     return count
+
+def removeGatherEntry(index, current, profile=None):
+    """Remove a gather-list entry. Refused if it is no longer in the current field, too few would be left,
+    or profile is given and another one is in use."""
+    return _rearrangeGatherEntries(index, current, profile=profile)
+
+def moveGatherEntry(index, current, to, profile=None):
+    """Move a gather-list entry to another place. Refused if it is no longer in the current field,
+    or profile is given and another one is in use."""
+    return _rearrangeGatherEntries(index, current, to, profile)
 
 def updateGatherEntries(field, changes):
     """Apply the same setting changes to every gather-list entry in a field, as well as its field settings."""
@@ -1174,7 +1219,10 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
             }
 
         supplied = settings
-        settings = normalizeFieldSettings(field_name, supplied)
+        # Patterns exported before 1.5.1 have no sprinkler spread, so the field keeps its own.
+        existing = loadFields().get(field_name, {}) if entry_index is None else loadGatherEntry(entry_index)
+        kept = {key: existing[key] for key in ("spread_sprinklers", "sprinkler_spacing") if key in existing}
+        settings = normalizeFieldSettings(field_name, {**kept, **supplied})
 
         # Check for missing patterns and replace with defaults
         missing_patterns = []

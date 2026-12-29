@@ -35,12 +35,6 @@ def sendSessionReport(logger, setdat, stoppedAt, readScreen=True):
 
         finalReportObj = FinalReport()
         sessionStats = finalReportObj.generateFinalReport(setdat, stop_time=stoppedAt, readScreen=readScreen)
-        try:
-            from modules.reports.vicious import send_report
-            send_report(logger, finalReportObj.hourlyReport, session=True)
-        except Exception as exc:
-            terminal.warn(f"Error sending Vic Hop session report: {exc}")
-
         if sessionStats and os.path.exists("finalReport.png"):
             sessionTime = sessionStats.get("total_session_time", 0)
             hours = int(sessionTime / 3600)

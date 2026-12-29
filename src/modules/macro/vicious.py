@@ -1,4 +1,3 @@
-from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 import json
 import os
@@ -16,10 +15,6 @@ SERVER_HOP_MAX_FAILURES = 5
 
 
 class ViciousMixin:
-    def recordVicStat(self, name, amount=1):
-        if self.setdat.get("macro_mode") == "vic":
-            self.hourlyReport.addHourlyStat("vic_" + name, amount)
-
     def viciousWalk(self, keys, tiles):
         try:
             for key in keys:
@@ -49,7 +44,6 @@ class ViciousMixin:
                     # never read for deaths, so old "You died" lines can't retrigger.
                     if self.blueTextImageSearch("died", screen=self.blueTextScreen()):
                         died = True
-                        self.recordVicStat("deaths")
                         break
                 if died:
                     break
@@ -73,8 +67,6 @@ class ViciousMixin:
 
     def viciousRecordDefeat(self):
         self.hourlyReport.addHourlyStat("vicious_bees", 1)
-        self.recordVicStat("defeats")
-        self.recordVicStat("stingers", getattr(self, "_viciousRewardAmount", 0))
 
 
     def viciousSenseFight(self):
@@ -105,7 +97,6 @@ class ViciousMixin:
                     return True
                 if outcome != "died":
                     return False
-                self.recordVicStat("deaths")
                 # A kill announced right before the death still counts.
                 if self.checkIfViciousDied():
                     self.viciousRecordDefeat()
@@ -135,19 +126,18 @@ class ViciousMixin:
         """After dying mid fight, walk back to the same field on this server."""
         field = self.viciousField
         self.keyboard.releaseMovement()
-        self.logger.webhook("Vic Hop", f"Died fighting the Vicious Bee in {field.title()}, returning to the same field", "red", "screen", ping_category="ping_character_deaths")
+        self.logger.webhook("Stinger Hunt", f"Died fighting the Vicious Bee in {field.title()}, returning to the same field", "red", "screen", ping_category="ping_character_deaths")
         if self.checkPauseAndWait():
             return False
         self.set_task_status("stinger_hunt", activity=field.title())
         # cannon(allowRejoin=False): a failed cannon must not hop to another server.
         self.viciousResetCamera()
         if not (self.reset(convert=False) and self.viciousTravel(field)):
-            self.logger.webhook("Vic Hop", f"Could not return to {field.title()} after dying, ending the hunt", "orange", "screen", ping_category="ping_vicious_bee")
+            self.logger.webhook("Stinger Hunt", f"Could not return to {field.title()} after dying, ending the hunt", "orange", "screen", ping_category="ping_vicious_bee")
             return False
         if not self.goToField(field, "north"):
             return False
-        self.recordVicStat("returns")
-        self.logger.webhook("Vic Hop", f"Back in {field.title()}, fighting the Vicious Bee again", "yellow", "screen", ping_category="ping_vicious_bee")
+        self.logger.webhook("Stinger Hunt", f"Back in {field.title()}, fighting the Vicious Bee again", "yellow", "screen", ping_category="ping_vicious_bee")
         return True
 
 
@@ -176,7 +166,7 @@ class ViciousMixin:
         # The popup and the corner message are the same attack, but the reader can spell the player slightly differently in each.
         last = getattr(self, "_viciousLastAttack", None)
         if last is None or last[1] != field or (last[0] != player and SequenceMatcher(None, last[0], player).ratio() < 0.75):
-            if not defeated and (self.viciousSearchesAllFields() or field in self.vicFields or (field == "clover" and self.vicFields)):
+            if not defeated and (field in self.vicFields or (field == "clover" and self.vicFields)):
                 self._viciousAttackTarget = (field, now)
         self._viciousLastAttack = (player, field)
 
@@ -186,13 +176,12 @@ class ViciousMixin:
         if target is None or time.time() - target[1] > 180:
             return None
         field = target[0]
-        if not self.viciousSearchesAllFields() and field not in self.vicFields and not (field == "clover" and self.vicFields):
+        if field not in self.vicFields and not (field == "clover" and self.vicFields):
             return None
         if self.checkPauseAndWait():
             return False
         if time.time() - target[1] > 180:
             return None
-        self.recordVicStat("sightings")
         self.viciousField = field
         self.set_task_status("stinger_hunt", activity=field.title())
         self.logger.webhook("Vicious Bee", f"Attack announced in {field.title()}, travelling to fight", "yellow", "screen", ping_category="ping_vicious_bee")
@@ -210,86 +199,35 @@ class ViciousMixin:
 
     def viciousReportFight(self, title, result):
         self.logger.webhook(title, "Vicious Bee defeated" if result else "Vicious Bee hunt ended without a confirmed defeat", "light green" if result else "orange", "screen", ping_category="ping_vicious_bee")
-        self.viciousNoteFight(result)
 
     def viciousApproach(self, approach):
         self.viciousActivateChat()
         self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
         result = self.runPath(approach)
-        self.viciousReportFight("Vic Hop", result)
+        self.viciousReportFight("Stinger Hunt", result)
         return result
-
-    def viciousNoteFight(self, result):
-        """A fight that ends without a defeat holds the next Vic Hop for the back-off."""
-        if not result and self.setdat.get("macro_mode") == "vic":
-            self.vicBackoffUntil = time.time() + max(0, int(self.setdat.get("vic_hop_loss_backoff_secs", 60) or 0))
-
-    def viciousServerTimeUp(self):
-        """True once a Vic Hop server has had its minutes. Checked between fields, never during a fight."""
-        minutes = float(self.setdat.get("vic_hop_minutes_per_server", 10) or 0)
-        return self.setdat.get("macro_mode") == "vic" and minutes > 0 and time.time() - self.vicServerStart >= minutes * 60
-
-    def viciousBudgetWait(self):
-        """Vic Hop Mode: hold the next hop through the back-off after a lost fight, and once the night's hop budget is spent.
-        A night runs from noon to noon. Returns False if the macro was stopped meanwhile."""
-        if self.setdat.get("macro_mode") != "vic":
-            return True
-        def waitUntil(until):
-            while time.time() < until:
-                # sleep() returns early on stop without telling the caller, so check is_stopped() to end the wait.
-                if self.checkPauseAndWait() or is_stopped():
-                    return False
-                sleep(min(5, until - time.time()))
-            return True
-        if self.vicBackoffUntil > time.time():
-            self.logger.webhook("Vic Hop", f"Lost the fight, waiting {int(self.vicBackoffUntil - time.time())}s before the next hop", "orange", "screen")
-            if not waitUntil(self.vicBackoffUntil):
-                return False
-        def nightKey():
-            return (datetime.now() - timedelta(hours=12)).strftime("%Y-%m-%d")
-        if self.vicHops[0] != nightKey():
-            self.vicHops = (nightKey(), 0)
-        limit = int(self.setdat.get("vic_hop_per_night", 0) or 0)
-        if limit and self.vicHops[1] >= limit:
-            now = datetime.now()
-            noon = now.replace(hour=12, minute=0, second=0, microsecond=0)
-            if noon <= now:
-                noon += timedelta(days=1)
-            self.logger.webhook("Vic Hop", f"Used all {limit} night servers for tonight, waiting until noon", "orange", "screen")
-            if not waitUntil(time.time() + (noon - now).total_seconds()):
-                return False
-            self.vicHops = (nightKey(), 0)
-        return True
 
     def viciousSearchRoute(self):
         # Camera sensitivity and key-delay defaults for the Vicious route.
         self.setdat.setdefault("vicious_camera_sensitivity", 1)
         self.setdat.setdefault("vicious_key_delay_ms", 20)
-        def serverTimeUp():
-            if not self.viciousServerTimeUp():
-                return False
-            self.logger.webhook("Vic Hop", f"{self.setdat.get('vic_hop_minutes_per_server', 10)} minutes in this server, moving on", "dark brown", "screen")
-            return True
         def search(field, approach):
             result = self.viciousFightAnnouncedField()
             if result is not None:
                 return result
-            if serverTimeUp():
-                return False
             self.set_task_status("stinger_hunt", activity=field)
             self.viciousField = field.replace(" back", "").lower()
-            if not self.viciousSearchesAllFields() and self.viciousField not in self.vicFields:
+            if self.viciousField not in self.vicFields:
                 return None
             if not self.detectViciousBee():
-                self.logger.webhook("Vic Hop", f"{field}: no Vicious Bee detected", "dark brown", "screen")
+                self.logger.webhook("Stinger Hunt", f"{field}: no Vicious Bee detected", "dark brown", "screen")
                 return None
-            self.recordVicStat("sightings")
-            self.logger.webhook("Vic Hop", f"Vicious Bee detected in {field}, approaching", "yellow", "screen", ping_category="ping_vicious_bee")
+            self.logger.webhook("Stinger Hunt", f"Vicious Bee detected in {field}, approaching", "yellow", "screen", ping_category="ping_vicious_bee")
             return self.viciousApproach(approach)
         result = self.viciousFightAnnouncedField()
         if result is not None:
             return result
-        self.logger.webhook("Vic Hop", "Hive ready, checking fields starting with Pepper", "dark brown", "screen")
+        self.logger.webhook("Stinger Hunt", "Hive ready, checking fields starting with Pepper", "dark brown", "screen")
         self.runPath("vic/travel/hive_to_pepper")
         result = search("Pepper", "vic/kill_vic/pepper")
         if result is not None:
@@ -299,19 +237,15 @@ class ViciousMixin:
         result = self.viciousFightAnnouncedField()
         if result is not None:
             return result
-        if serverTimeUp():
-            return False
         # Detect before rotating toward the next field.
-        enabled = self.viciousSearchesAllFields() or "mountain top" in self.vicFields
-        found = enabled and self.detectViciousBee()
+        found = "mountain top" in self.vicFields and self.detectViciousBee()
         self.keyboard.press(".")
         sleep(0.05)
         if found:
-            self.recordVicStat("sightings")
             self.viciousField = "mountain top"
-            self.logger.webhook("Vic Hop", "Vicious Bee detected in Mountain Top, approaching", "yellow", "screen", ping_category="ping_vicious_bee")
+            self.logger.webhook("Stinger Hunt", "Vicious Bee detected in Mountain Top, approaching", "yellow", "screen", ping_category="ping_vicious_bee")
             return self.viciousApproach("vic/kill_vic/mountain top")
-        self.logger.webhook("Vic Hop", "Mountain Top: no Vicious Bee detected", "dark brown", "screen")
+        self.logger.webhook("Stinger Hunt", "Mountain Top: no Vicious Bee detected", "dark brown", "screen")
         self.runPath("vic/travel/mountain_top_to_edge")
         self.runPath("vic/travel/edge_to_spider")
         result = search("Spider", "vic/kill_vic/spider")
@@ -335,7 +269,7 @@ class ViciousMixin:
         result = search("Rose", "vic/kill_vic/rose")
         if result is None:
             self.disableShiftLock()
-            self.logger.webhook("Vic Hop", "Finished checking fields, no Vicious Bee found", "dark brown", "screen")
+            self.logger.webhook("Stinger Hunt", "Finished checking fields, no Vicious Bee found", "dark brown", "screen")
         return result or False
 
 
@@ -507,9 +441,7 @@ class ViciousMixin:
 
         counts = {"vicsummon": 0, "vicdead": 0}
         defeat_lines = reward_lines = 0
-        reward_amount = 0
         kill_ys = []
-        rewards = []
         field = getattr(self, "viciousField", None)
 
         def isNextLine(box, other):
@@ -551,15 +483,9 @@ class ViciousMixin:
                 kill_ys.append(min(point[1] for point in item[0]))
             if re.match(r"^\W*\+\s*\d+\s+stingers?\s*\(from vicious bee\b", text):
                 reward_lines += 1
-                amount = int(re.search(r"\+\s*(\d+)", text).group(1))
-                y = min(point[1] for point in item[0])
-                kill_ys.append(y)
-                rewards.append((y, amount))
-                reward_amount += amount
+                kill_ys.append(min(point[1] for point in item[0]))
         counts["vicdead"] = max(defeat_lines, reward_lines)
-        counts["stingers"] = reward_amount
         counts["bottom"] = max(kill_ys, default=-1)
-        counts["rewards"] = rewards
         return counts
 
     def viciousNotification(self, name, frame=None):
@@ -572,8 +498,6 @@ class ViciousMixin:
         baseline = getattr(self, "_viciousAnnouncementBaseline", {})
         # Old chat lines only move upward. Half a line allows for OCR jitter.
         floor = baseline.get("bottom", -1) + 12
-        fresh_rewards = [amount for y, amount in counts["rewards"] if y > floor]
-        self._viciousRewardAmount = sum(fresh_rewards) if fresh_rewards else max(0, counts["stingers"] - baseline.get("stingers", 0))
         return count > baseline.get(name, 0) or counts["bottom"] > floor
 
 
@@ -623,62 +547,6 @@ class ViciousMixin:
         cx, cy, width, height = output[:4, mask]
         boxes = np.stack((cx - width / 2, cy - height / 2, width, height), axis=1)
         return len(cv2.dnn.NMSBoxes(boxes.tolist(), scores[mask].tolist(), 0.4, 0.5)) > 0
-
-
-    def viciousSearchesAllFields(self):
-        """Vic Hop Mode and quest vic hops fight in every field; Stinger Hunt only in its chosen fields."""
-        return self.setdat.get("macro_mode", "normal") == "vic" or self.questVicHopped
-
-    def viciousHop(self):
-        """Run one server search; the main loop reloads settings between hops."""
-        if self.checkPauseAndWait():
-            return
-        try:
-            self._loadViciousModel()
-        except Exception as exc:
-            from modules.controls.sleep import InterruptRequested
-            if isinstance(exc, InterruptRequested):
-                raise
-            self.logger.webhook("Vic Hop", f"Could not load Vicious Bee detection model: {exc}", "red", "screen")
-            if self.questVicHopped:
-                # A quest's hop must not stop the whole macro; leave its Vicious rows alone for a while.
-                # The flag stays set so the main loop rejoins the home server, as an earlier hop may have left us in a public one.
-                for objective in self.pendingQuestObjectives("vicious"):
-                    self.questItemShort[objective["id"]] = time.time()
-            elif self.run is not None:
-                finishMessages()
-                self.run.value = 0
-            return
-        self._viciousAttackTarget = None
-        self._viciousOpenedChat = None
-        self._viciousLastAttack = None
-        if not self.viciousBudgetWait():
-            return
-        if not self.rejoin(rejoinMsg="Vic Hop", usePrivateServer=False, nightOnly=True):
-            return
-        #only night servers count toward the budget; daytime ones are left straight away
-        self.vicHops = (self.vicHops[0], self.vicHops[1] + 1)
-        self.vicServerStart = time.time()
-        if self.checkPauseAndWait():
-            return
-        stats = self.hourlyReport.hourlyReportStats
-        if not stats["start_time"]:
-            self.hourlyReport.setSessionStats(stats["start_honey"], time.time())
-        if not stats["start_honey"]:
-            honey = self.getHoney()
-            if honey > 0:
-                self.hourlyReport.setSessionStats(honey, stats["start_time"])
-        try:
-            self.viciousSearchRoute()
-        finally:
-            self._viciousAttackTarget = None
-            point = self._viciousOpenedChat
-            self._viciousOpenedChat = None
-            if not is_stopped():
-                if point is not None:
-                    mouse.moveTo(*point)
-                    mouse.click()
-                self.ensure_shift_lock_off(reason="Vic Hop cleanup")
 
 
     def nightHop(self):
@@ -773,9 +641,16 @@ class ViciousMixin:
                 return
             sleep(min(1, max(0, until - time.time())))
 
+    def stingerHuntOn(self):
+        """The Stinger Hunt task is on, or a quest asks for Vicious Bees. Quest Mode only hunts for quests."""
+        mode = self.setdat.get("macro_mode", "normal")
+        if mode in ("alt", "boost", "night"):
+            return False
+        return bool((mode != "quest" and self.setdat.get("stinger_hunt")) or self.pendingQuestObjectives("vicious"))
+
     def stingerHuntDue(self):
         """True when it is night, there is a field to search and this night's hunt hasn't been done."""
-        return bool(self.setdat["stinger_hunt"] and self.vicFields and self.night and not self.huntedThisNight)
+        return bool(self.vicFields and self.night and not self.huntedThisNight and self.stingerHuntOn())
 
     def stingerHunt(self, forced_convert_balloon=False):
         if not self.vicFields:
@@ -796,7 +671,10 @@ class ViciousMixin:
                 self.viciousResetCamera()
                 if not self.reset(convert=False):
                     return False
-            self.viciousSearchRoute()
+            if self.viciousSearchRoute():
+                # Counts until the quest log is read again, so a quest that needed one more doesn't hunt again
+                for row in self.pendingQuestObjectives("vicious"):
+                    self.questItemUses[row["id"]] = self.questItemUses.get(row["id"], 0) + 1
         finally:
             self._viciousAttackTarget = None
             self.huntedThisNight = True # self.night stays on for the other night tasks

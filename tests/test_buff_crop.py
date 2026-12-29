@@ -91,6 +91,15 @@ def blessing_and_aura(size):
     return sheet[:, 114:152], sheet[:, 190:228]
 
 
+@pytest.mark.parametrize("row, slot", [(0, 4), (1, 4), (2, None)])
+def test_blessing_is_found_over_any_scenery_and_not_in_the_blue_feather(monkeypatch, row, slot):
+    """Its icon is see-through, so blue or green scenery behind it made a plain image match miss it."""
+    monkeypatch.chdir(TESTS.parent / "src")
+    strip = cv2.imread(str(TESTS / "buff-bar-blessing-standard.png"))[45 * row:45 * (row + 1)]
+    found = reader(1, "built-in").findBlessingIcon(strip)
+    assert found is None if slot is None else abs(found - slot * buffs.BUFF_TILE_WIDTH) <= 2
+
+
 @pytest.mark.parametrize("size, platform", [("standard", "darwin"), ("standard", "win32"), ("retina", "darwin")])
 @pytest.mark.parametrize("order", [["blessing", "aura"], ["aura", "blessing"], ["aura"], ["aura running out"]])
 def test_blessing_is_not_read_from_the_balloon_aura_tile(monkeypatch, size, platform, order):
