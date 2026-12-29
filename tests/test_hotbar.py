@@ -397,6 +397,9 @@ def test_a_skip_inside_a_pattern_still_turns_shift_lock_off(monkeypatch):
             GatherMixin.gather(host, "pine tree", {"skip_travel": True})
     finally:
         sleep.disarm_interrupts()
+    host.hourlyReport.addHourlyStat.assert_called_once()
+    stat, elapsed = host.hourlyReport.addHourlyStat.call_args.args
+    assert stat == "gathering_time" and elapsed >= 0
     assert host.disableShiftLock.call_count == 1
     assert host._gatherShiftLockEnabled is False
     assert host.moveMouseToDefault.called
@@ -627,7 +630,7 @@ def test_a_quest_backs_off_when_its_hotbar_slot_did_nothing(itemHost, monkeypatc
     host = itemHost(quest_use_extracts=True, **settings)
     host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
     host.questItemUses, host.questItemShort, host.questHotbarUses = {}, {}, {}
-    quest = ("red bear", "title", ["use_redextract"], ["incomplete"])
+    quest = ("red bear", "title", ["use_10_redextract"], ["incomplete"])
     host.recordQuestObjectives(*quest, [10])
     [row] = host.questObservations["red bear"]
     monkeypatch.setattr(host, "pendingQuestObjectives", lambda kind: [row])

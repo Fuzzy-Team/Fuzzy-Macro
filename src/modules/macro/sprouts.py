@@ -1,6 +1,7 @@
 import re
 from datetime import datetime
 import modules.misc.settingsManager as settingsManager
+from modules.misc import hotbar_limit
 from modules.controls.sleep import INTERRUPT_STICKER_SPROUT, is_stopped, pause_aware_time as time
 from modules.macro.game_data import (
     SPROUT_BASE_TOKEN_PRIORITY,
@@ -173,10 +174,10 @@ class SproutMixin:
         return _clampedInt(self.setdat, "sprouts_final_loot_seconds", 60, 0, 999, blank=0)
 
     def logSproutBeanLimitReached(self, message, color="light blue"):
-        now = time.time()
-        if now - getattr(self, "lastSproutBeanLimitLog", 0) < 60:
+        # A cooldown gather asks every few seconds, for as long as the limit stays reached.
+        if self.sproutLimitLoggedAt == self.sproutBeansUsed:
             return
-        self.lastSproutBeanLimitLog = now
+        self.sproutLimitLoggedAt = self.sproutBeansUsed
         self.logger.webhook("Sprouts", message, color, "screen", route_category="activities")
 
     def canUseSproutBeanSlot(self, slot):
@@ -197,21 +198,30 @@ class SproutMixin:
     def unmarkSproutBeanUsed(self):
         self.sproutBeansUsed = max(0, self.sproutBeansUsed - 1)
 
-    def collectSprouts(self):
+    def sproutBeansReady(self):
+        """How many beans a Sprouts gather may plant now, 0 if there is nothing to plant yet."""
         if not self.setdat.get("sprouts_enable", False):
-            return False
+            return 0
         if self.sproutBeansUsed >= self._sproutBeanLimit():
             self.logSproutBeanLimitReached("Sprout bean limit reached", "orange")
-            return False
+            return 0
+        if not hotbar_limit.available(self.setdat, _clampedInt(self.setdat, "sprouts_magic_bean_slot", 1, 1, 7)):
+            return 0
 
         gatherLimit = self._sproutGatherBeanLimit()
         if self.setdat.get("moon_sprouts_enable", False):
             # Moon sprouts only appear at night: wait for the night detector, then plant the chosen amount.
             moonLimit = _clampedInt(self.setdat, "moon_sprouts_count", 5, 1, 500)
             moonLeft = moonLimit - (self.sproutBeansUsed - self.moonSproutsStart)
-            if not self.night or moonLeft <= 0:
-                return False
-            gatherLimit = min(gatherLimit, moonLeft)
+            if not self.night:
+                return 0
+            gatherLimit = max(0, min(gatherLimit, moonLeft))
+        return gatherLimit
+
+    def collectSprouts(self):
+        gatherLimit = self.sproutBeansReady()
+        if not gatherLimit:
+            return False
 
         field = str(self.setdat.get("sprouts_field", "sunflower") or "sunflower").replace("_", " ").strip().lower()
         if field not in startLocationDimensions:

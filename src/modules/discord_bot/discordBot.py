@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
+from modules.misc import hotbar_limit
 from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
 from modules.logging import webhook as logWebhook
@@ -341,7 +342,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
     "observation": {
         "label": "Observation",
         "setting": "discord_permission_observation_ids",
-        "commands": ["battery", "cooldowns", "logs", "nectar", "performance", "plantertimers", "screenshot", "status", "tasklist"],
+        "commands": ["battery", "cooldowns", "logs", "nectar", "performance", "plantertimers", "players", "screenshot", "status", "tasklist"],
     },
     "macro_control": {
         "label": "Macro Control",
@@ -756,6 +757,23 @@ def _build_logger_embed(data):
     return embed
 
 
+async def answer_unserved_player_requests(bot, requests, state):
+    """The macro only takes /players requests while it runs, so answer the ones a stop or pause left waiting."""
+    if state not in (3, 6) or requests is None or requests.empty():
+        return
+    from modules.submacros.player_list import takeRequests
+    from modules.screen import virtual_display
+    status = "stopped" if state == 3 else "paused"
+    # /players is refused on the virtual display until the macro runs
+    again = "once the macro is running" if virtual_display.active() else "to get it now"
+    for channel_id in takeRequests(requests):
+        try:
+            channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+            await channel.send(f"❌ The macro {status} before it could send the player list. Use the players command again {again}.")
+        except Exception as e:
+            terminal.warn(f"Could not answer a players request in channel {channel_id}: {e}")
+
+
 # One worker, so a slow webhook doesn't hold up the bot's other messages and refused ones stay in order
 _fallbackExecutor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="webhook-fallback")
 # The executor's queue has no limit, so a rate-limited webhook would pile up messages and their screenshots
@@ -793,7 +811,7 @@ def send_with_fallback_webhook(data):
                 pass
 
 
-def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None):
+def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, player_list_queue=None):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
     _patch_discord_response_footers(legacyCommands.InteractionResponse if prefixMode else None)
@@ -1017,6 +1035,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         while True:
             try:
                 await asyncio.sleep(1)
+                await answer_unserved_player_requests(bot, player_list_queue, getattr(run, "value", None))
                 while discord_message_queue and not discord_message_queue.empty():
                     try:
                         data = discord_message_queue.get_nowait()
@@ -1060,7 +1079,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             # the SSA Roller's manual review message gets Approve/Deny buttons (discord.py 1.x has none)
             if data.get("title") == "SSA Roller Review" and not prefixMode:
                 options["view"] = SsaReviewView()
-            await channel.send(content=content, embed=embed, file=file_obj, **options)
+            message = await channel.send(content=content, embed=embed, file=file_obj, **options)
         except Exception as e:
             what = " ".join(f"{data.get('title', '')} {data.get('desc', '')}".split())[:80]
             terminal.warn(f"Discord logger send error: {e} (channel #{getattr(channel, 'name', '?')} {channel_id}, message: {what})")
@@ -1072,90 +1091,61 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if fallback:
                     data.pop("_temporaryImage", None)  # the fallback deletes the copy once it has sent it
                     return fallback
-    
-    async def process_pin_requests():
-        """Process pin requests from the queue"""
-        while True:
-            try:
-                await asyncio.sleep(1)
-                
-                # Check if there are any pin requests
-                if pin_requests and not pin_requests.empty():
-                    try:
-                        request = pin_requests.get_nowait()
-                        channel_id = request.get('channel_id')
-                        search_text = request.get('search_text', 'Stream URL')
-                        
-                        if channel_id:
-                            await pin_message_by_search(channel_id, search_text)
-                    except Exception as e:
-                        terminal.warn(f"Error processing pin request: {e}")
-            except Exception as e:
-                terminal.warn(f"Error in process_pin_requests loop: {e}")
-                await asyncio.sleep(1)
-    
-    async def pin_message_by_search(channel_id, search_text):
-        """Pin a message in the specified channel that contains the search text"""
-        try:
-            channel = bot.get_channel(int(channel_id))
-            if not channel:
-                channel = await bot.fetch_channel(int(channel_id))
-            
-            # First, unpin any old stream URL messages
-            try:
-                pinned_messages = await channel.pins()
-                for pinned_msg in pinned_messages:
-                    should_unpin = False
-                    # Check embed titles/descriptions for stream indicator
-                    if pinned_msg.embeds:
-                        for embed in pinned_msg.embeds:
-                            title = getattr(embed, 'title', '') or ''
-                            desc = getattr(embed, 'description', '') or ''
-                            if ("Stream Started" in title) and ("http" in desc or "Stream URL" in desc):
-                                should_unpin = True
-                                break
-                            # Fallback: if description itself contains a Stream URL with http
-                            if "http" in desc and ("stream" in desc.lower() or "stream url" in desc.lower()):
-                                should_unpin = True
-                                break
-                    if not should_unpin and pinned_msg.content:
-                        content = pinned_msg.content or ''
-                        if "http" in content and ("stream" in content.lower() or "stream url" in content.lower()):
-                            should_unpin = True
+        else:
+            if "_streamGeneration" in data and pin_requests is not None:
+                pin_requests.confirm(data["_streamGeneration"], message.channel.id, message.id)
 
-                    if should_unpin:
-                        try:
-                            await pinned_msg.unpin()
-                            terminal.debug(f"Unpinned old stream message: {pinned_msg.id}")
-                        except Exception as unpin_error:
-                            terminal.warn(f"Error unpinning message {pinned_msg.id}: {unpin_error}")
-            except Exception as e:
-                terminal.warn(f"Error checking/unpinning old messages: {e}")
-            
-            # Now search for and pin the new message
-            # Search for message with the search text
-            async for message in channel.history(limit=10):
-                found = False
-                if message.embeds:
-                    for embed in message.embeds:
-                        title = getattr(embed, 'title', '') or ''
-                        desc = getattr(embed, 'description', '') or ''
-                        if search_text.lower() in title.lower() or search_text.lower() in desc.lower():
-                            found = True
-                            break
-                if not found and message.content and search_text.lower() in message.content.lower():
-                    found = True
-                
-                if found:
-                    try:
-                        await message.pin()
-                        terminal.debug(f"Successfully pinned stream message in channel {channel_id}")
-                        return
-                    except Exception as pin_error:
-                        terminal.warn(f"Error pinning message {message.id}: {pin_error}")
-                        return
-            
-            terminal.warn(f"Could not find message with '{search_text}' in channel {channel_id}")
+    async def process_pin_requests():
+        while True:
+            await asyncio.sleep(1)
+            try:
+                receipt = pin_requests.pending()
+                if receipt:
+                    await pin_stream_message(receipt)
+                    pin_requests.finish(receipt)
+            except Exception:
+                terminal.exception("Could not process the stream pin request")
+
+    def _isStreamLink(message):
+        return any((embed.title or "").endswith("] Stream Started") and
+                   (embed.description or "").startswith("Stream URL: https://") for embed in message.embeds)
+
+    async def pin_stream_message(receipt):
+        _, channel_id, message_id = receipt
+        try:
+            channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+            message = await channel.fetch_message(message_id)
+            if not _isStreamLink(message):
+                # A webhook that isn't Discord's can answer with any message's ID.
+                terminal.warn("The posted stream link was not found, so nothing was pinned")
+                return
+        except Exception:
+            terminal.exception("Could not find the stream message to pin")
+            return
+
+        # The old links no longer work. They go first because a channel at its pin limit refuses new pins.
+        try:
+            for old in await channel.pins():
+                # Leave other senders' links and newer announcements alone.
+                if old.id >= message_id or old.author.id != message.author.id:
+                    continue
+                if not _isStreamLink(old):
+                    continue
+                if pin_requests.pending() != receipt:
+                    return
+                try:
+                    await old.unpin()
+                except Exception:
+                    terminal.warn(f"Could not unpin old stream message {old.id}")
+        except Exception:
+            terminal.exception("Could not check previous stream pins")
+
+        try:
+            if pin_requests.pending() != receipt:
+                return
+            await message.pin()
+            if pin_requests.pending() != receipt:
+                await message.unpin()  # the stream stopped or restarted while Discord was pinning it
         except Exception:
             terminal.exception("Could not pin the stream message")
 
@@ -2564,6 +2554,50 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             imageBinary.seek(0)
             await interaction.followup.send(file = discord.File(fp=imageBinary, filename="screenshot.jpg"))
 
+    @bot.tree.command(name="players", description="Send a picture of the player list in your server")
+    @requires_discord_permission("observation")
+    async def players(interaction: discord.Interaction):
+        """Running macro: queue it, the macro posts it at a safe point. Stopped or paused: capture here."""
+        busy = "Macro is starting, stopping or reconnecting. Try again in a moment."
+        if run.value not in (2, 3, 6):
+            await interaction.response.send_message(busy)
+            return
+        await interaction.response.defer()
+        try:
+            from modules.misc import appManager
+            loop = asyncio.get_running_loop()
+            if not await loop.run_in_executor(None, appManager.isAppOpen, "roblox"):
+                await interaction.followup.send("❌ Roblox isn't open, so there is no player list to show.")
+                return
+            state = run.value  # it can change while the two calls above wait
+            if state not in (2, 3, 6):
+                await interaction.followup.send(busy)
+                return
+            if state == 2:
+                player_list_queue.put(interaction.channel_id)
+                await interaction.followup.send("The macro will post the player list here once it is between tasks or gather patterns. This can take a few minutes.")
+                return
+            status = "stopped" if state == 3 else "paused"
+            from modules.screen import virtual_display
+            # Only the macro process knows when its keys may go to the virtual display
+            if virtual_display.active():
+                await interaction.followup.send(f"❌ Macro is {status}. With the virtual display on, the player list can only be sent while the macro is running.")
+                return
+            from modules.submacros.player_list import capturePlayerList
+            message, images = await loop.run_in_executor(None, capturePlayerList, lambda: run.value == state)
+            if not images:
+                await interaction.followup.send(f"❌ Macro was {status}. {message}")
+                return
+            files = []
+            for number, image in enumerate(images, 1):
+                imageBinary = io.BytesIO()
+                await loop.run_in_executor(None, lambda: image.convert("RGB").save(imageBinary, "JPEG", quality=90))
+                imageBinary.seek(0)
+                files.append(discord.File(fp=imageBinary, filename=f"players{number}.jpg"))
+            await interaction.followup.send(f"Macro is {status}. {message}", files=files)
+        except Exception as e:
+            await interaction.followup.send(f"❌ Error getting the player list: {str(e)}")
+
     @bot.tree.command(name = "start", description = "Start")
     @requires_discord_permission("macro_control")
     async def start(interaction: discord.Interaction):
@@ -2577,6 +2611,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @requires_discord_permission("macro_control")
     async def stop(interaction: discord.Interaction):
         if run.value == 3:
+            # A refused start leaves a requested hop for the next one, and it lives in the app process
+            # where every other Stop clears it. The app loop owns it, so ask it to do the same.
+            standby_command_queue.put({"action": "cancel_hops"})
             await interaction.response.send_message("Macro is already stopped")
             return
         run.value = 0
@@ -2826,6 +2863,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         def read_nectar():
             from modules.screen.robloxWindow import RobloxWindowBounds
             from modules.reports.buffs import BuffDetector
+            from modules.macro.planter_plan import readNectar
             from modules.screen.screenshot import screenshotRobloxWindow
             from PIL import ImageDraw, ImageFont
             import modules.macro as macroModule
@@ -2837,12 +2875,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 pass  # the window may not be found; read with the default bounds
             bd = BuffDetector(robloxWindow)
             nectar_names = macroModule.nectarNames
-            values = {}
-            for n in nectar_names:
-                try:
-                    values[n] = round(float(bd.getNectar(n)), 1)
-                except Exception:
-                    values[n] = 0.0
+            try:
+                levels = readNectar(bd)
+            except Exception:
+                levels = {}
+            values = {n: round(levels.get(n, 0.0), 1) for n in nectar_names}
 
             png = None
             try:
@@ -3893,19 +3930,29 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 except Exception:
                     hotbarSlotTimings = [0] * 8
 
-                # Press the hotbar key twice (same behaviour as macro.backgroundOnce)
+                # Press the hotbar key twice (same behaviour as macro.backgroundOnce), or once with one use left today
+                settings = settingsManager.loadAllSettings()
+                pressed = False
                 for _ in range(2):
-                    keyboard.pagPress(str(slot))
+                    if not hotbar_limit.press(settings, slot, lambda: keyboard.pagPress(str(slot))):
+                        break
+                    pressed = True
                     time.sleep(0.4)
 
-                hotbarSlotTimings[slot] = time.time()
-                settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
+                if pressed:
+                    hotbarSlotTimings[slot] = time.time()
+                    settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
+                if pressed:
+                    return None
+                return "is at its daily limit" if not hotbar_limit.available(settings, slot) else "could not be pressed"
 
             # the key presses sleep, so keep them off the event loop
             await interaction.response.defer()
-            await asyncio.get_running_loop().run_in_executor(None, use_slot)
-
-            await interaction.followup.send(f"✅ Activated hotbar slot {slot}")
+            problem = await asyncio.get_running_loop().run_in_executor(None, use_slot)
+            if problem:
+                await interaction.followup.send(f"❌ Hotbar slot {slot} {problem}")
+            else:
+                await interaction.followup.send(f"✅ Activated hotbar slot {slot}")
 
         except Exception as e:
             if interaction.response.is_done():
@@ -3979,7 +4026,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Profile Management**", value="`/swapprofile <name>` - Switch to a different profile (macro must be stopped)", inline=False)
 
-        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/vicstats` - Show current Vic Hop statistics\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
+        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/vicstats` - Show current Vic Hop statistics\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
         
         embed.add_field(name="**Advanced**", value="`/amulet <keep/replace>` - Choose amulet action\n`/close <both/roblox/macro>` - Close both, Roblox only, or macro only", inline=False)
 

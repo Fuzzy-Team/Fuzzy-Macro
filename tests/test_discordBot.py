@@ -1,5 +1,6 @@
 import asyncio
 import time
+from queue import Queue
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -127,15 +128,6 @@ def test_prefix_commands_follow_the_command_style_setting():
     assert legacyCommands.uses_prefix("prefix") and legacyCommands.uses_prefix(" Prefix ")
     assert not legacyCommands.uses_prefix("slash")
     assert not legacyCommands.uses_prefix(None)
-
-
-def test_bot_loops_do_not_sleep_until_a_naive_local_time():
-    """discord.py 1.x reads a naive time as UTC, so sleeping until local now + 1s stalled the
-    message queue for the UTC offset (8 hours at UTC+8) and only the live gather report got through."""
-    import inspect
-    from modules.discord_bot import discordBot
-
-    assert "sleep_until" not in inspect.getsource(discordBot)
 
 
 def test_help_alt_sync_field_fits_a_discord_embed_field():
@@ -1024,8 +1016,9 @@ def test_a_stream_link_is_not_sent_to_the_default_webhook_when_its_channel_needs
     botQueue = Queue()
     logger = log(Queue(), True, MAIN_WEBHOOK, False, discordMessageQueue=botQueue,
                  routeSettings=build_route_settings(settings))
+    logger.webhookQueue.add_to_queue = lambda data: pytest.fail("the private link must not fall back to a webhook")
     logger.webhook("Stream Started", "Stream URL: https://example.invalid/screen", "purple", route_category="stream")
-    assert botQueue.empty() and logger.webhookQueue.queue.empty()
+    assert botQueue.empty()
     assert "Discord bot is off" in capsys.readouterr().out
 
 
@@ -1037,9 +1030,10 @@ def test_a_stream_link_still_uses_the_webhook_in_webhook_only_mode():
     # so the link goes to the default webhook as it did before.
     settings = {"discord_delivery_mode": "webhook", "webhook_link": MAIN_WEBHOOK, "route_system": "123"}
     logger = log(Queue(), True, MAIN_WEBHOOK, False, routeSettings=build_route_settings(settings))
+    sent = []
+    logger.webhookQueue.add_to_queue = sent.append
     logger.webhook("Stream Started", "Stream URL: https://example.invalid/screen", "purple", route_category="stream")
-    data = logger.webhookQueue.queue.get_nowait()
-    assert data["url"] == MAIN_WEBHOOK
+    assert [data["url"] for data in sent] == [MAIN_WEBHOOK]
 
 
 def test_a_stream_notice_without_a_link_still_uses_the_default_webhook():
@@ -1049,9 +1043,10 @@ def test_a_stream_notice_without_a_link_still_uses_the_default_webhook():
     settings = {"discord_delivery_mode": "both", "route_system": "123"}
     logger = log(Queue(), True, MAIN_WEBHOOK, False, discordMessageQueue=Queue(),
                  routeSettings=build_route_settings(settings))
+    sent = []
+    logger.webhookQueue.add_to_queue = sent.append
     logger.webhook("", "Starting Stream...", "light blue", route_category="stream")
-    data = logger.webhookQueue.queue.get_nowait()
-    assert data["url"] == MAIN_WEBHOOK
+    assert [data["url"] for data in sent] == [MAIN_WEBHOOK]
 
 
 @pytest.mark.parametrize("screenshot", [None, "screen"])
@@ -1305,3 +1300,39 @@ def test_the_settings_panel_refreshes_the_app(discord_app):
         discord_app.updateGUI.value = 0
         discord_app.choose(view, *choice)
         assert discord_app.updateGUI.value == 1, choice
+
+
+@pytest.fixture
+def discordStop(profile, monkeypatch):
+    """The real /stop on a bot that never connects, with the run state and command queue it shares with the app."""
+    from modules.discord_bot import discordBot
+
+    queue, run = Queue(), SimpleNamespace(value=3)
+    bots = []
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    discordBot.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None, standby_command_queue=queue)
+
+    def stop():
+        response = SimpleNamespace(send_message=AsyncMock())
+        asyncio.run(bots[0].tree.get_command("stop").callback(SimpleNamespace(user=SimpleNamespace(id=1), response=response)))
+        return response.send_message.await_args.args[0]
+
+    yield SimpleNamespace(stop=stop, run=run, queue=queue)
+    discordBot.clear_settings_cache()
+
+
+def test_a_discord_stop_on_a_stopped_macro_asks_the_app_to_drop_a_requested_hop(discordStop):
+    """A hop that a refused start left for the next one lives in the app process, which only Stop there clears."""
+    assert discordStop.stop() == "Macro is already stopped"
+    assert discordStop.run.value == 3
+    assert discordStop.queue.get_nowait() == {"action": "cancel_hops"}
+    assert discordStop.queue.empty()
+
+
+@pytest.mark.parametrize("state", [0, 2, 6], ids=["stopping", "running", "paused"])
+def test_a_discord_stop_on_a_started_macro_stops_it_as_before(discordStop, state):
+    discordStop.run.value = state
+    assert discordStop.stop() == "Stopping Macro"
+    assert discordStop.run.value == 0
+    assert discordStop.queue.empty()

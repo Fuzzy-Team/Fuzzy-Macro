@@ -198,7 +198,7 @@
         settingCheckbox("ai_detection_overlay", "Show AI detections over Roblox", "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. " + (isMac ? "" : "Needs Windows 10 version 2004 or newer. ") + "Applies from the next gather.", saveGeneralTriggerFunction),
       ]);
       document.getElementById("ai_detection_overlay").setAttribute("aria-label", "Show AI detections over Roblox");
-      // the Mac runs these models through Core ML
+      // the choice is between DirectML and the processor, so Windows only
       if (!isMac) buildStandardContainer(parentOther, "AI Detection", "", [
         {
           id: "inference_backend",
@@ -628,7 +628,7 @@
 
       buildStandardContainer(parentDiscord, "Stream", "Stream your screen in real-time through a web link. The guide explains how to set it up", [
         settingCheckbox("enable_stream", "Enable Stream", "Automatically start streaming", saveGeneralTriggerFunction),
-        settingCheckbox("pin_stream_url", "Pin Stream URL in Discord", "Automatically pin the stream URL message in Discord when streaming starts.<br>Requires both Discord Bot and Webhook to be enabled", saveGeneralTriggerFunction),
+        settingCheckbox("pin_stream_url", "Pin Stream URL in Discord", "Pin the stream link after it is posted.<br>Use Discord Bot or Both. The bot must be able to read messages and pin them in the destination channel.", saveGeneralTriggerFunction),
       ]);
 
       parentDiscord.insertAdjacentHTML("beforeend", `
@@ -678,7 +678,7 @@
         [
           "discord_permission_observation_ids",
           "Observation",
-          "Commands: /battery, /logs, /nectar, /screenshot, /status, /tasklist, /plantertimers, /cooldowns.",
+          "Commands: /battery, /logs, /nectar, /screenshot, /status, /tasklist, /plantertimers, /cooldowns, /players.",
         ],
         [
           "discord_permission_macro_control_ids",
@@ -720,7 +720,7 @@
       buildStandardContainer(
         advancedDiscord,
         "Bot Command Permissions",
-        "Enter Discord user IDs allowed to use each category. Separate multiple IDs with commas. Leave a category blank to allow everyone.",
+        "Enter Discord user IDs allowed to use each category. Separate multiple IDs with commas. Leave a category blank to allow everyone who can message the bot, including on a shared server.",
         discordPermissionCategories.map(([id, title, desc]) => ({
           id,
           title,

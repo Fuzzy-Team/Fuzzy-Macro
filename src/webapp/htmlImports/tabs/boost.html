@@ -102,6 +102,18 @@
                 }).replace("0.6rem", "0")}
               </div>
             </form>
+            <form class="boost-hotbar-form-row">
+              <div class="boost-hotbar-form-copy">
+                <label>Daily Limit</label>
+                <p>The most times this slot is used in a day, to save a limited item. 0 means no limit. Each key press is one use, and a timed press is two. Uses are counted while a limit is set, including by quests, boosts and the Hotbar Buff tool, and reset at midnight on this computer. Sprinklers don't count.</p>
+              </div>
+              ${buildInput(`hotbar${slot}_daily_limit`, {
+                name: "textbox",
+                inputType: "int",
+                triggerFunction: saveProfileTriggerFunction,
+                length: 8,
+              })}
+            </form>
             <div class="boost-hotbar-form-row boost-hotbar-activity-row">
               <div class="boost-hotbar-form-copy">
                 <label>Timers by Activity</label>

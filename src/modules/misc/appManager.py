@@ -409,8 +409,13 @@ def getWindowSize(windowName):
     if virtual_display.active() and "roblox" in windowName.lower():
         virtual_display.state(require_window=True)
         return (0, 0) + virtual_display.size()
+    # Window not found, most likely fullscreen (but unfocused)
+    return _findWindowMac(windowName) or (0, 0, mw, mh)
+
+def _findWindowMac(windowName):
+    """Bounds of the on-screen window with this name, or None."""
     import Quartz
-    
+
     windowList = Quartz.CGWindowListCopyWindowInfo(
         Quartz.kCGWindowListExcludeDesktopElements | Quartz.kCGWindowListOptionOnScreenOnly, 
         Quartz.kCGNullWindowID
@@ -429,9 +434,11 @@ def getWindowSize(windowName):
                 w = int(bounds.get('Width', mw))
                 h = int(bounds.get('Height', mh))
                 return x, y, w, h
-    
-    # Window not found, most likely fullscreen (but unfocused)
-    return 0, 0, mw, mh
+    return None
+
+def robloxWindowVisibleMac():
+    """False when there is no game window to capture, such as a minimized or hidden Roblox."""
+    return _findWindowMac("roblox roblox") is not None
 
 def enterRobloxFullscreen():
     """Make a windowed Roblox fullscreen so its title bar is gone and screen coordinates start at the top of the game."""
@@ -611,14 +618,22 @@ def closeAppWin(app):
     subprocess.call(["taskkill", "/F"] + [arg for exe in ROBLOX_EXES for arg in ("/IM", exe)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     creationflags=subprocess.CREATE_NO_WINDOW)
 
-def getWindowSizeWin(windowName):
-    best = None
+def mainRobloxWindowWin():
+    """The Roblox window the macro captures, the largest one, or None when none is open or all are minimised."""
+    best, area = None, 0
     for hwnd in _robloxWindows():
-        x, y, w, h = _clientBounds(hwnd)
-        if w >= 200 and h >= 200 and (best is None or w * h > best[2] * best[3]):
-            best = (x, y, w, h)
+        _, _, w, h = _clientBounds(hwnd)
+        if w >= 200 and h >= 200 and w * h > area:
+            best, area = hwnd, w * h
+    return best
+
+def getWindowSizeWin(windowName):
+    hwnd = mainRobloxWindowWin()
     # Window not found or minimised, assume fullscreen
-    return best or (0, 0, mw, mh)
+    return _clientBounds(hwnd) if hwnd else (0, 0, mw, mh)
+
+def robloxWindowVisibleWin():
+    return mainRobloxWindowWin() is not None
 
 _fullscreenRequested = None #the window F11 was last pressed for
 
@@ -704,6 +719,10 @@ def getWindowSizeLinux(windowName):
         return 0, 0, mw, mh
     return window["bounds"]
 
+def robloxWindowVisibleLinux():
+    """False when X can't see the game window, so it may not be what a capture shows."""
+    return linux_screen.roblox_window() is not None
+
 _fullscreenAsked = None #the window fullscreen was last requested for
 
 def enterRobloxFullscreenLinux():
@@ -737,6 +756,7 @@ if IS_LINUX:
     robloxPlayers = linux_screen.roblox_instances
     quitRobloxPlayers = quitRobloxPlayersLinux
     getWindowSize = getWindowSizeLinux
+    robloxWindowVisible = robloxWindowVisibleLinux
     enterRobloxFullscreen = enterRobloxFullscreenLinux
     missingPermissions = missingPermissionsLinux
 elif IS_WINDOWS:
@@ -748,6 +768,7 @@ elif IS_WINDOWS:
     openDeeplink = openDeeplinkWin
     closeApp = closeAppWin
     getWindowSize = getWindowSizeWin
+    robloxWindowVisible = robloxWindowVisibleWin
     enterRobloxFullscreen = enterRobloxFullscreenWin
     missingPermissions = missingPermissionsWin
 else:
@@ -756,3 +777,4 @@ else:
     isAppFocused = isAppFocusedMac
     robloxInFront = robloxInFrontMac
     isRobloxPlayerFocused = isRobloxPlayerFocusedMac
+    robloxWindowVisible = robloxWindowVisibleMac

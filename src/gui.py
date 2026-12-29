@@ -21,6 +21,7 @@ import modules.misc.modelManager as modelManager
 import modules.misc.appBrowser as appBrowser
 import modules.screen.mini_window as mini_window
 from modules.controls.hotbar_input import HotbarInput, press_options
+from modules.misc import hotbar_limit
 import modules.controls.mouse as mouseControl
 import subprocess
 import sys
@@ -247,7 +248,7 @@ class AutoClickerRunner:
         with self._lock:
             self._status.update(kwargs)
 
-    def start(self, interval_ms=100, start_delay_seconds=3, run_state=3):
+    def start(self, interval_ms=100, start_delay_seconds=3, run_state=3, stopped=lambda: False):
         try:
             interval_ms = int(interval_ms or 100)
         except Exception:
@@ -277,6 +278,8 @@ class AutoClickerRunner:
             if self._thread and self._thread.is_alive():
                 return {"ok": False, "message": "The tool is still stopping. Try again in a moment."}
             self._stop_event.clear()
+            if stopped():  # asked after the clear, which would otherwise erase that stop
+                return {"ok": False, "message": "The tool was stopped before it could start."}
             self._interval_ms = interval_ms
             self._start_delay_seconds = start_delay_seconds
             self._status = self._fresh_status()
@@ -450,7 +453,7 @@ class HotbarBuffRunner:
                 kwargs.pop("message", None)
             self._status.update(kwargs)
 
-    def start(self, run_state=3):
+    def start(self, run_state=3, stopped=lambda: False):
         thread_to_join = None
         with self._lock:
             if self._thread and not self._thread.is_alive():
@@ -469,6 +472,8 @@ class HotbarBuffRunner:
             if self._thread and self._thread.is_alive():
                 return {"ok": False, "message": "The tool is still stopping. Try again in a moment."}
             self._stop_event.clear()
+            if stopped():  # asked after the clear, which would otherwise erase that stop
+                return {"ok": False, "message": "The tool was stopped before it could start."}
             self._presses.clear()
             self._waiting_buffs.clear()
             self._started_at = time.time()
@@ -584,6 +589,7 @@ class HotbarBuffRunner:
                 used_slot = None
                 enabled_count = 0
                 waiting_for_buffs = []
+                limited = []
 
                 for slot in range(1, 8):
                     if self._stop_event.is_set() or self._paused_at is not None:
@@ -593,6 +599,9 @@ class HotbarBuffRunner:
                     enabled_count += 1
 
                     if time.time() - self._started_at < self._slot_delay_seconds(settings, slot):
+                        continue
+                    if not hotbar_limit.available(settings, slot):
+                        limited.append(slot)
                         continue
                     interval_seconds = self._slot_interval_seconds(settings, slot)
                     if time.time() - float(timings.get(slot, 0) or 0) < interval_seconds:
@@ -613,7 +622,9 @@ class HotbarBuffRunner:
                     for index in range(count):
                         if self._stop_event.is_set() or self._paused_at is not None:
                             break
-                        if not keyboardModule.keyboard.pagPress(str(slot), allowed=self._can_press):
+                        sent = []
+                        send = lambda: sent.append(keyboardModule.keyboard.pagPress(str(slot), allowed=self._can_press)) or sent[0]
+                        if not hotbar_limit.press(settings, slot, send) or not sent[0]:
                             break
                         with self._lock:
                             self._presses[slot] = self._presses.get(slot, 0) + 1
@@ -649,6 +660,8 @@ class HotbarBuffRunner:
                         message=(
                             f"Hotbar buff tool running. Waiting for the buffs on slot {', '.join(map(str, waiting_for_buffs))} (Roblox must be in front)."
                             if waiting_for_buffs
+                            else f"Hotbar buff tool running. Daily Limit reached on slot {', '.join(map(str, limited))}."
+                            if len(limited) == enabled_count
                             else "Hotbar buff tool running. Waiting for the next configured slot timer."
                         ),
                     )
@@ -726,10 +739,17 @@ def openLogFolder():
 
 @eel.expose
 def start():
+    return _requestStart()
+
+def _requestStart(night=False, server=None):
+    global _night_hop_requested, _server_hop_request
     if run.value != 3:
         return {"ok": False, "message": "The macro is not fully stopped yet."}
     if isAnyToolRunning():
         return {"ok": False, "message": "Stop the running tool before starting the macro."}
+    # An ordinary retry keeps a timed-out hop; an explicit selection replaces it, even across modes.
+    if night or server is not None:
+        _night_hop_requested, _server_hop_request = night, server
     run.value = 1
     return {"ok": True}
     
@@ -739,10 +759,7 @@ _night_hop_active = False
 
 @eel.expose
 def startNightHopTool():
-    global _night_hop_requested
-    if run.value == 3 and not isAnyToolRunning():
-        _night_hop_requested = True
-    return start()
+    return _requestStart(night=True)
 
 def takeNightHopRequest():
     global _night_hop_requested, _night_hop_active
@@ -752,7 +769,8 @@ def takeNightHopRequest():
 # Hopping to the emptiest or fullest server works the same way: its options wait here until the macro starts.
 _server_browser = serverList.ServerBrowser(serverList.ServerList(MAIN_GAME_PLACE_ID))
 _server_hop_request = None
-_server_hop_run = None
+_server_hop_run = None  # kept after the run, so its last message can stay up
+_server_hop_active = False
 
 @eel.expose
 def refreshServerList(order, more=False):
@@ -764,11 +782,9 @@ def getServerHopState(order):
     state = _server_browser.state(order)
     # run.value, not the displayed state, which lags a Start by a tick
     busy = run.value != 3
-    current = _server_hop_request or _server_hop_run
     nightSearch = (_night_hop_requested or _night_hop_active) and busy
-    if nightSearch:
-        current = None
-    hopping = nightSearch or (bool(current) and busy)
+    hopping = bool(nightSearch or (busy and (_server_hop_request or _server_hop_active)))
+    current = None if nightSearch or (busy and not hopping) else _server_hop_request or _server_hop_run
     progress = serverList.HopHistory().run
     # a run that was stopped by hand leaves its last step behind, so only a finished one keeps its message
     shown = current and progress.get("id") == current["run"] and (hopping or progress.get("done"))
@@ -782,23 +798,24 @@ def getServerHopState(order):
 
 @eel.expose
 def startServerHopTool(order):
-    global _server_hop_request
     if run.value != 3:
         return {"ok": False, "message": "The macro is running. Stop it before hopping."}
-    if not isAnyToolRunning():
-        _server_hop_request = serverList.hopOptions(settingsManager.loadAllSettings(), order)
-    return start()
+    return _requestStart(server=serverList.hopOptions(settingsManager.loadAllSettings(), order))
 
 def takeServerHopRequest():
-    global _server_hop_request, _server_hop_run
+    global _server_hop_request, _server_hop_run, _server_hop_active
     _server_hop_run, _server_hop_request = _server_hop_request, None
+    _server_hop_active = bool(_server_hop_run)
     return _server_hop_run
 
-@eel.expose
-def stop():
+def cancelHopRequests():
     global _night_hop_requested, _server_hop_request
     _night_hop_requested = False
     _server_hop_request = None
+
+@eel.expose
+def stop():
+    cancelHopRequests()
     try:
         stopAllTools()
     except Exception:
@@ -1521,12 +1538,14 @@ def usesLegacyDiscordBot():
 
 @eel.expose
 def startAutoClickerTool(interval_ms=None, start_delay_seconds=None):
+    stopped = _toolStopWatch()
     # a hotkey start has no form, so it uses the settings saved with the profile
     if interval_ms is None or start_delay_seconds is None:
         settings = settingsManager.loadAllSettings()
         interval_ms = settings.get("autoclicker_interval_ms", 100)
         start_delay_seconds = settings.get("autoclicker_start_delay_seconds", 3)
-    result = _auto_clicker_runner.start(interval_ms, start_delay_seconds, getRunState())
+    result = _startToolBesideNoMacro(
+        lambda: _auto_clicker_runner.start(interval_ms, start_delay_seconds, getRunState(), stopped))
     if result.get("ok"):
         _set_tool_presence("tool_auto_clicker")
         _send_tool_webhook("Tool Started", "Auto Clicker started.", "purple")
@@ -1547,6 +1566,7 @@ def getAutoClickerStatus():
 
 @eel.expose
 def startAutoGiftedBasicBeeTool(capture_delay_seconds=None, pause_settings=None):
+    stopped = _toolStopWatch()
     # a hotkey start has no form, so it uses the settings saved with the profile
     if capture_delay_seconds is None:
         settings = settingsManager.loadAllSettings()
@@ -1556,7 +1576,8 @@ def startAutoGiftedBasicBeeTool(capture_delay_seconds=None, pause_settings=None)
             "pause_on_legendary": settings.get("auto_gifted_basic_bee_pause_legendary", False),
             "pause_on_mythic": settings.get("auto_gifted_basic_bee_pause_mythic", True),
         }
-    return _auto_gifted_basic_bee_runner.start(capture_delay_seconds, getRunState(), pause_settings)
+    return _startToolBesideNoMacro(
+        lambda: _auto_gifted_basic_bee_runner.start(capture_delay_seconds, getRunState(), pause_settings, stopped))
 
 @eel.expose
 def stopAutoGiftedBasicBeeTool():
@@ -1568,7 +1589,8 @@ def getAutoGiftedBasicBeeStatus():
 
 @eel.expose
 def startSsaRollerTool(config=None):
-    return _ssa_roller_runner.start(config, getRunState())
+    stopped = _toolStopWatch()
+    return _startToolBesideNoMacro(lambda: _ssa_roller_runner.start(config, getRunState(), stopped))
 
 @eel.expose
 def stopSsaRollerTool():
@@ -1580,7 +1602,8 @@ def getSsaRollerStatus():
 
 @eel.expose
 def startHotbarBuffTool():
-    result = _hotbar_buff_runner.start(getRunState())
+    stopped = _toolStopWatch()
+    result = _startToolBesideNoMacro(lambda: _hotbar_buff_runner.start(getRunState(), stopped))
     if result.get("ok"):
         _set_tool_presence("tool_hotbar_buff")
         _send_tool_webhook("Tool Started", "Hotbar Buff started.", "purple")
@@ -1656,8 +1679,19 @@ def isKeybindRecording():
 def isAnyToolRunning():
     return _auto_clicker_runner.is_active() or _auto_gifted_basic_bee_runner.is_active() or _ssa_roller_runner.is_active() or _hotbar_buff_runner.is_active()
 
+# A hotkey can still be starting a tool, or waiting for its old worker to restart it, when every tool
+# is told to stop. That start has no worker to stop yet, so it checks this before it makes one.
+_last_tool_stop = None
+
+def _toolStopWatch():
+    """Answers whether every tool was told to stop after this call."""
+    before = _last_tool_stop
+    return lambda: _last_tool_stop is not before
+
 @eel.expose
 def stopAllTools():
+    global _last_tool_stop
+    _last_tool_stop = object()
     results = {
         "auto_clicker": stopAutoClickerTool(),
         "auto_gifted_basic_bee": stopAutoGiftedBasicBeeTool(),
@@ -1665,6 +1699,55 @@ def stopAllTools():
         "hotbar_buff": stopHotbarBuffTool(),
     }
     return {"ok": True, "results": results}
+
+# A stop only asks a tool to stop; its worker finishes the step it is on first, and some steps
+# never check (the Auto Gifted Basic Bee scroll scan reads the screen 40 times in a row).
+TOOL_STOP_WAIT_SECONDS = 15.0
+
+def waitForToolsToStop(timeout=TOOL_STOP_WAIT_SECONDS, service=None):
+    """Wait for the tools that were asked to stop to actually exit, so none of them still owns input.
+    False means a worker is still alive after `timeout` seconds, or `service`, which is called
+    between polls so a command that must not wait behind this one can be handled, answered False.
+    Either way the caller must not take over Roblox."""
+    deadline = time.monotonic() + timeout
+    while isAnyToolRunning():
+        if time.monotonic() >= deadline:
+            return False
+        if service is not None and service() is False:
+            return False
+        gevent.sleep(0.05)  # the app loop calls this, so the window and Discord still get a turn
+    return True
+
+# A tool start checks the displayed run state and only then starts a worker, so a request that
+# passed that check can still start one after the macro's wait has looked at the workers. The macro
+# takes this claim before it asks the tools to stop and keeps it until it owns Roblox; a tool start
+# takes it without blocking, so a hotkey's thread never waits on the macro.
+_tool_start_claim = threading.Lock()
+
+def claimToolStarts(timeout=TOOL_STOP_WAIT_SECONDS, service=None):
+    """Only True transfers the claim. A timeout or cancellation leaves it with the tool."""
+    deadline = time.monotonic() + timeout
+    while not _tool_start_claim.acquire(blocking=False):
+        if time.monotonic() >= deadline:
+            return False
+        if service is not None and service() is False:
+            return False
+        gevent.sleep(0.05)  # the start that is already under way finishes on its own thread
+    return True
+
+def releaseToolStarts():
+    """Let tools start again. Only a caller that holds the claim may call this."""
+    _tool_start_claim.release()
+
+def _startToolBesideNoMacro(start):
+    """Run a tool's start so it cannot overlap a macro start. Refusing answers exactly as the
+    displayed run state does, and a hotkey's thread is never blocked."""
+    if not _tool_start_claim.acquire(blocking=False):
+        return {"ok": False, "message": "Stop the macro before starting this tool."}
+    try:
+        return start()
+    finally:
+        _tool_start_claim.release()
 
 @eel.expose
 def syncToolSession(session_id):
@@ -1847,8 +1930,11 @@ def closeWindow():
 _run_state = 3
 
 def setRunState(state):
-    global _run_state
+    global _run_state, _night_hop_active, _server_hop_active
     _run_state = state
+    if state == 3:
+        # Every run ends here, and Discord can start the next one without asking for a hop.
+        _night_hop_active = _server_hop_active = False
     # A launcher that starts the macro names a file here to follow the run state.
     stateFile = os.environ.get("FUZZY_RUN_STATE_FILE")
     if stateFile:

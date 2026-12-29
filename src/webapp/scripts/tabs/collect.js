@@ -88,35 +88,6 @@ function commitBlenderOrder(save){
     if (save) saveBlenderSlots(rows, rows.length, order)
 }
 
-// sprout drops that aren't ability tokens, most wanted first
-const sproutLootTokens = [
-    "Festive Blessing Token",
-    "Beesmas Cheer Token",
-    "Treat",
-    "Sunflower Seed",
-    "Pineapple",
-    "Strawberry",
-    "Blueberry",
-    "Jelly Bean",
-    "Snowflake",
-    "Coconut",
-    "Honey Token",
-]
-
-const sproutAIFieldTokens = {
-    sunflower: ["Sunflower Seed"],
-    pineapple: ["Pineapple"],
-    strawberry: ["Strawberry"],
-    coconut: ["Coconut"],
-    "blue flower": ["Blueberry"],
-    bamboo: ["Blueberry"],
-    "pine tree": ["Blueberry"],
-    stump: ["Blueberry"],
-    mushroom: ["Strawberry"],
-    rose: ["Strawberry"],
-    pepper: ["Strawberry"],
-}
-
 function parseSproutAITokenList(value) {
     if (!value) return []
     return value.split(",").map((token) => token.trim()).filter(Boolean)
@@ -190,7 +161,7 @@ async function applySproutAITokenPreset(presetName) {
             // the field's own drop leads, since its sprouts spawn the most of it
             const fieldDropdown = document.getElementById("sprouts_field")
             const field = fieldDropdown ? getDropdownValue(fieldDropdown) : "sunflower"
-            preferred = [...(sproutAIFieldTokens[field] || []), ...sproutLootTokens]
+            preferred = lootTokens(field)
             if (presetName === "all") {
                 const [ranking, tokenHives] = await Promise.all([
                     eel.loadFuzzyAITokenRanking(field, color)(),

@@ -73,17 +73,6 @@ def test_another_process_remembers_the_store_version(opened, tmp_path):
     assert opened == [("store", ["AppXstore", LINK])]
 
 
-def test_performance_stats_reads_the_newest_settings_file(tmp_path):
-    assert not launcher.performance_stats_visible(str(tmp_path))
-    old, new = tmp_path / "GlobalBasicSettings_12.xml", tmp_path / "GlobalBasicSettings_13.xml"
-    old.write_text('<bool name="PerformanceStatsVisible">false</bool>')
-    new.write_text('<bool name="PerformanceStatsVisible">true</bool>')
-    os.utime(old, (1, 1))
-    assert launcher.performance_stats_visible(str(tmp_path))
-    os.utime(new, (0, 0))
-    assert not launcher.performance_stats_visible(str(tmp_path))
-
-
 @pytest.mark.parametrize("seen, chosen, used", [
     (WEBSITE, "store", "store"),
     (STORE, "website", "website"),

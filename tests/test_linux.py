@@ -1,8 +1,10 @@
 """Linux support that can be checked without a Linux desktop. The modules only touch devices when used."""
+import ast
 import json
 import random
 import struct
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -163,6 +165,28 @@ def test_start_reopens_a_sober_the_macro_cannot_see(monkeypatch, window, usable)
     monkeypatch.setattr(linux_screen, "roblox_window", lambda: window)
     monkeypatch.setattr(linux_screen, "focus_roblox", lambda: False)
     assert appManager.openAppLinux() is usable
+
+
+@pytest.mark.parametrize("window, visible", [(None, False), ({"id": 1}, True)])
+def test_a_game_window_x_cannot_see_does_not_count_as_visible(monkeypatch, window, visible):
+    appManager = pytest.importorskip("modules.misc.appManager")
+    monkeypatch.setattr(appManager, "linux_screen", linux_screen, raising=False)
+    monkeypatch.setattr(linux_screen, "roblox_window", lambda: window)
+    assert appManager.robloxWindowVisibleLinux() is visible
+
+
+def test_linux_has_every_window_helper_mac_and_windows_have():
+    appManager = pytest.importorskip("modules.misc.appManager")
+    tree = ast.parse(Path(appManager.__file__).read_text(encoding="utf-8"))
+    picks = [node for node in tree.body if isinstance(node, ast.If) and ast.unparse(node.test) == "IS_LINUX"
+             and any(isinstance(line, ast.Assign) and line.targets[0].id == "openApp" for line in node.body)]
+    assert len(picks) == 1
+
+    def names(lines):
+        return {line.targets[0].id for line in lines if isinstance(line, ast.Assign)}
+
+    others = picks[0].orelse[0]
+    assert names(others.body) | names(others.orelse) <= names(picks[0].body)
 
 
 def test_system_programs_do_not_get_the_macros_python_or_certificates(monkeypatch):
