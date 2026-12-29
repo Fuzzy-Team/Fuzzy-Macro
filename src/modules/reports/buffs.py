@@ -475,7 +475,7 @@ class BuffDetector():
             tile = screen[:36 * scale, left:left + width, :3]
             star = cv2.inRange(tile, (212, 199, 134), (228, 215, 150))
             bubbles = cv2.inRange(tile, (233, 226, 193), (249, 242, 209))
-            if cv2.countNonZero(star) >= 100 * scale**2 and cv2.countNonZero(bubbles) >= 8 * scale**2:
+            if cv2.countNonZero(star) >= 50 * scale**2 and cv2.countNonZero(bubbles) >= 8 * scale**2:
                 return (left, 0, width, width)
         return None
 
@@ -1027,12 +1027,23 @@ class BuffDetector():
     def getNectars(self):
         # one missed icon would show an active nectar as 0%, so look again for the ones not found
         nectarQuantity = dict.fromkeys(self.nectars, 0)
+        failure = None
         for attempt in range(3):
             if attempt:
                 time.sleep(0.5)
-            screen = self.screenshotBuffArea()
+            try:
+                screen = self.screenshotBuffArea()
+            except Exception as error:
+                failure = error
+                continue
             for nectar in [name for name, quantity in nectarQuantity.items() if not quantity]:
-                nectarQuantity[nectar] = self.getNectar(nectar, screen)
+                try:
+                    nectarQuantity[nectar] = self.getNectar(nectar, screen)
+                except Exception as error:
+                    failure = error
             if all(nectarQuantity.values()):
                 break
+        # one failure keeps the nectars that were read; with none read, callers must know it failed
+        if failure and not any(nectarQuantity.values()):
+            raise failure
         return list(nectarQuantity.values())

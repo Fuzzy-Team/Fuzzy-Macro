@@ -593,10 +593,44 @@ def test_nectar_retries_a_tinted_fragment_but_keeps_a_low_fill(monkeypatch, scal
     frame = np.zeros((45 * scale, 40 * scale, 4), np.uint8)
     frame[38 * scale:40 * scale, :4 * scale] = (179, 158, 126, 255)
     low = frame.copy()
-    low[38 * scale:40 * scale] = (179, 158, 126, 255)
+    low[36 * scale:40 * scale] = (179, 158, 126, 255)
     frames = iter([frame, low])
     reader.screenshotBuffArea = lambda: next(frames)
-    assert reader.getNectars() == [5]
+    assert reader.getNectars() == [10]
+
+
+def test_a_nectar_that_fails_to_read_keeps_the_others(monkeypatch):
+    reader = BuffDetector(SimpleNamespace(multi=1, isRetina=False, display_type="retina"))
+    monkeypatch.setattr(buffs.time, "sleep", lambda _: None)
+    captures = []
+
+    def capture():
+        captures.append(1)
+        if len(captures) == 2:
+            raise OSError("capture")
+
+    def read(name, screen):
+        if name in broken:
+            raise ValueError(name)
+        return 99
+
+    reader.screenshotBuffArea, reader.getNectar = capture, read
+    broken = {"invigorating"}
+    assert dict(zip(reader.nectars, reader.getNectars())) == {name: 0 if name in broken else 99 for name in reader.nectars}
+    broken = set(reader.nectars)
+    with pytest.raises(ValueError):
+        reader.getNectars()
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("image, tile", [("buff-bar-retina", 10), ("buff-bar-beesmas-retina", 12), ("buff-bar-puppy-retina", None)])
+def test_pop_star_is_found_on_real_buff_bars(image, tile, scale):
+    reader = BuffDetector(SimpleNamespace(multi=scale, isRetina=scale == 2, display_type="retina"))
+    bar = cv2.imread(str(Path(__file__).parent / f"{image}.png"))
+    if scale == 1:
+        bar = cv2.resize(bar, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    found = reader.findDrainedPopStar(bar)
+    assert (found and found[0]) == (tile and tile * 38 * scale)
 
 
 @pytest.mark.parametrize("scale", [1, 2])
