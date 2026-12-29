@@ -12,11 +12,14 @@ from modules.gather_session import field_pattern_variables, GatherPatternRunner
 from modules.logging import terminal
 import modules.macro.pattern_environment as patternEnvironment
 from modules.macro.game_data import (
+    MOB_LOOT_ALL_TOKENS,
+    MOB_LOOT_IGNORED_TOKENS,
+    MOB_LOOT_TOKEN_PRIORITY,
     mobRespawnTimes,
     regularMobQuantitiesInFields,
     regularMobTypesInFields,
 )
-from modules.screen.imageSearch import locateImageOnScreen
+from modules.screen.imageSearch import locateImageInScreen, locateImageOnScreen
 
 
 #hopping stops starting new mondos at this minute of the hour
@@ -381,8 +384,47 @@ class MobMixin:
         if is_stopped():
             self.mobRunStatus = "done"
 
+    def tokenLinkLines(self):
+        """The (height, score) of each Token Link message in the blue text area, top first, faint ones included."""
+        template = self.adjustImage("./images/blue", "tokenlink")
+        height = template.shape[0]
+        screen = self.blueTextScreen().copy()
+        lines = []
+        for _ in range(6):  # the feed holds only a few messages
+            match = locateImageInScreen(template, screen, self.TOKEN_LINK_FAINT, return_scale=True)
+            if not match:
+                break
+            score, (_, y), scale = match
+            lines.append((y, score))
+            screen[y:y + int(round(height * scale))] = 0  # all of it, even a match scaled up, then the next one
+        return sorted(lines)
+
+    def followTokenLinks(self, known, lines):
+        """Whether `lines` holds a Token Link message that isn't one of `known`, the heights seen on the last look,
+        and the heights to remember. Messages only ever move up, so an older one is level with or below where it is
+        now. A faint match keeps a known message known but never counts as a new one."""
+        if known is None:  # already on screen when looting started
+            return False, [y for y, _ in lines]
+        slack = self.adjustImage("./images/blue", "tokenlink").shape[0] // 2
+        known = sorted(known)
+        heights, new = [], False
+        for y, score in sorted(lines, key=lambda line: (line[1] < self.TOKEN_LINK_SURE, line[0])):
+            older = next((i for i, old in enumerate(known) if old >= y - slack), None)
+            if older is not None:
+                known.pop(older)
+            elif score >= self.TOKEN_LINK_SURE:
+                new = True
+            else:
+                continue
+            heights.append(y)
+        return new, heights
+
+    TOKEN_LINK_SURE = 0.8
+    TOKEN_LINK_FAINT = 0.65
+
     #background thread to check if token link is collected or the macro runs out of time (max 20s)
     def mobRunLootingBackground(self):
+        known = None
         st = time.time()
         pausedAtStart = paused_seconds()
         while (
@@ -392,7 +434,8 @@ class MobMixin:
         ):
             if wait_while_paused():
                 break
-            if self.blueTextImageSearch("tokenlink", 0.8):
+            new, known = self.followTokenLinks(known, self.tokenLinkLines())
+            if new:
                 time.sleep(0.5)
                 if is_stopped():
                     break
@@ -403,23 +446,36 @@ class MobMixin:
 
     #seconds the loot walk waits for a token to show, and for the next one once it has seen some
     LOOT_SIGHT_WAIT = 3
-    #the AI also detects targets and mark stations, which aren't drops
-    LOOT_IGNORED_TOKENS = ("Activated Target,Unactivated Target,Fully Collected Target,Precise Mark Target,"
-                           "Honey Mark Station,Pollen Mark Station,Precise Mark Station,Festive Mark Station")
+    LOOT_IGNORED_TOKENS = MOB_LOOT_IGNORED_TOKENS
 
-    def lootBySight(self, field):
+    def mobLootTokens(self, mob):
+        """The (preferred, ignored) token lists for a mob's loot: its saved ones, or the default order."""
+        preferred = str(self.setdat.get(f"{mob}_loot_preferred_tokens", "") or "").strip()
+        ignored = str(self.setdat.get(f"{mob}_loot_ignored_tokens", "") or "").strip()
+        default = MOB_LOOT_TOKEN_PRIORITY.get(mob)
+        if default and not preferred and not ignored:
+            preferred = ",".join(default)
+            ignored = ",".join(name for name in MOB_LOOT_ALL_TOKENS if name not in default)
+        return preferred, ",".join(filter(None, (self.LOOT_IGNORED_TOKENS, ignored)))
+
+    def lootBySight(self, field, mob=None):
         """Collect a kill's drops by walking to the tokens Fuzzy AI Gather sees, until none are left. Returns False
         (nothing walked or nothing seen) when AI loot is off, the token model isn't installed, or no token shows up,
-        so the fixed loot walk runs instead. Ends with mobRunStatus "done" once it has collected what it saw."""
+        so the fixed loot walk runs instead. Ends with mobRunStatus "done" once it has collected what it saw,
+        or straight away, returning True, when every token is unchecked for this mob."""
         if not self.setdat.get("bug_run_ai_loot", True):
             return False
         from modules.misc import ai_gather_common as agc
         if not any((agc.MODEL_DIR / name).exists() for name in ("token_detection_standard.onnx", "token_detection_standard.mlmodelc")):
             return False
+        preferred, ignored = self.mobLootTokens(mob)
+        if mob in MOB_LOOT_TOKEN_PRIORITY and not preferred:  # every token is unchecked: leave the loot
+            self.mobRunStatus = "done"
+            return True
         fieldSetting = {
             **self.fieldSettings.get(field, {}),
             "shape": "fuzzy_ai_gather", "size": "m", "width": 5, "field_drift_compensation": False,
-            "fuzzy_ai_preferred_tokens": "", "fuzzy_ai_ignored_tokens": self.LOOT_IGNORED_TOKENS,
+            "fuzzy_ai_preferred_tokens": preferred, "fuzzy_ai_ignored_tokens": ignored,
             "fuzzy_ai_hive_color": "all",
         }
         runner = GatherPatternRunner(
@@ -634,7 +690,7 @@ class MobMixin:
                     self.keyboard.walk(lastSideKey, 0.1*s)
                     if self.mobRunStatus == "done": return
         try:
-            if not self.lootBySight(field):
+            if not self.lootBySight(field, mob):
                 lootPattern(1.35, 2.5)
         except InterruptRequested:
             self.mobRunStatus = "done"

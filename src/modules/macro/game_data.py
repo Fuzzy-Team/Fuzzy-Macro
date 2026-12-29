@@ -1,6 +1,7 @@
 """Static Bee Swarm Simulator data used by the macro."""
 import json
 from pathlib import Path
+from modules.misc import hive_colors
 from modules.quest_planning import load_quest_catalog
 
 import cv2
@@ -276,6 +277,32 @@ SPROUT_BASE_TOKEN_PRIORITY = [
     "Honey Token",
     "Token Link",
 ]
+
+# the AI also detects targets and mark stations, which aren't drops
+MOB_LOOT_IGNORED_TOKENS = ("Activated Target,Unactivated Target,Fully Collected Target,Precise Mark Target,"
+                           "Honey Mark Station,Pollen Mark Station,Precise Mark Station,Festive Mark Station")
+
+
+# What each regular mob drops that loot can be walked to, from the wiki. The token model has no Gingerbread Bear yet.
+_MOB_DROPS = {
+    "ladybug": ("Gingerbread Bear", "Treat", "Strawberry"),
+    "rhinobeetle": ("Snowflake", "Treat", "Blueberry"),
+    "scorpion": ("Gingerbread Bear", "Treat", "Pineapple", "Strawberry"),
+    "mantis": ("Snowflake", "Treat", "Pineapple", "Blueberry"),
+    "spider": ("Snowflake", "Treat", "Pineapple"),
+    "werewolf": ("Gingerbread Bear", "Treat", "Sunflower Seed", "Pineapple"),
+}
+# the sprout order with snowflakes and gingerbread bears moved to the front
+_MOB_LOOT_ORDER = ["Snowflake", "Gingerbread Bear"] + [name for name in SPROUT_BASE_TOKEN_PRIORITY if name != "Snowflake"]
+
+# what a mob's loot is collected in, first to last, until it has its own list. Every mob drops honey tokens.
+MOB_LOOT_TOKEN_PRIORITY = {
+    mob: [name for name in _MOB_LOOT_ORDER if name in (*drops, "Honey Token", "Token Link")]
+    for mob, drops in _MOB_DROPS.items()
+}
+# every token the model can report, so a default list can turn the rest off
+MOB_LOOT_ALL_TOKENS = (hive_colors.SINGLE_TOKENS + hive_colors.DUPEABLE_TOKENS
+                       + tuple(f"Duped {name}" for name in hive_colors.DUPEABLE_TOKENS))
 
 #a list of keys to press to face north after running the cannon_to_field path
 
