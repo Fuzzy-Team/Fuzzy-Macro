@@ -47,9 +47,6 @@ async function saveTopNav(ele) {
 function hotbarItemSettings() {
   return [
     settingDropdown("sprinkler_type", "Sprinkler Type", "The type of sprinkler that you use", ["Basic", "Silver", "Golden", "Diamond", "Saturator"], saveGeneralTriggerFunction),
-    withSubSettings(settingSwitch("spread_sprinklers", "Spread Out Sprinklers", "Place Silver, Golden and Diamond sprinklers across the field when gathering. When off, they are all placed in one spot", saveGeneralTriggerFunction), true, [
-      settingTextbox("sprinkler_spacing", "Sprinkler Spacing", "Studs between sprinklers. 0 spreads them across the whole field", "int", 3, saveGeneralTriggerFunction),
-    ]),
     settingSlot("sprinkler_slot", "Sprinkler Slot", "Hotbar slot of your sprinkler. Gathering places it, so the hotbar timers never press this slot", "", saveGeneralTriggerFunction),
     settingSlot("goo_slot", "Gumdrop Slot", "Hotbar slot of your gumdrops, used for goo in fields, goo quests and the glue dispenser", "", saveGeneralTriggerFunction),
     settingSlot("glitter_slot", "Glitter Slot", "Hotbar slot of your Glitter, used by field booster extending, Auto Field Boost and Alt Sync. \"Find it for me\" looks on the hotbar, then in the inventory", "Find it for me", saveGeneralTriggerFunction),

@@ -102,6 +102,9 @@
           settingStartLocation("start_location", "distance", "field", triggerFunction),
           settingTextbox("sprinkler_offset_x", "Sprinkler Offset X", "Flowers to move the sprinkler right of the start location before placing it (negative moves it left). Leave at 0 unless lag makes the sprinkler land off center", "float", 6, triggerFunction, { allowNegative: true }),
           settingTextbox("sprinkler_offset_y", "Sprinkler Offset Y", "Flowers to move the sprinkler up from the start location before placing it (negative moves it down)", "float", 6, triggerFunction, { allowNegative: true }),
+          withSubSettings(settingSwitch("spread_sprinklers", "Spread Out Sprinklers", "Place Silver, Golden and Diamond sprinklers across this field. When off, they are all placed in one spot", triggerFunction), true, [
+            settingTextbox("sprinkler_spacing", "Sprinkler Spacing", "Studs between sprinklers, placed around the start location. 0 spreads them across the whole field", "int", 3, triggerFunction),
+          ]),
         ]
       );
 

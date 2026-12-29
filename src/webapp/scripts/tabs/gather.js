@@ -27,6 +27,8 @@ const gatherFieldProperties = [
   "distance",
   "sprinkler_offset_x",
   "sprinkler_offset_y",
+  "spread_sprinklers",
+  "sprinkler_spacing",
   "goo",
   "goo_interval",
   "pine_dupe_detection",
