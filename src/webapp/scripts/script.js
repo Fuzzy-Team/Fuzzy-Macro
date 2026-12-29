@@ -394,13 +394,16 @@ async function finishSettingSaves() {
   for (let saves; saves !== settingSaves; ) await (saves = settingSaves);
 }
 
+function trackSave(save) {
+  settingSaves = Promise.allSettled([settingSaves, save]);
+  return save;
+}
+
 //save the setting
 //element
 //type: setting type, eg: profile, general
 function saveSetting(ele, type) {
-  const save = saveSettingNow(ele, type);
-  settingSaves = Promise.allSettled([settingSaves, save]);
-  return save;
+  return trackSave(saveSettingNow(ele, type));
 }
 
 async function saveSettingNow(ele, type) {

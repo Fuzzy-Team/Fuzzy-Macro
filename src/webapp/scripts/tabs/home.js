@@ -267,8 +267,8 @@ function taskHTML(title, desc = "", taskId = "", entry = "", icon = taskId) {
         ${taskId ? grip : ""}
         ${icon ? itemIcon(TASK_ICONS, icon, desc) : ""}
         <div class="home-task-text">
-            <span>${toTitleCase(desc)}</span>
-            <span class="home-task-type">${title}</span>
+            <span>${escapeHtml(toTitleCase(desc))}</span>
+            <span class="home-task-type">${escapeHtml(title)}</span>
         </div>
         ${taskId ? remove : ""}
     </div>
@@ -330,7 +330,7 @@ function editTaskList(edit) {
     }
     if (!taskListEdits) await reloadEditedTaskList();
   }).catch((error) => console.error("Could not reload the task list:", error));
-  return taskListEditQueue;
+  return trackSave(taskListEditQueue);
 }
 
 // The rows were changed by hand, so draw them again even if the settings match the last draw.
@@ -500,7 +500,7 @@ async function renderTasksOnce(setdat) {
     if (index === undefined || !setdat.fields_enabled[index]) return "";
     const field = setdat.fields[index];
     const details = gatherCardDetails(index + 1, true, gatherEntryData(setdat, index)).join("");
-    return taskHTML(escapeHtml(details), escapeHtml(field), `gather_${field.replaceAll(" ", "_")}`, index);
+    return taskHTML(details, field, `gather_${field.replaceAll(" ", "_")}`, index);
   }
 
   if (setdat.macro_mode === "field") {
@@ -569,7 +569,7 @@ async function renderTasksOnce(setdat) {
     const items = new Set();
     for (let i = 1; i <= setdat.blender_slots; i++) {
       const item = setdat[`blender_item_${i}`];
-      if (item && item !== "none") items.add(escapeHtml(item.replaceAll("_", " ")));
+      if (item && item !== "none") items.add(item.replaceAll("_", " "));
     }
     return [...items].join(", ") || "Blender";
   }

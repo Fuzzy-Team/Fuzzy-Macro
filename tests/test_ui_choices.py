@@ -76,3 +76,37 @@ def test_the_flower_count_uses_the_macros_field_sizes():
          startLocationFlowers("dandelion", "left", 1), startLocationFlowers("rose", "center", 5), startLocationFlowers("hive hub", "left", 5)]""")
     assert sizes == {field: size for field, size in startLocationDimensions.items() if field != "hive hub"}
     assert texts == ["6 flowers right and 5 down", "7 flowers up", "1 flower left", "", ""]
+
+
+QUEST_POPUP = """
+const fs = require("fs"), vm = require("vm"), saved = [];
+Object.assign(globalThis, { document: { addEventListener() {} } });
+vm.runInThisContext(fs.readFileSync(process.argv[1] + "/ui-builder.js", "utf8"));
+const html = buildInput("quest_mapping_size", { name: "dropdown", data: ["Auto", "M"], triggerFunction: "", choices: "" })
+  + buildInput("quest_mapping_mins", { name: "textbox", inputType: "float", triggerFunction: "" })
+  // the ids the options get once the menu has been used
+  + '<div class="option" id="quest_mapping_size-option-0">';
+const parts = [...html.matchAll(/<(\\w+)([^>]*)>/g)].map(([, tag, rest]) => ({
+  tag, id: rest.match(/\\bid ?= ?"?([\\w-]+)/)?.[1] || "", classes: rest.match(/class ?= ?"([^"]*)"/)?.[1].split(" ") || [],
+}));
+for (const part of parts) part.dataset = { settingId: part.id.replace("quest_mapping_", "quest_objective_pollen_red_") };
+// only what the page's selector needs: a tag or class, and the start of the id
+document.querySelectorAll = (list) => parts.filter((part) => list.split(",").some((one) => {
+  const [, name, start] = one.trim().match(/^#quest-gather-modal ([.\\w-]*)\\[id\\^="([^"]+)"\\]$/);
+  return part.id.startsWith(start) && (!name || name === part.tag || (name[0] === "." && part.classes.includes(name.slice(1))));
+}));
+Object.assign(globalThis, {
+  getInputValueFromElement: () => "m", closeQuestGatherSettings() {}, showQuestObjectiveTiles() {}, loadAllSettings: async () => ({}),
+  eel: { saveDictProfileSettings: (changes) => async () => { saved.push(changes); } },
+});
+const quests = fs.readFileSync(process.argv[1] + "/tabs/quests.js", "utf8");
+const cut = (start) => quests.slice(quests.indexOf(start), quests.indexOf("\\n}", quests.indexOf(start)) + 2);
+vm.runInThisContext(cut("function questGatherInputs") + "\\n" + cut("async function saveQuestGatherSettings"));
+saveQuestGatherSettings().then(() => console.log(JSON.stringify(saved)));
+"""
+
+
+def test_the_quest_popup_saves_only_its_settings():
+    """The menus' own ids were sent as settings, and one unknown setting refuses them all."""
+    result = subprocess.run(["node", "-e", QUEST_POPUP, str(SCRIPTS)], capture_output=True, text=True, check=True)
+    assert json.loads(result.stdout) == [{"quest_objective_pollen_red_size": "m", "quest_objective_pollen_red_mins": "m"}]

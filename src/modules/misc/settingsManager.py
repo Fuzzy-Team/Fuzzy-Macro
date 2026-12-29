@@ -1077,10 +1077,13 @@ def addGatherEntry():
     _getMacroProfileStore().apply_changes(profileName, "profile", changes)
     return count
 
-def _rearrangeGatherEntries(index, current, to=None):
+def _rearrangeGatherEntries(index, current, to=None, profile=None):
     """Move a gather-list entry to another place, or remove it if to is None. Everything saved by position
     goes with it, including its own place in the task order. Returns how many entries there are."""
     loadCurrentProfile()
+    name = profileName
+    if profile and profile != name:
+        raise MacroProfileError(f"The profile is now {name}, not {profile}")
     count = 0
 
     def changes(settings):
@@ -1109,16 +1112,18 @@ def _rearrangeGatherEntries(index, current, to=None):
                                              if not task.startswith("slot:") or task in slots]
         return result
 
-    _getMacroProfileStore().apply_changes(profileName, "profile", changes)
+    _getMacroProfileStore().apply_changes(name, "profile", changes)
     return count
 
-def removeGatherEntry(index, current):
-    """Remove a gather-list entry. Refused if it is no longer in the current field or too few would be left."""
-    return _rearrangeGatherEntries(index, current)
+def removeGatherEntry(index, current, profile=None):
+    """Remove a gather-list entry. Refused if it is no longer in the current field, too few would be left,
+    or profile is given and another one is in use."""
+    return _rearrangeGatherEntries(index, current, profile=profile)
 
-def moveGatherEntry(index, current, to):
-    """Move a gather-list entry to another place. Refused if it is no longer in the current field."""
-    return _rearrangeGatherEntries(index, current, to)
+def moveGatherEntry(index, current, to, profile=None):
+    """Move a gather-list entry to another place. Refused if it is no longer in the current field,
+    or profile is given and another one is in use."""
+    return _rearrangeGatherEntries(index, current, to, profile)
 
 def updateGatherEntries(field, changes):
     """Apply the same setting changes to every gather-list entry in a field, as well as its field settings."""

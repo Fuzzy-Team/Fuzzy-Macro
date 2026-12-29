@@ -109,8 +109,10 @@ function hotbarSlotChanges(settings, changedId) {
     const point = (link, slot) => Object.entries(link.settings).forEach(([id, type]) => set(type, id, slot))
     //settings of other items that still name this slot move to where their item is
     const release = (slot, item) => hotbarSlotLinks.forEach((link) => {
-        if (link.item === item || !isHotbarLinkActive(link, next)) return
-        const slotNow = slotOf(link.item) ?? (link.inventory ? 0 : undefined)
+        //Smooth or Loaded Dice can only be the slot's item if it is empty or "Other"
+        const active = isHotbarLinkActive(link, next)
+        if (active ? link.item === item : ["none", "other"].includes(item)) return
+        const slotNow = (active ? slotOf(link.item) : undefined) ?? (link.inventory ? 0 : undefined)
         if (slotNow === undefined) return
         for (const [id, type] of Object.entries(link.settings)) {
             if (String(next[id]) === String(slot)) set(type, id, slotNow)
@@ -125,11 +127,11 @@ function hotbarSlotChanges(settings, changedId) {
     if (slotChanged) {
         const slot = Number(slotChanged[1])
         const link = hotbarSlotLinks.find((x) => x.item === held(slot))
-        if (link && isHotbarLinkActive(link, next)) point(link, slot)
-        if (held(slot) === sprinklerItem) {
-            clearOthers(sprinklerItem, slot)
-            releasePlanters(slot)
+        if (link && isHotbarLinkActive(link, next)) {
+            point(link, slot)
+            clearOthers(link.item, slot)
         }
+        if (held(slot) === sprinklerItem) releasePlanters(slot)
         release(slot, held(slot))
         return [...changes.values()]
     }
@@ -193,12 +195,16 @@ function sprinklerSlotConflict(settings, id, value) {
 }
 
 //Gumdrops and Magic Beans can only be used from the hotbar, so the user has to say where they went
-function warnSprinklerOverlap(settings) {
-    const slot = Number(settings.sprinkler_slot)
+function warnSlotOverlap(settings, id) {
+    const hotbar = id.match(/^hotbar(\d)_/)
+    const slot = Number(hotbar ? hotbar[1] : settings[id === "AFB_dice" ? "AFB_slotD" : id])
+    const item = !settings[`hotbar${slot}_from_inventory`] && boostHotbarItems.find((x) => x.value === settings[`hotbar${slot}_item`])
+    if (!item) return
     const names = []
-    if (Number(settings.goo_slot) === slot) names.push("Gumdrop Slot")
-    if (settings.sprouts_enable && Number(settings.sprouts_magic_bean_slot) === slot) names.push("Magic Bean Slot")
-    if (names.length) alert(`Your sprinkler is now in slot ${slot}, but ${names.join(" and ")} still ${names.length > 1 ? "say" : "says"} ${slot} too. Change ${names.length > 1 ? "them" : "it"} to the right slot.`)
+    if (item.value !== "gumdrops" && Number(settings.goo_slot) === slot) names.push("Gumdrop Slot")
+    //Magic Beans aren't listed, so "Other" can be them
+    if (item.value !== "other" && settings.sprouts_enable && Number(settings.sprouts_magic_bean_slot) === slot) names.push("Magic Bean Slot")
+    if (names.length) alert(`${item.name} is now in slot ${slot}, but ${names.join(" and ")} still ${names.length > 1 ? "say" : "says"} ${slot} too. If you use ${names.length > 1 ? "them, change them" : "it, change it"} to the right slot.`)
 }
 
 //called after every save. saveSettingNow runs these one at a time, so two quick changes can't read each other's
@@ -214,7 +220,7 @@ async function syncHotbarSlots(id) {
             saved[key] = value
         }
         loadInputs(saved)
-        if (id === "sprinkler_slot" || "sprinkler_slot" in saved) warnSprinklerOverlap({ ...settings, ...saved })
+        warnSlotOverlap({ ...settings, ...saved }, id)
     } catch (error) {
         console.error("Could not match the hotbar slots", error)
     }

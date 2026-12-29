@@ -16,7 +16,7 @@ const fs = require("fs"), vm = require("vm");
 const script = fs.readFileSync(process.argv[1] + "/script.js", "utf8");
 const boost = fs.readFileSync(process.argv[1] + "/tabs/boost.js", "utf8");
 const settings = JSON.parse(process.argv[2]);
-const shown = {}, rejected = [];
+const shown = {}, rejected = [], alerts = [];
 const wait = () => new Promise((done) => setTimeout(done, 2));
 Object.assign(globalThis, {
   slotArray: [1, 2, 3, 4, 5, 6, 7],
@@ -26,7 +26,7 @@ Object.assign(globalThis, {
   saveSettingValue: async (type, id, value) => { await wait(); settings[id] = value; return true; },
   rejectSettingChange: async (id) => { rejected.push(id); },
   loadInputs: (values) => Object.assign(shown, values),
-  alert: () => {},
+  alert: (text) => alerts.push(text),
 });
 const slice = (from, to) => script.slice(script.indexOf(from), script.indexOf(to));
 vm.runInThisContext(boost.slice(boost.indexOf("const boostHotbarItems"), boost.indexOf("const boostHotbarItemOptions"))
@@ -34,7 +34,7 @@ vm.runInThisContext(boost.slice(boost.indexOf("const boostHotbarItems"), boost.i
   + slice("let hotbarSlotSaves", "async function finishSettingSaves") + slice("async function saveSettingNow(", "//returns a object based on"));
 Promise.all(JSON.parse(process.argv[3]).map(([id, value]) =>
   saveSettingNow({ dataset: { settingId: id }, value }, "profile"))).then((saved) => {
-  console.log(JSON.stringify({ settings, shown, rejected, saved }));
+  console.log(JSON.stringify({ settings, shown, rejected, saved, alerts }));
 });
 """
 
@@ -84,3 +84,42 @@ def test_auto_field_boost_never_takes_the_sprinklers_slot(slots, expected):
     result = save({"hotbar7_item": "field dice", **slots}, ["AFB_dice", "field dice"])
     assert result["settings"]["AFB_slotD"] == expected
     assert result["settings"]["sprinkler_slot"] == 7
+
+
+def test_gumdrops_picked_in_a_second_slot_leave_the_first():
+    """Goo pressed one slot and the Glue Dispenser the other."""
+    result = save({"goo_slot": 2, "hotbar2_item": "gumdrops"}, ["hotbar5_item", "gumdrops"])
+    assert result["settings"]["goo_slot"] == 5
+    assert result["settings"]["hotbar2_item"] == "none"
+
+
+def test_a_copy_used_from_the_inventory_stays():
+    row = {"hotbar2_item": "glitter", "hotbar2_from_inventory": True}
+    assert save(row, ["hotbar5_item", "glitter"])["settings"]["hotbar2_item"] == "glitter"
+
+
+@pytest.mark.parametrize("change", [["glitter_slot", 3], ["hotbar3_item", "glitter"], ["sprinkler_slot", 3], ["hotbar3_item", "other"]])
+def test_putting_an_item_over_the_gumdrops_asks_for_their_new_slot(change):
+    """Gumdrops can't come from the inventory, so goo would press the other item."""
+    row = {"goo_slot": 3, "hotbar3_item": "gumdrops"}
+    alerts = save(row, change)["alerts"]
+    assert len(alerts) == 1 and "Gumdrop Slot still says 3" in alerts[0]
+    moved = save({**row, "hotbar5_item": "gumdrops"}, change)
+    assert moved["alerts"] == [] and moved["settings"]["goo_slot"] == 5
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_putting_an_item_over_the_magic_beans_asks_for_their_new_slot(enabled):
+    row = {"goo_slot": 3, "sprouts_enable": enabled, "sprouts_magic_bean_slot": 1}
+    alerts = save(row, ["hotbar1_item", "glue"])["alerts"]
+    assert [("Magic Bean Slot still says 1" in alert) for alert in alerts] == [True] * enabled
+    assert save(row, ["hotbar1_item", "other"])["alerts"] == []  # the hotbar calls them "Other"
+
+
+@pytest.mark.parametrize("dice", ["smooth dice", "loaded dice"])
+@pytest.mark.parametrize("change, slot", [
+    (["sprinkler_slot", 4], 0), (["hotbar4_item", "field dice"], 0),
+    (["hotbar4_item", "none"], 4), (["hotbar4_item", "other"], 4),
+])
+def test_dice_whose_slot_is_taken_come_from_the_inventory(dice, change, slot):
+    assert save({"AFB_dice": dice, "AFB_slotD": 4, "hotbar4_item": "glue"}, change)["settings"]["AFB_slotD"] == slot

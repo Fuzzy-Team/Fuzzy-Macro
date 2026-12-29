@@ -191,7 +191,8 @@ async function showQuestObjectiveSettings(key, settings) {
 }
 
 function questGatherInputs() {
-    return document.querySelectorAll('#quest-gather-modal [id^="quest_mapping_"]');
+    // a dropdown's menu and options have ids that start the same way
+    return document.querySelectorAll('#quest-gather-modal .custom-select[id^="quest_mapping_"], #quest-gather-modal input[id^="quest_mapping_"]');
 }
 
 async function openQuestGatherSettings() {

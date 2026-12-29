@@ -26,7 +26,8 @@ const heading = { childNodes: [{ nodeValue: "Gather Field" }, { nodeValue: "Guid
 const picker = { click() {} }, elements = { "gather-field": heading, gather: { scrollTo() {} }, field: {}, field_enable: {},
   "gather-title": {}, "remove-field-button": { setAttribute() {} } };
 globalThis.document = { getElementById: (id) => elements[id] ?? null, getElementsByClassName: () => [], createElement: () => picker };
-globalThis.eel = { importPatterns: () => async () => ({ saved: ["mine"] }), loadFields: () => async () => ({}) };
+globalThis.eel = { importPatterns: () => async () => ({ saved: ["mine"] }), loadFields: () => async () => ({}),
+  getCurrentProfile: () => async () => "one" };
 globalThis.loadSettings = async () => ({ fields: ["rose", "clover"], fields_enabled: [true, true] });
 globalThis.setDropdownValue = globalThis.setDropdownData = () => {};
 globalThis.loadQuests = async () => loaded.push("quests");

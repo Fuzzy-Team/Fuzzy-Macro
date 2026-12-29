@@ -485,6 +485,16 @@ def test_removing_a_slot_is_refused_if_it_moved_or_too_few_would_be_left(profile
     assert settingsManager.loadSettings()["fields"] == ["clover", "bamboo", "rose"]
 
 
+def test_a_slot_shown_for_another_profile_is_left_alone(profile):
+    settingsManager.saveProfileSetting("fields", ["rose", "clover", "bamboo", "rose"])
+    for change in (lambda: settingsManager.removeGatherEntry(0, "rose", "another"),
+                   lambda: settingsManager.moveGatherEntry(0, "rose", 1, "another")):
+        with pytest.raises(settingsManager.MacroProfileError):
+            change()
+    assert settingsManager.loadSettings()["fields"] == ["rose", "clover", "bamboo", "rose"]
+    assert settingsManager.removeGatherEntry(0, "rose", settingsManager.getCurrentProfile()) == 3
+
+
 def test_moving_and_removing_a_slot_takes_everything_saved_for_it_along(profile):
     settingsManager.saveProfileSetting("fields", ["rose", "clover", "rose", "bamboo"])
     settingsManager.saveProfileSetting("fields_enabled", [True, False, False, True])
