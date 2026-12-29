@@ -202,6 +202,10 @@ def objective_allowed(objective, settings):
     kind = objective["kind"]
     if kind == "use":
         return bool(settings.get(QUEST_ITEMS[quest_item(objective)][1]))
+    if kind in ("gathergoo", "pollengoo"):
+        return bool(settings.get("quest_goo", True))
+    if kind == "feed":
+        return bool(settings.get("quest_feed_bees", True))
     if kind == "donate":
         return bool(settings.get(QUEST_DONATE_SETTING))
     if kind == "pairs":
@@ -313,7 +317,8 @@ def is_gather_objective(objective, settings=None):
         return (QUEST_ITEMS[quest_item(objective)][2] != "hub"
                 and (settings is None or objective_allowed(objective, settings)))
     return (objective["kind"] in ("gather", "gathergoo", "gatherpetal", "pollen", "pollengoo", "token", "fieldtoken")
-            and (settings is None or not quest_uses_ant_challenge(objective["action"], settings)))
+            and (settings is None or (objective_allowed(objective, settings)
+                                      and not quest_uses_ant_challenge(objective["action"], settings))))
 
 
 def objective_matches_text(action, text):
