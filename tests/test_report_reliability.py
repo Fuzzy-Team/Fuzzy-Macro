@@ -612,10 +612,13 @@ def test_a_nectar_that_fails_to_read_keeps_the_others(monkeypatch):
     def read(name, screen):
         if name in broken:
             raise ValueError(name)
-        return 99
+        return level
 
     reader.screenshotBuffArea, reader.getNectar = capture, read
-    broken = {"invigorating"}
+    level, broken = 0, set()
+    assert reader.getNectars() == [0] * 5  # a failed capture doesn't hide that the bar has no nectar
+    captures.clear()
+    level, broken = 99, {"invigorating"}
     assert dict(zip(reader.nectars, reader.getNectars())) == {name: 0 if name in broken else 99 for name in reader.nectars}
     broken = set(reader.nectars)
     with pytest.raises(ValueError):
@@ -641,7 +644,7 @@ def test_two_animated_tiles_and_a_final_haste(monkeypatch, tmp_path, scale):
     host.robloxWindow = SimpleNamespace(multi=scale, isRetina=scale == 2, yOffset=0)
     host.buffDetector = reader = BuffDetector(host.robloxWindow)
     host.setdat["hourly_report_uptime_buffs"] = ["blessing", "popstar", "bomb_combo", "haste", "melody"]
-    host.hasteCompensation = SimpleNamespace(readHasteCount=lambda screen, x: 3)
+    host.hasteCompensation = SimpleNamespace(readHasteCount=lambda screen, x: 3 if 114 * scale <= x < 124 * scale else 9)
     frame = np.zeros((45, 220, 4), np.uint8)
     frame[6:44, :38, :3] = (42, 189, 182)
     frame[10:25, 8:24, :3] = (227, 82, 48)
