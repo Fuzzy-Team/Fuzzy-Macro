@@ -42,6 +42,7 @@ def statisticsFile(tmp_path, monkeypatch):
     # Recorded times leave out pauses, so one from an earlier test must not count
     monkeypatch.setattr(sleep, "_pauses", type(sleep._pauses)(maxlen=64))
     monkeypatch.setattr(sleep, "_pausedSince", None)
+    monkeypatch.setattr(sleep, "_pausedTotal", 0.0)
     return path
 
 
