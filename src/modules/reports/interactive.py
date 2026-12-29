@@ -26,10 +26,14 @@ BUFF_NAMES = {key: BUFF_LABELS[key] for key in ("jb_share", "reindeerfetch", "pi
 UPTIME_STEP = 6
 HONEY_STEP = 60
 CACHE_SECONDS = 2
+# A gather this short with a full bag went home early; one this long had time to fill the bag.
+OVERFILL_SECONDS = 6 * 60
+UNDERFILL_SECONDS = 8 * 60
 
 _lock = threading.Lock()
 _report = None
 _cache = (0.0, None)
+_summaryCache = (None, None)
 
 
 def _hex(rgb):
@@ -169,6 +173,37 @@ def _buffGrid(selection, valuesByKey, gather, endTime, step, floor):
     return {"t0": t0 + drop * step, "step": step, "gather": gatherPadded, "rows": rows}
 
 
+def _fillHint(backpack, buffs):
+    """A line saying the bag usually fills too fast or stays too empty, or None. The hourly report guide shows both:
+    a full bag that ends gathers early, and long gathers that never reach 60% before the Pop Star at the end."""
+    gathers, start = [], None
+    for index, gathering in enumerate(buffs["gather"] + [None]):
+        at = buffs["t0"] + index * buffs["step"]
+        if gathering and start is None:
+            start = at
+        elif not gathering and start is not None:
+            # the first and last samples can cut a gather short, so its real length isn't known
+            if start > buffs["t0"] and gathering is not None:
+                gathers.append((start, at))
+            start = None
+
+    readings = [(backpack["t0"] + index * backpack["step"], value) for index, value in enumerate(backpack["values"])]
+    judged = over = under = 0
+    for start, end in gathers:
+        ending = [value for at, value in readings if end - 60 <= at <= end + 60]
+        before = [value for at, value in readings if start <= at <= end - 90]
+        if end - start < 120 or not ending or not before:
+            continue
+        judged += 1
+        over += end - start < OVERFILL_SECONDS and max(ending) >= 90
+        under += end - start >= UNDERFILL_SECONDS and 0 < max(before) < 50  # 0 is a bag that couldn't be read
+    if judged >= 3 and over >= judged * 2 / 3:
+        return f"Likely overfilling: the bag was full in under {OVERFILL_SECONDS // 60} minutes in {over} of {judged} gathers"
+    if judged >= 3 and under >= judged * 2 / 3:
+        return f"Likely underfilling: the bag was still under 50% near the end of {under} of {judged} gathers"
+    return None
+
+
 def _hourly(report, savedAt, selection):
     stats = report.hourlyReportStats
     hourStart = datetime.fromtimestamp(savedAt).replace(minute=0, second=0, microsecond=0).timestamp()
@@ -214,7 +249,8 @@ def _session(report, savedAt, selection):
     origin = startTime or (savedAt - duration)
 
     honeyValues, honeyT0 = _tail(honey, duration, HONEY_STEP)
-    backpack, backpackT0 = _tail(stats.get("backpack_per_min") or [], duration, HONEY_STEP)
+    # Read at the start of a minute, so the last reading stays put while the report is saved again within it
+    backpack, backpackT0 = _tail(stats.get("backpack_per_min") or [], savedAt // 60 * 60 - origin, HONEY_STEP)
 
     stride = max(1, int(report.sessionUptimeStride or 1))
     sessionUptime = report.sessionUptimeBuffsValues or {}
@@ -223,7 +259,9 @@ def _session(report, savedAt, selection):
     if not gather or not any(sessionUptime.values()):
         # older saves have no session history, so the last hour stands in for it
         uptime, gather, stride = report.uptimeBuffsValues or {}, list(report.buffGatherIntervals or []), 1
-    buffs = _buffGrid(selection, lambda k: uptime.get(k) or [], gather, duration, UPTIME_STEP * stride, floor=0)
+    # A long session keeps one sample in every few, so the last one kept can be older than the save
+    unkept = (_number(getattr(report, "sessionUptimeSampleCount", 0)) - 1) % stride * UPTIME_STEP
+    buffs = _buffGrid(selection, lambda k: uptime.get(k) or [], gather, max(0, duration - unkept), UPTIME_STEP * stride, floor=0)
 
     earned = max(0, honeyValues[-1] - startHoney) if honeyValues and startHoney else 0
     return {
@@ -239,6 +277,7 @@ def _finish(kind, data, session):
     """Add the figures both reports share."""
     data["kind"] = kind
     data["title"] = "Hourly Report" if kind == "hourly" else "Session Report"
+    data["fillHint"] = _fillHint(data["backpack"], data["buffs"])
     data["sessionHoney"] = session["earned"]
     data["sessionTime"] = session["duration"]
     data["startHoney"] = session["startHoney"]
@@ -286,6 +325,45 @@ def buildReportPayload(setdat=None):
                 terminal.exception("Interactive report could not read the saved data")
         _cache = (time.monotonic(), payload)
         return payload
+
+
+def _modified(path):
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return 0
+
+
+def sessionSummary():
+    """The last session's totals for the Home page, or {} before the first one is saved.
+    A total that is still 0 is one the session didn't have or couldn't read, so the page leaves it out."""
+    global _summaryCache
+    from modules.reports import statistics
+    reportPath = settingsManager.getUserDataPath("hourly_report_stats.pkl")
+    with _lock:
+        stamp = (reportPath, _modified(reportPath), _modified(statistics._path()))
+        if _summaryCache[0] == stamp:
+            return _summaryCache[1]
+        summary = {}
+        if stamp[1]:
+            try:
+                report = _loadReport()
+                if report.snapshotSavedAt and report.hourlyReportStats.get("start_time"):
+                    session = _session(report, report.snapshotSavedAt, [])
+                    counts = session["counts"]
+                    summary = {
+                        "duration": session["duration"],
+                        "honey": session["earned"],
+                        "perHour": session["earned"] / (session["duration"] / 3600) if session["duration"] else 0,
+                        "mobs": counts["bugs"] + counts["bosses"],
+                        "vicious": counts["vicious"],
+                        "quests": counts["quests"],
+                        "planters": statistics.load()["session"]["totals"].get("planter_harvests", 0),
+                    }
+            except Exception:
+                terminal.exception("The session summary could not read the saved data")
+        _summaryCache = (stamp, summary)
+        return summary
 
 
 # ---------- saved history ----------

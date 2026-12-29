@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 from types import ModuleType
@@ -95,6 +96,44 @@ def profiles(tmp_path, monkeypatch):
     monkeypatch.setattr(settingsManager, "getProfilesDir", lambda: str(tmp_path))
     monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
     return tmp_path
+
+
+@pytest.mark.parametrize("name, copy_age, replaced", [
+    ("fuzzy_ai_gather.py", 100, True),   # an old copy left behind by git pull
+    ("fuzzy_ai_gather.py", -100, False),  # edited after the shipped file
+    ("snake.py", 100, False),            # not one of the built-in AI patterns
+])
+def test_only_old_copies_of_the_ai_patterns_are_refreshed(tmp_path, monkeypatch, name, copy_age, replaced):
+    defaults, patterns = tmp_path / "defaults" / "patterns", tmp_path / "patterns"
+    monkeypatch.setattr(settingsManager, "getSettingsDir", lambda: str(tmp_path))
+    monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: str(patterns))
+    defaults.mkdir(parents=True)
+    patterns.mkdir()
+    (defaults / name).write_text("shipped")
+    (patterns / name).write_text("current")
+    os.utime(defaults / name, (1000, 1000))
+    os.utime(patterns / name, (1000 - copy_age, 1000 - copy_age))
+    settingsManager.ensureDefaultPatterns()
+    assert (patterns / name).read_text() == ("shipped" if replaced else "current")
+
+
+def test_startup_and_the_updater_replace_the_same_patterns():
+    from modules.misc.update import PATTERN_OVERWRITE_EXCEPTIONS
+    assert settingsManager.BUILT_IN_AI_PATTERNS == PATTERN_OVERWRITE_EXCEPTIONS
+
+
+def test_an_ai_pattern_that_cannot_be_replaced_does_not_stop_startup(tmp_path, monkeypatch):
+    defaults, patterns = tmp_path / "defaults" / "patterns", tmp_path / "patterns"
+    monkeypatch.setattr(settingsManager, "getSettingsDir", lambda: str(tmp_path))
+    monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: str(patterns))
+    defaults.mkdir(parents=True)
+    patterns.mkdir()
+    (defaults / "blooms_ai.py").write_text("shipped")
+    (patterns / "blooms_ai.py").write_text("current")
+    os.utime(patterns / "blooms_ai.py", (1000, 1000))
+    monkeypatch.setattr(settingsManager.shutil, "copy2", mock.Mock(side_effect=PermissionError(13, "Permission denied")))
+    settingsManager.ensureDefaultPatterns()
+    assert (patterns / "blooms_ai.py").read_text() == "current"
 
 
 @pytest.mark.parametrize("import_settings, shape, stored, filename, fallback", [
@@ -477,6 +516,18 @@ def test_gather_json_import_preserves_omitted_active_setting_on_same_shape(gathe
     assert saved["width"] == 6
     assert saved["shift_lock"] is True
     assert saved["pattern_presets"][shape]["shift_lock"] is True
+
+
+@pytest.mark.parametrize("entry", [1, None])
+def test_gather_json_import_without_sprinkler_spread_keeps_the_fields_choice(gather_profile, entry):
+    target = settingsManager.loadSettings()["fields"][1]
+    choice = {"spread_sprinklers": False, "sprinkler_spacing": 12}
+    settingsManager.updateGatherEntries(target, choice)
+    assert settingsManager.importFieldSettings(target, json.dumps({"shape": "squares"}), entry)["success"]
+    saved = settingsManager.loadFields()[target] if entry is None else settingsManager.loadGatherEntry(entry)
+    assert saved["shape"] == "squares"
+    for settings in (saved, saved["pattern_presets"]["blooms_ai"]):
+        assert {key: settings[key] for key in choice} == choice
 
 
 def test_gather_json_import_matches_nested_preset_for_renamed_shape(gather_profile, monkeypatch):

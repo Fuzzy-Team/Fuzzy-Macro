@@ -226,7 +226,8 @@ class MacroProfileStore:
     # them: each profile stores how many have run, so the version bumps by itself.
     # The priority step runs a second time to add the quest giver tasks introduced after it first ran.
     MIGRATIONS = ("_migrate_legacy_settings", "_migrate_priority_tasks", "_migrate_priority_tasks",
-                  "_migrate_gather_entry_settings", "_migrate_hive_skin_toggle", "_migrate_edited_gather_entries")
+                  "_migrate_gather_entry_settings", "_migrate_hive_skin_toggle", "_migrate_edited_gather_entries",
+                  "_migrate_vic_hop", "_migrate_sprinkler_spread")
     # Gather patterns that lost their version suffix. Saved and imported `shape` values are mapped on load.
     PATTERN_RENAMES = {"bamb_dupe_v11": "bamb_dupe", "pine_dupe_v12": "pine_dupe", "octo_v4": "octo"}
 
@@ -253,14 +254,18 @@ class MacroProfileStore:
             # Migrations wait until every file reads, so a half-read profile is never migrated.
             pending = () if errors else self.MIGRATIONS[self._migrated_version(profile):]
             for migration in pending:
+                fields_before = copy.deepcopy(fields_data)
                 profile_changed, general_changed = getattr(self, migration)(profile_data, general_data, fields_data)
+                changed[self.FIELDS_FILE] = changed[self.FIELDS_FILE] or fields_data != fields_before
                 changed[self.PROFILE_FILE] = changed[self.PROFILE_FILE] or profile_changed
                 changed[self.GENERAL_FILE] = changed[self.GENERAL_FILE] or general_changed
 
+            # Fields go first and general settings last. If the app closes in between, the general
+            # settings the fields were given are still there for the next start.
             for filename, data in (
+                (self.FIELDS_FILE, fields_data),
                 (self.PROFILE_FILE, profile_data),
                 (self.GENERAL_FILE, general_data),
-                (self.FIELDS_FILE, fields_data),
             ):
                 if filename in errors:
                     continue
@@ -602,6 +607,44 @@ class MacroProfileStore:
                  for field, entry in entries[len(remembered):]]
         profile_data["fields_remembered"] = remembered + added
         return bool(added), False
+
+    @staticmethod
+    def _migrate_vic_hop(profile_data, general_data, fields_data):
+        """Vic Hop was removed. Profiles left in that mode go back to Normal, and its settings are dropped."""
+        changed = []
+        for data in (profile_data, general_data):
+            before = dict(data)
+            for key in ("quest_hunt_vicious", "vic_hop_per_night", "vic_hop_minutes_per_server", "vic_hop_loss_backoff_secs"):
+                data.pop(key, None)
+            if data.get("macro_mode") == "vic":
+                data["macro_mode"] = "normal"
+            changed.append(data != before)
+        return tuple(changed)
+
+    @staticmethod
+    def _migrate_sprinkler_spread(profile_data, general_data, fields_data):
+        """Spread Out Sprinklers and Sprinkler Spacing became field settings. Every field, and every
+        gather-list entry with its own settings, starts with the choice the profile had."""
+        saved = {}
+        for data in (general_data, profile_data):
+            for key in ("spread_sprinklers", "sprinkler_spacing"):
+                if key in data:
+                    value = data.pop(key)
+                    saved.setdefault(key, value)
+        if not saved:
+            return False, False
+        copies = list(fields_data.values()) + list(profile_data.get("fields_settings") or [])
+        for kept in profile_data.get("fields_remembered") or []:
+            copies += kept.values()
+        for settings in copies:
+            if isinstance(settings, dict) and settings:
+                settings.update(saved)
+                # Presets generated on load already hold the defaults.
+                presets = settings.get("pattern_presets")
+                for preset in presets.values() if isinstance(presets, dict) else ():
+                    if isinstance(preset, dict):
+                        preset.update({key: value for key, value in saved.items() if key in preset})
+        return True, True
 
     def _set_gather_entry(self, profile_data, fields_data, index, field, settings):
         """Set an entry's settings, recording the edit. Returns the settings to write."""

@@ -30,9 +30,16 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
-      # 3.9 and 3.12 are the oldest and newest Python the macro supports.
+      # Intel Macs run 3.7 (below macOS 10.15) or 3.8. 3.12 is the newest Python the macro supports.
       # path and settings files run through exec, so a syntax error there only shows up mid-run
+      # uv has no 3.7 build, so use the official image
+      - name: Compile (Python 3.7)
+        run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo python:3.7-slim python check.py compile
+      - name: Compile (Python 3.8)
+        if: ${{ !cancelled() }}
+        run: uv run --no-project --python 3.8 check.py compile
       - name: Compile (Python 3.9)
+        if: ${{ !cancelled() }}
         run: uv run --no-project --python 3.9 check.py compile
       - name: Compile (Python 3.12)
         if: ${{ !cancelled() }}

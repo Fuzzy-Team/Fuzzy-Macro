@@ -31,7 +31,7 @@ async function buildStickerKeepList() {
   list.insertAdjacentHTML("beforebegin", `
     <div class="sticker-keep-toolbar">
       <input type="search" class="poppins-regular textbox" placeholder="Search stickers" aria-label="Search stickers" autocomplete="off" oninput="filterStickerKeepList(this.value)">
-      <button type="button" class="purple-button" onclick="clearStickerKeepList()">Deselect All</button>
+      <button type="button" class="bar-button" onclick="clearStickerKeepList()">Deselect All</button>
     </div>
     <p class="sticker-keep-summary" id="sticker-keep-summary" aria-live="polite"></p>`);
 }

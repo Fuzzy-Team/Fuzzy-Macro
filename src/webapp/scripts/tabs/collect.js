@@ -5,6 +5,56 @@ Collect Tab
 */
 
 
+// Memory Match reward lists: every list is in the popup, and only the one being chosen is shown
+let rewardOpener = null
+
+function openRewardList() {
+    return document.querySelector("#memory-match-reward-modal .multi-checklist:not([hidden])")
+}
+
+function openRewardPicker(id, opener) {
+    const { title, desc } = memoryMatchRewardLists.find((list) => list.id === id)
+    const modal = document.getElementById("memory-match-reward-modal")
+    modal.querySelectorAll(".multi-checklist").forEach((list) => (list.hidden = list.id !== id))
+    document.getElementById("memory-match-reward-title").textContent = title
+    document.getElementById("memory-match-reward-desc").textContent = desc
+    // a board's list starts with every reward allowed, so there the useful reset is turning them all on
+    document.getElementById("reset-memory-match-rewards").textContent = openRewardList().dataset.inverted ? "Allow All" : "Clear"
+    const search = document.getElementById("memory-match-reward-search")
+    search.value = ""
+    refreshRewardPicker()
+    modal.style.display = "flex"
+    openRewardList().scrollTop = 0
+    rewardOpener = opener
+    search.focus()
+}
+
+function closeRewardPicker() {
+    document.getElementById("memory-match-reward-modal").style.display = "none"
+    rewardOpener?.focus()
+}
+
+function refreshRewardPicker() {
+    const list = openRewardList()
+    if (!list) return
+    const words = document.getElementById("memory-match-reward-search").value.toLowerCase().split(/\s+/).filter(Boolean)
+    const options = Array.from(list.children)
+    options.forEach((option) => {
+        const name = option.querySelector(".multi-check-label").textContent.toLowerCase()
+        option.hidden = !words.every((word) => name.includes(word))
+    })
+    const chosen = list.querySelectorAll("input:checked").length
+    document.getElementById("memory-match-reward-count").textContent = `${chosen} of ${options.length} ${list.dataset.inverted ? "allowed" : "chosen"}`
+    document.getElementById("memory-match-reward-none").hidden = options.some((option) => !option.hidden)
+}
+
+async function resetRewards() {
+    const list = openRewardList()
+    list.querySelectorAll("input").forEach((input) => (input.checked = !!list.dataset.inverted))
+    await saveSetting(list, "profile")
+    refreshRewardPicker()
+}
+
 function clearBlenderData(ele){
     flashButton(ele, () => eel.clearBlender())
 }
@@ -276,12 +326,36 @@ async function loadCollect(){
     const settings = await loadAllSettings()
     setBlenderSlots(settings.blender_slots)
     loadInputs(settings)
-    switchSubtab("collect", document.getElementById(getActiveSubtab("activeCollectSubtab", "collect-dispensers")))
+    openSplitPage("collect", document.getElementById(getActiveSubtab("activeCollectSubtab", "collect-dispensers")))
 }
 
 $("#collect-placeholder")
-.load("../htmlImports/tabs/collect.html", loadCollect)
- .on("click", ".collect-tab-item", (event) => switchSubtab("collect", event.currentTarget))
+.load("../htmlImports/tabs/collect.html", () => {
+    document.querySelectorAll("#collect-placeholder .split-settings").forEach(watchSections)
+    // the cards' change events don't bubble
+    document.getElementById("memory-match-reward-modal").addEventListener("change", refreshRewardPicker, true)
+    return loadCollect()
+ })
+ .on("click", ".collect-tab-item", (event) => openSplitPage("collect", event.currentTarget))
+ .on("change", "input[role=switch]", refreshTaskCards)
+ .on("input", "#memory-match-reward-search", refreshRewardPicker)
+ .on("click", "#reset-memory-match-rewards", resetRewards)
+ .on("click", "#close-memory-match-rewards", closeRewardPicker)
+ .on("keydown", "#memory-match-reward-modal", (event) => {
+    if (event.key === "Escape") {
+        event.preventDefault()
+        closeRewardPicker()
+    } else if (event.key === " " && event.target.matches(".multi-check-option input")) {
+        toggleMultiCheckOption(event.target.parentElement, event)
+    } else if (event.key === "Tab") {
+        // stay inside the popup
+        const items = Array.from(event.currentTarget.querySelectorAll("input, button")).filter((item) => item.offsetParent)
+        const next = items.indexOf(document.activeElement) + (event.shiftKey ? -1 : 1)
+        if (next >= 0 && next < items.length) return
+        event.preventDefault()
+        items[next < 0 ? items.length - 1 : 0].focus()
+    }
+ })
  .on("click", "#cancel-sprout-ai-tokens-button", closeSproutAITokenPopup)
  .on("click", "#save-sprout-ai-tokens-button", saveSproutAITokenPopup)
  .on("click", ".sprout-ai-token-preset", (event) => {
