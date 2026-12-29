@@ -157,9 +157,11 @@ def runApp(macroTarget):
     screenData.setScreenData()
     screenInfo = screenData.getScreenData()
     terminal.info(f"Screen: {screenInfo['display_type']}, {screenInfo['screen_width']}x{screenInfo['screen_height']}")
+    from modules.controls.bee_prompt_slot import register_bee_prompt_slot
     from modules.controls.interrupt_slot import register_interrupt_slot
     from modules.logging.stream_pin import register_stream_pin
     register_interrupt_slot()
+    register_bee_prompt_slot()
     register_stream_pin()
     manager = multiprocessing.Manager()
     diagnostics.labelProcess(getattr(getattr(manager, "_process", None), "pid", None), "shared state")
@@ -186,6 +188,7 @@ def runApp(macroTarget):
     skipServer = manager.Value('i', 0)  # one-shot request to abandon the active private-server join
     status = manager.Value(ctypes.c_wchar_p, "none")
     ssaCommand = manager.Value(ctypes.c_wchar_p, "")  # SSA Roller tool <-> /ssa command
+    beeCommand = manager.BeePromptSlot()  # Auto Gifted Basic Bee tool <-> Keep the bee / Reroll buttons
     presence = manager.Value(ctypes.c_wchar_p, "")
     logQueue = manager.Queue()
     app_log.setQueue(logQueue)
@@ -208,7 +211,7 @@ def runApp(macroTarget):
     pin_requests = manager.StreamPin()
     start_keyboard_listener_fn = watch_for_hotkeys(run)
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
-    gui.configureToolRuntime(logger=logger, status=status, presence=presence, ssa_command=ssaCommand)
+    gui.configureToolRuntime(logger=logger, status=status, presence=presence, ssa_command=ssaCommand, bee_command=beeCommand)
     gui.remoteStatus = status
     gui.remotePresence = presence
 
@@ -904,7 +907,7 @@ def runApp(macroTarget):
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
-            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks, playerListQueue, remoteState), kwargs={"logQueue": logQueue}, daemon=True)
+            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks, playerListQueue, remoteState, beeCommand), kwargs={"logQueue": logQueue}, daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
             prevDiscordCommandStyle = currentDiscordCommandStyle
             discordBotStartedAt = current_time
@@ -1044,11 +1047,10 @@ def runApp(macroTarget):
                 if "Accessibility" in missingPerms:
                     text += "\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to Always."
                 text += guide("setup/terminal-permissions")
+                # Sent like the warnings below, not shown as a dialog: a dialog waits for a click at the Mac,
+                # so a /start from Discord could not finish and /stop was not acted on while it was up.
                 logger.webhook("Missing Permission", text, "red", route_category="system")
-                # The dialog waits for a click that a /start from a phone cannot give, so the
-                # stopped state is published first; otherwise its reply never gets the refusal.
                 reportStopped(f"Missing Permission: {text}")
-                showMessageBox(title="Missing Permission", text=text)
                 continue
             try:
                 # only macOS has the virtual display; a profile from a Mac must not block Start elsewhere
@@ -1060,10 +1062,9 @@ def runApp(macroTarget):
                 screenInfo = screenData.getScreenData()
             except Exception as error:
                 release_inputs()
+                # Sent without a dialog for the same reason as the permission message above.
                 logger.webhook("Virtual Display Error", str(error), "red", route_category="system")
-                # The dialog waits for a click too, so the stopped state is published first.
                 reportStopped(f"Virtual Display Error: {error}")
-                showMessageBox(title="Virtual Display Error", text=str(error))
                 continue
             from modules.reports.hourly import HourlyReport
             HourlyReport().resetAllStats()
@@ -1144,7 +1145,6 @@ def runApp(macroTarget):
                 "bug": "Bug Run Mode",
                 "boost": "Boost Mode",
                 "resources": "Resources Mode",
-                "vic": "Vic Hop Mode",
                 "night": "Night Hop",
                 "server_hop": "Server Hop",
             }

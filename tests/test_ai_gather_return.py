@@ -520,6 +520,7 @@ def test_whirligig_return(monkeypatch, pattern, used, outcome):
                    "convert_balloon": "every_gather", "convert_wait": 0, "stinger_hunt": False}
     host.enableNightDetection = False
     host.vicFields = []
+    host.pendingQuestObjectives = lambda kind: []
     host.hourlyReport = Mock()
     host.useItem = Mock(return_value=used)
     host.isBesideEImage = Mock(return_value=outcome != "no_prompt")

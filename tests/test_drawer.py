@@ -321,8 +321,8 @@ def test_spring_forward_labels_the_hour_before_the_jump(savedHour, monkeypatch):
         time.tzset()
 
 
-def test_a_reading_from_before_the_first_night_server_stays_out_of_the_next_hour(savedHour, monkeypatch):
-    # Vic Hop reads honey right after Start, but its session starts at the first night server.
+def test_a_reading_from_before_the_session_starts_stays_out_of_the_next_hour(savedHour, monkeypatch):
+    # Honey can be read before the session has a start time.
     start = datetime(2026, 12, 26, 15, 40).timestamp()
 
     class EarlyReading(HourlyReport):

@@ -648,6 +648,17 @@ class log:
             return self._bot_queue_ready()
         return False
 
+    def bot_text_route(self, title, desc, route_category=None):
+        """The channel the bot posts this text to, or "" when it would not go out by bot.
+        A tool that waits for buttons on the message asks this first, so it does not wait for a message
+        that is never sent."""
+        if self.hourlyReportOnly:
+            return ""
+        route, _, resolved_type = self._resolve_delivery(title, desc, None, route_category)
+        if resolved_type == "bot" and self._can_deliver_route(route, resolved_type):
+            return route
+        return ""
+
     def _resolve_delivery(self, title, desc, ping_category=None, route_category=None):
         category = normalize_route_category(route_category) or normalize_route_category(ping_category) or infer_route_category(title, desc)
         if self.enableWebhook and not self.enableDiscordBot:

@@ -66,6 +66,7 @@ def test_convert_finished_after_a_midway_reset_still_counts_as_converted(monkeyp
     host.logger = mock.Mock()
     host.hourlyReport = mock.Mock()
     host.enableNightDetection = False
+    host.stingerHuntOn = lambda: False
     host.isBesideEImage = lambda name, screen=None: True
     host.isBesideE = lambda *args, **kwargs: True
     host.set_task_status = lambda *args, **kwargs: None

@@ -292,14 +292,14 @@ def test_a_kick_that_opens_after_the_last_read_without_a_hive_claim_still_waits(
     assert len(waitedBefore) == 2 and 120 <= waitedBefore[1] < 240 and macro.joinWasSaving
 
 
-def test_a_kick_on_a_vic_hop_is_not_taken_for_daytime(monkeypatch):
+def test_a_kick_on_a_night_hop_is_not_taken_for_daytime(monkeypatch):
     macro, waits = rejoining(monkeypatch)
     macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
     saving = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
     macro._joinErrorFromDialog.side_effect = itertools.chain([saving], itertools.repeat(None))
     macro.viciousSkyIsNight.side_effect = lambda: sum(waits) >= 120  # the first join only shows the dialog
 
-    assert rejoin.RejoinMixin._rejoin(macro, "Vic Hop", rejoin.MAIN_GAME_PLACE_ID, True, False, True, True)
+    assert rejoin.RejoinMixin._rejoin(macro, "Night Hop", rejoin.MAIN_GAME_PLACE_ID, False, False, True, True)
     assert macro.viciousSkyIsNight.call_count == 1
 
 

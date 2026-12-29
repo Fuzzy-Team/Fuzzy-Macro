@@ -21,7 +21,7 @@ from modules.submacros.player_list import capturePlayerList, takeRequests as tak
 from modules.submacros.tadAltSync import PREP, PREP_BOOSTERS, broadcast_to_field_alts, is_field_alt, main_field_for_alt
 from modules.quest_planning import (quest_giver_order, bee_locked_quest_givers, choose_quest_gather, is_gather_objective, allowed_fields,
                                     quest_uses_ant_challenge, kill_objective_mob, manual_objective_name, objective_allowed,
-                                    FIXED_LINE_GIVERS, QUEST_BLENDER_SETTING, QUEST_VICIOUS_SETTING,
+                                    FIXED_LINE_GIVERS, QUEST_BLENDER_SETTING,
                                     BEESMAS_QUESTS, blocked_beesmas_row, empty_hand_in_switch_off, loot_tasks)
 from modules.controls.sleep import (
     InterruptRequested,
@@ -452,6 +452,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if giver not in skippedQuestGivers
                 if not ruleBlocked("quest_" + giver.replace(" ", "_"))]
 
+    def canVisitQuestGiver(giver, *readTimings):
+        """Brown and Black Bear's hour between quests doesn't hold back their Beesmas quest when only that is done."""
+        return macro.onlyBeesmasQuests(giver) or canClaimTimedBearQuest(giver, *readTimings)
+
     def clearCollectedPlanterState(command):
         nonlocal planterDataRaw
         mode = int(command.get("mode", 0) or 0)
@@ -718,7 +722,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             # No task has asked for an answer yet, so a Yes/No box here is a stray one.
             # The empty pass between loops has nothing to clear the way for. The hops start by joining
             # another server, and no game may be open to look at yet.
-            if func is not None and getattr(func, "__name__", "") not in ("viciousHop", "nightHop"):
+            if func is not None and getattr(func, "__name__", "") != "nightHop":
                 macro.clearBlockingPopups()
             # A task can change quest progress, so no read is reused past it.
             freshQuestReads.clear()
@@ -787,17 +791,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.reset(convert=convertAfter)
             
             #do priority tasks
-            # Quest and Alt modes stay isolated from priority tasks, except a Mondo a quest needs.
-            if not is_stopped() and (
-                macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
-                and modeRuns("stinger_hunt")
-                and viciousBeeIsOut()
-            ):
+            # Quest and Alt modes stay isolated from priority tasks, except a Stinger Hunt or Mondo a quest needs.
+            if not is_stopped() and viciousBeeIsOut():
                 macro.closeQuestMenu()
                 macro.stingerHunt()
                 taskCompleted = True
             if not is_stopped() and (
-                (macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "night")
+                (macro.setdat.get("macro_mode", "normal") not in ("quest", "alt", "night")
                  or macro.questTaskWatchers.get("mondo_buff"))
                 and modeRuns("mondo_buff")
                 and macro.setdat["mondo_buff"]
@@ -816,7 +816,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if not is_stopped():
                     macro.reset(convert=True)
                 taskCompleted = True
-            if not is_stopped() and macro.setdat.get("macro_mode", "normal") not in ("alt", "vic", "night") and not macro.mondoHopped and macro.hasScheduledRejoinArrived():
+            if not is_stopped() and macro.setdat.get("macro_mode", "normal") not in ("alt", "night") and not macro.mondoHopped and macro.hasScheduledRejoinArrived():
                 if macro.rejoin("Rejoining (Scheduled)"):
                     macro.saveTiming("rejoin_every")
                 taskCompleted = True
@@ -912,6 +912,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
     def handleQuest(questGiver, executeQuest=True, keepMenuOpen=False):
         nonlocal questScanScreens, questScanOcrCache, taskCompleted
+        if (questGiver in askedForQuest and macro.onlyBeesmasQuests(questGiver)
+                and macro.questCards.get(questGiver) == {True: None}):
+            questCache[questGiver] = None
+            return [], []  # asked, and the quest log showed no Beesmas quest
         cached = questGiver in questCache and questCache[questGiver] is not None and not taskCompleted
         if cached:
             # The hour a finished quest was set aside for may have ended since the read.
@@ -941,7 +945,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             time.time() - macro.getTiming(f"{questGiver.replace(' ', '_')}_quest_cd") >= 60 * 60
             if questGiver in ("brown bear", "black bear") else questGiver not in askedForQuest)
         waiting = objectives is None and [] in cards.values()  # finished, but set aside for now
-        if executeQuest and ((not objectives and not waiting) or normalMissing) and canClaimTimedBearQuest(questGiver):
+        if objectives is None and questGiver in askedForQuest and macro.onlyBeesmasQuests(questGiver):
+            waiting = True  # already asked; the quest log just could not be read
+        if executeQuest and ((not objectives and not waiting) or normalMissing) and canVisitQuestGiver(questGiver):
             if normalMissing:
                 askedForQuest.add(questGiver)
             submitting = objectives == []
@@ -953,6 +959,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # Stop or an unreachable giver aborted before the hand-in; keep
                 # the cached quest and do not count it as completed.
                 return [], []
+            if macro.onlyBeesmasQuests(questGiver):
+                askedForQuest.add(questGiver)
             declined = objectives == HAND_IN_DECLINED
             if declined:
                 objectives = macro.setAsideDeclinedQuest(questGiver)
@@ -995,7 +1003,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             tasks = []
             if kind in ("loot", "nectar"):
                 # In quest mode these run from the task queue, which needs the user's own server.
-                for task in loot_tasks(row, savedSettings()) if row and not macro.questVicHopped else ():
+                for task in loot_tasks(row, savedSettings()) if row else ():
                     if task == "blender_quest_craft":
                         requiredTasks.append(task)
                     else:
@@ -1022,7 +1030,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             elif kind == "collect":
                 tasks = [target.replace("-", "_")]
                 watchTask = "collect_" + tasks[0]
-            elif kind == "feed":
+            elif kind == "feed" and macro.setdat.get("quest_feed_bees", True):
                 amount, item = target.split("_", 1)
                 feeds.append((item, 25 if amount == "*" else int(amount)))
                 watchTask = "feed_" + item.replace(" ", "_")
@@ -1035,9 +1043,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             elif kind == "donate" and macro.setdat.get("quest_donate_wind_shrine"):
                 macro.questTaskWatchers.setdefault("collect_wind_shrine", []).append((questGiver, objective))
                 continue
-            elif kind == "vicious" and macro.setdat.get(QUEST_VICIOUS_SETTING):
-                tasks = ["vicious_quest_hop"]
-                watchTask = None
             elif kind == "craft" and macro.setdat.get(QUEST_BLENDER_SETTING, "none") != "none":
                 tasks = ["blender_quest_craft"]
                 watchTask = None
@@ -1102,21 +1107,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     taskCompleted = True
                 continue
 
-            if taskName == "vicious_quest_hop":
-                if macro.pendingQuestObjectives("vicious"):
-                    questMode = macro.setdat.get("macro_mode", "normal") == "quest"
-                    macro.questVicHopped = True
-                    try:
-                        runTask(macro.viciousHop, resetAfter=False, allowAFB=False)
-                    finally:
-                        # Only Quest Mode keeps hopping; elsewhere go home after this one search.
-                        if not questMode:
-                            macro.questVicHopped = False
-                    if not questMode:
-                        runTask(macro.rejoin, resetAfter=False)
-                    taskCompleted = True
-                continue
-
             if taskName == "blender_quest_craft":
                 rows = questCraftRows()
                 blenderData = loadBlenderData()
@@ -1144,12 +1134,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         killedInAnyField = True
                 if killedInAnyField:
                     taskCompleted = True
-
-    def returnFromQuestVicHop():
-        """Rejoin the user's own server once no quest needs vicious bees any more."""
-        if macro.questVicHopped and not macro.pendingQuestObjectives("vicious"):
-            macro.questVicHopped = False
-            runTask(macro.rejoin, resetAfter=False)
 
     def runReadyQuestInterruptMobs():
         """Kill ready quest mobs before the normal task queue starts gathering."""
@@ -1180,7 +1164,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     def viciousBeeIsOut():
         # Read once: the background reader can clear it at any moment.
         attackedAt = (getattr(macro, "_viciousAttackTarget", None) or (None, 0))[1]
-        if macro.setdat["stinger_hunt"] and macro.vicFields and time.time() - attackedAt <= 180:
+        if time.time() - attackedAt <= 180 and macro.vicFields and macro.stingerHuntOn():
             return True
         return macro.stingerHuntDue() and macro.confirmNight()
 
@@ -1198,7 +1182,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     def completedQuestGivers():
         """Givers whose last quest-menu read showed a quest with every objective complete, in giver order."""
         return [giver for giver in questGivers()
-                if canClaimTimedBearQuest(giver) and macro.questObservations.get(giver) and macro.pendingQuestRows(giver) == []]
+                if canVisitQuestGiver(giver) and macro.questObservations.get(giver) and macro.pendingQuestRows(giver) == []]
 
     def gatherObjectives():
         return [objective for giver in questGivers()
@@ -1234,7 +1218,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         taskCompleted = False
         def scanQuestProgress():
             for giver in questGivers():
-                if canClaimTimedBearQuest(giver):
+                if canVisitQuestGiver(giver):
                     handleQuest(giver, executeQuest=False, keepMenuOpen=keepMenuOpen)
 
         runTask(scanQuestProgress, resetAfter=False, allowAFB=False)
@@ -1445,7 +1429,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 (giver not in questCache
                  or ((mode == "quest" or "quest_" + giver.replace(" ", "_") in get_task_list_order(macro.setdat))
                      and macro.questCards.get(giver) and macro.pendingQuestRows(giver) == []))
-                and canClaimTimedBearQuest(giver, macro.getTiming)
+                and canVisitQuestGiver(giver, macro.getTiming)
                 for giver in questGivers()
             ):
                 return True
@@ -1635,10 +1619,6 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         macro.deferredQuestObjectives.clear()
 
         currentMode = macro.setdat.get("macro_mode", "normal")
-        if currentMode == "vic":
-            runTask(macro.viciousHop, resetAfter=False, allowAFB=False)
-            continue
-
         if currentMode == "night":
             runTask(macro.nightHop, resetAfter=False, allowAFB=False)
             continue
@@ -1722,25 +1702,17 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
         if currentMode == "quest":
             # Hand in every finished quest before starting work on any quest, new or old.
-            # While hopping for Vicious Bees there is no hive to hand in at, so only read the quest log.
-            hopping = macro.questVicHopped
             questScanScreens = None
-            claimed = [handleQuest(giver, executeQuest=not hopping) for giver in questGivers()
-                       if canClaimTimedBearQuest(giver)]
-            returnFromQuestVicHop()
+            claimed = [handleQuest(giver, executeQuest=True) for giver in questGivers()
+                       if canVisitQuestGiver(giver)]
             supported = set()  # two givers can want the same task; the quest log is only read again next pass
             for requiredTasks, feeds in claimed:
-                if macro.questVicHopped:
-                    requiredTasks, feeds = [task for task in requiredTasks if task == "vicious_quest_hop"], []
                 for task in requiredTasks:
                     macro.setdat[task] = True
                 runQuestSupportTasks([task for task in requiredTasks if task not in supported])
                 supported.update(requiredTasks)
                 for item, quantity in feeds:
                     runTask(macro.feedBee, args=(item, quantity), resetAfter=False)
-            if macro.questVicHopped:
-                # Keep hopping until the quest log shows the vicious bees done, rather than working in a public server.
-                continue
             for name in QUEST_COLLECTS:
                 if macro.questWantsCollect(name) and macro.hasRespawned(name, macro.collectCooldowns[name]):
                     runTask(macro.collect, args=(name,))
@@ -1826,7 +1798,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         # Discover support tasks without claiming quests out of priority order.
         if not taskTypeMode and currentMode != "quest":
             for giver in questGivers():
-                if canClaimTimedBearQuest(giver):
+                if canVisitQuestGiver(giver):
                     requiredTasks, _ = handleQuest(giver, executeQuest=False)
                     for task in requiredTasks:
                         macro.setdat[task] = True
@@ -1961,7 +1933,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
             if taskId.startswith("quest_"):
                 giver = taskId[6:].replace("_", " ")
-                if giver in skippedQuestGivers or giver not in quest_giver_order(macro.setdat) or not canClaimTimedBearQuest(giver):
+                if giver in skippedQuestGivers or giver not in quest_giver_order(macro.setdat) or not canVisitQuestGiver(giver):
                     return False
                 # Other quests already known to be finished are handed in first, before any new quest's feeding.
                 givers = list(dict.fromkeys([giver] + completedQuestGivers()))
@@ -1986,10 +1958,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     for item, quantity in feeds:
                         runTask(macro.feedBee, args=(item, quantity), resetAfter=False)
                     runQuestSupportTasks([task for task in requiredTasks
-                                          if task in ("jelly_beans", "field_booster", "vicious_quest_hop", "blender_quest_craft")
+                                          if task in ("jelly_beans", "field_booster", "blender_quest_craft")
                                           and task not in supported])
                     supported.update(requiredTasks)
-                returnFromQuestVicHop()
                 return True
 
             if taskId.startswith("badge_"):
@@ -2968,7 +2939,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     # Harvesting leaves the player in the planter's field.
                     if taskId == "planters" and not is_stopped() and macro.location != "spawn":
                         runTask(macro.reset, resetAfter=False, allowAFB=False)
-            if run.value != 0 and macro.questTaskWatchers.get("mondo_buff"):
+            if run.value != 0 and (macro.questTaskWatchers.get("mondo_buff") or macro.stingerHuntDue()):
                 # The check at the start of the pass came before the quests were read.
                 runTask(resetAfter=False, allowAFB=False)
             if run.value != 0:

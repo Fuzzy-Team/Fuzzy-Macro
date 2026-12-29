@@ -67,6 +67,10 @@ def findLogEnd(scanScreen):
         # green anywhere but on a solid bar, are the game world
         if matched and not normal[row] and not greenBar[row] and normalCard and not beesmasCard:
             matched = False
+        # Past a gap only another card carries the log on, and a card starts with its title bar. Anything
+        # else is the game world, which can match a color in the few see-through pixels before that card.
+        if matched and gap > 3 * scale and np.mean(titleBar[row:row + solidRows]) <= 0.5:
+            matched = False
         if not matched:
             gap += 1
             # Cards are about 10 see-through pixels apart at 1x
@@ -74,9 +78,6 @@ def findLogEnd(scanScreen):
                 return row - gap + 1
             continue
         if gap > 3 * scale:
-            # Past a gap only another card carries the log on, and a card starts with its title bar
-            if not titleBar[row:row + solidRows].any():
-                return row - gap
             normalCard = beesmasCard = False
         if titleBar[row] and not greenBar[row]:
             beesmasCard = False  # a normal card can follow with the gap filled by something red
@@ -409,6 +410,10 @@ class QuestMixin:
         if not is_stopped():
             self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
 
+    def onlyBeesmasQuests(self, questGiver):
+        """Whether this giver's normal quests are left alone. Polar Bear's are always done."""
+        return bool(self.setdat.get("quest_only_beesmas")) and self.beesmasOn() and questGiver != "polar bear"
+
     def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True, ocrCache=None, beesmas=None):
         """The rows left in the giver's quests: [] when one is ready to hand in, None when none was found.
 
@@ -417,12 +422,16 @@ class QuestMixin:
         live = questScreens is None
         cards = self.questCards.setdefault(questGiver, {})  # is the Beesmas one -> rows left, or None when it isn't there
         wanted = [False, True] if self.beesmasOn() else [False]
+        previous = self.questObservations.get(questGiver)
+        if self.onlyBeesmasQuests(questGiver):
+            cards.pop(False, None)
+            wanted = [True]
+            previous = [row for row in previous or [] if row["title"] in BEESMAS_QUESTS] or None
         if beesmas is not None:
             wanted = [beesmas]
         elif live:
             # A quest that wasn't in the list is not searched for again until the next talk
             wanted = [card for card in wanted if cards.get(card, True) is not None] or wanted
-        previous = self.questObservations.get(questGiver)
         rows = {card: [row for row in previous or [] if (row["title"] in BEESMAS_QUESTS) == card] for card in (False, True)}
         found, unreadable = None, False
         for card in wanted:
@@ -2344,7 +2353,9 @@ class QuestMixin:
         resetAfterTalking()
         if not settled:
             return HAND_IN_DECLINED
-        self.questCards.pop(questGiver, None)
+        # Asked only once per run for a Beesmas quest, so one just read is remembered in case this read misses it
+        if not self.onlyBeesmasQuests(questGiver):
+            self.questCards.pop(questGiver, None)
         questObjective = self.findQuest(questGiver)
         if is_stopped(): return
         if self.questCards.get(questGiver, {}).get(True) == []:
@@ -2360,7 +2371,8 @@ class QuestMixin:
         # Timed bear quests: when the bear has no quest to give after talking to it
         # (whether we just submitted one or were only asking for a new one), start the
         # 1-hour timer. Otherwise the bear is visited and scanned again every cycle.
-        if questGiver in ["brown bear", "black bear"]:
+        # With only Beesmas quests worked on, the hour doesn't matter and nothing reads the normal one.
+        if questGiver in ["brown bear", "black bear"] and not self.onlyBeesmasQuests(questGiver):
             # One missed title read must not skip the bear for an hour, so read again
             # before treating the quest as absent.
             if normalQuest() is None:
