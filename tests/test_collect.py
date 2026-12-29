@@ -213,8 +213,63 @@ def test_other_dispensers_keep_three_tries(monkeypatch):
     visit()
     for _ in range(2):
         assert visit("treat_dispenser") == (3, 2)
-        macro.saveTiming.assert_not_called()
     assert macro.unreachedDispenser == "coconut_dispenser"
+
+
+@pytest.mark.parametrize("objective, cooldown, wait", [
+    ("treat_dispenser", 60 * 60, 30 * 60),
+    ("treat_dispenser", 10 * 60, 10 * 60),
+    ("honeystorm", 4 * 60 * 60, 30 * 60),
+    ("buy_ant_pass", 0, None),
+])
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_collect_that_was_not_reached_is_left_for_a_while(monkeypatch, objective, cooldown, wait, stopped):
+    macro, visit = _walker(monkeypatch)
+    macro.collectBackedOff = None
+    macro.collectCooldowns[objective] = cooldown
+    macro.leaveUnreached = lambda name: collectibles.CollectiblesMixin.leaveUnreached(macro, name)
+    if stopped:
+        macro.logger.webhook.side_effect = lambda _title, text, *_a, **_k: (
+            monkeypatch.setattr(collectibles, "is_stopped", lambda: True) if "Failed to reach" in text else None)
+    visit(objective)
+    if wait and not stopped:
+        macro.saveTiming.assert_called_once_with(objective, remaining=wait)
+        assert macro.collectBackedOff == objective  # the retry rules count it as a failure
+        assert macro.logger.webhook.call_args.args[1].endswith(f"for {wait // 60} minutes")
+    else:
+        macro.saveTiming.assert_not_called()
+        assert macro.collectBackedOff is None
+
+
+def test_an_unreached_sticker_stack_is_left_for_half_an_hour(monkeypatch):
+    macro, _visit = _walker(monkeypatch)
+    macro.stickerStackRetryAt = 0
+    monkeypatch.setattr(collectibles.time, "time", lambda: 1000)
+    collectibles.CollectiblesMixin.leaveUnreached(macro, "sticker_stack")
+    assert macro.stickerStackRetryAt == 1000 + 30 * 60
+    assert not collectibles.CollectiblesMixin.hasStickerStackRespawned(macro)
+    macro.saveTiming.assert_not_called()  # the buff length was not read, so its cooldown is left alone
+
+
+def test_an_unreached_sticker_printer_is_left_for_half_an_hour(monkeypatch):
+    macro, _visit = _walker(monkeypatch)
+    macro.collectCooldowns = {"sticker_printer": 60 * 60}
+    macro.isBesideE.return_value = None
+    macro.leaveUnreached = lambda objective: collectibles.CollectiblesMixin.leaveUnreached(macro, objective)
+    collectibles.CollectiblesMixin.collectStickerPrinter(macro)
+    macro.saveTiming.assert_called_once_with("sticker_printer", remaining=30 * 60)
+    assert macro.collectBackedOff == "sticker_printer"
+
+
+def test_a_summoned_honey_storm_clears_an_earlier_miss(monkeypatch):
+    macro, _visit = _walker(monkeypatch)
+    monkeypatch.setattr(collectibles.time, "sleep", lambda _seconds: None)
+    macro.setdat = {}
+    macro.collectBackedOff = "honeystorm"
+    macro.isBesideE.return_value = "summon honey storm"
+    collectibles.CollectiblesMixin.collect(macro, "honeystorm")
+    macro.saveTiming.assert_called_once_with("honeystorm")
+    assert macro.collectBackedOff is None
 
 
 def test_a_stop_during_the_one_try_saves_no_wait(monkeypatch):
