@@ -49,7 +49,8 @@ function searchRowHidden(row, panel, content) {
 }
 
 function searchSettings(query) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  // the page calls a hotkey a keybind
+  const words = query.toLowerCase().replace(/hot ?key/g, "keybind").split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const joinedWords = words.join(" ");
   const subTabCache = new Map();

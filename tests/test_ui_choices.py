@@ -110,3 +110,15 @@ def test_the_quest_popup_saves_only_its_settings():
     """The menus' own ids were sent as settings, and one unknown setting refuses them all."""
     result = subprocess.run(["node", "-e", QUEST_POPUP, str(SCRIPTS)], capture_output=True, text=True, check=True)
     assert json.loads(result.stdout) == [{"quest_objective_pollen_red_size": "m", "quest_objective_pollen_red_mins": "m"}]
+
+
+def test_every_pollen_objective_has_a_color_or_an_icon():
+    from modules.quest_planning import gather_objective_types, load_quest_catalog
+    source = (SCRIPTS / "tabs/quests.js").read_text(encoding="utf-8")
+    start = source.index("const questObjectiveIcons = {")
+    icons = run(source[start:source.index("\n};", start) + 3] + "\nquestObjectiveIcons")
+    pollen = {item["value"][7:] for item in gather_objective_types(load_quest_catalog()) if item["value"].startswith("pollen_") and not item.get("field")}
+    assert {"red", "honey", "conversion"} <= pollen
+    assert {name for name in pollen if f"pollen_{name}" not in icons} == {"any", "blue", "red", "white"}
+    missing = [icon for icon in icons.values() if not (SCRIPTS.parent / "assets/items" / f"{icon}.png").is_file()]
+    assert missing == []

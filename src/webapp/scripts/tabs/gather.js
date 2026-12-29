@@ -623,7 +623,7 @@ function drawGatherCard(number, field, enabled, data) {
   if (!card) return;
   const name = toTitleCase(String(field || ""));
   const [details, time] = gatherCardDetails(number, enabled, data);
-  const html = `${itemIcon(TASK_ICONS, `gather_${String(field).replaceAll(" ", "_")}`, name)}<span class="split-card-text gather-wide"><span>${escapeHtml(name)}</span><small><span>${escapeHtml(details)}</span>${escapeHtml(time)}</small></span>`;
+  const html = `${itemIcon(TASK_ICONS, `gather_${String(field).replaceAll(" ", "_")}`, name)}<span class="split-card-text split-wide"><span>${escapeHtml(name)}</span><small><span>${escapeHtml(details)}</span>${escapeHtml(time)}</small></span>`;
   if (card.drawn !== html) card.innerHTML = html;
   card.drawn = html;
   card.title = `${name} (${details}${time}). Drag or use Alt + ↑/↓ to reorder`;

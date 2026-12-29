@@ -809,6 +809,34 @@
   font-size: 0.75rem;
 }
 
+/* a tiny window: the sidebar closes (themes.js), and what no longer fits moves to its own line */
+.tiny .app-name,
+.tiny .settings-search input:placeholder-shown + kbd {
+  display: none;
+}
+
+.tiny .gather-actions,
+.tiny .split-header,
+.tiny .choice-list,
+.narrow .planter-row,
+.tiny .split-settings form:not(.task-tile) {
+  flex-wrap: wrap;
+  row-gap: 0.5rem;
+}
+
+.narrow .planter-row > div:first-child,
+.tiny .split-settings form:not(.task-tile) > div:first-child {
+  flex-basis: 9rem;
+}
+
+.tiny .task-tiles {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.tiny .choice-buttons .choice-list {
+  min-width: 0;
+}
+
 /* The hotbar on Boost and Hotbar Buff looks like the one in the game, so its greys stay the same in every theme */
 .game-hotbar {
   display: flex;

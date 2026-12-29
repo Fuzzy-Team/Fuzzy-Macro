@@ -161,9 +161,21 @@ function nameTabs() {
     toggle.setAttribute("aria-expanded", String(!iconsOnly))
 }
 
+//a tiny window has no room for an open sidebar, so it closes until the window grows again or the user opens it
+let sidebarFitsTiny = false
+function fitSidebar() {
+    const root = document.documentElement
+    const tiny = root.classList.contains("tiny")
+    if (topNav || tiny === sidebarFitsTiny) return
+    sidebarFitsTiny = tiny
+    root.classList.toggle("sidebar-collapsed", tiny || localStorage.getItem("sidebarCollapsed") === "true")
+    nameTabs()
+}
+fitSidebar()
+
 $("#sidebar-toggle").on("click", () => {
     const collapsed = document.documentElement.classList.toggle("sidebar-collapsed")
-    localStorage.setItem("sidebarCollapsed", collapsed)
+    if (!document.documentElement.classList.contains("tiny")) localStorage.setItem("sidebarCollapsed", collapsed)
     nameTabs()
 })
 

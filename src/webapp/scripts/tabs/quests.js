@@ -59,6 +59,8 @@ function buildQuestGivers(parent) {
 }
 
 const questObjectiveIcons = {
+    pollen_honey: "honey",
+    pollen_conversion: "token_link_token",
     fieldtoken_blueberry: "blueberry",
     fieldtoken_strawberry: "strawberry",
     token_blueability: "blue_bomb_sync_token",
@@ -93,7 +95,7 @@ function showQuestObjectiveTiles(settings) {
         const [kind, color] = value.split("_");
         const changed = questObjectiveChanged(value, settings);
         const icon = field ? itemIcon(FIELD_ICONS, field.replaceAll(" ", "_"), field)
-            : kind.startsWith("pollen") ? `<span class="item-icon quest-color ${color}" aria-hidden="true"></span>`
+            : kind.startsWith("pollen") && !questObjectiveIcons[value] ? `<span class="item-icon quest-color ${color}" aria-hidden="true"></span>`
             : itemIcon(questObjectiveIcons, value, label);
         const name = label.replace(/^(Pollen in|Goo in|Bloom Petals in|Collect|Use) /, "").replace(/ Tokens$/, "");
         return `<button type="button" class="quest-objective${changed ? " changed" : ""}" data-objective="${value}" aria-pressed="${value === openQuestObjective}" title="${label}${changed ? " (changed)" : ""}">${icon}<span>${name}</span>${changed ? `<span class="quest-changed">Changed</span>` : ""}</button>`;

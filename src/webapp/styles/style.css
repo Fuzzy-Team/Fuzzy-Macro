@@ -880,20 +880,9 @@ select:focus {
   line-height: 1.2;
 }
 
-@media (max-width: 720px) {
-  .bond-calc-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .bond-calc-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 520px) {
-  .bond-calc-grid {
-    grid-template-columns: 1fr;
-  }
+.narrow .bond-calc-grid:not(.ticket-calc-grid),
+.narrow .bond-calc-summary {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .bond-calc-table-wrap {
@@ -904,7 +893,6 @@ select:focus {
 .bond-calc-table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 640px;
 }
 
 .bond-calc-table th,
@@ -913,6 +901,12 @@ select:focus {
   border-bottom: 1px solid var(--border);
   text-align: left;
   font-size: 0.85rem;
+}
+
+.narrow .bond-calc-table th,
+.narrow .bond-calc-table td {
+  padding: 0.5rem 0.3rem;
+  font-size: 0.75rem;
 }
 
 .bond-calc-table th {
@@ -930,7 +924,7 @@ select:focus {
 }
 
 .ticket-calc-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
 }
 
 .ticket-calc-price-row {
@@ -940,12 +934,6 @@ select:focus {
 
 .ticket-calc-price-row .textbox {
   min-width: 0;
-}
-
-@media (max-width: 720px) {
-  .ticket-calc-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 .textbox {

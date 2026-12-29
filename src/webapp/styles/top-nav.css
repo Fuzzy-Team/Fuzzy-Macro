@@ -57,6 +57,10 @@
   gap: 0.75rem;
 }
 
+.very-narrow .sidebar-list {
+  gap: 0.2rem;
+}
+
 .app-bar-start:focus-within ~ #tabs-placeholder .sidebar-list {
   gap: 0.6rem;
 }
@@ -141,7 +145,7 @@
 }
 
 /* no open sidebar to make room for */
-.narrow:not(.sidebar-collapsed) .task-tiles:not(.names-only) {
+.narrow:not(.tiny) .task-tiles:not(.names-only) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
@@ -157,7 +161,28 @@
   padding: 0 0.875rem;
 }
 
-.very-narrow #home-parent {
+/* the tabs get their own row */
+.tiny .app-container {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.tiny .app-bar {
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: 0.75rem 0.875rem;
+}
+
+.tiny .run-controls {
+  justify-self: end;
+}
+
+.tiny #tabs-placeholder {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  justify-self: center;
+  max-width: 100%;
+}
+
+.very-narrow:not(.tiny) #home-parent {
   flex: 1;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
