@@ -1067,6 +1067,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         return macro.pendingQuestObjectives("craft") + [
             row for row in macro.pendingQuestObjectives("loot") if "blender_quest_craft" in loot_tasks(row, savedSettings())]
 
+    def antChallengeReady():
+        # Out of passes a moment ago: leave the loop free to wait or gather.
+        return time.time() - macro.questCollectBackoff.get("ant_challenge", float("-inf")) >= 30 * 60
+
     def runQuestSupportTasks(requiredTasks):
         """
         Run non-gather quest requirements directly. Quest-only mode bypasses the
@@ -1075,8 +1079,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         nonlocal taskCompleted
         for taskName in dict.fromkeys(requiredTasks):
             if taskName == "ant_challenge":
-                # Out of passes a moment ago: leave the loop free to wait or gather.
-                if time.time() - macro.questCollectBackoff.get(taskName, float("-inf")) >= 30 * 60:
+                if antChallengeReady():
                     runTask(macro.antChallenge, resetAfter=False)
                     taskCompleted = True
                 continue
@@ -1720,7 +1723,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             bugOnlyTasks = []
             for taskId in priorityOrder:
                 if taskId == "ant_challenge":
-                    if macro.setdat.get("ant_challenge", False):
+                    if macro.setdat.get("ant_challenge", False) and antChallengeReady():
                         bugOnlyTasks.append(taskId)
                 elif taskId == "stinger_hunt":
                     if macro.setdat.get("stinger_hunt", False):
@@ -2918,7 +2921,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     return True
                 
             if taskId == "ant_challenge":
-                if macro.setdat["ant_challenge"]:
+                if macro.setdat["ant_challenge"] and antChallengeReady():
                     runTask(macro.antChallenge, resetAfter=False)
                     executedTasks.add(taskId)
                     return True
