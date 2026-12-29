@@ -2384,19 +2384,17 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         nectarLastFields.setdefault(nectarName, "")
 
                     currentNectarCache = {}
-                    nectarBatchScreen = None
 
                     def getCurrentNectarPercent(nectar):
-                        nonlocal nectarBatchScreen
-                        if nectar not in currentNectarCache:
+                        if not currentNectarCache:
                             try:
-                                if nectarBatchScreen is None:
-                                    nectarBatchScreen = macro.buffDetector.screenshotBuffArea()
-                                currentNectarCache[nectar] = macro.buffDetector.getNectar(nectar, nectarBatchScreen)
+                                # looks again for the ones it missed, so a bad frame isn't planted for
+                                currentNectarCache.update(planterPlan.readNectar(macro.buffDetector))
                             except Exception:
-                                currentNectarCache[nectar] = 0.0
-                            terminal.info(f"Current {nectar} Nectar: {currentNectarCache[nectar]}%")
-                        return currentNectarCache[nectar]
+                                currentNectarCache.update(dict.fromkeys(macroModule.nectarNames, 0.0))
+                            for name, percent in currentNectarCache.items():
+                                terminal.info(f"Current {name} Nectar: {percent}%")
+                        return currentNectarCache.get(nectar, 0.0)
 
                     def getPriorityInfo(nectar):
                         return priorityMap.get(nectar, {"min": 100.0, "index": len(priorityMap), "weight": 0.35})
@@ -2476,16 +2474,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
                     def sendNectarPercentageWebhook():
                         try:
-                            nectarPercentages = []
-                            webhookNectarScreen = None
-                            for nectarName in macroModule.nectarNames:
-                                try:
-                                    if webhookNectarScreen is None:
-                                        webhookNectarScreen = macro.buffDetector.screenshotBuffArea()
-                                    totalPercent = macro.buffDetector.getNectar(nectarName, webhookNectarScreen)
-                                except Exception:
-                                    totalPercent = 0.0
-                                nectarPercentages.append((nectarName, totalPercent))
+                            try:
+                                levels = planterPlan.readNectar(macro.buffDetector)
+                            except Exception:
+                                levels = {}
+                            nectarPercentages = [(name, levels.get(name, 0.0)) for name in macroModule.nectarNames]
 
                             menuLines = [f"**{name.title()}**: {round(percent,1)}%" for name, percent in nectarPercentages]
                             menuText = "\n".join(menuLines)

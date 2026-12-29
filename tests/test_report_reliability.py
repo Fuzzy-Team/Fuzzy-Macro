@@ -581,3 +581,19 @@ def test_without_a_pause_each_hour_is_reported_when_it_ends(monkeypatch, tmp_pat
     assert loop.hours()[0] == 39  # the first hour has no hour before it to start from
     assert loop.report.sessionHoney() / B == 100
     assert len(loop.report.sessionReportStats["honey_per_min"]) == 101
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_nectar_retries_a_tinted_fragment_but_keeps_a_low_fill(monkeypatch, scale):
+    reader = BuffDetector(SimpleNamespace(multi=scale, isRetina=scale == 2, display_type="retina"))
+    monkeypatch.setattr(buffs, "adjustImage", lambda *args: None)
+    monkeypatch.setattr(buffs, "locateTransparentImage", lambda *args: (1, (2 * scale, 0)))
+    monkeypatch.setattr(buffs.time, "sleep", lambda _: None)
+    reader.nectars = {"comforting": reader.nectars["comforting"]}
+    frame = np.zeros((45 * scale, 40 * scale, 4), np.uint8)
+    frame[38 * scale:40 * scale, :4 * scale] = (248, 218, 175, 255)
+    low = frame.copy()
+    low[38 * scale:40 * scale] = (248, 218, 175, 255)
+    frames = iter([frame, low])
+    reader.screenshotBuffArea = lambda: next(frames)
+    assert reader.getNectars() == [5]

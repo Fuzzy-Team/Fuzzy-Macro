@@ -991,6 +991,10 @@ class BuffDetector():
                     bottom = max(bottom, ry + rh)
                     expanded = True
         buffH = bottom - top
+        # A short fill lies under the icon, so it crosses the tile. A tint leaves only a few blended
+        # pixels of the fill's edge in range, which is not a low nectar.
+        if buffH < h * 0.15 and mainW < w // 2:
+            return 0
         quantity = max(min(100, (buffH/h*100)), 1)
         return quantity
 
