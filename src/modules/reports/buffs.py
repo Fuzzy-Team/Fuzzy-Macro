@@ -1,6 +1,7 @@
 """Read buff stacks and nectar levels from the screen, plus the buff lists reports track."""
 import ast
 import hashlib
+import re
 from collections import OrderedDict
 from threading import Lock
 import sys
@@ -442,9 +443,19 @@ class BuffDetector():
             return 1
         size = BUFF_TILE_WIDTH * self.robloxWindow.multi
         try:
-            return float(self.getBuffQuantityFromDetectedRect(screen, (left, 0, size, size), xOffset=0, buff=key)) or 1
+            count = float(self.getBuffQuantityFromDetectedRect(screen, (left, 0, size, size), xOffset=0, buff=key)) or 1
         except ValueError:
             return 1
+        # At standard scale the dark flame can merge with the count. Keep only the white lettering.
+        if key == "dark_heat" and count == 1 and self.robloxWindow.multi == 1:
+            bottom = screen[26:44, left:left + size, :3]
+            mask = (bottom.min(axis=2) < 200).astype(np.uint8) * 255
+            mask = cv2.resize(mask, None, fx=4, fy=4)
+            text = self._readText(Image.fromarray(np.pad(mask, 12, constant_values=255)))
+            match = re.fullmatch(r"[xX×](\d+)", text.strip())
+            if match and 1 < int(match[1]) <= BUFF_RENDER_CONFIG[key][1]:
+                return int(match[1])
+        return count
 
     def findBuffColour(self, screen, key):
         """Where a buff's colour is on the lower part of the buff bar, or an empty list."""
