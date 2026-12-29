@@ -457,10 +457,26 @@ def sober_link(link):
     return "roblox://experiences/start?" + query
 
 
+def roblox_hidden():
+    """Whether Sober is open directly on Wayland, where the macro can't see its window, but could run on X."""
+    return is_wayland() and x_display() is not None and is_roblox_open() and roblox_window() is None
+
+
+def _sober_environment():
+    """On Wayland desktops, one that puts Sober on X, where the macro can find its window and make it fullscreen.
+    Flatpak gives Sober X when there is no Wayland to connect to. Changing Sober's permissions instead would make
+    it show a warning."""
+    environment = clean_environment()
+    if is_wayland() and x_display() is not None:
+        environment.pop("WAYLAND_SOCKET", None)
+        environment.update(WAYLAND_DISPLAY="fuzzy-macro-no-wayland", SDL_VIDEODRIVER="x11")
+    return environment
+
+
 def open_roblox(link=None):
     command = ["flatpak", "run", SOBER] + ([sober_link(link)] if link else [])
     # its own session, so closing the terminal doesn't close Roblox
-    subprocess.Popen(command, start_new_session=True, env=clean_environment(), stdin=subprocess.DEVNULL,
+    subprocess.Popen(command, start_new_session=True, env=_sober_environment(), stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 

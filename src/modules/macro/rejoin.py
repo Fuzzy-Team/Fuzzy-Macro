@@ -641,6 +641,8 @@ class RejoinMixin:
             # Joins from a closed Roblox have taken up to 43 seconds on Windows, and a slow Mac took
             # longer than 36 seconds.
             loadTimeout = 60 if sys.platform == "darwin" else 90
+            # Sober starts on the home screen for a share link and joins from there. Other links skip it.
+            homeTimeout = 45 if sys.platform.startswith("linux") and "share_links" in deeplink else 5
             while not is_stopped() and time.time() - loadStartTime < loadTimeout and not watchedLoad.is_set():
                 if joinPS and self.skipServer is not None and self.skipServer.value == 1:
                     self.skipServer.value = 0
@@ -719,7 +721,7 @@ class RejoinMixin:
                         self.logger.webhook("", "Not logged into the Roblox app. Please sign in to continue rejoining via deeplink.", "red", "screen", ping_category="ping_disconnects")
                         rejoinSuccess = False
                         break
-                    if robloxOpenTime and time.time() - robloxOpenTime > 5:
+                    if robloxOpenTime and time.time() - robloxOpenTime > homeTimeout:
                         if self._robloxHomeShowing():
                             self.logger.webhook("","Roblox Home Page is open","brown","screen")
                             rejoinSuccess = False

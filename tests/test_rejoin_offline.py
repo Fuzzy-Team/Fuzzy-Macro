@@ -605,3 +605,25 @@ def test_the_check_sends_no_netrc_login(monkeypatch, tmp_path):
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
     assert rejoin.robloxReachable()
     assert sent and "Authorization" not in sent[0]
+
+
+@pytest.mark.parametrize("platform, link, joined", [
+    ("linux", "roblox://navigation/share_links?code=c&type=Server", True),
+    ("linux", "roblox://placeID=1&linkCode=2", False),
+    ("darwin", "roblox://navigation/share_links?code=c&type=Server", False),
+])
+def test_sober_gets_time_to_leave_the_home_screen_for_a_share_link(monkeypatch, platform, link, joined):
+    """The home screen is up for 20 seconds after each link, then the game loads."""
+    macro, now = rejoining(monkeypatch, online=lambda t: True)
+    opened = [0]
+    rejoin.appManager.openDeeplink.side_effect = lambda *a, **k: opened.__setitem__(0, now[0])
+    monkeypatch.setattr(rejoin, "sys", SimpleNamespace(platform=platform))
+    home = lambda: now[0] - opened[0] < 20
+    macro._robloxHomeShowing.side_effect = home
+    screens = itertools.cycle([True, False, False])
+    macro._loadingScreenShowing.side_effect = lambda: False if home() else next(screens)
+    macro._getRejoinServerLinks.return_value = [("private_server_link", "link")]
+    macro._privateServerDeeplink.return_value = link
+    macro.setdat = {"rejoin_attempts": 1}
+    assert bool(rejoin_once(macro)) is joined
+    assert ("Roblox Home Page is open" in messages(macro)) is not joined

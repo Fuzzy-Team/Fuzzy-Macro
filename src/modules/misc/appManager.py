@@ -645,8 +645,8 @@ def missingPermissionsWin():
     return []
 
 # ---- Linux ----
-# Roblox runs in Sober. X11 and Wayland both give the macro its window, unless Sober runs directly on Wayland,
-# which lets no app see another one's windows. The macro then takes Roblox to be fullscreen, as it asks for.
+# Roblox runs in Sober. The macro opens it on X, which Wayland desktops also provide, because Wayland itself lets no
+# app see another one's windows. Without a window to look at, the macro takes Roblox to be fullscreen.
 
 def isAppOpenLinux(app="roblox"):
     return linux_screen.is_roblox_open()
@@ -665,7 +665,8 @@ def robloxInFrontLinux():
     return False if linux_screen.is_roblox_open() else None
 
 def openAppLinux(app="Roblox"):
-    if not linux_screen.is_roblox_open():
+    # A hidden Sober counts as closed, so that Start rejoins and opens it where the macro can see it
+    if not linux_screen.is_roblox_open() or linux_screen.roblox_hidden():
         return False
     if linux_screen.focus_roblox():
         time.sleep(0.3)

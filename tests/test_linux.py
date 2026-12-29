@@ -135,6 +135,36 @@ def test_sober_is_closed_before_it_gets_a_join_link(monkeypatch, sober_open, clo
     assert events == expected
 
 
+@pytest.mark.parametrize("session, x, expected", [
+    ("wayland", object(), ("fuzzy-macro-no-wayland", "x11")),
+    ("wayland", None, ("wayland-0", None)),  # no X server to put Sober on
+    ("x11", object(), ("wayland-0", None)),
+])
+def test_sober_opens_where_the_macro_can_see_its_window(monkeypatch, session, x, expected):
+    monkeypatch.setenv("XDG_SESSION_TYPE", session)
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.delenv("SDL_VIDEODRIVER", raising=False)
+    monkeypatch.setattr(linux_screen, "x_display", lambda: x)
+    started = []
+    monkeypatch.setattr(linux_screen.subprocess, "Popen", lambda command, **options: started.append((command, options["env"])))
+    linux_screen.open_roblox("roblox://navigation/share_links?code=c&type=Server")
+    (command, environment), = started
+    assert command == ["flatpak", "run", linux_screen.SOBER, "roblox://navigation/share_links?code=c&type=Server"]
+    assert (environment["WAYLAND_DISPLAY"], environment.get("SDL_VIDEODRIVER")) == expected
+
+
+@pytest.mark.parametrize("window, usable", [(None, False), ({"id": 1}, True)])
+def test_start_reopens_a_sober_the_macro_cannot_see(monkeypatch, window, usable):
+    appManager = pytest.importorskip("modules.misc.appManager")
+    monkeypatch.setattr(appManager, "linux_screen", linux_screen, raising=False)
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setattr(linux_screen, "x_display", lambda: object())
+    monkeypatch.setattr(linux_screen, "is_roblox_open", lambda: True)
+    monkeypatch.setattr(linux_screen, "roblox_window", lambda: window)
+    monkeypatch.setattr(linux_screen, "focus_roblox", lambda: False)
+    assert appManager.openAppLinux() is usable
+
+
 def test_system_programs_do_not_get_the_macros_python_or_certificates(monkeypatch):
     for name in ("SSL_CERT_FILE", "PYTHONPATH", "VIRTUAL_ENV"):
         monkeypatch.setenv(name, "/macro")
