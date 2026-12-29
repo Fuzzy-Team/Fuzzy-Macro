@@ -131,7 +131,7 @@ class fieldDriftCompensation():
                 self._sprinkler_input_size = 736
                 return True
             self._sprinkler_model_failed = True
-            self._warn_sprinkler_model("Core ML needs macOS 12.3 or later and no ONNX sprinkler model was found")
+            self._warn_sprinkler_model("Core ML isn't used on this computer and no ONNX sprinkler model was found")
             return False
         except Exception as e:
             self._sprinkler_model_failed = True

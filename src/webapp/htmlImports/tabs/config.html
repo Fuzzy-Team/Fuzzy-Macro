@@ -190,7 +190,7 @@
         settingSwitch("ai_detection_overlay", "Show AI Detections Over Roblox", "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. " + (isMac ? "" : "Needs Windows 10 version 2004 or newer. ") + "Applies from the next gather", saveGeneralTriggerFunction),
       ]);
 
-      // the Mac runs these models through Core ML
+      // the choice is between DirectML and the processor, so Windows only
       if (!isMac) buildStandardContainer(configDisplay, "AI Detection", "", [
         {
           id: "inference_backend",
@@ -478,7 +478,7 @@
       buildStandardContainer(
         configAccess,
         "Bot Command Permissions",
-        "Enter Discord user IDs allowed to use each category. Separate multiple IDs with commas. Leave a category blank to allow everyone.",
+        "Enter Discord user IDs allowed to use each category. Separate multiple IDs with commas. Leave a category blank to allow everyone who can message the bot, including on a shared server.",
         discordPermissionCategories.map(([id, title, desc]) => ({
           id,
           title,

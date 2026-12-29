@@ -49,6 +49,10 @@ class HasteCompensationRevamped():
         self._lastSteadyHaste = 0
         self._lastSteadyIcons = 0
         self._lastSteadyTime = 0.0
+        # Coconut Haste Surge lasts 2s and now uses the same buff icon as Haste, so a second
+        # haste icon is the signal. Hold the +10 for the full surge even if that icon is missed.
+        self._coconutHasteUntil = 0.0
+        self._coconutHasteSeenAt = float("-inf")
         if sys.platform == "win32" and not self.robloxWindow.isRetina:
             self.hasteFigure = self._loadHasteFigure()
             self.windowsDigitTemplates = self._loadWindowsDigitTemplates()
@@ -130,6 +134,10 @@ class HasteCompensationRevamped():
                 break
             if all(abs(int(xs[i]) - x) >= 20 for x in icons):
                 icons.append(int(xs[i]))
+        # A second icon means Coconut Haste Surge, so there they all have to be on a slot: parts of two
+        # neighbouring buffs can pass for a runner between them.
+        if len(icons) > 1:
+            icons = [x for x in icons if min(x % 38, -x % 38) <= 2]
         return sorted(icons)
 
     def _loadNatroBuffBitmap(self, encoded):
@@ -343,12 +351,14 @@ class HasteCompensationRevamped():
                 count = self.readHasteCount(screen, hasteX)
             haste = max(haste, count)
         hasteIcons = len(icons)
+        # Two haste icons means Coconut Haste Surge is up. Remember that before the brief
+        # miss-hold below, which can restore an older icon count for stack reading only.
+        seenCoconutHaste = hasteIcons >= 2
 
         if self.hasteFigure is not None:
             now = time.monotonic()
             if haste < self._lastSteadyHaste and now - self._lastSteadyTime < 0.3:
                 haste = self._lastSteadyHaste
-                # With one icon left, haste may have really ended, so Coconut Haste is only held when both are missing.
                 # Remember the last icon count actually seen, so a later miss does not go back to an older count.
                 self._lastSteadyIcons = hasteIcons or self._lastSteadyIcons
                 hasteIcons = self._lastSteadyIcons
@@ -366,8 +376,14 @@ class HasteCompensationRevamped():
                 bearmorphSpeed = 4
                 break
 
-        #a second haste icon is Coconut Haste, which adds 10 flat movespeed
-        coconutHasteSpeed = 10 if hasteIcons >= 2 else 0
+        # Coconut Haste Surge adds +10 flat for 2s and uses the same icon as Haste. Hold the
+        # bonus from its first detection, without restarting it on every speed poll. Speed isn't read
+        # while standing still, so after a gap longer than a surge the icons belong to a new one.
+        now = time.monotonic()
+        if seenCoconutHaste and now - self._coconutHasteSeenAt > 2.0 and now >= self._coconutHasteUntil:
+            self._coconutHasteUntil = now + 2.0
+        self._coconutHasteSeenAt = now if seenCoconutHaste else float("-inf")
+        coconutHasteSpeed = 10 if seenCoconutHaste or now < self._coconutHasteUntil else 0
 
         #search for haste+
         hastePlus = bool(bitmap_matcher.find_bitmap_cython(screen, self.hastePlus, variance=20 if self.robloxWindow.isRetina else 2))

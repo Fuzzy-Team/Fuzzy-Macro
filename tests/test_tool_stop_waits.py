@@ -515,6 +515,127 @@ def test_a_requested_hop_survives_a_refused_start(appLoop, monkeypatch):
     assert not appLoop.started.exists()
 
 
+def discordStop(monkeypatch, run, queue):
+    """The real /stop command, on a bot that never connects and shares the app loop's run state and queue.
+    Returns a function that answers it with the text the bot sends."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from modules.discord_bot import discordBot as botModule
+
+    bots = []
+    monkeypatch.setattr(botModule, "_patch_discord_response_footers", lambda response_class: None)
+    monkeypatch.setattr(botModule.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    botModule.clear_settings_cache()
+    botModule.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None, standby_command_queue=queue)
+
+    def send():
+        response = SimpleNamespace(send_message=AsyncMock())
+        interaction = SimpleNamespace(user=SimpleNamespace(id=1), response=response)
+        asyncio.run(bots[0].tree.get_command("stop").callback(interaction))
+        return response.send_message.call_args[0][0]
+
+    return send
+
+
+@pytest.mark.parametrize("kind", ["night", "server"])
+def test_a_discord_stop_on_a_stopped_macro_clears_the_hop_a_refused_start_left(tools, appLoop, monkeypatch, kind):
+    """The hop request lives in the app process, so the bot's /stop has to reach the app loop with it."""
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    from modules.discord_bot import discordBot as botModule
+    from modules.reports.session_end import SessionWatch
+
+    monkeypatch.setattr(SessionWatch, "begin", lambda self: None)
+    for key in ("FUZZY_NIGHT_HOP", "FUZZY_SERVER_HOP"):
+        monkeypatch.setenv(key, "")
+    gui, proxy = tools.gui, appLoop.gui
+    callTheRealGui(gui, proxy)
+    for name in ("run", "_night_hop_requested", "_server_hop_request", "_night_hop_active", "_server_hop_run"):
+        monkeypatch.setattr(gui, name, getattr(gui, name))
+    seen = {}
+
+    def wait(**kwargs):
+        return proxy.waitForToolsToStop.call_count > 1  # the first start is refused; the next one goes on
+
+    proxy.waitForToolsToStop.side_effect = wait
+
+    def tick(run, started):
+        gui.run = run
+        if "requested" not in seen and run.value == 3:
+            seen["requested"] = (gui.startNightHopTool() if kind == "night" else gui.startServerHopTool("emptiest"))["ok"]
+            return False
+        if "requested" in seen and "stop" not in seen and run.value == 3:
+            assert gui._night_hop_requested or gui._server_hop_request, "the refused start did not leave its hop"
+            seen["stop"] = discordStop(monkeypatch, run, standbyLocals()[0])()
+            return False
+        if "stop" in seen and "cleared" not in seen and run.value == 3:
+            seen["cleared"] = not gui._night_hop_requested and gui._server_hop_request is None
+            assert gui.start()["ok"], "the macro was not still stopped"
+            return False
+        return started and run.value == 2
+
+    try:
+        result = appLoop.runUntil(tick)
+    finally:
+        botModule.clear_settings_cache()
+    assert seen["requested"] is True
+    assert seen["stop"] == "Macro is already stopped"
+    assert seen["cleared"], "the next Start still had the hop that /stop should have cancelled"
+    assert not os.environ.get("FUZZY_NIGHT_HOP") and not os.environ.get("FUZZY_SERVER_HOP"), "the next start was a hop"
+    assert "Macro Started" in result.titles
+
+
+def test_a_discord_stop_during_standby_keeps_the_standby(appLoop, monkeypatch):
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, seen = appLoop.gui, {}
+
+    def tick(run, started):
+        if "standby" not in seen:
+            run.value = 3
+            standbyLocals()[0].put({"action": "enable"})
+            seen["standby"] = True
+            return False
+        if "stop" not in seen:
+            assert standbyLocals()[1].active
+            seen["stop"] = discordStop(monkeypatch, run, standbyLocals()[0])()
+            return False
+        seen["after"] = bool(standbyLocals()[1].active), run.value
+        return True
+
+    result = appLoop.runUntil(tick)
+    assert seen["stop"] == "Macro is already stopped"
+    assert seen["after"] == (True, 3), "/stop while stopped ended the standby"
+    assert "Macro Standby Disabled" not in result.titles and "Macro Standby Enabled" in result.titles
+    assert not appLoop.started.exists()
+
+
+def test_a_start_asked_for_after_a_discord_stop_keeps_its_own_hop(tools, appLoop, monkeypatch):
+    """The app loop only sees the stop later; a hop asked for meanwhile is newer than it."""
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    from modules.reports.session_end import SessionWatch
+
+    monkeypatch.setattr(SessionWatch, "begin", lambda self: None)
+    for key in ("FUZZY_NIGHT_HOP", "FUZZY_SERVER_HOP"):
+        monkeypatch.setenv(key, "")
+    gui, proxy = tools.gui, appLoop.gui
+    callTheRealGui(gui, proxy)
+    for name in ("run", "_night_hop_requested", "_server_hop_request", "_night_hop_active", "_server_hop_run"):
+        monkeypatch.setattr(gui, name, getattr(gui, name))
+    seen = {}
+
+    def tick(run, started):
+        gui.run = run
+        if "requested" not in seen and run.value == 3:
+            standbyLocals()[0].put({"action": "cancel_hops"})  # what /stop queued a moment earlier
+            seen["requested"] = gui.startServerHopTool("emptiest")["ok"]
+            return False
+        return started and run.value == 2
+
+    appLoop.runUntil(tick)
+    assert seen["requested"] is True
+    assert os.environ.get("FUZZY_SERVER_HOP"), "the newer start lost its hop to the older stop"
+
+
 @pytest.mark.parametrize("kind", ["night", "server"])
 @pytest.mark.parametrize("outcome", ["stop", "standby", "timeout", "timeoutThenStandby", "replace"])
 def test_next_start_after_an_interrupted_hop(tools, appLoop, monkeypatch, kind, outcome):
