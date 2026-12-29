@@ -285,7 +285,8 @@ def open_tracker(url, on_top, browser=None, command=None, page_open=False):
             _set_topmost(hwnd, on_top)
         if windows:
             _tracker_launched = None
-        if windows or page_open or _tracker_launching():
+        # not page_open: a closed window's page stays connected for a few seconds
+        if windows or _tracker_launching():
             return True
         if not _open_in_browser(url, browser, lambda b, u: command(b, u) + [f"--window-size={WIDTH},{TRACKER_HEIGHT}"]):
             return False
@@ -302,6 +303,9 @@ def _pin_new_tracker():
         windows = _find_windows(TRACKER_TITLE)
         if windows:
             _tracker_launched = None
+            # a browser that was already running ignores --window-size
+            for hwnd in windows:
+                _set_content_size(hwnd, WIDTH, TRACKER_HEIGHT)
             # asked now: the macro may have started while the window was opening
             with _tracker_pin_lock:
                 if _tracker_on_top:

@@ -116,7 +116,6 @@ def test_time_starts_when_a_buff_appears_and_ends_when_it_goes():
     times.update({"focus": 3}, 1)
     times.update({"focus": None}, 5)
     assert seconds(times, 5) == {"focus": 4}
-    assert times.listed(5)[0]["stacks"] == 3  # an unsettled count keeps the last one read
     times.update({}, 6)
     times.update({}, 7)
     assert seconds(times, 7) == {}
@@ -130,7 +129,8 @@ def test_one_missed_read_does_not_reset_the_time():
     times.update({}, 1)
     times.update({"popstar": None}, 2)
     times.update({}, 3)
-    assert seconds(times, 3) == {"popstar": 3}
+    times.update({"popstar": None}, 4)
+    assert seconds(times, 4) == {"popstar": 4}
 
 
 def test_a_long_unreadable_stretch_forgets_the_old_time():
@@ -218,6 +218,7 @@ def test_a_late_windows_window_is_pinned_only_if_still_wanted(monkeypatch, macro
     monkeypatch.setattr(mini_window.sys, "platform", "win32")
     monkeypatch.setattr(mini_window, "_find_windows", find, raising=False)
     monkeypatch.setattr(mini_window, "_set_topmost", lambda hwnd, on_top: pins.append(on_top), raising=False)
+    monkeypatch.setattr(mini_window, "_set_content_size", lambda *args: None, raising=False)
     monkeypatch.setattr(mini_window.time, "sleep", lambda seconds: None)
     mini_window.set_tracker_on_top(True)
     opening.append(True)
@@ -375,3 +376,50 @@ def test_a_reader_error_is_not_blamed_on_screen_capture():
     tracker = BoostTracker()
     tracker.readOnce(fake, threading.Event())
     assert "bad template" in tracker.status()["reason"]
+
+
+def windows(monkeypatch, found):
+    monkeypatch.setattr(mini_window.sys, "platform", "win32")
+    monkeypatch.setattr(mini_window, "_find_windows", lambda title: found, raising=False)
+    monkeypatch.setattr(mini_window, "_tracker_launched", None)
+
+
+def test_a_window_just_closed_opens_again_while_its_page_is_still_connected(monkeypatch):
+    launches = []
+    windows(monkeypatch, [])
+    monkeypatch.setattr(mini_window, "_open_in_browser", lambda *args: launches.append(1) or True)
+    monkeypatch.setattr(mini_window.threading, "Thread", lambda **kw: SimpleNamespace(start=lambda: None))
+    assert mini_window.open_tracker("u", True, page_open=True)
+    assert launches
+
+
+def test_a_new_windows_window_is_sized_as_the_browser_may_ignore_the_request(monkeypatch):
+    sizes = []
+    windows(monkeypatch, [7])
+    monkeypatch.setattr(mini_window, "_set_content_size", lambda *args: sizes.append(args), raising=False)
+    monkeypatch.setattr(mini_window, "_set_topmost", lambda *args: None, raising=False)
+    mini_window._pin_new_tracker()
+    assert sizes == [(7, mini_window.WIDTH, mini_window.TRACKER_HEIGHT)]
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_a_tile_with_no_number_is_one_stack(scale):
+    blank = np.zeros((45 * scale, 38 * scale, 3), np.uint8)
+    assert reader(scale).haste.readStackCount(blank, 0, unmarked=1) == 1
+    assert reader(scale).haste.readStackCount(blank, 0) is None  # other callers keep their reading
+
+
+def test_a_count_that_cannot_be_read_is_not_replaced_by_an_old_one():
+    times = BoostTimes()
+    times.update({"balloon_aura": 3}, 0)
+    times.update({"balloon_aura": None}, 1)
+    assert times.listed(1)[0]["stacks"] is None
+
+
+def test_a_buff_missed_on_the_last_read_is_not_listed_as_up():
+    times = BoostTimes()
+    times.update({"balloon_aura": 3}, 0)
+    times.update({}, 1)
+    assert times.listed(1) == []
+    times.update({"balloon_aura": 3}, 2)
+    assert seconds(times, 2) == {"balloon_aura": 2}

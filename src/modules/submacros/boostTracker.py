@@ -110,7 +110,8 @@ class BoostReader:
                 continue
             width = BUFF_TILE_WIDTH * scale
             left = int(rect[0] + rect[2] // 2) // width * width
-            stacks = self.haste.readStackCount(screen, left) if stacked else None
+            # the game draws no number on a single stack
+            stacks = self.haste.readStackCount(screen, left, unmarked=1) if stacked else None
             found[key] = stacks
         return found
 
@@ -151,8 +152,7 @@ class BoostTimes:
         for key, stacks in found.items():
             buff = self.active.setdefault(key, {"since": now, "stacks": None})
             buff["misses"] = 0
-            if stacks is not None:
-                buff["stacks"] = stacks
+            buff["stacks"] = stacks  # an old count could be wrong by now
         for key in [key for key in self.active if key not in found]:
             self.active[key]["misses"] += 1
             if self.active[key]["misses"] >= MISSES_TO_END:
@@ -162,7 +162,7 @@ class BoostTimes:
         buffs = []
         for key, name, stacked in TRACKED_BUFFS:
             buff = self.active.get(key)
-            if not buff:
+            if not buff or buff["misses"]:  # its time is kept for one missed read, but it may have gone
                 continue
             buffs.append({"key": key, "name": name, "stacked": stacked, "stacks": buff["stacks"],
                           "seconds": int(now - buff["since"])})

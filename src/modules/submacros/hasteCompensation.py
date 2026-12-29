@@ -212,17 +212,20 @@ class HasteCompensationRevamped():
         #the x in front of the number is lower
         return self._countFromDigits(self._findDigits(white, (20, 27), 22, 60), self.countBitmaps, 8)
 
-    def readStackCount(self, screen, tileLeft):
+    def readStackCount(self, screen, tileLeft, unmarked=None):
         """A buff's stack count from the digits on its tile, or None when they don't settle it.
-        screen is the buff bar, and counts go up to 13."""
+        screen is the buff bar, and counts go up to 13. unmarked is returned for a tile with no number on it."""
         if self.robloxWindow.isRetina:
             tile = np.asarray(screen, dtype=np.int16)[:, tileLeft:tileLeft + 76, :3]
             white = (np.abs(tile - 243).max(axis=2) <= 1).astype(np.uint8)
-            digits, masks, oneWidth = self._findDigits(white, (20, 27), 22, 60), self.countBitmaps, 8
+            digits, masks, oneWidth, minArea = self._findDigits(white, (20, 27), 22, 60), self.countBitmaps, 8, 60
         else:
             tile = np.asarray(screen)[25:42, tileLeft:tileLeft + 38, :3]
             white = (tile.min(axis=2) >= 190).astype(np.uint8)
-            digits, masks, oneWidth = self._findDigits(white, (11, 13), 10, 20), self.digitMasks, 4
+            digits, masks, oneWidth, minArea = self._findDigits(white, (11, 13), 10, 20), self.digitMasks, 4, 20
+        # too little white to be a digit, as opposed to a digit that wasn't recognised
+        if not digits and white.sum() < minArea:
+            return unmarked
         if len(digits) == 1:
             count = self._countFromDigits(digits, masks, oneWidth)
             # a digit that looks most like a 0 is the end of an x10 whose 1 was missed, not the next closest digit
