@@ -20,7 +20,9 @@ CIRCLE_RADIUS = 2.5
 CIRCLE_STEPS = 8
 
 # Colors as blue, green, red: the empty part of the bar and the filled part. Displays shift them a little.
-_BAR_COLORS = (((0, 85, 0), (60, 130, 60)), ((100, 225, 30), (165, 255, 150)))
+_EMPTY_COLORS = ((0, 85, 0), (60, 130, 60))
+_FILLED_COLORS = ((100, 225, 30), (165, 255, 150))
+_FADE = np.array(((134, 255, 65), (32, 23, 232)), np.float32)   # of the filled part, from an empty to a full balloon
 _BAR_SHAPE = 4.5              # width / height
 _BAR_TILES = 1.2              # width in the game
 _BAR_HEIGHT = (4.6, 6.4)      # tiles above the field. Grass and leaves of the same green are never up here
@@ -31,6 +33,31 @@ _FOCAL = 0.714                # of the picture's height
 _PITCH = math.radians(33.57)
 _CAMERA_BACK = 12.55          # tiles behind the player
 _CAMERA_UP = 9.30
+
+
+def _add_faded(frame, empty, mask, longest):
+    """Mark the filled parts that are no longer green.
+
+    Gold balloons, flowers and bees have those colors too, so only a line of one color that ends at the empty part and is
+    as long as that color says counts."""
+    ys, xs = np.nonzero(empty[:, 5:] & ~mask[:, 3:-2] & ~mask[:, :-5])
+    xs += 3   # the pixel between both parts, which can be a mix of them
+    colors = frame[ys, xs - 1].astype(np.int16)
+    flat = np.abs(colors - frame[ys, xs - 3]).max(axis=1) <= 8
+    ys, xs, colors = ys[flat], xs[flat], colors[flat]
+    fade = _FADE[1] - _FADE[0]
+    faded = ((colors - _FADE[0]) * fade).sum(axis=1) / (fade * fade).sum()
+    keep = (np.abs(colors - _FADE[0] - faded[:, None] * fade).max(axis=1) < 25) & (faded > 0.1) & (faded < 1.1)
+    for y, x, full in zip(ys[keep].tolist(), xs[keep].tolist(), np.sqrt(faded[keep]).tolist()):
+        left = np.abs(frame[y, max(0, x - longest):x].astype(np.int16) - frame[y, x - 1]).max(axis=1) <= 8
+        filled = _run(left[::-1])
+        if abs(filled / (filled + 1 + _run(empty[y, x + 1:x + longest])) - full) < 0.07:
+            mask[y, x - filled:x + 1] = 255
+
+
+def _run(line):
+    """How many values at the start of a line are true."""
+    return len(line) if line.all() else int(np.argmin(line != 0))
 
 
 def _strips(mask, shortest, longest):
@@ -67,8 +94,10 @@ def find_balloons(frame):
         frame_height, frame_width = frame.shape[:2]
     if frame.shape[2] == 4:
         frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
-    mask = np.bitwise_or(*(cv2.inRange(frame, low, high) for low, high in _BAR_COLORS))
     focal = _FOCAL * frame_height
+    empty = cv2.inRange(frame, *_EMPTY_COLORS)
+    mask = empty | cv2.inRange(frame, *_FILLED_COLORS)
+    _add_faded(frame, empty, mask, int(_BAR_TILES * focal / 2.5))
     found = []
     for x, y, width, height in _boxes(_strips(mask, max(18, int(_BAR_TILES * focal / 30)), _BAR_TILES * focal / 2.5)):
         if abs(height - width / _BAR_SHAPE) > max(2.0, width / 40):   # small bars are only a few pixels high

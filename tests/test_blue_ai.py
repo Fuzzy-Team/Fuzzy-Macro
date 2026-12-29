@@ -9,7 +9,7 @@ import pytest
 from modules.misc import ai_gather_common as agc, balloons
 from test_ai_gather_tracking import _load_fuzzy_pattern
 
-EMPTY, FILLED, GRASS = (31, 109, 14), (134, 255, 65), (70, 150, 50)
+EMPTY, FILLED, FULL, GRASS = (31, 109, 14), (134, 255, 65), (32, 23, 232), (70, 150, 50)
 IDS = {name: class_id for class_id, name in agc.LABELS_TOKENS.items()}
 
 
@@ -29,7 +29,8 @@ def picture(spots, width=1920, height=1080, up=5.5, text=True, filled=0.1):
         w = balloons._BAR_TILES * balloons._FOCAL * height / depth
         left, top, bar_right, bottom = (round(v) for v in (x - w / 2, y - w / 9, x + w / 2, y + w / 9))
         cv2.rectangle(frame, (left, top), (bar_right - 1, bottom - 1), (*EMPTY, 255), -1)
-        cv2.rectangle(frame, (left, top), (round(left + w * filled), bottom - 1), (*FILLED, 255), -1)
+        color = [round(a + (b - a) * filled ** 2) for a, b in zip(FILLED, FULL)]
+        cv2.rectangle(frame, (left, top), (round(left + w * filled), bottom - 1), (*color, 255), -1)
         if text:
             cv2.rectangle(frame, (round(x - w / 4), round(y - w / 30)), (round(x + w / 4), round(y + w / 30)), (255,) * 4, -1)
     return frame
@@ -49,6 +50,14 @@ def test_balloons_are_found_where_they_are(size):
     assert len(found) == len(spots)
     for (x, y), spot in zip(found, sorted(spots)):
         assert math.dist((x, y), spot) < 1.2
+
+
+@pytest.mark.parametrize("filled", [0.02, 0.3, 0.45, 0.6, 0.75, 0.9])
+@pytest.mark.parametrize("size", [(1364, 732), (1920, 1080)])
+def test_balloons_are_found_however_full_they_are(size, filled):
+    found = sorted(balloons.find_balloons(picture([(-4, 5), (3, 0)], *size, filled=filled)))
+    assert len(found) == 2
+    assert math.dist(found[0], (-4, 5)) < 1.2 and math.dist(found[1], (3, 0)) < 1.2
 
 
 @pytest.mark.parametrize("options", [{"up": 0.0}, {"text": False}])
