@@ -501,7 +501,7 @@ class Route:
     def pass_time(self, seconds):
         if threading.get_ident() != self.owner:
             return real_sleep(seconds)  # a thread another test left running must not move this clock
-        self.now += seconds
+        self.now += max(seconds, 1e-6)  # a real sleep always takes a moment, which ends a timed walk
         check = sleepModule.walkCheck
         while check and self.nextLook <= self.now:
             if self.stuckAt is None or self.nextLook < self.stuckAt:
@@ -519,13 +519,12 @@ class Route:
 
 
 @pytest.mark.parametrize("name, stuckAt", [
-    ("field_to_hive/dandelion", 1.3),  # in time.sleep(10) with S and D held
-    ("field_to_hive/dandelion", 15.0),  # in time.sleep(7) with W held
-    ("field_to_hive/dandelion", 20.5),  # near the end of time.sleep(7), with W held through three more waits
+    ("field_to_hive/dandelion", 6.5),  # in tileWalk("d", 30)
+    ("field_to_hive/dandelion", 11.5),  # in tileWalk("w", 45)
     ("field_to_hive/blue flower", 13.0),  # in time.sleep(5) with W and A held
     ("field_to_hive/blue flower", 22.0),  # in time.sleep(8) with D held
 ])
-def test_a_route_that_sleeps_with_keys_held_stops_soon_after_it_gets_stuck(monkeypatch, name, stuckAt):
+def test_a_route_stops_soon_after_it_gets_stuck(monkeypatch, name, stuckAt):
     for _ in range(2):
         Route(monkeypatch, name).walk()
     route = Route(monkeypatch, name, stuckAt)
@@ -536,9 +535,9 @@ def test_a_route_that_sleeps_with_keys_held_stops_soon_after_it_gets_stuck(monke
 
 
 def test_route_steps_are_named_after_the_keys_that_were_held(monkeypatch, setup):
-    Route(monkeypatch, "field_to_hive/dandelion").walk()
-    steps = json.loads(setup.read_text())["routes"]["field_to_hive/dandelion"]["steps"]
-    assert {"a:1.0", "ds:10.0", "d:2.5", "w:7.0", "w:2.0"} <= set(steps)
+    Route(monkeypatch, "field_to_hive/blue flower").walk()
+    steps = json.loads(setup.read_text())["routes"]["field_to_hive/blue flower"]["steps"]
+    assert {"s:4.0", "d:7.8", "aw:5.0", "d:3.5", "d:8.0", "w:5.5"} <= set(steps)
     assert all(max(times) < 0.5 for times in steps.values())
     assert not [step for step in steps if step.endswith(":0.0")]  # the jumps in between are not steps
 
@@ -547,6 +546,17 @@ def test_route_steps_are_named_after_the_keys_that_were_held(monkeypatch, setup)
 def test_a_clear_route_runs_to_its_end(monkeypatch, name):
     for _ in range(4):
         Route(monkeypatch, name).walk()
+
+
+@pytest.mark.parametrize("asked", [0.5, 2.0, 7.0, 12.0])
+def test_skipping_the_task_ends_the_dandelion_walk_after_the_current_step(monkeypatch, asked):
+    route = Route(monkeypatch, "field_to_hive/dandelion")
+    action = property(lambda slot: sleepModule.INTERRUPT_SKIP if route.now >= asked else sleepModule.INTERRUPT_NONE)
+    monkeypatch.setattr(sleepModule, "_interrupt_action", type("Slot", (), {"value": action})())
+    monkeypatch.setattr(sleepModule, "_interruptDepth", 1)
+    with pytest.raises(sleepModule.InterruptRequested):
+        route.walk()
+    assert route.now - asked < 7
 
 
 def test_another_key_ends_the_step():

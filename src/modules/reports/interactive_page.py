@@ -708,7 +708,7 @@ function renderStatic() {
   const c = r.counts;
   $("#counts").innerHTML = [["Bosses", c.bosses], ["Bugs", c.bugs], ["Vicious Bees", c.vicious], ["Quests", c.quests], ["Disconnects", c.disconnects]]
     .map((p) => "<dt>" + p[0] + "</dt><dd>" + p[1] + "</dd>").join("");
-  $("#bp-note").textContent = "Green is empty, red is full";
+  $("#bp-note").textContent = r.fillHint || "Green is empty, red is full";
 }
 function buildBuffs() {
   const rows = rep().buffs.rows, key = kind + viewId[kind] + rows.map((x) => x.key).join();

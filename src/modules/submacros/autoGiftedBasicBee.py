@@ -31,6 +31,8 @@ class AutoGiftedBasicBeeRunner:
         "baby", "carpenter", "demon", "diamond", "lion", "music", "ninja", "shy",
         "buoyant", "fuzzy", "precise", "spicy", "tadpole", "vector",
     }
+    DISCORD_SEND_TIMEOUT = 60  # seconds for the bot to post the question before the bee is kept
+    DISCORD_ANSWER_TIMEOUT = 600
 
     def __init__(self, event_callback=None):
         self._lock = threading.Lock()
@@ -46,6 +48,12 @@ class AutoGiftedBasicBeeRunner:
         self._inventory_open = False
         self._event_callback = event_callback
         self._final_event_sent = False
+        # Shared with the Discord bot (set by gui.configureToolRuntime), like the SSA Roller's. The tool
+        # writes "waiting:<n>" and the bot answers "sent:<n>", "failed:<n>", "keep:<n>" or "reroll:<n>";
+        # "stopping:<n>" is Discord's /stop, and "closed:<n>" means the tool stopped waiting, so the bot
+        # takes the buttons off the message.
+        self.command = None
+        self._prompt_id = 0
 
     def _default_pause_settings(self):
         return {
@@ -97,7 +105,7 @@ class AutoGiftedBasicBeeRunner:
         if not self._event_callback:
             return
         try:
-            self._event_callback(event_name, payload)
+            return self._event_callback(event_name, payload)
         except Exception:
             pass
 
@@ -490,19 +498,59 @@ class AutoGiftedBasicBeeRunner:
         setting = mapping.get(result_code)
         return bool(setting and self._pause_settings.get(setting))
 
-    def _prompt_pause_decision(self, title, body):
-        # None means the dialog could not be shown, so keep the bee: only Cancel may reroll it.
-        keep = messageBox.msgBoxOkCancel(title, body)
-        if keep is not False:
-            self._update_status(
-                running=False,
-                state="finished",
-                result="stopped",
-                message="Stopped after a paused result was kept." if keep
-                else "Stopped and kept the bee because the dialog could not be shown.",
+    def _prompt_pause_decision(self, title, detected):
+        """True stops the tool with the bee kept; only an explicit reroll, by either route, returns False."""
+        command = getattr(self, "command", None)  # None until the app shares the bot's value
+        decision = self._ask_discord(command, detected) if command is not None else None
+        if decision is None:
+            dialog = messageBox.msgBoxOkCancel(title, detected + "\nPress OK to keep it and stop, or Cancel to continue rerolling.")
+            decision = (
+                dialog is not False,  # None: the dialog could not be shown, so keep the bee
+                "Stopped after a paused result was kept." if dialog else "Stopped and kept the bee because the dialog could not be shown.",
             )
-            return True
-        return False
+        keep, reason = decision
+        if keep:
+            self._update_status(running=False, state="finished", result="stopped", message=reason)
+        return keep
+
+    def _ask_discord(self, command, detected):
+        """Ask in Discord through the bot's shared value. Returns (keep, reason), or None when Discord can't
+        carry the question and the local dialog has to ask instead. The bee is kept unless Discord says reroll."""
+        with self._lock:
+            self._prompt_id += 1
+            prompt_id = self._prompt_id
+        command.value = f"waiting:{prompt_id}"
+        if self._emit_event("question", detected=detected, prompt_id=prompt_id) is not True:
+            command.value = ""
+            return None
+        send_deadline = time.time() + self.DISCORD_SEND_TIMEOUT
+        answer_deadline = None
+        try:
+            while True:
+                self._raise_if_stopped()  # /stop, the Stop button and F3 end the wait with the bee kept
+                state = command.value
+                if state == f"stopping:{prompt_id}":
+                    self._stop_event.set()  # Discord's /stop: the same as the Stop button
+                    continue
+                if state in (f"keep:{prompt_id}", f"reroll:{prompt_id}"):
+                    return state.startswith("keep"), "Stopped after a paused result was kept."
+                if state == f"failed:{prompt_id}":
+                    return True, "Stopped and kept the bee because the question could not be sent to Discord."
+                now = time.time()
+                gave_up = None
+                if answer_deadline is None:
+                    if now >= send_deadline:
+                        gave_up = "Stopped and kept the bee because the question could not be sent to Discord."
+                    elif state == f"sent:{prompt_id}":
+                        answer_deadline = now + self.DISCORD_ANSWER_TIMEOUT
+                elif now >= answer_deadline:
+                    gave_up = "Stopped and kept the bee because nobody answered in Discord."
+                # An answer or a /stop that arrived since the read above wins: the next pass reads it.
+                if gave_up and command.move(prompt_id, ("waiting", "sent"), "closed"):
+                    return True, gave_up
+                time.sleep(0.1)
+        finally:
+            command.move(prompt_id, ("waiting", "sent", "stopping", "failed"), "closed")  # never over an answer
 
     def _inspect_roll_result(self):
         import modules.screen.ocr as ocr
@@ -626,10 +674,7 @@ class AutoGiftedBasicBeeRunner:
 
                 if inspection["result_code"] == "success":
                     if self._should_pause_for("success"):
-                        if self._prompt_pause_decision(
-                            "Auto Gifted Basic Bee Tool",
-                            "Gifted Basic Bee detected.\nPress OK to keep it and stop, or Cancel to continue rerolling.",
-                        ):
+                        if self._prompt_pause_decision("Auto Gifted Basic Bee Tool", "Gifted Basic Bee detected."):
                             return
                         inspection["next_item"] = "basicegg"
                         inspection["message"] = "Gifted Basic skipped. Returning to Basic Eggs."
@@ -648,10 +693,7 @@ class AutoGiftedBasicBeeRunner:
                     if self._should_pause_for("mythic") or (
                         inspection["is_gifted"] and self._should_pause_for("gifted_other")
                     ):
-                        if self._prompt_pause_decision(
-                            "Auto Gifted Basic Bee Tool",
-                            "Mythic bee detected.\nPress OK to keep it and stop, or Cancel to continue rerolling.",
-                        ):
+                        if self._prompt_pause_decision("Auto Gifted Basic Bee Tool", "Mythic bee detected."):
                             return
                     inspection["next_item"] = "basicegg"
                     inspection["message"] = "Mythic skipped. Returning to Basic Eggs."
@@ -659,10 +701,7 @@ class AutoGiftedBasicBeeRunner:
 
                 if inspection["result_code"] == "legendary":
                     if self._should_pause_for("legendary"):
-                        if self._prompt_pause_decision(
-                            "Auto Gifted Basic Bee Tool",
-                            "Legendary bee detected.\nPress OK to keep it and stop, or Cancel to continue rerolling.",
-                        ):
+                        if self._prompt_pause_decision("Auto Gifted Basic Bee Tool", "Legendary bee detected."):
                             return
                     inspection["next_item"] = "basicegg"
                     inspection["message"] = "Legendary skipped. Returning to Basic Eggs."
@@ -672,10 +711,7 @@ class AutoGiftedBasicBeeRunner:
                     if self._should_pause_for("gifted_other") or (
                         inspection["is_legendary"] and self._should_pause_for("legendary")
                     ):
-                        if self._prompt_pause_decision(
-                            "Auto Gifted Basic Bee Tool",
-                            "Gifted non-Basic bee detected.\nPress OK to keep it and stop, or Cancel to continue rerolling.",
-                        ):
+                        if self._prompt_pause_decision("Auto Gifted Basic Bee Tool", "Gifted non-Basic bee detected."):
                             return
                     inspection["next_item"] = "basicegg"
                     inspection["message"] = "Gifted non-Basic skipped. Returning to Basic Eggs."

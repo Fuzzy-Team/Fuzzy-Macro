@@ -64,8 +64,8 @@ def test_shift_lock_switch_only_matters_when_shift_lock_is_used():
 def test_sensitivity_only_matters_when_hunting_vicious_bee():
     fast = {**GOOD, "MouseSensitivity": "2"}
     assert problems(fast) == []
-    assert "Camera Sensitivity is 2" in problems(fast, {**SETDAT, "macro_mode": "vic"})[0]
-    assert problems(fast, {**SETDAT, "macro_mode": "vic"}, hop_only=True) == []
+    assert "Camera Sensitivity is 2" in problems(fast, {**SETDAT, "stinger_hunt": True})[0]
+    assert problems(fast, {**SETDAT, "stinger_hunt": True}, hop_only=True) == []
     assert problems(fast, {**SETDAT, "stinger_hunt": True, "vicious_camera_sensitivity": 2}) == []
 
 
@@ -109,14 +109,24 @@ def test_a_quest_override_turns_shift_lock_on():
     {"macro_mode": "bug", "stinger_hunt": True},
     {"macro_mode": "field", "stinger_hunt": True},
     {"macro_mode": "resources", "stinger_hunt": True},
-    {"macro_mode": "quest", "quest_hunt_vicious": True},
+    {"macro_mode": "normal", "panda_bear_quest": True},
+    {"macro_mode": "quest", "science_bear_quest": True},
 ])
-def test_vicious_hunts_outside_vic_mode_are_checked(setdat):
+def test_stinger_hunt_is_checked_in_every_mode_that_runs_it(setdat):
     assert any("Camera Sensitivity" in problem for problem in problems(HUNTS, setdat))
 
 
+@pytest.mark.parametrize("setdat", [
+    {"macro_mode": "normal", "panda_bear_quest": True, "quest_stinger_hunt": False},
+    {"macro_mode": "normal", "polar_bear_quest": True},
+    {"macro_mode": "field", "panda_bear_quest": True},
+])
+def test_quests_that_never_hunt_do_not_need_the_camera_setting(setdat):
+    assert not any("Camera Sensitivity" in problem for problem in problems(HUNTS, setdat))
+
+
 def test_a_profile_sensitivity_of_zero_is_reported():
-    [problem] = problems({"MouseSensitivity": "1"}, {"macro_mode": "vic", "vicious_camera_sensitivity": 0})
+    [problem] = problems({"MouseSensitivity": "1"}, {"stinger_hunt": True, "vicious_camera_sensitivity": 0})
     assert "vicious_camera_sensitivity" in problem
 
 

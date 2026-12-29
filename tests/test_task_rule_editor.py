@@ -17,7 +17,7 @@ const document = {
     append(...children) {
       for (const child of children) {
         if (child.dataset.rule) inputs[child.dataset.rule] = child;
-        if (child.textContent === "Save rules") save = child.onclick;
+        if (child.textContent === "Save Rules") save = child.onclick;
       }
     },
     focus() { focused = this.dataset.rule; },

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from modules.macro import core, inventory
-from modules.macro.hotbar import INVENTORY_RETRY_SECS, activitySeconds, inventoryItemName
+from modules.macro.hotbar import INVENTORY_RETRY_SECS, activitySeconds, inventoryItemName, isSprinklerSlot
 from modules.misc import settingsManager
 from modules.misc.macro_profile import MacroProfileStore
 
@@ -34,7 +34,8 @@ def pressed(monkeypatch):
 
 def makeMacro(**settings):
     host = core.macro.__new__(core.macro)
-    host.setdat = {**settingsManager.getDefaultProfileSettings(), **settingsManager.getDefaultGeneralSettings(), **settings}
+    host.setdat = {**settingsManager.getDefaultProfileSettings(), **settingsManager.getDefaultGeneralSettings(),
+                   "sprinkler_slot": 7, **settings}
     host.status = types.SimpleNamespace(value="")
     host.isGathering = False
     host.atMondo = False
@@ -125,6 +126,61 @@ def test_a_tap_visit_keeps_use_every(clock, pressed):
 @pytest.mark.parametrize("item", ["", "None", "other", "sprinkler builder"])
 def test_items_without_a_name_cannot_come_from_the_inventory(item):
     assert inventoryItemName(item) is None
+
+
+@pytest.mark.parametrize("useWhen", ["always", "gathering", "tap_gather", "attacking"])
+def test_the_sprinkler_slot_is_never_pressed(clock, pressed, useWhen):
+    host = makeMacro(sprinkler_slot=2, hotbar2_item="coconut", hotbar2_use_when=useWhen, hotbar3_use_when="always",
+                     hotbar4_item="sprinkler builder", hotbar4_use_when=useWhen)
+    host.isGathering = True
+    host.status.value = "attacking"
+    host.useHotbar()
+    host.useHotbar(tapping=True)
+    assert pressed == ["3", "3"]
+
+
+def test_the_hotbar_buff_tool_skips_the_sprinkler_slot(monkeypatch):
+    gui = pytest.importorskip("gui")
+    runner = gui.HotbarBuffRunner()
+    presses, timings = [], {}
+    settings = {f"hotbar_buff_tool_slot{i}_enabled": i in (1, 2) for i in range(1, 8)}
+    monkeypatch.setattr(gui.settingsManager, "loadAllSettings", lambda: {**settings, "sprinkler_slot": 1})
+    monkeypatch.setattr(gui.keyboardModule, "keyboard", types.SimpleNamespace(
+        pagPress=lambda key, allowed: presses.append(key) or True))
+    monkeypatch.setattr(runner.input, "waiting_for", lambda: None)
+    monkeypatch.setattr(gui, "_clear_tool_presence", lambda name: None)
+    monkeypatch.setattr(runner, "_load_timings", lambda: dict(timings))
+    monkeypatch.setattr(runner, "_save_timings", timings.update)
+    waits = []
+
+    def wait(seconds):
+        waits.append(seconds)
+        return seconds == 1  # stop after one pass over the slots
+    monkeypatch.setattr(runner, "_stop_event", types.SimpleNamespace(is_set=lambda: False, wait=wait))
+    runner._run()
+    assert presses == ["2", "2"]
+
+    # moving the sprinkler to a slot this pass has not reached yet keeps that slot from being pressed
+    presses.clear()
+    timings.clear()
+    settings["hotbar_buff_tool_slot3_enabled"] = True
+    monkeypatch.setattr(gui.settingsManager, "loadAllSettings", lambda: {**settings, "sprinkler_slot": 3 if presses else 1})
+    runner._run()
+    assert presses == ["2", "2"]
+
+
+def test_an_inventory_item_can_share_the_sprinkler_slot_number(clock, pressed):
+    host = makeMacro(sprinkler_slot=1, hotbar1_use_when="always", hotbar1_item="coconut", hotbar1_from_inventory=True)
+    used = []
+    host.useItemInInventory = lambda name: used.append(name) or True
+    host.useHotbar()
+    host.useInventoryTimers()
+    assert used == ["coconut"] and pressed == []
+
+
+@pytest.mark.parametrize("saved, slot", [("3", 3), (3, 3), (None, None), ("", None)])
+def test_the_sprinkler_slot_setting_can_be_text_or_broken(saved, slot):
+    assert [i for i in range(1, 8) if isSprinklerSlot({"sprinkler_slot": saved}, i)] == ([slot] if slot else [])
 
 
 def test_an_inventory_slot_is_never_pressed_and_waits_at_least_a_minute(clock, pressed):
@@ -558,7 +614,8 @@ def test_an_item_in_a_hotbar_slot_is_pressed_instead_of_searched_for(itemHost, p
 
 
 @pytest.mark.parametrize("settings", [{}, {"hotbar5_item": "glitter"},
-                                      {"hotbar5_item": "whirligig", "hotbar5_from_inventory": True}])
+                                      {"hotbar5_item": "whirligig", "hotbar5_from_inventory": True},
+                                      {"hotbar5_item": "whirligig", "sprinkler_slot": 5}])
 def test_an_item_with_no_hotbar_slot_comes_from_the_inventory(itemHost, pressed, settings):
     host = itemHost(**settings)
     assert host.useItem("whirligig") is True

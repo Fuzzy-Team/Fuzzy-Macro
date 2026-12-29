@@ -91,7 +91,7 @@ def hotbarTool(monkeypatch, tmp_path, onPress, **settings):
     monkeypatch.setattr(gui, "_clear_tool_presence", lambda name: None)
     monkeypatch.setattr(gui.settingsManager, "loadAllSettings", lambda: {
         "hotbar_buff_tool_slot1_enabled": True, "hotbar_buff_tool_slot1_presses": 5, "hotbar_buff_tool_slot1_gap_ms": 50,
-        "hotbar_buff_tool_slot1_use_every_value": 600, **settings})
+        "hotbar_buff_tool_slot1_use_every_value": 600, "sprinkler_slot": 7, **settings})
     monkeypatch.setattr(runner, "_timings_path", lambda: str(tmp_path / "timings.txt"))
     monkeypatch.setattr(runner.input, "waiting_for", lambda: None)
 
@@ -117,6 +117,20 @@ def test_tool_gives_way_to_a_macro_started_from_discord(monkeypatch, tmp_path):
     assert len(presses) == 2
     assert not runner.is_active()
     assert "macro started" in runner.get_status()["message"]
+
+
+def test_tool_stops_pressing_a_slot_the_sprinkler_moved_to(monkeypatch, tmp_path):
+    import gui
+
+    def moveSprinkler(runner, run, presses):
+        if len(presses) == 2:
+            settings = {**gui.settingsManager.loadAllSettings(), "sprinkler_slot": 1}
+            monkeypatch.setattr(gui.settingsManager, "loadAllSettings", lambda: settings)
+            stop = runner._stop_event.set
+            runner._stop_event.wait = lambda seconds: stop() if seconds == 1 else None  # end after this pass
+
+    _, presses = hotbarTool(monkeypatch, tmp_path, moveSprinkler)
+    assert len(presses) == 2
 
 
 def test_cooldown_starts_at_the_last_press(monkeypatch, tmp_path):

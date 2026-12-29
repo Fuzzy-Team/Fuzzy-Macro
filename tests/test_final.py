@@ -73,7 +73,7 @@ def test_failed_screen_read_reports_every_saved_stack(monkeypatch):
 
 
 def test_report_data_keeps_the_stacks_that_were_reported(monkeypatch):
-    """The Vic Hop report saves this data after the session report, and /session falls back on it."""
+    """/session falls back on the saved data."""
     drawn, kept = runReport(monkeypatch, onScreen({"polar_power": "51"}), SAVED)
     assert kept == drawn == {"tabby_love": "1000", "polar_power": "51", "blessing": "0"}
 

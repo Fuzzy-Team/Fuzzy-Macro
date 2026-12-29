@@ -17,6 +17,16 @@ def inventoryItemName(item):
     return None if item in ("", "none", "other", "sprinkler builder") else item
 
 
+def isSprinklerSlot(settings, slot):
+    """Whether the sprinkler is in this hotbar slot. Gathering places it, so timers must never press it."""
+    if str(settings.get(f"hotbar{slot}_item") or "").strip().lower() == "sprinkler builder":
+        return True
+    try:
+        return int(settings.get("sprinkler_slot", 1)) == slot
+    except (TypeError, ValueError):
+        return False
+
+
 def _isDoing(macro, activity):
     status = str(macro.status.value or "")
     if activity == "mondo":
