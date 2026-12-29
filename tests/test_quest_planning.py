@@ -80,6 +80,7 @@ def test_compound_ant_rows_are_not_plain_ant_rows():
 
 @pytest.mark.parametrize("action, setting", [
     ("gathergoo_rose", "quest_goo"), ("pollengoo_any", "quest_goo"), ("feed_5_treat", "quest_feed_bees"),
+    ("vicious_5", "quest_stinger_hunt"),
 ])
 def test_goo_and_feeding_can_be_left_to_the_player(action, setting):
     row = make_quest_objectives("honey bee", "honey bee", [action], ["incomplete"])[0]

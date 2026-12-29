@@ -64,9 +64,6 @@
         settingCheckbox("stinger_mountain_top", "Mountain Top", "Search for vicious bee in mountain top field"),
         settingCheckbox("stinger_pepper", "Pepper", "Search for vicious bee in pepper field"),
         settingCheckbox("mob_target_sense", "Target Sense Fight", "Fight the vicious bee with target sense: walk to tokens and dodge its attacks instead of the fixed pattern."),
-        settingTextbox("vic_hop_per_night", "Vic Hop: Servers Per Night", "Vic Hop Mode searches at most this many night servers between noon and noon, then waits until noon. Daytime servers it leaves straight away don't count. 0 has no limit", "int", 4),
-        settingTextbox("vic_hop_minutes_per_server", "Vic Hop: Minutes Per Server", "Vic Hop Mode stops checking fields and moves to the next server after this many minutes. A fight is never cut short. 0 has no limit", "int", 3),
-        settingTextbox("vic_hop_loss_backoff_secs", "Vic Hop: Wait After A Lost Fight (secs)", "Vic Hop Mode waits this long before the next server after a fight that ends without a defeat", "int", 4),
       ]);
 
       buildStandardContainer(bossMobsParent, "Stump Snail 🐌", "", [

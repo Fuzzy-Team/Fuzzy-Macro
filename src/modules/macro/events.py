@@ -230,7 +230,7 @@ class EventDetectionMixin:
 
     def viciousSkyIsNight(self):
         """Check the sky at spawn without resetting or claiming a hive."""
-        self.ensure_shift_lock_off(reason="Vic Hop sky check")
+        self.ensure_shift_lock_off(reason="Night sky check")
         # Check the sky with one PageDown and five zoom-out taps.
         isNight = self._skyLooksNight()
         if isNight:
@@ -276,7 +276,7 @@ class EventDetectionMixin:
         if self.status.value == "rejoining":
             return
         detectors = []  # (detector, seconds between scans)
-        if self.setdat.get("macro_mode", "normal") == "vic" or self.setdat.get("stinger_hunt", False):
+        if self.setdat.get("stinger_hunt", False) or self.stingerHuntOn():
             detectors.append((self.detectViciousAnnouncement, 1))
         if self.setdat.get("ping_guiding_star", False) or self.setdat.get("stump_tap", False):
             detectors.append((self.detectGuidingStarAnnouncement, 10))
@@ -284,7 +284,7 @@ class EventDetectionMixin:
             detectors.append((self.detectUnusualSproutAnnouncement, 10))
         if self.setdat.get("ping_windy_bee", False):
             detectors.append((self.detectWindyBeeAnnouncement, 5))
-        if self.setdat.get("sticker_sprout_watch", False) and self.setdat.get("macro_mode", "normal") not in ("alt", "vic", "night"):
+        if self.setdat.get("sticker_sprout_watch", False) and self.setdat.get("macro_mode", "normal") not in ("alt", "night"):
             detectors.append((self.detectStickerSproutAnnouncement, 5))
         if not detectors:
             return
@@ -461,9 +461,9 @@ class EventDetectionMixin:
             self.logger.webhook("Guiding Star", f"Detected in {field.title()}", "light blue", "screen", ping_category="ping_guiding_star")
 
     def tapsAllowed(self):
-        """Taps are off in Quest, Alt, Vic and Night Hop modes, and in modes that skip the task."""
+        """Taps are off in Quest, Alt and Night Hop modes, and in modes that skip the task."""
         mode = self.setdat.get("macro_mode", "normal")
-        return mode not in ("quest", "alt", "vic", "night") and settingsManager.modeRunsTask(mode, "guiding_star_tap")
+        return mode not in ("quest", "alt", "night") and settingsManager.modeRunsTask(mode, "guiding_star_tap")
 
     def stumpTapDue(self):
         """Stump has a Guiding Star that hasn't been tapped or tried yet."""

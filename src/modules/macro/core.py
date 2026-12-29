@@ -191,11 +191,6 @@ class macro(
         self.questHotbarUses = {} # {objective id: count before its item was used from the hotbar}
         self.questItemShort = {}
         self.questCollectBackoff = {}
-        # Away from the user's own server hunting vicious bees for a quest.
-        self.questVicHopped = False
-        self.vicHops = ("", 0) #(night, night servers searched that night) for the Vic Hop budget
-        self.vicBackoffUntil = 0 #no hop before this time, after a lost fight
-        self.vicServerStart = 0 #when the current Vic Hop server was joined
         self.lastBlueTextScan = 0
         self.guidingStarLastAnnounced = {}
         # serverGeneration is bumped on each rejoin; a scan that began on the old server must not publish its detections
@@ -503,7 +498,7 @@ class macro(
         self.checkEmergencyBalloon()
         if virtual_display.active() and (self.status.value == "rejoining" or not virtual_display.state().get("window_ready")):
             return
-        if self.enableNightDetection:
+        if self.enableNightDetection or self.stingerHuntOn():
             self.detectNight()
         self.scanBlueTextAnnouncements()
         self.buffBandScreen = None #captured on first use by captureBuffBand
@@ -891,11 +886,11 @@ class macro(
         hourlyReportBackgroundThread = threading.Thread(target=self.hourlyReportBackground, daemon=True)
         hourlyReportBackgroundThread.start()
         
-        # Vic Hop and Night Hop own joining and check the sky before acquiring a hive.
-        vicHop = self.setdat.get("macro_mode", "normal") in ("vic", "night")
+        # Night Hop and Server Hop do their own joining and never claim a hive.
+        hopping = self.setdat.get("macro_mode", "normal") == "night"
         # Rejoin at startup unless Roblox is already open and the user has
         # explicitly disabled Always Rejoin.
-        if not vicHop:
+        if not hopping:
             if self.setdat.get("always_rejoin", True) or not appManager.openApp("Roblox"):
                 if not self.rejoin():
                     # A failed rejoin must stop the macro instead of entering the task
@@ -920,13 +915,13 @@ class macro(
         elif screen_stream.problem():
             self.logger.webhook("", f"Fast screen capture is off, so screen checks are slower: {screen_stream.problem()}", "orange")
         
-        if not vicHop and (not self.hourlyReport.hourlyReportStats["start_time"] or not self.hourlyReport.hourlyReportStats["start_honey"]):
+        if not hopping and (not self.hourlyReport.hourlyReportStats["start_time"] or not self.hourlyReport.hourlyReportStats["start_honey"]):
             self.hourlyReport.setSessionStats(self.getSettledHoney(), time.time())
             self.startHoneyUnchecked = True
 
         if is_stopped():
             return False
-        if not vicHop:
+        if not hopping:
             self.reset(convert=True)
             self.startHoneyUnchecked = False
             if is_stopped():

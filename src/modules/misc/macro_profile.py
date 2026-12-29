@@ -226,7 +226,8 @@ class MacroProfileStore:
     # them: each profile stores how many have run, so the version bumps by itself.
     # The priority step runs a second time to add the quest giver tasks introduced after it first ran.
     MIGRATIONS = ("_migrate_legacy_settings", "_migrate_priority_tasks", "_migrate_priority_tasks",
-                  "_migrate_gather_entry_settings", "_migrate_hive_skin_toggle", "_migrate_edited_gather_entries")
+                  "_migrate_gather_entry_settings", "_migrate_hive_skin_toggle", "_migrate_edited_gather_entries",
+                  "_migrate_vic_hop")
     # Gather patterns that lost their version suffix. Saved and imported `shape` values are mapped on load.
     PATTERN_RENAMES = {"bamb_dupe_v11": "bamb_dupe", "pine_dupe_v12": "pine_dupe", "octo_v4": "octo"}
 
@@ -602,6 +603,19 @@ class MacroProfileStore:
                  for field, entry in entries[len(remembered):]]
         profile_data["fields_remembered"] = remembered + added
         return bool(added), False
+
+    @staticmethod
+    def _migrate_vic_hop(profile_data, general_data, fields_data):
+        """Vic Hop was removed. Profiles left in that mode go back to Normal, and its settings are dropped."""
+        changed = []
+        for data in (profile_data, general_data):
+            before = dict(data)
+            for key in ("quest_hunt_vicious", "vic_hop_per_night", "vic_hop_minutes_per_server", "vic_hop_loss_backoff_secs"):
+                data.pop(key, None)
+            if data.get("macro_mode") == "vic":
+                data["macro_mode"] = "normal"
+            changed.append(data != before)
+        return tuple(changed)
 
     def _set_gather_entry(self, profile_data, fields_data, index, field, settings):
         """Set an entry's settings, recording the edit. Returns the settings to write."""

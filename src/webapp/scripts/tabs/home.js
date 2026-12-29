@@ -356,8 +356,6 @@ async function renderTasksOnce(setdat) {
     }
   }
 
-  syncHomePanels();
-
   if (setdat.macro_mode === "alt") {
     out += taskHTML("Alt Mode", "Gathers the host-assigned field indefinitely");
     out += taskHTML("Host Controlled", "The host assigns the field before every Alt Mode run");
@@ -442,13 +440,6 @@ async function renderTasksOnce(setdat) {
       }
     }
 
-    setTaskListHTML(out);
-    return;
-  }
-
-  // Show the dedicated server-hopping mode.
-  if (setdat.macro_mode === "vic") {
-    out += taskHTML("Vic Hop Mode", "Search public servers for night and hunt Vicious Bee");
     setTaskListHTML(out);
     return;
   }
@@ -878,7 +869,6 @@ async function checkAndUpdateButtonState() {
       const currentValue = settings.macro_mode || "normal";
       if (macroModeDropdown.value !== currentValue) {
         macroModeDropdown.value = currentValue;
-        refreshVicHopStats();
       }
     }
   } catch (error) {
@@ -911,15 +901,11 @@ $("#home-placeholder")
     const logSearchInput = document.getElementById("log-search-input");
     if (logSearchInput) logSearchInput.addEventListener("input", filterLogs);
 
-    // loadTasks already set the dropdown; log replay can outlast a mode change.
-    refreshVicHopStats();
-
     if (!buttonStateInterval) {
       buttonStateInterval = setInterval(checkAndUpdateButtonState, 500);
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden) {
           checkAndUpdateButtonState();
-          refreshVicHopStats();
         }
       });
     }
@@ -1087,7 +1073,6 @@ $(document)
       await eel.saveGeneralSetting("macro_mode", selectedValue)();
 
       await loadTasks();
-      await refreshVicHopStats();
     } finally {
       // Clear the flag after a short delay to allow any pending updates
       setTimeout(() => {
@@ -1096,43 +1081,3 @@ $(document)
     }
   });
 
-
-function syncHomePanels() {
-  const panel = document.getElementById("vic-hop-stats");
-  if (!panel) return false;
-  const visible = document.getElementById("macro_mode")?.value === "vic";
-  panel.classList.toggle("d-none", !visible);
-  document.getElementById("planter-timers-container")?.classList.toggle("d-none", visible);
-  return visible;
-}
-
-let vicHopStatsInFlight = false;
-async function refreshVicHopStats() {
-  if (!syncHomePanels() || !homeIsVisible() || vicHopStatsInFlight) return;
-  vicHopStatsInFlight = true;
-  try {
-    const rows = await eel.getVicHopStats()();
-    const body = document.getElementById("vic-hop-stats-body");
-    if (!body) return;
-    body.replaceChildren(...rows.map(values => {
-      const row = document.createElement("tr");
-      values.forEach((value, index) => {
-        const cell = document.createElement(index === 0 ? "th" : "td");
-        if (index === 0) cell.scope = "row";
-        cell.textContent = String(value);
-        cell.style.padding = "0.35rem 0.75rem";
-        cell.style.textAlign = index === 0 ? "left" : "right";
-        row.appendChild(cell);
-      });
-      return row;
-    }));
-  } catch (error) {
-    console.warn("Could not refresh Vic Hop statistics", error);
-  } finally {
-    vicHopStatsInFlight = false;
-  }
-}
-$("#tabs-placeholder").on("click", "#home-tab", refreshVicHopStats);
-setInterval(() => {
-  if (homeIsVisible()) refreshVicHopStats();
-}, 5000);

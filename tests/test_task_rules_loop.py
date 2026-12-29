@@ -190,6 +190,28 @@ def test_the_queue_hunts_stingers_only_at_night(monkeypatch, tmp_path, mode, nig
     assert len(hunted) == hunts
 
 
+@pytest.mark.parametrize("mode, task, needed, hunts", [
+    ("quest", False, True, 1), ("quest", True, False, 0), ("normal", False, True, 1), ("normal", False, False, 0)])
+def test_a_quest_hunts_with_the_task_off(monkeypatch, tmp_path, mode, task, needed, hunts):
+    """The real rules for when a hunt is due, in the real loop."""
+    from modules.macro.vicious import ViciousMixin
+    hunted = []
+
+    def reload(self):
+        self.night, self.huntedThisNight, self.vicFields = True, bool(hunted), ["rose"]
+        return False
+
+    def hunt(self):
+        hunted.append(1)
+        self.huntedThisNight = True
+
+    _run(monkeypatch, tmp_path, _settings(["stinger_hunt"], stinger_hunt=task, macro_mode=mode),
+         stubs={"checkAndReloadSettings": reload, "stingerHunt": hunt,
+                "stingerHuntOn": ViciousMixin.stingerHuntOn, "stingerHuntDue": ViciousMixin.stingerHuntDue,
+                "pendingQuestObjectives": lambda self, kind: [{"id": 1}] if needed and kind == "vicious" else []})
+    assert len(hunted) == hunts
+
+
 def test_the_queue_hunts_a_vicious_bee_seen_by_day(monkeypatch, tmp_path):
     hunted = []
 
@@ -254,7 +276,7 @@ def test_a_skipped_quest_field_leaves_quest_mode_idle(monkeypatch, tmp_path, coo
         stubs={"findQuest": findQuest, "gather": gather, "timingSnapshot": lambda self: nullcontext(),
                "captureQuestScreenshots": lambda self, **kwargs: None, "pendingQuestRows": lambda self, giver: [row["action"]],
                "questFieldSettings": lambda self: {} if skipped[0] else self.fieldSettings,
-               "questVicHopped": False, "questWantsVicHop": lambda self: False, "questMenuOpen": False})
+               "questMenuOpen": False})
     if cooldownField == "none":
         assert len(sleeps) == 4 and len(scans) == 1  # each pass waits, on the one read of the quest
     else:
@@ -537,8 +559,6 @@ def test_a_beesmas_ant_row_runs_the_challenge_only_when_it_is_on(monkeypatch, tm
         "antChallenge": lambda self: fought.append(1),
         "questCollectBackoff": {},
         "captureQuestScreenshots": lambda self, **kwargs: None,
-        "questVicHopped": False,
-        "returnFromQuestVicHop": lambda self: None,
     }
     settings = {**_settings(["collect_wealth_clock"], {}), "macro_mode": "quest", "ant_challenge": enabled,
                 "ant_pass_dispenser": False}
