@@ -227,7 +227,7 @@ class MacroProfileStore:
     # The priority step runs a second time to add the quest giver tasks introduced after it first ran.
     MIGRATIONS = ("_migrate_legacy_settings", "_migrate_priority_tasks", "_migrate_priority_tasks",
                   "_migrate_gather_entry_settings", "_migrate_hive_skin_toggle", "_migrate_edited_gather_entries",
-                  "_migrate_vic_hop")
+                  "_migrate_vic_hop", "_migrate_sprinkler_spread")
     # Gather patterns that lost their version suffix. Saved and imported `shape` values are mapped on load.
     PATTERN_RENAMES = {"bamb_dupe_v11": "bamb_dupe", "pine_dupe_v12": "pine_dupe", "octo_v4": "octo"}
 
@@ -254,7 +254,9 @@ class MacroProfileStore:
             # Migrations wait until every file reads, so a half-read profile is never migrated.
             pending = () if errors else self.MIGRATIONS[self._migrated_version(profile):]
             for migration in pending:
+                fields_before = copy.deepcopy(fields_data)
                 profile_changed, general_changed = getattr(self, migration)(profile_data, general_data, fields_data)
+                changed[self.FIELDS_FILE] = changed[self.FIELDS_FILE] or fields_data != fields_before
                 changed[self.PROFILE_FILE] = changed[self.PROFILE_FILE] or profile_changed
                 changed[self.GENERAL_FILE] = changed[self.GENERAL_FILE] or general_changed
 
@@ -616,6 +618,28 @@ class MacroProfileStore:
                 data["macro_mode"] = "normal"
             changed.append(data != before)
         return tuple(changed)
+
+    @staticmethod
+    def _migrate_sprinkler_spread(profile_data, general_data, fields_data):
+        """Spread Out Sprinklers and Sprinkler Spacing became field settings. Every field, and every
+        gather-list entry with its own settings, starts with the choice the profile had."""
+        saved = {}
+        profile_changed = False
+        for data in (general_data, profile_data):
+            for key in ("spread_sprinklers", "sprinkler_spacing"):
+                if key in data:
+                    value = data.pop(key)
+                    saved.setdefault(key, value)
+                    profile_changed = profile_changed or data is profile_data
+        if not saved:
+            return False, False
+        copies = list(fields_data.values()) + list(profile_data.get("fields_settings") or [])
+        for kept in profile_data.get("fields_remembered") or []:
+            copies += kept.values()
+        for settings in copies:
+            if isinstance(settings, dict) and settings:
+                settings.update(saved)
+        return True, True
 
     def _set_gather_entry(self, profile_data, fields_data, index, field, settings):
         """Set an entry's settings, recording the edit. Returns the settings to write."""

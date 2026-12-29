@@ -79,3 +79,21 @@ def test_hive_skin_toggle_moves_into_the_sticker_keep_list(enabled, form):
         assert profile["sticker_stack_keep"] == ["bee cub skin"]
     else:
         assert profile["sticker_stack_keep"] == (names if form == "list" else ", ".join(names))
+
+
+def test_sprinkler_spread_moves_into_every_field():
+    """Spread Out Sprinklers was one switch for all fields. Each field and gather-list entry keeps what it did."""
+    general = {"spread_sprinklers": False, "sprinkler_spacing": 12, "sprinkler_type": "diamond"}
+    fields = {"rose": {"size": "m", "spread_sprinklers": True, "sprinkler_spacing": 0}}
+    profile = {"fields_settings": [{"size": "s"}, {}], "fields_remembered": [{"clover": {"size": "l"}, "rose": {}}]}
+    assert _store()._migrate_sprinkler_spread(profile, general, fields) == (True, True)
+    choice = {"spread_sprinklers": False, "sprinkler_spacing": 12}
+    assert general == {"sprinkler_type": "diamond"}
+    assert fields == {"rose": {"size": "m", **choice}}
+    # {} takes its field's settings, or marks an entry as edited, so it stays empty
+    assert profile == {"fields_settings": [{"size": "s", **choice}, {}],
+                       "fields_remembered": [{"clover": {"size": "l", **choice}, "rose": {}}]}
+    # A newer profile that is imported runs the migrations again; its field choices stay.
+    fields["rose"]["spread_sprinklers"] = True
+    assert _store()._migrate_sprinkler_spread(profile, general, fields) == (False, False)
+    assert fields["rose"]["spread_sprinklers"] is True
