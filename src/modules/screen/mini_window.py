@@ -19,11 +19,15 @@ from modules.logging import terminal
 from modules.misc import settingsManager
 
 MINI_TITLE = "Fuzzy Macro Mini"
+TRACKER_TITLE = "Fuzzy Boost Tracker"  # the Boost Tracker's window (webapp/boost.html)
+TRACKER_HEIGHT = 420
 # The main window shows the page title, except in Little Ardia, which shows the address (see set_main_url)
 _main_titles = ("Fuzzy Macro",)
 WIDTH, HEIGHT = 340, 232  # CSS pixels: the width mini.html is laid out for, and its height until it reports one
 
 _mac_helper = None
+_tracker_helper = None
+_tracker_opened = False
 _on_top = False
 _height = HEIGHT  # the page's content height, from fit_height
 _last_fit = (None, 0.0)  # the last measurements acted on, and when
@@ -219,12 +223,68 @@ def open_mini(url, on_top, browser=None, command=None):
         threading.Thread(target=_fit_new_mini_window, daemon=True).start()
 
 
-def _send_mac_helper(line):
+def _send_mac_helper(line, helper=None):
+    helper = helper or _mac_helper
     try:
-        _mac_helper.stdin.write((line + "\n").encode())
-        _mac_helper.stdin.flush()
+        helper.stdin.write((line + "\n").encode())
+        helper.stdin.flush()
     except (OSError, ValueError, AttributeError):
         pass  # the helper has exited
+
+
+def open_tracker(url, on_top, browser=None, command=None, page_open=False):
+    """Open the Boost Tracker window, or bring it forward. page_open says a browser is already showing it."""
+    global _tracker_helper, _tracker_opened
+    _tracker_opened = True
+    if sys.platform == "darwin":
+        if _tracker_helper and _tracker_helper.poll() is None:
+            _send_mac_helper("show", _tracker_helper)
+            set_tracker_on_top(on_top)
+            return
+        try:
+            import WebKit  # noqa: F401 (only checks the helper can run)
+        except ImportError:
+            if not page_open:
+                _open_in_browser(url, None if os.path.basename(browser or "") == "Ardia" else browser, command)
+            return
+        helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mini_window_mac.py")
+        _tracker_helper = subprocess.Popen(
+            [sys.executable, helper, url, "1" if on_top else "0", str(TRACKER_HEIGHT), TRACKER_TITLE],
+            stdin=subprocess.PIPE)
+    elif sys.platform == "win32":
+        windows = _find_windows(TRACKER_TITLE)
+        for hwnd in windows:
+            _user32.ShowWindow(hwnd, _SW_RESTORE)
+            _user32.SetForegroundWindow(hwnd)
+            _set_topmost(hwnd, on_top)
+        if windows or page_open:
+            return
+        _open_in_browser(url, browser, lambda b, u: command(b, u) + [f"--window-size={WIDTH},{TRACKER_HEIGHT}"])
+        if on_top:
+            threading.Thread(target=_pin_new_tracker, daemon=True).start()
+
+
+def _pin_new_tracker():
+    for _ in range(100):
+        windows = _find_windows(TRACKER_TITLE)
+        if windows:
+            for hwnd in windows:
+                _set_topmost(hwnd, True)
+            return
+        time.sleep(0.1)
+
+
+def tracker_opened():
+    return _tracker_opened
+
+
+def set_tracker_on_top(on_top):
+    if sys.platform == "darwin":
+        if _tracker_helper:
+            _send_mac_helper("top 1" if on_top else "top 0", _tracker_helper)
+    elif sys.platform == "win32":
+        for hwnd in _find_windows(TRACKER_TITLE):
+            _set_topmost(hwnd, on_top)
 
 
 def set_on_top(on_top):
@@ -267,8 +327,10 @@ def is_on_top():
 
 
 def close_mini():
-    if sys.platform == "darwin" and _mac_helper and _mac_helper.poll() is None:
-        _mac_helper.terminate()
+    """Close the helper windows: the mini window and the Boost Tracker."""
+    for helper in (_mac_helper, _tracker_helper):
+        if sys.platform == "darwin" and helper and helper.poll() is None:
+            helper.terminate()
 
 
 def minimize_main():

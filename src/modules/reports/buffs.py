@@ -162,7 +162,7 @@ BUFF_TILE_WIDTH = 38
 
 # Buffs with a low cap, whose counts are read by matching the digits. The text reader takes a 9 for a 6, a 2 for
 # a 7 and often finds nothing at all, which counts as one stack.
-DIGIT_MATCHED_BUFFS = ("focus", "bomb_combo", "balloon_aura")
+DIGIT_MATCHED_BUFFS = ("focus", "bomb_combo", "balloon_aura", "precision")
 
 # Buffs found by the colour along the bottom of their tile, which is the last part to drain: key -> RGB.
 # Bomb Combo's dark colour is also in Melody's note and in the scenery, so only the bottom of a tile counts.
@@ -172,6 +172,8 @@ TILE_FILL_COLORS = {
     "festive_blessing": 0x17b52d,
     "beesmas_cheer": 0x17b52d,
     "science_enhancement": 0xf4a90d,
+    # the purple of the images/buffs/precision_*.png crops
+    "precision": 0x8f4eb4,
 }
 
 # Stacks shown with a decimal point. Their crops are left wide: a narrower strip can make the reader

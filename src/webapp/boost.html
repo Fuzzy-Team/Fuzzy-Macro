@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fuzzy Boost Tracker</title>
+  <link rel="stylesheet" href="styles/style.css" />
+  <link rel="stylesheet" href="styles/mini.css" />
+  <link rel="shortcut icon" type="image/x-icon" href="assets/general/icon.png" />
+  <script type="text/javascript" src="./scripts/themes.js"></script>
+</head>
+
+<body class="mini boost">
+  <main class="mini-panel">
+    <div class="mini-status" role="status" aria-live="polite">
+      <span id="boost-dot" class="mini-dot" aria-hidden="true"></span>
+      <span id="boost-state" class="mini-state">Connecting…</span>
+    </div>
+    <p id="boost-note" class="boost-note" hidden></p>
+    <ul id="boost-list" class="boost-list" aria-label="Boosts"></ul>
+
+    <div class="mini-footer">
+      <label class="checkbox-container mini-on-top">
+        <input type="checkbox" id="boost-on-top" />
+        <span class="checkmark"></span>
+        Always on Top
+      </label>
+      <button type="button" id="boost-run" class="purple-button" disabled>Start</button>
+    </div>
+  </main>
+
+  <script type="text/javascript" src="/eel.js"></script>
+  <script src="./scripts/boost.js"></script>
+</body>
+
+</html>

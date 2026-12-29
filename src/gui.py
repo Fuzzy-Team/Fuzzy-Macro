@@ -31,6 +31,7 @@ import time
 import threading
 from bottle import abort, hook, request, route, static_file
 from modules.submacros.alarms import AlarmClock
+from modules.submacros import boostTracker
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 import modules.controls.keyboard as keyboardModule
@@ -44,7 +45,7 @@ from modules.submacros import tadAltSync
 
 # eel parses every matching file for eel.expose() at launch. Only these scripts expose
 # functions to Python, so list them here when another script starts calling eel.expose().
-eel.init('webapp', allowed_extensions=['script.js', 'home.js', 'mini.js'])
+eel.init('webapp', allowed_extensions=['script.js', 'home.js', 'mini.js', 'boost.js'])
 
 # eel writes each message to the page from whichever greenlet or thread sent it. When the page is
 # busy and Chrome stops reading (the large settings replies at startup), two writes interleave on
@@ -1701,6 +1702,52 @@ def saveAlarmList(profile, alarms):
     """Save the alarms only if they were read from the profile that is active now."""
     return settingsManager.saveProfileSettingIfCurrent(profile, "alarms", alarms)
 
+# The Boost Tracker only reads the screen, so like the alarms it runs beside the macro and is not
+# part of isAnyToolRunning or stopAllTools.
+_boost_tracker = boostTracker.BoostTracker()
+
+@eel.expose
+def startBoostTracker():
+    result = _boost_tracker.start()
+    # opening a window takes the keyboard from Roblox, so the macro keeps it while it runs
+    if getRunState() == 3:
+        openBoostWindow()
+    return result
+
+@eel.expose
+def stopBoostTracker():
+    return _boost_tracker.stop()
+
+@eel.expose
+def getBoostTracker():
+    return dict(_boost_tracker.status(), macroRunning=getRunState() != 3,
+                onTop=bool(settingsManager.loadAllSettings().get("boost_tracker_on_top", True)))
+
+@eel.expose
+def getBoostTrackerIcons():
+    return boostTracker.iconData()
+
+def _pinBoostWindow():
+    """Keep the tracker window on top if asked, except while the macro runs: it reads the screen under it."""
+    on_top = settingsManager.loadAllSettings().get("boost_tracker_on_top", True)
+    mini_window.set_tracker_on_top(bool(on_top) and getRunState() == 3)
+
+@eel.expose
+def openBoostWindow():
+    if getRunState() != 3:
+        return {"ok": False, "message": "Stop the macro to open the window, then start it again."}
+    if not _app_window.get("port_url"):
+        return {"ok": False, "message": "The app isn't ready yet."}
+    on_top = bool(settingsManager.loadAllSettings().get("boost_tracker_on_top", True))
+    mini_window.open_tracker(f"{_app_window['port_url']}/boost.html", on_top, _app_window.get("browser"),
+                             appBrowser.command, _isPageOpen("boost.html"))
+    return {"ok": True}
+
+@eel.expose
+def setBoostWindowOnTop(on_top):
+    settingsManager.saveGeneralSetting("boost_tracker_on_top", bool(on_top))
+    _pinBoostWindow()
+
 @eel.expose
 def startAlarm(alarm_id):
     return _alarm_clock.start(alarm_id)
@@ -1991,7 +2038,10 @@ _run_state = 3
 
 def setRunState(state):
     global _run_state, _night_hop_active, _server_hop_active
+    changed = state != _run_state
     _run_state = state
+    if changed and mini_window.tracker_opened():
+        _pinBoostWindow()
     if state == 3:
         # Every run ends here, and Discord can start the next one without asking for a hop.
         _night_hop_active = _server_hop_active = False

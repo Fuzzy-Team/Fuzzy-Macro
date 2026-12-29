@@ -646,6 +646,8 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'top_nav': False,
  # the mini window stays above other windows
  'mini_window_on_top': False,
+ # the Boost Tracker window stays above Roblox, except while the macro runs
+ 'boost_tracker_on_top': True,
  # starting the macro opens the mini window and minimizes the main one
  'hide_on_run': False,
  # 'default' keeps the bundled font; otherwise the name of an installed font family

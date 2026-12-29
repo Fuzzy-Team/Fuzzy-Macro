@@ -41,6 +41,9 @@ function updateToolCards() {
   const slots = slotArray.filter((slot) => !timersSkipSlot(slot) && checked(`hotbar_buff_tool_slot${slot}_enabled`)).length;
   describeToolCard("tools-hotbar-buff", paused ? "Paused" : running(hotbar) ? "Running" : `${slots} of 7 slots on`, paused || running(hotbar));
 
+  const boost = toolStates.boostTracker;
+  describeToolCard("tools-boost-tracker", !running(boost) ? "Off" : boost.state === "unreadable" ? "Can't read buffs" : "Running", running(boost));
+
   const alarms = toolStates.alarms || [];
   const ringing = alarms.some((alarm) => alarm.alerting);
   const counting = alarms.filter((alarm) => alarm.running).length;
@@ -988,6 +991,35 @@ async function stopHotbarBuffTool() {
   await runToolCall("stopHotbarBuffTool", "hotbar-buff-message", refreshHotbarBuffStatus, "Failed to stop hotbar buff tool:");
 }
 
+async function refreshBoostTrackerStatus() {
+  try {
+    const status = await eel.getBoostTracker()();
+    toolStates.boostTracker = status;
+    showToolRunning("boost-tracker-", status.running);
+    const count = status.buffs.length;
+    document.getElementById("boost-tracker-message").textContent =
+      status.state === "off" ? "Off"
+        : status.state === "starting" ? "Starting…"
+          : status.state === "unreadable" ? `Can't read the buff bar. ${status.reason}`
+            : `Reading. ${count} tracked buff${count === 1 ? "" : "s"} up.`;
+  } catch (error) {
+    console.error("Failed to refresh Boost Tracker status:", error);
+  }
+}
+
+async function startBoostTrackerTool() {
+  await runToolCall("startBoostTracker", "boost-tracker-message", refreshBoostTrackerStatus, "Failed to start the Boost Tracker:");
+}
+
+async function stopBoostTrackerTool() {
+  await runToolCall("stopBoostTracker", "boost-tracker-message", refreshBoostTrackerStatus, "Failed to stop the Boost Tracker:");
+}
+
+async function openBoostTrackerWindow() {
+  const result = await eel.openBoostWindow()();
+  if (!result.ok) document.getElementById("boost-tracker-message").textContent = result.message;
+}
+
 async function toggleHotbarBuffPause() {
   try {
     await eel.toggleHotbarBuffPause()();
@@ -1491,6 +1523,7 @@ async function refreshToolStatuses() {
   await Promise.all([
     refreshAutoClickerStatus(),
     refreshHotbarBuffStatus(),
+    refreshBoostTrackerStatus(),
     refreshAlarmStatus(),
     refreshAutoGiftedBasicBeeStatus(),
     refreshServerHopStatus(),
