@@ -1042,11 +1042,10 @@ def runApp(macroTarget):
                 if "Accessibility" in missingPerms:
                     text += "\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to Always."
                 text += guide("setup/terminal-permissions")
+                # Sent like the warnings below, not shown as a dialog: a dialog waits for a click at the Mac,
+                # so a /start from Discord could not finish and /stop was not acted on while it was up.
                 logger.webhook("Missing Permission", text, "red", route_category="system")
-                # The dialog waits for a click that a /start from a phone cannot give, so the
-                # stopped state is published first; otherwise its reply never gets the refusal.
                 reportStopped(f"Missing Permission: {text}")
-                showMessageBox(title="Missing Permission", text=text)
                 continue
             try:
                 # only macOS has the virtual display; a profile from a Mac must not block Start elsewhere
@@ -1058,10 +1057,9 @@ def runApp(macroTarget):
                 screenInfo = screenData.getScreenData()
             except Exception as error:
                 release_inputs()
+                # Sent without a dialog for the same reason as the permission message above.
                 logger.webhook("Virtual Display Error", str(error), "red", route_category="system")
-                # The dialog waits for a click too, so the stopped state is published first.
                 reportStopped(f"Virtual Display Error: {error}")
-                showMessageBox(title="Virtual Display Error", text=str(error))
                 continue
             from modules.reports.hourly import HourlyReport
             HourlyReport().resetAllStats()
