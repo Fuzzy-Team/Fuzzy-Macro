@@ -1088,14 +1088,13 @@ class CollectiblesMixin:
             self.logger.webhook("", "Unable to detect remaining crafting time, ending craft", "orange", "screen")
             clickOnBlenderElement(*res[1])
 
-        def readCraftTime(default=0):
+        def readCraftTimer():
             cdImg = mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-130),self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)-70), 400, 65)
             cdRaw = ocr.ocrRead(cdImg)
-            cdRaw = ''.join([x[1][0] for x in cdRaw])
-            return self.cdTextToSecs(cdRaw, False, default)
+            return ''.join([x[1][0] for x in cdRaw])
 
         if res:
-            cd = readCraftTime(3600) #1 hour cd
+            cd = self.cdTextToSecs(readCraftTimer(), False, 3600) #1 hour cd
             if cd:
                 cooldownFormat = timedelta(seconds=cd)
                 self.logger.webhook("", f"Blender is currently crafting an item ({cooldownFormat} remaining)", "dark brown", "screen")
@@ -1206,7 +1205,12 @@ class CollectiblesMixin:
             return
         if not quantity:
             # The number in the box couldn't be read, but the timer counts 5 minutes for every item
-            craftTime = readCraftTime() or 0
+            timer = readCraftTimer()
+            if is_stopped():
+                updateHourlyTime()
+                return
+            if re.fullmatch(r"(\d+:)?[0-5]?\d:[0-5]\d", timer.strip()): # a lost colon would give a wrong amount
+                craftTime = self.cdTextToSecs(timer, False)
             quantity = math.ceil(craftTime/(5*60))
             blenderData["collectTime"] = time.time() + craftTime
         if quantity:
