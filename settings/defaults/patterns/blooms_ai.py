@@ -539,14 +539,21 @@ class _WalkKeys:
             self._since = time.perf_counter()
 
     def keyUp(self, key, pause=True):
-        # Release in the order they were pressed, so both keys of a diagonal are down for equally long.
-        if self._down:
-            key = self._down.pop(0)
-        started = time.perf_counter()
-        try:
-            self._keyboard.keyUp(key, pause)
-        finally:
+        # The first call releases every key, in the order they were pressed, so both keys of a
+        # diagonal are down for equally long. A key that fails to release gets a second try.
+        error = None
+        for held in self._down * 2:
+            if held not in self._down:
+                continue
+            started = time.perf_counter()
+            try:
+                self._keyboard.keyUp(held, pause)
+                self._down.remove(held)
+            except Exception as exc:
+                error = exc
             self._event = min(time.perf_counter() - started, 0.03)
+        if self._down:
+            raise error
 
     def tileWait(self, tiles, *args, **kwargs):
         # Pressing and releasing each cost part of a key event outside the timed walk.

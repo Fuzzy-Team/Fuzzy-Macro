@@ -526,6 +526,11 @@ def test_an_old_profile_without_pattern_presets_keeps_its_limit_for_blooms_ai(pr
     settingsManager.initializeMacroProfile("old")
     rose = settingsManager.loadFields()["rose"]
     assert rose["backpack"] == rose["pattern_presets"]["blooms_ai"]["backpack"] == 80
+    # Fuzzy AI Gather still starts from its bundled defaults.
+    default = settingsManager.loadDefaultFields()["rose"]["pattern_presets"]["fuzzy_ai_gather"]
+    preset = rose["pattern_presets"]["fuzzy_ai_gather"]
+    assert {key: preset[key] for key in ("backpack", "mins", "return")} == {"backpack": 95, "mins": 8, "return": "walk"}
+    assert preset == default
 
 
 @pytest.mark.parametrize("entry", [1, None])

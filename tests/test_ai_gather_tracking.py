@@ -1281,3 +1281,23 @@ def test_blooms_walks_count_the_time_spent_sending_keys(monkeypatch, keys, speed
     assert set(held) == set(keys)
     for key in keys:
         assert held[key] * speed / 4 == pytest.approx(3.0, abs=0.11), key
+
+
+@pytest.mark.parametrize("walk", [agc.tile_multi_walk, agc.interruptible_tile_walk])
+def test_blooms_releases_every_key_when_the_first_release_fails(monkeypatch, walk):
+    class FlakyKeyboard(_FakeKeyboard):
+        walkLeft = 0
+        failed = False
+
+        def keyUp(self, key, *args, **kwargs):
+            if not self.failed:
+                self.failed = True
+                raise OSError("key event failed")
+            super().keyUp(key, *args, **kwargs)
+
+        def tileWait(self, tiles, until=None, *, on_progress=None):
+            return super().tileWait(tiles, on_progress)
+
+    keyboard = FlakyKeyboard()
+    walk(_load_blooms_pattern(monkeypatch, keyboard)["walk_keys"], ["w", "d"], 1.0)
+    assert keyboard.failed and keyboard.held == []
