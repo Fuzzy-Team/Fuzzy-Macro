@@ -718,8 +718,8 @@ class BuffDetector():
         """Detect Tide Blessing by color, then OCR the visible stack text."""
         return self.getBuffQuantityFromColorOcr(screen, 0x91c2fd, (8, 1), variation=8, buff="tide_blessing")
 
-    def findBlessingIconWindows(self, screen):
-        """Left edge of the Blessing icon in the buff strip, or None.
+    def findBlessingIcon(self, screen):
+        """Left edge of the Blessing icon in a standard-size buff strip, or None.
 
         The unfilled part of the icon is see-through, so the scenery behind it changed the image match so
         much that plain icons were missed, while scenery and the Blue Boost icon passed. What stays put
@@ -743,7 +743,8 @@ class BuffDetector():
             if not fit[x]:
                 return None
             columns = slice(x, x + 38)
-            if blue[:, columns][notch].mean() > 0.9:  # the Blue Boost balloon has no plus there
+            # the Blue Boost balloon and the blue feather have no plus there: at least 0.8 blue, Blessing up to 0.13
+            if blue[:, columns][notch].mean() > 0.5:
                 continue
             if white[24:36, x + 4:x + 36].mean() < 0.14:  # no stack count
                 continue
@@ -806,8 +807,8 @@ class BuffDetector():
                     time.sleep(1)
                     screens.append(self.screenshotBuffArea())
                 screen = screens[attempt]
-                if buff == "blessing" and colourMatch and sys.platform == "win32":
-                    iconX = self.findBlessingIconWindows(screen)
+                if buff == "blessing" and colourMatch:
+                    iconX = self.findBlessingIcon(screen)
                     res = None if iconX is None else (1.0, (iconX, 0))
                 else:
                     searched = self._withoutBalloonAura(screen) if buff == "blessing" else screen
