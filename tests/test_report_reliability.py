@@ -117,6 +117,39 @@ def test_interactive_report_shows_the_honey_held_after_spending():
     assert honey[-1] - spent == series[-1]
 
 
+@pytest.mark.parametrize("gatherMinutes, bag, hint", [
+    # the guide's charts: the bag at each minute of a gather, then of the trip home
+    (3, [35, 70, 97, 30, 0], "Likely overfilling: the bag was full in under 6 minutes in 5 of 5 gathers"),
+    (10, [2, 5, 5, 8, 10, 12, 12, 10, 18, 98, 50, 0], "Likely underfilling: the bag was still under 50% near the end of 5 of 5 gathers"),
+    (11, [2, 5, 5, 8, 10, 12, 12, 20, 24, 24, 28, 10], "Likely underfilling: the bag was still under 50% near the end of 5 of 5 gathers"),
+    (9, [10, 15, 25, 35, 45, 55, 62, 70, 98, 40, 0], None),  # ideal
+    (3, [10, 15, 20, 5, 0], None),  # cut short by something else
+    (10, [0] * 12, None),  # the bag was never read
+])
+def test_the_interactive_report_says_when_the_bag_fills_too_fast_or_too_slowly(gatherMinutes, bag, hint):
+    def report(cycles):
+        gather = [0] * 10 + ([1] * gatherMinutes * 10 + [0] * (len(bag) - gatherMinutes) * 10) * cycles
+        return interactive._fillHint({"t0": 60, "step": 60, "values": [0] + bag * cycles}, {"t0": 0, "step": 6, "gather": gather})
+
+    assert report(5) == hint
+    assert report(2) is None  # too few gathers to say
+
+
+@pytest.mark.parametrize("stride", [1, 4])
+def test_the_session_bag_and_gathers_stay_put_while_the_same_minute_is_saved_again(stride):
+    start = 1_800_000_000  # the start of a minute
+    placed = set()
+    for samples in range(301, 311):  # saves six seconds apart, from 30:00 to 30:54
+        kept = [1] * len(range(0, samples, stride))
+        report = SimpleNamespace(
+            hourlyReportStats={"start_time": start}, sessionReportStats={"honey_per_min": [1] * 31, "backpack_per_min": list(range(1, 32))},
+            sessionUptimeStride=stride, sessionUptimeSampleCount=samples,
+            sessionUptimeBuffsValues={"focus": kept}, sessionBuffGatherIntervals=kept)
+        data = interactive._session(report, start + (samples - 1) * 6, ["focus"])
+        placed.add((data["backpack"]["t0"], tuple(data["backpack"]["values"]), data["buffs"]["t0"]))
+    assert placed == {(0, tuple(range(1, 32)), 0)}
+
+
 def test_honey_needs_two_matching_reads():
     pytest.importorskip("mss")
     from modules.macro.reports import ReportMixin
@@ -230,6 +263,7 @@ def test_the_converting_message_says_where_the_balloon_honey_comes_from():
     start, end = 15236907330975, 15278461330975
     made = ["Honey made from the balloon: 41.554B", "Your honey went from 15,236,907,330,975 to 15,278,461,330,975"]
     assert convertReport("3m 10s", None, start, end) == ("Finished converting (Time: 3m 10s)", made)
+    assert convertReport("3m 10s", None, start, end, exact=True)[1] == ["Honey made from the balloon: 41,554,000,000", made[1]]
     title, lines = convertReport("5m 01s", 5, start, end)
     assert title == "Stopped converting at the 5 min limit (Time: 5m 01s)"
     assert lines == made + ["The balloon isn't finished. The number on it is the honey still left in it."]

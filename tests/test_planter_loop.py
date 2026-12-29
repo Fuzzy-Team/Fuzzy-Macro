@@ -462,6 +462,29 @@ def test_quest_mode_visits_mondo_for_micro_converters(monkeypatch, tmp_path, loo
     assert len(visits) == trips
 
 
+@pytest.mark.parametrize("mode", ["normal", "quest"])
+def test_a_giver_without_a_beesmas_quest_is_asked_once_when_only_those_are_done(monkeypatch, tmp_path, mode):
+    events = []
+    monkeypatch.setattr(macro_loop, "canClaimTimedBearQuest", lambda *_args: False)  # its normal quest is on cooldown
+
+    def findQuest(self, name, **_kwargs):
+        events.append("read")
+        self.questCards[name], self.questObservations[name] = {True: None}, None
+
+    _run_brown_bear_row(monkeypatch, tmp_path, "loot_5_field dice", mode, {"task_priority_order": ["quest_brown_bear"]},
+                        findQuest=findQuest, onlyBeesmasQuests=lambda self, _giver: True,
+                        getNewQuest=lambda self, *args: events.append(args))
+    assert events[-1] == ("brown bear", False) and events.count("read") == len(events) - 1
+
+
+@pytest.mark.parametrize("feed", [True, False])
+def test_quests_only_feed_bees_when_allowed(monkeypatch, tmp_path, feed):
+    fed = []
+    _run_brown_bear_row(monkeypatch, tmp_path, "feed_5_treat", "quest", {
+        "task_priority_order": [], "quest_feed_bees": feed}, feedBee=lambda self, *args: fed.append(args))
+    assert set(fed) == ({("treat", 5)} if feed else set())
+
+
 @pytest.mark.parametrize("beans", [0, 1])
 def test_quest_mode_gathers_while_there_is_no_sprout_to_plant(monkeypatch, tmp_path, beans):
     profile = {"profile": "p", "settings": {}, "fields": {}}

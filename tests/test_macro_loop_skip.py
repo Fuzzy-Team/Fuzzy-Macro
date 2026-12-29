@@ -57,6 +57,9 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
         def checkAndReloadSettings(self):
             return False
 
+        def onlyBeesmasQuests(self, _giver):
+            return False
+
         def clear_task_status(self):
             pass
 

@@ -359,7 +359,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
         "setting": "discord_permission_configuration_ids",
         "commands": [
             "collectible", "collectibles", "disablegoo", "enablegoo", "field", "fields",
-            "goostatus", "hiveslot", "macromode", "mob", "mobs", "planters", "quest",
+            "goostatus", "hiveslot", "macromode", "mob", "mobs", "movetask", "planters", "quest",
             "quests", "setmaxplanters", "setplantermode", "settings", "shiftlock", "swapfield",
         ],
     },
@@ -371,7 +371,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
     "profile_access": {
         "label": "Profile Access",
         "setting": "discord_permission_profile_access_ids",
-        "commands": ["privateserver", "swapprofile"],
+        "commands": ["backupserver", "privateserver", "swapprofile"],
     },
     "streaming": {
         "label": "Streaming",
@@ -2915,6 +2915,40 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             await interaction.response.send_message(f"❌ Error retrieving task list: {str(e)}")
 
+    async def movable_task_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
+        """Auto-complete function for the tasks /tasklist shows"""
+        names = [(task_id, _format_task_name(task_id)) for task_id in _get_enabled_task_order(get_cached_settings())]
+        return [app_commands.Choice(name=name, value=task_id) for task_id, name in names if current.lower() in name.lower()][:25]
+
+    @bot.tree.command(name="movetask", description="Move an enabled task to another place in the task list")
+    @requires_discord_permission("configuration")
+    @app_commands.describe(task="Task to move, such as kill_ladybug", position="Its new number in /tasklist")
+    @app_commands.autocomplete(task=movable_task_autocomplete)
+    async def move_task(interaction: discord.Interaction, task: str, position: int):
+        """Move an enabled task to another place in the task list"""
+        clear_settings_cache()
+        settings = get_cached_settings()
+        order = list(settings.get("task_priority_order", []) or [])
+        shown = [task_id for task_id in _get_enabled_task_order(settings) if task_id in order]
+        wanted = task.strip().lower().replace(": ", "_").replace(" ", "_")
+        if wanted not in shown:
+            await interaction.response.send_message("❌ That task is not in the task list. The tasklist command shows the enabled tasks.")
+            return
+        if not 1 <= position <= len(shown):
+            await interaction.response.send_message(f"❌ Position must be from 1 to {len(shown)}.")
+            return
+        # Tasks that are off keep their places: only the slots of the enabled ones are filled again.
+        slots = [i for i, task_id in enumerate(order) if task_id in shown]
+        shown.remove(wanted)
+        shown.insert(position - 1, wanted)
+        for slot, task_id in zip(slots, shown):
+            order[slot] = task_id
+        success, _ = update_setting("task_priority_order", order)
+        if success:
+            _refresh_app()
+        await interaction.response.send_message(
+            f"✅ Moved {_format_task_name(wanted)} to number {position}" if success else "❌ Could not save the task order.")
+
     @bot.tree.command(name="nectar", description="Show current nectar percentages")
     @requires_discord_permission("observation")
     async def show_nectar(interaction: discord.Interaction):
@@ -3409,6 +3443,29 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message(message)
         except Exception as e:
             await interaction.response.send_message(f"❌ Error retrieving/updating private server link: {str(e)}")
+
+    @bot.tree.command(name="backupserver", description="Show, set or clear the backup private servers")
+    @requires_discord_permission("profile_access")
+    @app_commands.describe(slot="Which backup server to change", link='Private server link to save, or "none" to clear it')
+    @app_commands.choices(slot=[app_commands.Choice(name=f"Backup server {n}", value=n) for n in (1, 2, 3)])
+    async def backup_server(interaction: discord.Interaction, slot: Optional[int] = None, link: Optional[str] = None):
+        """Show the backup servers, or save `link` as one of them. Only the sender sees the replies, as they hold links."""
+        link = (link or "").strip()
+        if not link:
+            settings = get_cached_settings()
+            shown = [f"**Backup server {n}:** {str(settings.get(f'fallback_private_server_link_{n}') or '').strip() or 'Not set'}"
+                     for n in ([slot] if slot else (1, 2, 3))]
+            await interaction.response.send_message("\n".join(shown), ephemeral=True)
+            return
+        if slot is None:
+            await interaction.response.send_message("❌ Choose which backup server to change.", ephemeral=True)
+            return
+        clear = link.lower() == "none"
+        success, message = update_setting(f"fallback_private_server_link_{slot}", "" if clear else link)
+        if success:
+            _refresh_app()
+            message = f"✅ Backup server {slot} cleared." if clear else f"✅ Backup server {slot} updated.\n🔗 {link}"
+        await interaction.response.send_message(message, ephemeral=True)
 
     # === COMPREHENSIVE SETTINGS MANAGEMENT COMMANDS ===
 
@@ -4078,7 +4135,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Profile Management**", value="`/swapprofile <name>` - Switch to a different profile (macro must be stopped)", inline=False)
 
-        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/vicstats` - Show current Vic Hop statistics\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
+        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/movetask <task> <position>` - Move a task in the task list\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/vicstats` - Show current Vic Hop statistics\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
         
         embed.add_field(name="**Advanced**", value="`/amulet <keep/replace>` - Choose amulet action\n`/close <both/roblox/macro>` - Close both, Roblox only, or macro only", inline=False)
 

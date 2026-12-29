@@ -206,6 +206,7 @@ def test_an_interval_forecast_keeps_its_estimate_when_time_is_held(clock):
     ("8:30pm, 9 am", [(9, 0), (20, 30)]),
     ("12:00 AM, 12pm", [(0, 0), (12, 0)]),
     ("8 p.m.", [(20, 0)]),
+    ("8  pm", [(20, 0)]),
     ("20.30.", [(20, 30)]),
     ("8pm-10pm", [(20, 0), (22, 0)]),
     ("13pm, 0am, 8, 1.5, 8 amber", []),

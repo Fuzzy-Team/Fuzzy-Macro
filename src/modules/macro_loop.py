@@ -452,6 +452,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if giver not in skippedQuestGivers
                 if not ruleBlocked("quest_" + giver.replace(" ", "_"))]
 
+    def canVisitQuestGiver(giver, *readTimings):
+        """Brown and Black Bear's hour between quests doesn't hold back their Beesmas quest when only that is done."""
+        return macro.onlyBeesmasQuests(giver) or canClaimTimedBearQuest(giver, *readTimings)
+
     def clearCollectedPlanterState(command):
         nonlocal planterDataRaw
         mode = int(command.get("mode", 0) or 0)
@@ -912,6 +916,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
     def handleQuest(questGiver, executeQuest=True, keepMenuOpen=False):
         nonlocal questScanScreens, questScanOcrCache, taskCompleted
+        if (questGiver in askedForQuest and macro.onlyBeesmasQuests(questGiver)
+                and macro.questCards.get(questGiver) == {True: None}):
+            questCache[questGiver] = None
+            return [], []  # asked, and the quest log showed no Beesmas quest
         cached = questGiver in questCache and questCache[questGiver] is not None and not taskCompleted
         if cached:
             # The hour a finished quest was set aside for may have ended since the read.
@@ -941,7 +949,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             time.time() - macro.getTiming(f"{questGiver.replace(' ', '_')}_quest_cd") >= 60 * 60
             if questGiver in ("brown bear", "black bear") else questGiver not in askedForQuest)
         waiting = objectives is None and [] in cards.values()  # finished, but set aside for now
-        if executeQuest and ((not objectives and not waiting) or normalMissing) and canClaimTimedBearQuest(questGiver):
+        if objectives is None and questGiver in askedForQuest and macro.onlyBeesmasQuests(questGiver):
+            waiting = True  # already asked; the quest log just could not be read
+        if executeQuest and ((not objectives and not waiting) or normalMissing) and canVisitQuestGiver(questGiver):
             if normalMissing:
                 askedForQuest.add(questGiver)
             submitting = objectives == []
@@ -953,6 +963,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 # Stop or an unreachable giver aborted before the hand-in; keep
                 # the cached quest and do not count it as completed.
                 return [], []
+            if macro.onlyBeesmasQuests(questGiver):
+                askedForQuest.add(questGiver)
             declined = objectives == HAND_IN_DECLINED
             if declined:
                 objectives = macro.setAsideDeclinedQuest(questGiver)
@@ -1022,7 +1034,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             elif kind == "collect":
                 tasks = [target.replace("-", "_")]
                 watchTask = "collect_" + tasks[0]
-            elif kind == "feed":
+            elif kind == "feed" and macro.setdat.get("quest_feed_bees", True):
                 amount, item = target.split("_", 1)
                 feeds.append((item, 25 if amount == "*" else int(amount)))
                 watchTask = "feed_" + item.replace(" ", "_")
@@ -1198,7 +1210,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     def completedQuestGivers():
         """Givers whose last quest-menu read showed a quest with every objective complete, in giver order."""
         return [giver for giver in questGivers()
-                if canClaimTimedBearQuest(giver) and macro.questObservations.get(giver) and macro.pendingQuestRows(giver) == []]
+                if canVisitQuestGiver(giver) and macro.questObservations.get(giver) and macro.pendingQuestRows(giver) == []]
 
     def gatherObjectives():
         return [objective for giver in questGivers()
@@ -1234,7 +1246,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         taskCompleted = False
         def scanQuestProgress():
             for giver in questGivers():
-                if canClaimTimedBearQuest(giver):
+                if canVisitQuestGiver(giver):
                     handleQuest(giver, executeQuest=False, keepMenuOpen=keepMenuOpen)
 
         runTask(scanQuestProgress, resetAfter=False, allowAFB=False)
@@ -1445,7 +1457,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 (giver not in questCache
                  or ((mode == "quest" or "quest_" + giver.replace(" ", "_") in get_task_list_order(macro.setdat))
                      and macro.questCards.get(giver) and macro.pendingQuestRows(giver) == []))
-                and canClaimTimedBearQuest(giver, macro.getTiming)
+                and canVisitQuestGiver(giver, macro.getTiming)
                 for giver in questGivers()
             ):
                 return True
@@ -1726,7 +1738,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             hopping = macro.questVicHopped
             questScanScreens = None
             claimed = [handleQuest(giver, executeQuest=not hopping) for giver in questGivers()
-                       if canClaimTimedBearQuest(giver)]
+                       if canVisitQuestGiver(giver)]
             returnFromQuestVicHop()
             supported = set()  # two givers can want the same task; the quest log is only read again next pass
             for requiredTasks, feeds in claimed:
@@ -1826,7 +1838,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         # Discover support tasks without claiming quests out of priority order.
         if not taskTypeMode and currentMode != "quest":
             for giver in questGivers():
-                if canClaimTimedBearQuest(giver):
+                if canVisitQuestGiver(giver):
                     requiredTasks, _ = handleQuest(giver, executeQuest=False)
                     for task in requiredTasks:
                         macro.setdat[task] = True
@@ -1961,7 +1973,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
             if taskId.startswith("quest_"):
                 giver = taskId[6:].replace("_", " ")
-                if giver in skippedQuestGivers or giver not in quest_giver_order(macro.setdat) or not canClaimTimedBearQuest(giver):
+                if giver in skippedQuestGivers or giver not in quest_giver_order(macro.setdat) or not canVisitQuestGiver(giver):
                     return False
                 # Other quests already known to be finished are handed in first, before any new quest's feeding.
                 givers = list(dict.fromkeys([giver] + completedQuestGivers()))

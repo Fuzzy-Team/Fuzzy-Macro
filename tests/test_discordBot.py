@@ -1240,6 +1240,7 @@ def discord_app(profile, monkeypatch):
     ("quest", "polar_bear", "true"), ("collectible", "glue", "true"), ("mob", "ladybug", "true"),
     ("field", "rose", "true"), ("swapfield", "rose", "clover"), ("enablegoo", "rose"), ("disablegoo", "rose"),
     ("privateserver", "https://www.roblox.com/share?code=1&type=Server"),
+    ("backupserver", 2, "https://www.roblox.com/share?code=1&type=Server"),
 ], ids=lambda command: command[0])
 @pytest.mark.parametrize("save_fails", [False, True], ids=["saved", "failed"])
 def test_a_setting_changed_from_discord_shows_in_the_app(discord_app, monkeypatch, command, save_fails):
@@ -1253,6 +1254,22 @@ def test_a_setting_changed_from_discord_shows_in_the_app(discord_app, monkeypatc
         monkeypatch.setattr(settingsManager, "updateGatherEntries", fail)
     discord_app.command(*command)
     assert discord_app.updateGUI.value == (0 if save_fails else 1)
+
+
+def test_backup_servers_can_be_shown_set_and_cleared_privately(discord_app):
+    def reply(*args):
+        sent = discord_app.command("backupserver", *args).send_message.await_args
+        assert sent.kwargs["ephemeral"]
+        return sent.args[0]
+
+    link = "https://www.roblox.com/share?code=1&type=Server"
+    assert reply().count("Not set") == 3
+    assert link in reply(2, link)
+    assert settingsManager.loadAllSettings()["fallback_private_server_link_2"] == link
+    assert reply(2, None) == f"**Backup server 2:** {link}"
+    assert "Choose" in reply(None, "none")
+    assert "cleared" in reply(2, "None")
+    assert settingsManager.loadAllSettings()["fallback_private_server_link_2"] == ""
 
 
 @pytest.mark.parametrize("command,key,updated,confirmation", [
@@ -1282,6 +1299,36 @@ def test_command_reply_and_cache_match_the_save(discord_app, monkeypatch, comman
         assert cached[key] == before
     expected = before if save_fails else updated
     assert discordBot.get_cached_settings()[key] == settingsManager.loadAllSettings()[key] == expected
+
+
+@pytest.mark.parametrize("task, position, expected", [
+    ("kill_mantis", 1, ["kill_mantis", "kill_spider", "kill_ladybug", "collect_wealth_clock"]),
+    ("Kill: Ladybug", 2, ["collect_wealth_clock", "kill_spider", "kill_ladybug", "kill_mantis"]),
+    ("kill_ladybug", 3, ["collect_wealth_clock", "kill_spider", "kill_mantis", "kill_ladybug"]),
+    ("kill_ladybug", 1, None),  # already there
+    ("kill_ladybug", 4, None),
+    ("kill_ladybug", 0, None),
+    ("kill_spider", 1, None),  # off, so /tasklist does not show it
+])
+def test_movetask_moves_a_task_among_the_enabled_ones(discord_app, task, position, expected):
+    before = ["kill_ladybug", "kill_spider", "collect_wealth_clock", "kill_mantis"]
+    for key, value in {"task_priority_order": before, "ladybug": True, "spider": False, "wealth_clock": True, "mantis": True}.items():
+        settingsManager.saveGeneralSetting(key, value)
+    others = [t for t in settingsManager.loadAllSettings()["task_priority_order"] if t not in before]
+    discord_app.command("movetask", task, position)
+    order = settingsManager.loadAllSettings()["task_priority_order"]
+    assert [t for t in order if t in before] == (expected or before)
+    assert [t for t in order if t not in before] == others
+
+
+def test_movetask_says_when_the_order_was_not_saved(discord_app, monkeypatch):
+    def fail(setting, value):
+        raise OSError("disk full")
+    settingsManager.saveGeneralSetting("ladybug", True)
+    monkeypatch.setattr(settingsManager, "saveGeneralSetting", fail)
+    reply = discord_app.command("movetask", "kill_ladybug", 1).send_message.await_args.args[0]
+    assert reply == "❌ Could not save the task order."
+    assert discord_app.updateGUI.value == 0
 
 
 def test_the_settings_panel_refreshes_the_app(discord_app):
