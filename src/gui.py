@@ -1,4 +1,5 @@
 import eel
+from functools import lru_cache
 from modules.gather_session import PATTERN_FIELDS, unused_pattern_settings
 import gevent
 import gevent.lock
@@ -898,6 +899,13 @@ def getQuestGatherDefaults(objective, settings):
     return quest_gather_defaults(objective, settings, settingsManager.loadFields())
 
 
+@lru_cache(maxsize=512)
+def _unusedPatternSettings(path, modified, size):
+    """unused_pattern_settings of a file, read again only once the file has changed: reading every pattern is slow."""
+    with open(path, encoding="utf-8") as pattern_file:
+        return unused_pattern_settings(pattern_file.read())
+
+
 @eel.expose
 def getPatterns():
     labels = {"fuzzy_ai_gather": "AI Gathering", "blooms_ai": "BloomsAI"}
@@ -916,8 +924,9 @@ def getPatterns():
             unused = []
             if ext.lower() == ".py":
                 try:
-                    with open(os.path.join(patterns_dir, x), encoding="utf-8") as pattern_file:
-                        unused = unused_pattern_settings(pattern_file.read())
+                    path = os.path.join(patterns_dir, x)
+                    info = os.stat(path)
+                    unused = _unusedPatternSettings(path, info.st_mtime_ns, info.st_size)
                 except (OSError, ValueError):
                     pass
             patterns.append(
