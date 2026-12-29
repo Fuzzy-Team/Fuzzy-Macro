@@ -90,7 +90,7 @@ function isHotbarLinkActive(link, settings) {
 }
 
 //what else has to change to keep the hotbar and the slot settings together after changedId was saved, as
-//[type, id, value]. Use When is never touched, so this doesn't start or stop a slot by itself.
+//[type, id, value]. This never starts a slot by itself, and only stops the slot an item has moved out of.
 function hotbarSlotChanges(settings, changedId) {
     const next = { ...settings }
     const changes = new Map()
@@ -101,7 +101,10 @@ function hotbarSlotChanges(settings, changedId) {
     }
     const held = (slot) => (next[`hotbar${slot}_from_inventory`] ? "none" : String(next[`hotbar${slot}_item`] ?? "none"))
     const clearOthers = (item, slot) => slotArray.forEach((other) => {
-        if (other !== slot && held(other) === item) set("profile", `hotbar${other}_item`, "none")
+        if (other === slot || held(other) !== item) return
+        set("profile", `hotbar${other}_item`, "none")
+        //its timer would press whatever is there now
+        set("profile", `hotbar${other}_use_when`, "never")
     })
     //an old profile can have another item saved in the sprinkler's slot. Nothing may be pointed at it there
     const slotOf = (item) => slotArray.find((slot) =>
@@ -138,8 +141,14 @@ function hotbarSlotChanges(settings, changedId) {
 
     if (changedId === "AFB_dice") {
         const link = hotbarSlotLinks.find((x) => "AFB_slotD" in x.settings)
+        if (!isHotbarLinkActive(link, next)) {
+            const slot = Number(next.AFB_slotD)
+            //the slot still named here has something other than the new dice in it
+            if (slot && (slot === Number(next.sprinkler_slot) || !["none", "other"].includes(held(slot)))) point(link, 0)
+            return [...changes.values()]
+        }
         const slot = slotOf(link.item) ?? (Number(next.AFB_slotD) === Number(next.sprinkler_slot) ? 0 : undefined)
-        if (slot !== undefined && isHotbarLinkActive(link, next)) point(link, slot)
+        if (slot !== undefined) point(link, slot)
         return [...changes.values()]
     }
 

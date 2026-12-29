@@ -88,9 +88,11 @@ def test_auto_field_boost_never_takes_the_sprinklers_slot(slots, expected):
 
 def test_gumdrops_picked_in_a_second_slot_leave_the_first():
     """Goo pressed one slot and the Glue Dispenser the other."""
-    result = save({"goo_slot": 2, "hotbar2_item": "gumdrops"}, ["hotbar5_item", "gumdrops"])
-    assert result["settings"]["goo_slot"] == 5
-    assert result["settings"]["hotbar2_item"] == "none"
+    for change in (["hotbar5_item", "gumdrops"], ["goo_slot", 5]):
+        settings = save({"goo_slot": 2, "hotbar2_item": "gumdrops", "hotbar2_use_when": "gathering"}, change)["settings"]
+        assert settings["goo_slot"] == 5
+        assert settings["hotbar2_item"] == "none"
+        assert settings["hotbar2_use_when"] == "never"  # its timer kept pressing the slot
 
 
 def test_a_copy_used_from_the_inventory_stays():
@@ -123,3 +125,11 @@ def test_putting_an_item_over_the_magic_beans_asks_for_their_new_slot(enabled):
 ])
 def test_dice_whose_slot_is_taken_come_from_the_inventory(dice, change, slot):
     assert save({"AFB_dice": dice, "AFB_slotD": 4, "hotbar4_item": "glue"}, change)["settings"]["AFB_slotD"] == slot
+
+
+@pytest.mark.parametrize("dice", ["smooth dice", "loaded dice"])
+@pytest.mark.parametrize("item, slot", [("field dice", 0), ("none", 4), ("other", 4)])
+def test_changing_the_dice_leaves_the_field_dice_slot(dice, item, slot):
+    row = {"AFB_dice": "field dice", "AFB_slotD": 4, "hotbar4_item": item}
+    result = save(row, ["AFB_dice", dice])["settings"]
+    assert (result["AFB_slotD"], result["hotbar4_item"]) == (slot, item)
