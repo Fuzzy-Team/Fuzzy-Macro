@@ -276,7 +276,7 @@ class HourlyReport():
             session_lines = [
                 f"🍯 Current: {fmt(currentHoney)}",
                 f"🍯 Earned: {fmt(honeyThisHour)}",
-                f"🍯 Per Hour: {fmt(avgHoney)}",
+                f"🍯 Per Hour{' (est.)' if sessionTime < 3600 else ''}: {fmt(avgHoney)}",
                 f"🕓 Duration: {fmtTime(sessionTime)}",
             ]
             fields.append({"name": "Session", "value": "\n".join(session_lines), "inline": True})
@@ -328,7 +328,7 @@ class HourlyReport():
                 harvest = planterData.get("harvestTimes", [])[i] if i < len(planterData.get("harvestTimes", [])) else 0
                 remaining = harvest - time.time()
                 timeStr = self.hourlyReportDrawer.displayTime(max(0, remaining), ['h', 'm']).replace(" ", "") if remaining > 0 else "Ready!"
-                planter_parts.append(f"🪴 {pname.title()}: {timeStr} {fieldEmoji(field)}")
+                planter_parts.append(f"{fieldEmoji(field) or '🪴'} {pname.title()}: {timeStr}")
             if planter_parts:
                 fields.append({"name": "Planters", "value": "\n".join(planter_parts), "inline": True})
 
