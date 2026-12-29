@@ -1088,11 +1088,13 @@ class CollectiblesMixin:
             self.logger.webhook("", "Unable to detect remaining crafting time, ending craft", "orange", "screen")
             clickOnBlenderElement(*res[1])
 
-        if res:
+        def readCraftTimer():
             cdImg = mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-130),self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)-70), 400, 65)
             cdRaw = ocr.ocrRead(cdImg)
-            cdRaw = ''.join([x[1][0] for x in cdRaw])
-            cd = self.cdTextToSecs(cdRaw, False, 3600) #1 hour cd
+            return ''.join([x[1][0] for x in cdRaw])
+
+        if res:
+            cd = self.cdTextToSecs(readCraftTimer(), False, 3600) #1 hour cd
             if cd:
                 cooldownFormat = timedelta(seconds=cd)
                 self.logger.webhook("", f"Blender is currently crafting an item ({cooldownFormat} remaining)", "dark brown", "screen")
@@ -1171,12 +1173,7 @@ class CollectiblesMixin:
                     break
                 quantity1Img = quantity2Img
             quantity = ''.join([x[1][0] for x in ocr.ocrRead(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-60-140), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)+140-20), 110, 23*2))])
-            quantity = ''.join([x for x in quantity if x.isdigit()])
-            if quantity:
-                quantity = int(quantity)
-            else:
-                self.logger.webhook("", "Failed to detect the quantity of items crafted. The macro will get the crafting time on the next visit", "orange")
-                quantity = 0
+            quantity = int(''.join([x for x in quantity if x.isdigit()]) or 0)
         else: 
             #normal quantity
             quantity = questCraft[1] if questCraft else self.setdat[f"blender_quantity_{itemNo}"]
@@ -1206,7 +1203,21 @@ class CollectiblesMixin:
         if is_stopped():
             updateHourlyTime()
             return
-        self.logger.webhook("", f"Crafted: {itemDisplay} x{quantity}, Ready in: {timedelta(seconds=craftTime)}", "bright green", "screen", ping_category="ping_conversion_events")
+        if not quantity:
+            # The number in the box couldn't be read, but the timer counts 5 minutes for every item
+            timer = readCraftTimer()
+            if is_stopped():
+                updateHourlyTime()
+                return
+            if re.fullmatch(r"(\d+:[0-5]\d|[0-5]?\d):[0-5]\d", timer.strip()): # a lost colon or digit would give a wrong amount
+                craftTime = self.cdTextToSecs(timer, False)
+            quantity = math.ceil(craftTime/(5*60))
+            blenderData["collectTime"] = time.time() + craftTime
+        if quantity:
+            crafted = f"Crafted: {itemDisplay} x{quantity}, Ready in: {timedelta(seconds=craftTime)}"
+        else:
+            crafted = f"Crafted: {itemDisplay}. Couldn't read how many, so the macro will get the crafting time on the next visit"
+        self.logger.webhook("", crafted, "bright green", "screen", ping_category="ping_conversion_events")
         saveBlenderData()
         self.closeBlenderGUI()
         return True
