@@ -272,6 +272,31 @@ def test_hotkeys_get_the_names_settings_use(monkeypatch):
     assert names == ["+F1", "-F1", "+Ctrl", "+G", "+Numpad1", "+PageUp", "+Space"]
 
 
+def test_a_finished_thread_closes_its_x_connection(monkeypatch):
+    """mss's own close() can't find the connection by then, and the X server only takes about 250."""
+    import threading
+    mss_session = pytest.importorskip("modules.screen.mss_session")
+    closed = []
+
+    class Session:
+        def __init__(self):
+            self._handles = threading.local()
+            self._handles.display = threading.current_thread().name
+            self.xlib = SimpleNamespace(XCloseDisplay=closed.append)
+
+        def close(self):
+            raise AssertionError("this puts back the X error handler every other thread needs")
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(mss_session, "new_mss", Session)
+    monkeypatch.setattr(mss_session, "_local", threading.local())
+    for name in ("first", "second"):
+        thread = threading.Thread(target=mss_session.get_mss, name=name)
+        thread.start()
+        thread.join()
+    assert closed == ["first", "second"]
+
+
 # ---- scripts ----
 def test_share_helper_reports_missing_libraries(tmp_path):
     """The parent reads this line, so a Python without GStreamer must end cleanly instead of with a traceback."""

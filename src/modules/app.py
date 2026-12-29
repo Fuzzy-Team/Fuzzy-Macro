@@ -151,7 +151,9 @@ def runApp(macroTarget):
     import modules.misc.diagnostics as diagnostics
     from modules.submacros.stream import cloudflaredStream
 
-    if sys.version_info[1] <= 7:
+    # Python 3.8 and later already do this on macOS and Windows. On Linux the macro would otherwise start as a copy
+    # of this process and share its connection to the X server, which breaks it for both.
+    if sys.version_info[1] <= 7 or sys.platform.startswith("linux"):
         terminal.debug("start method set to spawn")
         multiprocessing.set_start_method("spawn")
     macroProc = None

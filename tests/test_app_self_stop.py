@@ -972,3 +972,18 @@ def test_the_auto_stop_alert_gets_start_again_buttons(runPlan, monkeypatch):
     titles, _ = runPlan(["play"], lambda run, left: run.value == 3)
     assert titles == ["Macro Started", "Macro Auto Stopped", "Macro Stopped"]
     assert stopAlerts(runPlan) == ["Macro Auto Stopped"]
+
+
+def test_linux_starts_its_processes_fresh(runPlan, monkeypatch):
+    """A forked macro shares the app's connection to the X server, which ends it with "X connection to :0 broken"."""
+    from modules import app
+    methods = []
+
+    def setMethod(method):
+        methods.append(method)
+        raise Done
+
+    monkeypatch.setattr(app, "sys", SimpleNamespace(platform="linux", version_info=(3, 12)))
+    monkeypatch.setattr(app.multiprocessing, "set_start_method", setMethod)
+    runPlan([], lambda run, left: False)
+    assert methods == ["spawn"]

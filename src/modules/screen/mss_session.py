@@ -27,6 +27,14 @@ def _release_windows_handles(session, handles):
         handles["srcdc"] = None
 
 
+def _release_linux_handles(session, handles):
+    """Close the X connection that mss keeps in its own threading.local. mss's close() would also put back the X
+    error handler for the whole process, and the default one ends the macro on any error in another thread."""
+    display, handles["display"] = handles.get("display"), None
+    if display:
+        session.xlib.XCloseDisplay(display)
+
+
 class _OwnedSession:
     """Closes a thread's mss session when that thread exits.
 
@@ -36,8 +44,8 @@ class _OwnedSession:
     from the main thread while the daemon still holds the session lock mid-grab, so skip closing
     from any other thread or while finalizing; the process is exiting anyway.
 
-    On Windows, mss before 10.2 keeps its GDI handles in its own threading.local. That is cleared
-    along with ours when the thread exits, so its close() can no longer find them. Keep this
+    On Windows, mss before 10.2 keeps its GDI handles in its own threading.local, and on Linux its X
+    connection. That is cleared along with ours when the thread exits, so its close() can no longer find them. Keep this
     thread's handle dict and release from it instead.
     """
 
@@ -57,7 +65,9 @@ class _OwnedSession:
         if session is None or sys.is_finalizing() or threading.get_ident() != self.owner:
             return
         try:
-            if self.handles is not None:
+            if self.handles is not None and sys.platform.startswith("linux"):
+                _release_linux_handles(session, self.handles)
+            elif self.handles is not None:
                 _release_windows_handles(session, self.handles)
             else:
                 session.close()
