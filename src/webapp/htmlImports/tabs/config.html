@@ -73,6 +73,13 @@
         settingDropdown("convert_timeout_behavior", "Timeout Behavior", "Choose whether to move on to the next task or rejoin the game when the convert timeout is reached.", ["Move On", "Rejoin"], saveGeneralTriggerFunction),
       ]);
 
+      buildStandardContainer(parentBSS, "Buff Sounds", "Play a sound on this computer when a buff appears. Separate from the Discord pings.", [
+        settingDropdown("buff_sound", "Gummyball Sound", "Once plays when the buff appears. Repeat plays every 10 seconds until it is gone", ["Off", "Once", "Repeat"], saveGeneralTriggerFunction),
+        settingDropdown("buff_sound_gummyball", "Gummyball Level", "The level to play the sound for", [{ label: "8x or 9x", value: "8x" }, { label: "9x only", value: "9x" }], saveGeneralTriggerFunction),
+        settingDropdown("buff_sound_tone", "Sound", "The sound to play", ["Chime", "Beep", "Alarm"], saveGeneralTriggerFunction),
+        settingTextbox("buff_sound_volume", "Volume %", "How loud the sound is, from 1 to 100. Your computer's volume applies too", "int", 3, saveGeneralTriggerFunction),
+      ]);
+
       buildStandardContainer(parentBSS, "AI Models", "", [
         settingCheckbox("use_sprinkler_model_for_drift_compensation", "Use Sprinkler Model For Field Drift Compensation", "Use AI to detect your sprinkler for field drift compensation instead of the color-based method. If the model cannot run, the macro falls back automatically.", saveGeneralTriggerFunction),
         settingDropdown("blooms_ai_model", "BloomsAI Model", "Choose the bloom and petal detector. Standard is most accurate; Light and Mini trade accuracy for faster inference.", [
