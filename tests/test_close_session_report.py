@@ -154,7 +154,7 @@ def test_standby_dismisses_the_helper():
     scope = dict(
         standbyCommandQueue=commands, startStandbyKeepAwake=lambda: True, time=time, logger=quiet,
         standbyState=SimpleNamespace(active=False, deadline=0.0), run=SimpleNamespace(value=2), status=SimpleNamespace(value=""),
-        gui=SimpleNamespace(stopAllTools=lambda: None, setRunState=lambda state: None),
+        gui=SimpleNamespace(stopAllTools=lambda: None, waitForToolsToStop=lambda: True, setRunState=lambda state: None),
         displaySession=SimpleNamespace(close=lambda: None), appManager=SimpleNamespace(closeApp=lambda name: None),
         stopApp=lambda: events.append("macro stopped"), noteStopped=lambda reason: None,
         sessionWatch=SimpleNamespace(end=lambda: events.append("helper dismissed")))
