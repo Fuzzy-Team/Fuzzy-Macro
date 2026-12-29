@@ -121,3 +121,43 @@ def test_loading_every_input_by_its_setting_name_misses_these():
     assert 'settingTextbox("autoclicker-interval-ms"' in page
     assert 'id: "autoclicker_interval_ms"' not in page
     assert 'settingTextbox("autoclicker_interval_ms"' not in page
+
+
+CALCULATORS = """
+for (const id of ["start-level", "end-level", "bonus", "bee-count", "warning", "total-bond", "total-treats-label", "total-treats",
+                  "total-cost-one", "total-cost-bees-label", "total-cost-bees", "breakdown-cost-bees-label", "breakdown"])
+  element(`bond-calc-${id}`);
+for (const id of ["next-price", "next-price-unit", "custom-amount", "budget", "budget-unit", "warning", "presets-breakdown"])
+  element(`ticket-calc-${id}`);
+const box = (id) => elements.get(id);
+const listeners = {};
+for (const made of elements.values()) made.addEventListener = (type, run) => (listeners[made.id + type] ||= []).push(run);
+const send = (id, type) => listeners[id + type].forEach((run) => run({ type, target: box(id) }));
+const type = (id, text) => { for (const value of ["", ...text]) { box(id).value += value; if (!value) box(id).value = ""; send(id, "input"); } };
+Object.assign(box("bond-calc-start-level"), { value: "1" });
+Object.assign(box("bond-calc-end-level"), { value: "2" });
+Object.assign(box("bond-calc-bonus"), { value: "100" });
+Object.assign(box("bond-calc-bee-count"), { value: "50" });
+Object.assign(box("ticket-calc-next-price-unit"), { value: "1000000" });
+Object.assign(box("ticket-calc-custom-amount"), { value: "1" });
+initializeBondTreatCalculator();
+initializeTicketPriceCalculator();
+"""
+
+
+@pytest.mark.parametrize("setting, text, left", [
+    ("bond-calc-bee-count", "25", 25), ("bond-calc-bee-count", "99", 50), ("bond-calc-bee-count", "", 1),
+    ("bond-calc-bonus", "12.5", 12.5), ("ticket-calc-custom-amount", "250", 250), ("ticket-calc-custom-amount", "", 1),
+])
+def test_a_calculator_box_can_be_erased_and_typed_in(setting, text, left):
+    """The minimum came back into the empty box, so 25 became 125."""
+    typed, label, after = run_page(CALCULATORS + f"""
+        type("{setting}", "{text}");
+        const typed = box("{setting}").value, label = box("bond-calc-total-treats-label").textContent;
+        send("{setting}", "change");
+        console.log(JSON.stringify([typed, label, box("{setting}").value]));
+    """)
+    assert typed == text
+    assert after == left
+    if "bee" in setting:
+        assert label == f"Treats Needed ({left} Bee{'s' if left > 1 else ''})"

@@ -84,3 +84,41 @@ def test_convert_finished_after_a_midway_reset_still_counts_as_converted(monkeyp
 
     assert host.convert() is True
     assert host.alreadyConverted is True
+
+
+@pytest.mark.parametrize("glitter, saved", [(True, {"AFB_dice_cd", "AFB_glitter_cd"}), (False, {"AFB_dice_cd"})])
+def test_a_dice_timeout_waits_for_the_rebuff_time(monkeypatch, glitter, saved):
+    """With Glitter on, its cooldown stayed due after a timeout, so AFB was called again after every task."""
+    from types import SimpleNamespace
+
+    now = [1000.0]
+    clock = SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0],
+                            sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+    monkeypatch.setattr("modules.macro.afb.time", clock)
+    monkeypatch.setattr("modules.macro.afb.is_stopped", lambda: False)
+
+    class Host(AFBMixin):
+        AFBglitter = cAFBglitter = cAFBDice = failed = AFBLIMIT = False
+        setdat = {"Auto_Field_Boost": True, "AFB_rebuff": 15, "AFB_glitter": glitter, "AFB_dice": "Field Dice",
+                  "AFB_field": "rose", "AFB_slotD": 1, "AFB_slotG": 2, "AFB_attempts": 1, "AFB_limit_on": False,
+                  "AFB_limit": 0, "AFB_wait": 0}
+        keyboard = pressHotbarSlot = mock.Mock()
+        logger = mock.Mock()
+        clear_task_status = lambda self: None
+
+        def __init__(self):
+            self.timings = {}
+
+        def saveAFB(self, name):
+            self.timings[name] = now[0]
+
+        def hasAFBRespawned(self, name, cooldown):
+            return now[0] - self.timings.get(name, 0) >= cooldown
+
+        def blueTextImageSearch(self, _text):
+            return False  # the boost message never shows
+
+    host = Host()
+    host.AFB()
+    assert "Auto Field Boost: Timeout" in [call.args[1] for call in host.logger.webhook.call_args_list]
+    assert set(host.timings) == saved

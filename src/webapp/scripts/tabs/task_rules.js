@@ -96,13 +96,21 @@ function ruleEditorFields(rules, keys, blank) {
 
 function readRuleEditor(editor) {
   const rules = {};
-  editor.querySelectorAll("[data-rule]").forEach((input) => {
+  for (const input of editor.querySelectorAll("[data-rule]")) {
     const key = input.dataset.rule;
-    if (input.value === "") return;
+    if (["per_hour", "per_session", "max_retries"].includes(key)) {
+      const count = Number(input.value);
+      if (input.validity.badInput || !Number.isSafeInteger(count) || count < 0) {
+        alert("Enter a whole number of 0 or more, or leave the field blank.");
+        input.focus();
+        return null;
+      }
+    }
+    if (input.value === "") continue;
     if (key === "group" || key === "when" || key === "from" || key === "to") rules[key] = input.value;
     else if (TASK_RULE_TRIGGERS.includes(key)) rules[key] = input.value === "yes";
     else rules[key] = Math.max(0, Number(input.value));
-  });
+  }
   return rules;
 }
 
@@ -145,6 +153,7 @@ function taskRuleEditor(kind, id, saved, groups) {
   editor.append(ruleElement("div", { className: "task-rule-actions" },
     ruleButton("Save rules", () => {
       const rules = readRuleEditor(editor);
+      if (!rules) return;
       editTaskRules(isTask ? "task_rules" : "task_groups", (all) => {
         if (isTask && !Object.keys(rules).length) delete all[id];
         else all[id] = rules;
