@@ -282,16 +282,21 @@ class ReportMixin:
                         if progress:
                             app_log.tell("Progress", progress, "purple")
 
-            # Item monitor: loot toast detection
+            # Item monitor: loot toast detection. The sticker ping reads the same pop-ups, so it runs for either setting
+            counting = self.setdat.get("item_monitor", True)
+            pinging = self.setdat.get("ping_sticker_pickup", False)
             if (
-                self.setdat.get("item_monitor", True)
+                (counting or pinging)
                 and self.status.value != "rejoining"
                 and currSec != getattr(self, "prevItemMonitorSec", -1)
             ):
                 self.prevItemMonitorSec = currSec
+                field = self.location if pinging and getattr(self, "isGathering", False) else None
                 try:
-                    self.itemMonitor.detect_once()
-                    self.hourlyReport.itemMonitorSnapshot = self.itemMonitor.get_snapshot()
+                    self.itemMonitor.detect_once((counting, field))
+                    if counting:
+                        self.hourlyReport.itemMonitorSnapshot = self.itemMonitor.get_snapshot()
+                    self.sendStickerPings()
                 except Exception:
                     pass
 
@@ -459,6 +464,12 @@ class ReportMixin:
         except Exception:
             self.logger.webhook("Hourly Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors",
                                 appLog=("Hourly report", f"It could not be made. The macro keeps running. The reason is in {app_log.detailsPlace()}."))
+
+    def sendStickerPings(self):
+        for name, amount, field in self.itemMonitor.take_stickers():
+            count = f" (x{amount})" if amount > 1 else ""
+            self.logger.webhook("Sticker Picked Up", f"{name}{count} while gathering in {str(field).title()}",
+                                "purple", "screen", ping_category="ping_sticker_pickup")
 
     def hourlyReportBackground(self):
         while True:

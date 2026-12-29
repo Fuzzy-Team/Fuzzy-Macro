@@ -44,6 +44,7 @@ PING_CATEGORY_ROUTES = {
     "ping_mondo_buff": "activities",
     "ping_ant_challenge": "activities",
     "ping_sticker_events": "activities",
+    "ping_sticker_pickup": "sticker_events",
     "ping_mob_events": "combat",
     "ping_conversion_events": "activities",
     "ping_emergency_balloon": "activities",
@@ -66,6 +67,7 @@ ALLOWED_PING_KEYS = {
     "ping_gummyball",
     "ping_guiding_star",
     "ping_night",
+    "ping_sticker_pickup",
 }
 
 ROUTE_FALLBACKS = {

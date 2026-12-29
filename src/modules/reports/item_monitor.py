@@ -61,6 +61,9 @@ OCR_EQUAL_REREAD_MS = 5000
 OCR_MIN_TEXT_PIXELS = 32
 BANNER_CACHE_MAX = 16
 BANNER_RGB = (34, 87, 168)  # 0xFF2257A8
+# What to do with the loot in a capture, fixed when it is taken because OCR finishes later:
+# (add it to the totals, the gathering field to announce stickers for or None).
+COUNT_ONLY = (True, None)
 
 # Detection key → display name / category / report icon slug
 ITEM_META = {
@@ -94,6 +97,11 @@ TEMPLATE_KEYS = tuple(ITEM_META)
 
 CATEGORY_ORDER = ("Currency", "Material", "Consumable")
 ASSET_DIR = Path("images/itemmonitor")
+
+
+def is_sticker(key: str) -> bool:
+    """Whether an ITEM_META key goes in the sticker book. Smiley Sticker is a beequip."""
+    return key != "Smiley Sticker" and key.endswith((" Sticker", " Hive Skin", " Cub", " Voucher"))
 
 
 def _slug(name: str) -> str:
@@ -289,6 +297,7 @@ class ItemMonitor:
         self.start_time = time.time()
         self.query_total = 0
         self.total_items_detected = 0
+        self._new_stickers = []  # (name, amount, field) read since the last take_stickers()
         self._templates_loaded_for = None
         self.item_templates = {}
         self.digit_templates = {}
@@ -575,7 +584,7 @@ class ItemMonitor:
             return 0, False, high
         return amount, True, new_high
 
-    def _record_ocr_series(self, key, source, amounts, now, continuous=False):
+    def _record_ocr_series(self, key, source, amounts, now, continuous=False, wanted=COUNT_ONLY):
         """Count one (item, source) stream from the rows visible in this check."""
         amounts = tuple(sorted(amounts))
         series = self._ocr_series.get((key, source))
@@ -649,7 +658,7 @@ class ItemMonitor:
         self._ocr_series[(key, source)] = (high, prev, last_seen, missed)
         if amount <= 0:
             return None
-        self._record(key, amount, captured=now / 1000)
+        self._record(key, amount, captured=now / 1000, wanted=wanted)
         return key, amount
 
     def _canonical_ocr_source(self, key, source, now, extra=()):
@@ -671,7 +680,7 @@ class ItemMonitor:
                 return cand
         return source
 
-    def _record_ocr_rows(self, rows, continuous=False, now=None):
+    def _record_ocr_rows(self, rows, continuous=False, now=None, wanted=COUNT_ONLY):
         if now is None:
             now = time.time() * 1000
         self._prune_ocr_series(now)
@@ -686,7 +695,7 @@ class ItemMonitor:
         self._continue_template_series(by_source, now)
         recorded = None
         for (key, source), amounts in by_source.items():
-            result = self._record_ocr_series(key, source, amounts, now, continuous)
+            result = self._record_ocr_series(key, source, amounts, now, continuous, wanted)
             if recorded is None and result is not None:
                 recorded = result
         return recorded
@@ -733,7 +742,8 @@ class ItemMonitor:
         if job.get("ended"):
             # Finish against the old totals, then retire them without caching
             # this pre-gap result. Keep at most one new crop behind a slow read.
-            result = self._record_ocr_rows(job["rows"] or (), continuous=True, now=job["captured"])
+            result = self._record_ocr_rows(job["rows"] or (), continuous=True, now=job["captured"],
+                                           wanted=job["wanted"])
             self._ocr_series.clear()
             self._template_seen.clear()
             self._last_ocr_banner = None
@@ -751,7 +761,7 @@ class ItemMonitor:
             # still-visible rows are not counted again.
             retry = previous is not None and not previous[1]
             self._last_ocr_banner = (digest, rows, time.time() * 1000, job["captured"])
-            return self._record_ocr_rows(rows, retry, now=job["captured"])
+            return self._record_ocr_rows(rows, retry, now=job["captured"], wanted=job["wanted"])
         # A worker exception, unlike an import failure, can be transient.
         self._schedule_ocr_retry(digest)
         return None
@@ -763,7 +773,7 @@ class ItemMonitor:
             delay = min(previous[3] * 2, OCR_MAX_RETRY_MS)
         self._last_ocr_banner = (digest, None, time.time() * 1000 + delay, delay)
 
-    def _ocr_fallback(self, haystack: Image.Image, image=None, captured=None):
+    def _ocr_fallback(self, haystack: Image.Image, image=None, captured=None, wanted=COUNT_ONLY):
         """OCR a Retina banner the templates missed. Returns immediately; a worker reads it."""
         if self._scale() != 2 or self._ocr_unavailable:
             return None
@@ -774,7 +784,7 @@ class ItemMonitor:
         now = time.time() * 1000 if captured is None else captured
         if self._ocr_job is not None:
             if self._ocr_job.get("ended"):
-                self._ocr_job.setdefault("next_banner", (image, now))
+                self._ocr_job.setdefault("next_banner", (image, now, wanted))
             return None
         digest = hash(image.tobytes())
         cached = self._last_ocr_banner
@@ -790,7 +800,7 @@ class ItemMonitor:
                         high, prev, _, missed = self._ocr_series[stream]
                         self._ocr_series[stream] = (high, prev, now, missed)
                 else:
-                    self._record_ocr_rows(rows, now=now)
+                    self._record_ocr_rows(rows, now=now, wanted=wanted)
                 self._last_ocr_banner = (digest, rows, now, now)
                 return None
             if now < cached[2]:
@@ -800,7 +810,7 @@ class ItemMonitor:
         except Exception:
             self._ocr_unavailable = True
             return None
-        job = {"digest": digest, "rows": None, "unavailable": False, "captured": now}
+        job = {"digest": digest, "rows": None, "unavailable": False, "captured": now, "wanted": wanted}
 
         def run():
             try:
@@ -827,7 +837,7 @@ class ItemMonitor:
             self._schedule_ocr_retry(digest)
         return None
 
-    def _record_detection(self, key, n):
+    def _record_detection(self, key, n, wanted=COUNT_ONLY):
         """Dedup a toast still on screen, then record what it adds. Returns (key, amount)."""
         if n <= 0:
             # Nothing to record, so leave the dedup state alone: resetting last_detected_value
@@ -847,10 +857,15 @@ class ItemMonitor:
         if amount <= 0:
             return None
 
-        self._record(key, amount)
+        self._record(key, amount, wanted=wanted)
         return key, amount
 
-    def _record(self, key, amount, captured=None):
+    def _record(self, key, amount, captured=None, wanted=COUNT_ONLY):
+        count, field = wanted
+        if field and is_sticker(key):
+            self._new_stickers.append((ITEM_META[key]["display"], amount, field))
+        if not count:
+            return
         self.collected_items[key] = self.collected_items.get(key, 0) + amount
         self.session_collected_items[key] = self.session_collected_items.get(key, 0) + amount
         if captured is None:
@@ -866,14 +881,19 @@ class ItemMonitor:
         self.session_item_timeline[elapsed_slot] = self.session_item_timeline.get(elapsed_slot, 0) + amount
         self.total_items_detected += 1
 
-    def detect_once(self):
+    def take_stickers(self):
+        """Stickers to announce that were read since the last call, each pick-up once."""
+        stickers, self._new_stickers = self._new_stickers, []
+        return stickers
+
+    def detect_once(self, wanted=COUNT_ONLY):
         """One detection pass. Safe to call ~every second from the hourly background loop."""
         self._load_templates()
         # _record_ocr_rows prunes at capture time. Pruning here could expire
         # the preceding frame before a delayed worker has compared against it.
         completed = self._poll_ocr_job() if self._scale() == 2 else None
         haystack = self._create_haystack()
-        self.query_total += 1
+        self.query_total += bool(wanted[0])
         previous_blank = self._ocr_blank
         self._ocr_blank = False
         if haystack is None or not self.item_templates:
@@ -893,7 +913,7 @@ class ItemMonitor:
             if self._scale() == 2:
                 ocr_banner = self._isolate_ocr_banner(haystack)
                 if ocr_banner is not None:
-                    self._ocr_fallback(haystack, ocr_banner)
+                    self._ocr_fallback(haystack, ocr_banner, wanted=wanted)
                     return completed
                 self._last_ocr_banner = None
                 # Only two successive captures with neither kind of banner
@@ -938,11 +958,11 @@ class ItemMonitor:
             # The template path owns this toast; drop the OCR digest.
             if scale == 2:
                 self._last_ocr_banner = None
-            return self._record_detection(matched_key, n)
+            return self._record_detection(matched_key, n, wanted)
 
         if scale != 2:
             return None
-        self._ocr_fallback(haystack)
+        self._ocr_fallback(haystack, wanted=wanted)
         return completed
 
     @staticmethod
