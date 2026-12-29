@@ -1,0 +1,154 @@
+"""Finds a blue hive's balloons on the gather camera and where on the field they give shade.
+
+No AI model knows balloons. Every balloon carries a pollen bar of the same colors and the same size in the game, though,
+so the bar's width in the picture tells how far away the balloon is."""
+import math
+import time
+
+import cv2
+import numpy as np
+
+from modules.misc import ai_gather_common as agc
+
+SHADE_RADIUS = 5.0            # tiles around the point under a balloon
+NEAR_SHADE = 2.0              # a token this close to the shade still counts as by the balloons
+MAX_SHADE = 4                 # more balloons than this over one spot don't make a token better
+LOOK_INTERVAL = 0.4
+KEEP_SECONDS = 3.0            # bees, effects and other balloons cover a bar for a moment
+SAME_BALLOON = 1.5
+CIRCLE_RADIUS = 2.5
+CIRCLE_STEPS = 8
+
+# Colors as blue, green, red: the empty part of the bar and the filled part. Displays shift them a little.
+_BAR_COLORS = (((0, 85, 0), (60, 130, 60)), ((100, 225, 30), (165, 255, 150)))
+_BAR_SHAPE = 4.5              # width / height
+_BAR_TILES = 1.2              # width in the game
+_BAR_HEIGHT = (4.6, 6.4)      # tiles above the field. Grass and leaves of the same green are never up here
+_MAX_FRAME_HEIGHT = 1080
+
+# The camera every AI gather sets up, from the same calibration as agc.NORMALIZED_CAL_RATIOS
+_FOCAL = 0.714                # of the picture's height
+_PITCH = math.radians(33.57)
+_CAMERA_BACK = 12.55          # tiles behind the player
+_CAMERA_UP = 9.30
+
+
+def _strips(mask, shortest, longest):
+    """Every unbroken line of bar color, as (y, x, width) from top to bottom."""
+    # the pixel where the filled part ends is a mix of both colors
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((1, 3), np.uint8))
+    lines = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((1, shortest), np.uint8))
+    edges = np.diff(np.pad(lines, ((0, 0), (1, 1))).astype(np.int16), axis=1)
+    ys, starts = np.nonzero(edges > 0)
+    widths = np.nonzero(edges < 0)[1] - starts
+    keep = widths <= longest
+    return zip(ys[keep].tolist(), starts[keep].tolist(), widths[keep].tolist())
+
+
+def _boxes(strips):
+    """Joins the lines above and below a bar's text into (x, y, width, height)."""
+    bars = {}
+    for y, x, width in strips:
+        bar = next((bars[key] for key in ((x + dx, width + dw) for dx in (0, -1, 1, -2, 2) for dw in (0, -1, 1, -2, 2))
+                    if key in bars), None)
+        if bar and y - bar[0] <= width / _BAR_SHAPE + 1:
+            bar[1] = y
+        else:
+            bars[(x, width)] = [y, y]
+    return [(x, top, width, bottom - top + 1) for (x, width), (top, bottom) in bars.items()]
+
+
+def find_balloons(frame):
+    """The points under the balloons in a frame, as tiles (right, forward) from the player."""
+    frame_height, frame_width = frame.shape[:2]
+    if frame_height > _MAX_FRAME_HEIGHT:
+        scale = _MAX_FRAME_HEIGHT / frame_height
+        frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        frame_height, frame_width = frame.shape[:2]
+    if frame.shape[2] == 4:
+        frame = cv2.cvtColor(frame, cv2.COLOR_BGRA2BGR)
+    mask = np.bitwise_or(*(cv2.inRange(frame, low, high) for low, high in _BAR_COLORS))
+    focal = _FOCAL * frame_height
+    found = []
+    for x, y, width, height in _boxes(_strips(mask, max(18, int(_BAR_TILES * focal / 30)), _BAR_TILES * focal / 2.5)):
+        if abs(height - width / _BAR_SHAPE) > max(2.0, width / 40):   # small bars are only a few pixels high
+            continue
+        depth = _BAR_TILES * focal / width
+        right = (x + width / 2 - frame_width / 2) / focal * depth
+        down = (y + height / 2 - frame_height / 2) / focal * depth
+        up = _CAMERA_UP - depth * math.sin(_PITCH) - down * math.cos(_PITCH)
+        if not _BAR_HEIGHT[0] < up < _BAR_HEIGHT[1]:
+            continue
+        text = frame[y:y + height, x:x + width].min(axis=2) > 110
+        if text.mean() < 0.05:   # the amount of pollen is written on it in white
+            continue
+        found.append((right, depth * math.cos(_PITCH) - down * math.sin(_PITCH) - _CAMERA_BACK))
+    return found
+
+
+def shade_at(balloons, x, y, radius=SHADE_RADIUS):
+    """How many balloons are over a point."""
+    return sum(math.hypot(x - bx, y - by) <= radius for bx, by in balloons)
+
+
+def best_spot(balloons, x, y, allowed):
+    """The point under the most balloons that allowed(x, y) lets the player go to, or None. The nearest of equals."""
+    spots = [((ax + bx) / 2, (ay + by) / 2) for i, (ax, ay) in enumerate(balloons) for bx, by in balloons[i:]]
+    spots = [spot for spot in spots if allowed(*spot)]
+    return max(spots, key=lambda spot: (shade_at(balloons, *spot), -math.hypot(spot[0] - x, spot[1] - y)), default=None)
+
+
+def look(runtime, frame):
+    """Update where the balloons are from a scanned frame. Runs at most every LOOK_INTERVAL."""
+    now = time.monotonic()
+    with agc.scan_lock_for(runtime):
+        history = runtime.get("_walk_history")
+        seen = runtime.get("balloons")
+        if seen and seen["history"] is history and now - seen["looked"] < LOOK_INTERVAL:
+            return
+        x, y = agc.pose_at(runtime, runtime.get("token_frame_time"))
+        shift = runtime.get("_anchor_shift", (0.0, 0.0))
+    found = [(x + right, y + forward) for right, forward in find_balloons(frame)]
+    with agc.scan_lock_for(runtime):
+        if history is not runtime.get("_walk_history"):
+            return   # that gather is over
+        old = _known(runtime, now)
+        moved = _moved(runtime, shift)
+        found = [(bx + moved[0], by + moved[1], now) for bx, by in found]
+        found += [spot for spot in old if not shade_at([new[:2] for new in found], *spot[:2], SAME_BALLOON)]
+        runtime["balloons"] = {
+            "history": history, "looked": now, "shift": runtime.get("_anchor_shift", (0.0, 0.0)), "spots": found}
+
+
+def _moved(runtime, shift):
+    """How far the sprinkler corrected the tracked position since shift."""
+    current = runtime.get("_anchor_shift", (0.0, 0.0))
+    return current[0] - shift[0], current[1] - shift[1]
+
+
+def _known(runtime, now):
+    seen = runtime.get("balloons")
+    if not seen or seen["history"] is not runtime.get("_walk_history"):
+        return []
+    dx, dy = _moved(runtime, seen["shift"])
+    return [(x + dx, y + dy, when) for x, y, when in seen["spots"] if now - when <= KEEP_SECONDS]
+
+
+def known(runtime):
+    """The points under the balloons seen lately, as tiles from where the gather started."""
+    with agc.scan_lock_for(runtime):
+        return [spot[:2] for spot in _known(runtime, time.monotonic())]
+
+
+def next_step(balloons, x, y, step_index, allowed):
+    """The next point of a circle under the most balloons, or None without balloons to go to.
+
+    Bees gather around the player, and their bubbles pop when the player walks through them, so it keeps circling."""
+    spot = best_spot(balloons, x, y, allowed)
+    if spot is None:
+        return None
+    if math.hypot(spot[0] - x, spot[1] - y) > CIRCLE_RADIUS + 1.0:
+        return spot
+    angle = 2 * math.pi * (step_index % CIRCLE_STEPS) / CIRCLE_STEPS
+    point = spot[0] + CIRCLE_RADIUS * math.cos(angle), spot[1] + CIRCLE_RADIUS * math.sin(angle)
+    return point if allowed(*point) else spot

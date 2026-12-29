@@ -1,7 +1,9 @@
 """
 Pattern: General AI and Blue AI
 Description: Uses CoreML models for token targeting and sprinkler returns.
-Best for: Blue-focused gathering where you want token chasing instead of a fixed path.
+Best for: Gathering where you want token chasing instead of a fixed path.
+Blue AI also stays under your balloons: it takes the tokens by them first, and without a token it circles under the most
+balloons, popping the bubbles it walks through.
 Width: How far from the start it goes, from close by at 1 to the whole field at 8, and the target clustering range.
 Size: Scales each movement step so the pattern still respects the GUI controls.
 
@@ -13,19 +15,21 @@ Requirements:
 - token_detection_standard.mlmodelc or token_detection_standard.onnx
 - sprinkler_detection_standard.mlmodelc or sprinkler_detection_standard.onnx
 
-- Version 2.3
+- Version 2.4
 """
 
 import heapq
 import math
 import time
 
-from modules.misc import ai_gather_common as agc
+from modules.misc import ai_gather_common as agc, balloons
 
 SPRINKLER_VIEW_DISTANCE = 5.0        # this close the sprinkler is well inside the picture
 CONTINUOUS_SCAN_INTERVAL = 0.08
 TARGET_LOCK_REACHED_DISTANCE = 0.18
 LEASH_NEAR_TOKEN_ALLOWANCE = 2.25
+AWAY_FROM_BALLOONS_RANK = 1000       # added to a token's rank, so it comes after every token by the balloons
+BALLOON_WALK_STEP = 4.0              # tiles walked toward the balloons before looking for tokens again
 
 ai = agc.AiPattern("fuzzy_ai_gather", "fuzzy_ai_gather", globals())
 IDLE_RETURN_INTERVAL = ai.number("idle_return_interval", 1.5)
@@ -37,6 +41,7 @@ SPRINKLER_ARRIVAL_THRESHOLD = ai.number("sprinkler_arrival_threshold", 0.8)
 SPRINKLER_RESCAN_ATTEMPTS = ai.whole_number("sprinkler_rescan_attempts", 3)
 SPRINKLER_RESCAN_DELAY = ai.number("sprinkler_rescan_delay", 0.3)
 SPROUT_IDLE_SQUARE = ai.flag("sprout_idle_square")
+UNDER_BALLOONS = ai.flag("gather_under_balloons")
 TOKEN_RANKS = {name: index for index, name in enumerate(ai.preferred_tokens)}
 
 size, width = agc.parse_size_and_width(size, sizeword, width)
@@ -102,6 +107,8 @@ def _scan_tokens_once(runtime):
         return detections, None
     if agc.capture_stalled(runtime):
         return _discard_stale_scan(runtime, stop_event)
+    if UNDER_BALLOONS:
+        balloons.look(runtime, full_frame)
     scoring_start = time.time()
     target = ai.best_target(runtime, detections, _find_best_token)
     scoring_elapsed = time.time() - scoring_start
@@ -156,6 +163,7 @@ def _find_best_token(runtime, detections):
     current_dist = math.hypot(current_x, current_y)
 
     labels = _token_labels(runtime)
+    over_field = balloons.known(runtime) if UNDER_BALLOONS else []
     candidates = []
     rejected = []
     def record_rejected(item):
@@ -205,6 +213,11 @@ def _find_best_token(runtime, detections):
             direction_score *= metrics["outside_leash_penalty"]
 
         score = proximity * direction_score * (math.log(ai.preferred_tokens.get(token_name, 1) + 1.0) + 1.0)
+        priority_rank = _get_priority_rank(token_name)
+        if over_field:
+            score *= 1.0 + 0.35 * min(balloons.shade_at(over_field, future_x, future_y), balloons.MAX_SHADE)
+            if not balloons.shade_at(over_field, future_x, future_y, balloons.SHADE_RADIUS + balloons.NEAR_SHADE):
+                priority_rank += AWAY_FROM_BALLOONS_RANK
         candidates.append(
             {
                 "name": token_name,
@@ -214,7 +227,7 @@ def _find_best_token(runtime, detections):
                 "future_x": future_x,
                 "future_y": future_y,
                 "score": score,
-                "priority_rank": _get_priority_rank(token_name),
+                "priority_rank": priority_rank,
                 "confidence": confidence,
             }
         )
@@ -264,6 +277,19 @@ def _execute_movement(runtime, tx, ty, update_token_time=True):
     return moved
 
 
+def _walk_under_balloons(runtime, metrics, step_index):
+    """A step toward the most balloons, or around under them. Returns whether it walked."""
+    x, y = runtime["current_x"], runtime["current_y"]
+    point = balloons.next_step(
+        balloons.known(runtime), x, y, step_index, lambda px, py: not _beyond_leash(metrics, px, py, math.inf))
+    if point is None:
+        return False
+    tx, ty = point[0] - x, point[1] - y
+    scale = min(1.0, BALLOON_WALK_STEP / max(math.hypot(tx, ty), 0.001))
+    ai.log(f"walking under balloons move=({tx * scale:.2f},{ty * scale:.2f})", min_interval=0.5, key="under_balloons")
+    return _execute_movement(runtime, tx * scale, ty * scale)
+
+
 def _execute_active_sweep(runtime):
     now = time.time()
     if now - runtime.get("last_no_target_sweep_time", 0.0) < NO_TARGET_SWEEP_INTERVAL:
@@ -274,6 +300,8 @@ def _execute_active_sweep(runtime):
     step = max(0.18, min(0.45, 0.18 + (0.05 * size)))
     sweep_index = int(runtime.get("sweep_index", 0))
     runtime["sweep_index"] = sweep_index + 1
+    if UNDER_BALLOONS and _walk_under_balloons(runtime, metrics, sweep_index):
+        return True
 
     current_x = runtime["current_x"]
     current_y = runtime["current_y"]

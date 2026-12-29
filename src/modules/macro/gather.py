@@ -7,7 +7,7 @@ from modules.logging import terminal
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
 from modules.misc.docs import guide
-from modules.misc.settings_defaults import AI_TOKEN_ORDERS, FUZZY_AI_RUNTIME_DEFAULTS
+from modules.misc.settings_defaults import AI_TOKEN_ORDERS, BLUE_AI_GATHER_PATTERN, FUZZY_AI_RUNTIME_DEFAULTS
 from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.gather_session import (
     ai_state_name, pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession,
@@ -279,6 +279,7 @@ class GatherMixin:
         }
         return {
             "pattern_hive_color": tokenOrder,
+            "pattern_gather_under_balloons": fieldSetting.get("shape") == BLUE_AI_GATHER_PATTERN,
             **{"pattern_" + key[len("fuzzy_ai_"):]: value for key, value in FUZZY_AI_RUNTIME_DEFAULTS.items()},
             "pattern_live_overlay": bool(self.setdat.get("ai_detection_overlay", False)),
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),

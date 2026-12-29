@@ -1,0 +1,167 @@
+import math
+import time
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+
+from modules.misc import ai_gather_common as agc, balloons
+from test_ai_gather_tracking import _load_fuzzy_pattern
+
+EMPTY, FILLED, GRASS = (31, 109, 14), (134, 255, 65), (70, 150, 50)
+IDS = {name: class_id for class_id, name in agc.LABELS_TOKENS.items()}
+
+
+def pixel(right, forward, up, width, height):
+    """Where the gather camera shows a point, and how far off it is."""
+    back, below = forward + balloons._CAMERA_BACK, balloons._CAMERA_UP - up
+    depth = back * math.cos(balloons._PITCH) + below * math.sin(balloons._PITCH)
+    down = below * math.cos(balloons._PITCH) - back * math.sin(balloons._PITCH)
+    focal = balloons._FOCAL * height
+    return width / 2 + right / depth * focal, height / 2 + down / depth * focal, depth
+
+
+def picture(spots, width=1920, height=1080, up=5.5, text=True, filled=0.1):
+    frame = np.full((height, width, 4), (*GRASS, 255), np.uint8)
+    for right, forward in sorted(spots, key=lambda spot: -spot[1]):
+        x, y, depth = pixel(right, forward, up, width, height)
+        w = balloons._BAR_TILES * balloons._FOCAL * height / depth
+        left, top, bar_right, bottom = (round(v) for v in (x - w / 2, y - w / 9, x + w / 2, y + w / 9))
+        cv2.rectangle(frame, (left, top), (bar_right - 1, bottom - 1), (*EMPTY, 255), -1)
+        cv2.rectangle(frame, (left, top), (round(left + w * filled), bottom - 1), (*FILLED, 255), -1)
+        if text:
+            cv2.rectangle(frame, (round(x - w / 4), round(y - w / 30)), (round(x + w / 4), round(y + w / 30)), (255,) * 4, -1)
+    return frame
+
+
+@pytest.mark.parametrize("right, forward", [(0, 0), (4, 3), (-5, 5), (3, -4)])
+def test_the_camera_agrees_with_the_token_positions(right, forward):
+    x, y, _ = pixel(right, forward, 0, 1920, 1080)
+    # relative_distance looks 15 pixels lower, where a token stands
+    assert agc.relative_distance(x, y - 15, agc.compute_homography(1920, 1080)) == pytest.approx((right, forward), abs=0.5)
+
+
+@pytest.mark.parametrize("size", [(1364, 732), (1920, 1080), (2560, 1440)])
+def test_balloons_are_found_where_they_are(size):
+    spots = [(-6, 6), (0, 1), (5, -3), (4, 9)]
+    found = sorted(balloons.find_balloons(picture(spots, *size)))
+    assert len(found) == len(spots)
+    for (x, y), spot in zip(found, sorted(spots)):
+        assert math.dist((x, y), spot) < 1.2
+
+
+@pytest.mark.parametrize("options", [{"up": 0.0}, {"text": False}])
+def test_things_of_the_same_color_are_not_balloons(options):
+    assert balloons.find_balloons(picture([(0, 1), (3, 4)], **options)) == []
+
+
+def test_the_best_spot_is_under_the_most_balloons_and_inside_the_limits():
+    spots = [(-8, 0), (4, 0), (10, 0)]
+    assert balloons.best_spot(spots, 0, 0, lambda x, y: True) == (7, 0)
+    assert balloons.best_spot(spots, 0, 0, lambda x, y: x < 5) == (1, 0)      # the nearest of equals
+    assert balloons.best_spot(spots, 0, 0, lambda x, y: False) is None
+    assert balloons.next_step([], 0, 0, 0, lambda x, y: True) is None
+
+
+def runtime_at(ns_runtime=None, x=0.0, y=0.0):
+    runtime = ns_runtime if ns_runtime is not None else {}
+    runtime.update(current_x=x, current_y=y, homography=np.eye(3), token_labels=agc.LABELS_TOKENS)
+    agc.enable_pose_tracking(runtime)
+    return runtime
+
+
+def test_a_balloon_is_remembered_briefly_and_moves_with_position_corrections(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(balloons, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    seen = [[(2.0, 1.0)]]
+    monkeypatch.setattr(balloons, "find_balloons", lambda _frame: seen[0])
+    runtime = runtime_at(x=3.0)
+    balloons.look(runtime, None)
+    assert balloons.known(runtime) == [(5.0, 1.0)]
+    runtime["_anchor_shift"] = (1.0, 0.0)
+    runtime["current_x"] = 4.0
+    assert balloons.known(runtime) == [(6.0, 1.0)]
+    clock[0] += 1
+    seen[0] = [(2.5, 1.0)]                              # the same one, drifted
+    balloons.look(runtime, None)
+    assert balloons.known(runtime) == [(6.5, 1.0)]
+    seen[0] = []
+    clock[0] += 1
+    balloons.look(runtime, None)
+    assert balloons.known(runtime) == [(6.5, 1.0)]      # covered for a moment
+    clock[0] += balloons.KEEP_SECONDS
+    assert balloons.known(runtime) == []
+
+
+def test_the_next_gather_forgets_the_balloons(monkeypatch):
+    monkeypatch.setattr(balloons, "find_balloons", lambda _frame: [(2.0, 1.0)])
+    runtime = runtime_at()
+    balloons.look(runtime, None)
+    agc.shutdown_runtime(runtime, lambda *_a, **_k: None)
+    agc.enable_pose_tracking(runtime)
+    assert balloons.known(runtime) == []
+
+
+def pattern(monkeypatch, over, blue=True, tokens=("Blue Boost", "Haste")):
+    ns, owner = _load_fuzzy_pattern(
+        monkeypatch, width=8, pattern_field_flowers=(33, 23), pattern_field_axis_aligned=True,
+        pattern_preferred_tokens=",".join(tokens), pattern_gather_under_balloons=blue)
+    runtime = runtime_at(owner._fuzzy_ai_gather_state if hasattr(owner, "_fuzzy_ai_gather_state") else {})
+    runtime["balloons"] = {"history": runtime["_walk_history"], "looked": time.monotonic(), "shift": (0.0, 0.0),
+                           "spots": [(*spot, time.monotonic()) for spot in over]}
+    return ns, runtime
+
+
+def choose(ns, runtime, *tokens):
+    boxes = {IDS[name]: spot for name, spot in tokens}
+    ns["agc"].box_offset, original = (lambda _runtime, box: box[:2]), ns["agc"].box_offset
+    try:
+        return ns["_find_best_token"](runtime, [((*spot, *spot), class_id, 0.9) for class_id, spot in boxes.items()])["name"]
+    finally:
+        ns["agc"].box_offset = original
+
+
+def test_blue_ai_takes_tokens_by_the_balloons_first_and_general_ai_does_not(monkeypatch):
+    away, by = ("Blue Boost", (-5.0, 0.0)), ("Haste", (4.0, 0.0))
+    for blue, name in ((True, "Haste"), (False, "Blue Boost")):
+        assert choose(*pattern(monkeypatch, [(6.0, 0.0)], blue=blue), away, by) == name
+    assert choose(*pattern(monkeypatch, []), away, by) == "Blue Boost"      # no balloons: its usual order
+
+
+def test_without_tokens_blue_ai_circles_under_the_balloons(monkeypatch):
+    ns, runtime = pattern(monkeypatch, [(6.0, 4.0), (7.0, 5.0)])
+    walked = []
+
+    def walk(_runtime, tx, ty, **_kw):
+        walked.append(math.hypot(tx, ty))
+        runtime["current_x"] += tx
+        runtime["current_y"] += ty
+        return True
+
+    ns["_execute_movement"] = walk
+    away = []
+    for _ in range(20):
+        runtime["last_no_target_sweep_time"] = 0.0
+        assert ns["_execute_active_sweep"](runtime)
+        away.append(math.dist((runtime["current_x"], runtime["current_y"]), (6.5, 4.5)))
+    assert max(walked) <= ns["BALLOON_WALK_STEP"] + 1e-6
+    assert max(away[5:]) < balloons.SHADE_RADIUS and min(walked[5:]) > 1.0
+
+
+def test_general_ai_ignores_the_balloons_without_tokens(monkeypatch):
+    ns, runtime = pattern(monkeypatch, [(6.0, 4.0)], blue=False)
+    moves = []
+    ns["_execute_movement"] = lambda _runtime, tx, ty, **_kw: moves.append(math.hypot(tx, ty)) or True
+    ns["_execute_active_sweep"](runtime)
+    assert moves[0] < 0.5
+
+
+def test_only_blue_ai_is_told_to_stay_under_balloons(monkeypatch):
+    from modules.macro.gather import GatherMixin
+    from modules.misc import settingsManager
+    monkeypatch.setattr(settingsManager, "loadFuzzyAITokenRankings", lambda: {})
+    macro = SimpleNamespace(setdat={})
+    told = {shape: GatherMixin.aiGatherPatternVariables(macro, "bamboo", {"shape": shape})["pattern_gather_under_balloons"]
+            for shape in ("blue_ai_gather", "fuzzy_ai_gather", "red_ai_gather", "white_ai_gather")}
+    assert [shape for shape, value in told.items() if value] == ["blue_ai_gather"]
