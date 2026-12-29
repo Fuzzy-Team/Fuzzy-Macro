@@ -68,11 +68,11 @@ function settingStartLocation(id, distanceId, fieldId, triggerFunction = savePro
   });
   const distances = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   return withSubSettings({
-    id, title: "Start Location", desc: `Direction to walk from the center of the field: <b data-start-name="${id}"></b>`,
+    id, title: "Start Location", desc: `Direction from the center of the field<b data-start-name="${id}"></b>`,
     type: { name: "dropdown", choices: "pad", data, triggerFunction, label: "Start Location" },
   }, "!center", [{
     id: distanceId, title: "Distance",
-    desc: `How far to walk that way. 10 is the edge of the field<span data-start-flowers='${JSON.stringify([id, distanceId, fieldId])}'></span>`,
+    desc: `How far from the center. 10 is the edge<b data-start-flowers='${JSON.stringify([id, distanceId, fieldId])}'></b>`,
     type: { name: "dropdown", choices: "buttons", data: distances, triggerFunction, label: "Distance" },
   }]);
 }

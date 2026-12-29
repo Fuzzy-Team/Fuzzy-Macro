@@ -1092,7 +1092,9 @@
   stroke-width: 2;
 }
 
-[data-start-name] {
+[data-start-name],
+[data-start-flowers] {
+  display: block;
   color: var(--text-main);
   font-weight: 500;
 }

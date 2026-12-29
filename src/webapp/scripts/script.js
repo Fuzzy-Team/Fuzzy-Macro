@@ -713,7 +713,7 @@ function updateStartLocations() {
   document.querySelectorAll("[data-start-flowers]").forEach((ele) => {
     const [location, distance, field] = JSON.parse(ele.dataset.startFlowers).map(value);
     const flowers = startLocationFlowers(field, location, Number(distance));
-    ele.textContent = flowers && `. Now about ${flowers} from the center`;
+    ele.textContent = flowers && `Starts ${flowers}`;
   });
 }
 
