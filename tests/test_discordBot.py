@@ -1284,6 +1284,36 @@ def test_command_reply_and_cache_match_the_save(discord_app, monkeypatch, comman
     assert discordBot.get_cached_settings()[key] == settingsManager.loadAllSettings()[key] == expected
 
 
+@pytest.mark.parametrize("task, position, expected", [
+    ("kill_mantis", 1, ["kill_mantis", "kill_spider", "kill_ladybug", "collect_wealth_clock"]),
+    ("Kill: Ladybug", 2, ["collect_wealth_clock", "kill_spider", "kill_ladybug", "kill_mantis"]),
+    ("kill_ladybug", 3, ["collect_wealth_clock", "kill_spider", "kill_mantis", "kill_ladybug"]),
+    ("kill_ladybug", 1, None),  # already there
+    ("kill_ladybug", 4, None),
+    ("kill_ladybug", 0, None),
+    ("kill_spider", 1, None),  # off, so /tasklist does not show it
+])
+def test_movetask_moves_a_task_among_the_enabled_ones(discord_app, task, position, expected):
+    before = ["kill_ladybug", "kill_spider", "collect_wealth_clock", "kill_mantis"]
+    for key, value in {"task_priority_order": before, "ladybug": True, "spider": False, "wealth_clock": True, "mantis": True}.items():
+        settingsManager.saveGeneralSetting(key, value)
+    others = [t for t in settingsManager.loadAllSettings()["task_priority_order"] if t not in before]
+    discord_app.command("movetask", task, position)
+    order = settingsManager.loadAllSettings()["task_priority_order"]
+    assert [t for t in order if t in before] == (expected or before)
+    assert [t for t in order if t not in before] == others
+
+
+def test_movetask_says_when_the_order_was_not_saved(discord_app, monkeypatch):
+    def fail(setting, value):
+        raise OSError("disk full")
+    settingsManager.saveGeneralSetting("ladybug", True)
+    monkeypatch.setattr(settingsManager, "saveGeneralSetting", fail)
+    reply = discord_app.command("movetask", "kill_ladybug", 1).send_message.await_args.args[0]
+    assert reply == "❌ Could not save the task order."
+    assert discord_app.updateGUI.value == 0
+
+
 def test_the_settings_panel_refreshes_the_app(discord_app):
     home = discord_app.command("settings").send_message.await_args.kwargs["view"]
     pages = {}
