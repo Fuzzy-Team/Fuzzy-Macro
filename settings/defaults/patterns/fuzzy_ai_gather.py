@@ -2,8 +2,8 @@
 Pattern: General AI and Blue AI
 Description: Uses CoreML models for token targeting and sprinkler returns.
 Best for: Gathering where you want token chasing instead of a fixed path.
-Blue AI also stays under your balloons: it takes the tokens by them first, and without a token it circles under the most
-balloons, popping the bubbles it walks through.
+Blue AI also stays under your balloons: it takes the tokens by them first, and without a token it pops the
+bubbles by them, the gold ones first, or circles under the most balloons.
 Width: How far from the start it goes, from close by at 1 to the whole field at 8, and the target clustering range.
 Size: Scales each movement step so the pattern still respects the GUI controls.
 
@@ -14,22 +14,23 @@ Requirements:
 - mss or Pillow
 - token_detection_standard.mlmodelc or token_detection_standard.onnx
 - sprinkler_detection_standard.mlmodelc or sprinkler_detection_standard.onnx
+- bubble_detection.mlmodelc or bubble_detection.onnx, only for the bubbles
 
-- Version 2.4
+- Version 2.5
 """
 
 import heapq
 import math
 import time
 
-from modules.misc import ai_gather_common as agc, balloons
+from modules.misc import ai_gather_common as agc, balloons, bubbles
 
 SPRINKLER_VIEW_DISTANCE = 5.0        # this close the sprinkler is well inside the picture
 CONTINUOUS_SCAN_INTERVAL = 0.08
 TARGET_LOCK_REACHED_DISTANCE = 0.18
 LEASH_NEAR_TOKEN_ALLOWANCE = 2.25
 AWAY_FROM_BALLOONS_RANK = 1000       # added to a token's rank, so it comes after every token by the balloons
-BALLOON_WALK_STEP = 4.0              # tiles walked toward the balloons before looking for tokens again
+BALLOON_WALK_STEP = 4.0              # tiles walked toward the balloons or a bubble before looking for tokens again
 
 ai = agc.AiPattern("fuzzy_ai_gather", "fuzzy_ai_gather", globals())
 IDLE_RETURN_INTERVAL = ai.number("idle_return_interval", 1.5)
@@ -109,6 +110,7 @@ def _scan_tokens_once(runtime):
         return _discard_stale_scan(runtime, stop_event)
     if UNDER_BALLOONS:
         balloons.look(runtime, full_frame)
+        bubbles.look(runtime, full_frame)
     scoring_start = time.time()
     target = ai.best_target(runtime, detections, _find_best_token)
     scoring_elapsed = time.time() - scoring_start
@@ -278,15 +280,24 @@ def _execute_movement(runtime, tx, ty, update_token_time=True):
 
 
 def _walk_under_balloons(runtime, metrics, step_index):
-    """A step toward the most balloons, or around under them. Returns whether it walked."""
+    """A step toward a bubble by the balloons, toward the most balloons, or around under them. Returns whether it walked."""
     x, y = runtime["current_x"], runtime["current_y"]
-    point = balloons.next_step(
-        balloons.known(runtime), x, y, step_index, lambda px, py: not _beyond_leash(metrics, px, py, math.inf))
+    over_field = balloons.known(runtime)
+
+    def allowed(px, py):
+        return not _beyond_leash(metrics, px, py, math.inf)
+
+    bubble = bubbles.next_bubble(runtime, over_field, x, y, allowed)
+    point = bubble or balloons.next_step(over_field, x, y, step_index, allowed)
     if point is None:
         return False
     tx, ty = point[0] - x, point[1] - y
     scale = min(1.0, BALLOON_WALK_STEP / max(math.hypot(tx, ty), 0.001))
-    ai.log(f"walking under balloons move=({tx * scale:.2f},{ty * scale:.2f})", min_interval=0.5, key="under_balloons")
+    ai.log(
+        f"walking {'to a bubble' if bubble else 'under balloons'} move=({tx * scale:.2f},{ty * scale:.2f})",
+        min_interval=0.5, key="under_balloons")
+    if bubble and scale == 1.0:
+        bubbles.pop(runtime, *bubble)
     return _execute_movement(runtime, tx * scale, ty * scale)
 
 
@@ -561,8 +572,21 @@ def _gather_cycle(runtime):
             runtime["last_token_time"] = time.time()
 
 
+def _load_bubble_model(runtime):
+    # General AI shares this runtime, so it can be ready without the model.
+    if UNDER_BALLOONS and "bubble_session" not in runtime:
+        runtime.update(bubbles.load_model(ai.name))
+
+
+def _initialise():
+    runtime = ai.initialise_token_runtime(_annotate_recording_frame)
+    _load_bubble_model(runtime)
+    return runtime
+
+
 ai.run(
-    initialise_fn=lambda: ai.initialise_token_runtime(_annotate_recording_frame),
+    initialise_fn=_initialise,
+    prepare_fn=_load_bubble_model,
     ready_message_fn=lambda: f"runtime ready token_model={ai.runtime['token_model_label']} kind={ai.runtime['token_model_kind']} input={ai.runtime['token_input']} output={ai.runtime['token_output']} confidence={ai.confidence} ignored={sorted(ai.ignored_tokens)} record={ai.record_video}",
     scan_fn=_scan_tokens_once,
     scan_interval=CONTINUOUS_SCAN_INTERVAL,

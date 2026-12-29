@@ -115,6 +115,18 @@ def find_balloons(frame):
     return found
 
 
+def spot_at_height(px, py, width, height, up):
+    """The field position, as tiles (right, forward) from the player, of what a frame shows at a pixel, if it is up tiles
+    above the field. None where the camera sees nothing at that height."""
+    focal = _FOCAL * height
+    right, down = (px - width / 2) / focal, (py - height / 2) / focal
+    fall = math.sin(_PITCH) + down * math.cos(_PITCH)
+    if fall <= 0.05:
+        return None
+    depth = (_CAMERA_UP - up) / fall
+    return right * depth, depth * math.cos(_PITCH) - down * depth * math.sin(_PITCH) - _CAMERA_BACK
+
+
 def shade_at(balloons, x, y, radius=SHADE_RADIUS):
     """How many balloons are over a point."""
     return sum(math.hypot(x - bx, y - by) <= radius for bx, by in balloons)
@@ -128,25 +140,32 @@ def best_spot(balloons, x, y, allowed):
 
 
 def look(runtime, frame):
-    """Update where the balloons are from a scanned frame. Runs at most every LOOK_INTERVAL."""
+    """Update where the balloons are from a scanned frame."""
+    remember(runtime, "balloons", lambda: find_balloons(frame), KEEP_SECONDS)
+
+
+def remember(runtime, key, find, keep_seconds):
+    """Update the spots kept under key with what find() sees, as tiles (right, forward, ...) from the player. Runs at most
+    every LOOK_INTERVAL."""
     now = time.monotonic()
     with agc.scan_lock_for(runtime):
         history = runtime.get("_walk_history")
-        seen = runtime.get("balloons")
+        seen = runtime.get(key)
         if seen and seen["history"] is history and now - seen["looked"] < LOOK_INTERVAL:
             return
         x, y = agc.pose_at(runtime, runtime.get("token_frame_time"))
         shift = runtime.get("_anchor_shift", (0.0, 0.0))
-    found = [(x + right, y + forward) for right, forward in find_balloons(frame)]
+    found = [(x + right, y + forward, *more) for right, forward, *more in find()]
     with agc.scan_lock_for(runtime):
         if history is not runtime.get("_walk_history"):
             return   # that gather is over
-        old = _known(runtime, now)
+        old = _known(runtime, now, key)
         moved = _moved(runtime, shift)
-        found = [(bx + moved[0], by + moved[1], now) for bx, by in found]
+        found = [(bx + moved[0], by + moved[1], now, *more) for bx, by, *more in found]
         found += [spot for spot in old if not shade_at([new[:2] for new in found], *spot[:2], SAME_BALLOON)]
-        runtime["balloons"] = {
-            "history": history, "looked": now, "shift": runtime.get("_anchor_shift", (0.0, 0.0)), "spots": found}
+        runtime[key] = {
+            "history": history, "looked": now, "shift": runtime.get("_anchor_shift", (0.0, 0.0)), "spots": found,
+            "keep": keep_seconds}
 
 
 def _moved(runtime, shift):
@@ -155,18 +174,18 @@ def _moved(runtime, shift):
     return current[0] - shift[0], current[1] - shift[1]
 
 
-def _known(runtime, now):
-    seen = runtime.get("balloons")
+def _known(runtime, now, key):
+    seen = runtime.get(key)
     if not seen or seen["history"] is not runtime.get("_walk_history"):
         return []
     dx, dy = _moved(runtime, seen["shift"])
-    return [(x + dx, y + dy, when) for x, y, when in seen["spots"] if now - when <= KEEP_SECONDS]
+    return [(x + dx, y + dy, when, *more) for x, y, when, *more in seen["spots"] if now - when <= seen["keep"]]
 
 
-def known(runtime):
-    """The points under the balloons seen lately, as tiles from where the gather started."""
+def known(runtime, key="balloons"):
+    """The points under the balloons seen lately, as tiles from where the gather started. Or what else key remembers."""
     with agc.scan_lock_for(runtime):
-        return [spot[:2] for spot in _known(runtime, time.monotonic())]
+        return [spot[:2] + spot[3:] for spot in _known(runtime, time.monotonic(), key)]
 
 
 def next_step(balloons, x, y, step_index, allowed):

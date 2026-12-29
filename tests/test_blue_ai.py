@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
-from modules.misc import ai_gather_common as agc, balloons
+from modules.misc import ai_gather_common as agc, balloons, bubbles
 from test_ai_gather_tracking import _load_fuzzy_pattern
 
 EMPTY, FILLED, FULL, GRASS = (31, 109, 14), (134, 255, 65), (32, 23, 232), (70, 150, 50)
@@ -117,7 +117,7 @@ def pattern(monkeypatch, over, blue=True, tokens=("Blue Boost", "Haste")):
         monkeypatch, width=8, pattern_field_flowers=(33, 23), pattern_field_axis_aligned=True,
         pattern_preferred_tokens=",".join(tokens), pattern_gather_under_balloons=blue)
     runtime = runtime_at(owner._fuzzy_ai_gather_state if hasattr(owner, "_fuzzy_ai_gather_state") else {})
-    runtime["balloons"] = {"history": runtime["_walk_history"], "looked": time.monotonic(), "shift": (0.0, 0.0),
+    runtime["balloons"] = {"history": runtime["_walk_history"], "looked": time.monotonic(), "shift": (0.0, 0.0), "keep": 3.0,
                            "spots": [(*spot, time.monotonic()) for spot in over]}
     return ns, runtime
 
@@ -174,3 +174,90 @@ def test_only_blue_ai_is_told_to_stay_under_balloons(monkeypatch):
     told = {shape: GatherMixin.aiGatherPatternVariables(macro, "bamboo", {"shape": shape})["pattern_gather_under_balloons"]
             for shape in ("blue_ai_gather", "fuzzy_ai_gather", "red_ai_gather", "white_ai_gather")}
     assert [shape for shape, value in told.items() if value] == ["blue_ai_gather"]
+
+
+def bubble_model(*spots, width=1920, height=1080):
+    """A runtime whose model finds bubbles at (right, forward, gold), in the layout of the real model's output."""
+    output = np.zeros((1, 6, 5040), np.float32)
+    for index, (right, forward, gold) in enumerate(spots):
+        x, y, depth = pixel(right, forward, 1.8, width, height)
+        size = 3.6 / depth * balloons._FOCAL * height
+        output[0, :4, index] = x * 640 / width, y * 384 / height, size * 640 / width, size * 384 / height
+        output[0, 4 + gold, index] = 0.8
+    net = SimpleNamespace(setInput=lambda _image: None, forward=lambda: output)
+    return {"bubble_session": net, "bubble_model_kind": "opencv_onnx", "bubble_output": None}
+
+
+@pytest.mark.parametrize("size", [(1364, 732), (1920, 1080), (2560, 1440)])
+def test_bubbles_are_found_where_they_are(size):
+    spots = [(-6, 6, False), (1, 1, True), (4, -3, False)]
+    found = sorted(bubbles.find_bubbles(bubble_model(*spots, width=size[0], height=size[1]), np.zeros((size[1], size[0], 4), np.uint8)))
+    assert [gold for _x, _y, gold in found] == [False, True, False]
+    for spot, (x, y, _gold) in zip(spots, found):
+        assert math.dist(spot[:2], (x, y)) < 0.1
+
+
+def walk_without_tokens(ns, runtime, steps):
+    places = []
+
+    def walk(_runtime, tx, ty, **_kw):
+        runtime["current_x"] += tx
+        runtime["current_y"] += ty
+        places.append((runtime["current_x"], runtime["current_y"]))
+        return True
+
+    ns["_execute_movement"] = walk
+    for _ in range(steps):
+        runtime["last_no_target_sweep_time"] = 0.0
+        ns["_execute_active_sweep"](runtime)
+    return places
+
+
+def put_bubbles(runtime, *spots):
+    now = time.monotonic()
+    runtime["bubbles"] = {**runtime["balloons"], "spots": [(x, y, now, gold) for x, y, gold in spots]}
+
+
+def test_blue_ai_pops_the_bubbles_by_the_balloons_gold_ones_first(monkeypatch):
+    ns, runtime = pattern(monkeypatch, [(3.0, 0.0)])
+    put_bubbles(runtime, (1.0, 0.0, False), (3.0, 3.0, True), (-9.0, 0.0, True), (3.0, 60.0, True))
+    places = walk_without_tokens(ns, runtime, 4)
+    # gold one in two steps, then the blue one. Not the one away from the balloons, nor the one outside the field
+    assert places[1] == pytest.approx((3.0, 3.0)) and places[2] == pytest.approx((1.0, 0.0))
+    # each only once, although the last look still has them, and then it circles again
+    assert math.dist(places[3], (3.0, 0.0)) == pytest.approx(balloons.CIRCLE_RADIUS)
+
+
+def test_a_popped_bubble_follows_position_corrections(monkeypatch):
+    ns, runtime = pattern(monkeypatch, [])
+    put_bubbles(runtime, (2.0, 0.0, False))
+    assert bubbles.next_bubble(runtime, [], 0, 0, lambda *_: True) == (2.0, 0.0)   # no balloons: any bubble
+    bubbles.pop(runtime, 2.0, 0.0)
+    runtime["_anchor_shift"] = (5.0, 0.0)
+    assert balloons.known(runtime, "bubbles") == [(7.0, 0.0, False)]
+    assert bubbles.next_bubble(runtime, [], 0, 0, lambda *_: True) is None
+
+
+def test_general_ai_ignores_bubbles(monkeypatch):
+    ns, runtime = pattern(monkeypatch, [(3.0, 0.0)], blue=False)
+    put_bubbles(runtime, (3.0, 0.0, True))
+    assert math.hypot(*walk_without_tokens(ns, runtime, 1)[0]) < 0.5
+    monkeypatch.setattr(bubbles, "load_model", lambda _tag: pytest.fail("General AI loaded the bubble model"))
+    ns["_load_bubble_model"]({})
+
+
+def test_blue_ai_works_without_the_bubble_model(monkeypatch, tmp_path):
+    from modules.misc import modelManager
+    monkeypatch.setattr(agc, "MODEL_DIR", tmp_path)
+    monkeypatch.setattr(modelManager, "ensure_missing_models", lambda names: {"failures": {name: "offline" for name in names}})
+    ns, runtime = pattern(monkeypatch, [(3.0, 0.0)])
+    ns["_load_bubble_model"](runtime)
+    assert runtime["bubble_session"] is None
+    bubbles.look(runtime, np.zeros((1080, 1920, 4), np.uint8))
+    assert walk_without_tokens(ns, runtime, 1)[0] != (0.0, 0.0)
+
+
+def test_a_bubble_model_that_fails_is_not_run_again(monkeypatch):
+    runtime = runtime_at({**bubble_model(), "bubble_session": SimpleNamespace(setInput=lambda _image: 1 / 0)})
+    bubbles.look(runtime, np.zeros((1080, 1920, 4), np.uint8))
+    assert runtime["bubble_session"] is None
