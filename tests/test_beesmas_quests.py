@@ -309,6 +309,18 @@ def test_only_the_beesmas_title_is_told_as_one(giver, normal, beesmas):
     assert quests.isBeesmasTitle(giver, beesmas) and quests.isBeesmasTitle(giver, beesmas[:-1])
 
 
+@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
+def test_a_beesmas_title_with_lost_spaces_is_not_the_normal_quest(monkeypatch, giver, normal, beesmas):
+    name = beesmas[len(giver) + 3:]
+    for text in (giver + "'s" + name, giver.replace(" ", "") + "'s " + name, beesmas.replace(" ", ""),
+                 giver + "' s " + name, giver + " " + name):
+        assert quests.isBeesmasTitle(giver, text), text
+        screens = [logScreen(text)]
+        assert titleRead(questReader(monkeypatch, screens), giver, screens, beesmas=False) is None, text
+        screens = [logScreen(text, normal)]
+        assert titleRead(questReader(monkeypatch, screens), giver, screens, beesmas=False) == expectedTitle(giver, normal), text
+
+
 def twoCards(normal, beesmas):
     """A macro whose card reads give these pending rows; None is a card that isn't there."""
     macro = quests.QuestMixin()
