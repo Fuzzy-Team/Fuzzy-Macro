@@ -493,7 +493,9 @@ class QuestMixin:
             self.questCards.pop(questGiver, None)
             self.findQuest(questGiver, logDetection=False)
             cards = self.questCards.get(questGiver, {})
-            if is_stopped() or cards == before or all(cards.values()):
+            # A Beesmas quest that is left alone can take a talk without changing what is read here
+            unchanged = cards == before and not self.leavesBeesmasQuests()
+            if is_stopped() or unchanged or all(cards.values()):
                 break
             before = cards
             self.keyboard.press("e")

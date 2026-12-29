@@ -487,7 +487,7 @@ def test_a_declined_hand_in_leaves_only_the_quest_that_asked(visited, normal, be
 
 
 @pytest.mark.parametrize("normal", [None, []])
-@pytest.mark.parametrize("talks", [2, 3, 99])
+@pytest.mark.parametrize("talks", [2, 3, 5, 99])
 def test_a_beesmas_quest_left_alone_that_asks_for_items_does_not_end_the_visit(visited, normal, talks):
     """It asks on every talk, and the giver's normal quest only comes up after some of them."""
     macro, _, _ = visited(["kill_2_ant"], [])
