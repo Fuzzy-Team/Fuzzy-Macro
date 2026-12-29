@@ -921,13 +921,19 @@ function planterProgress(placedTime, harvestTime) {
   return Math.max(0, Math.min(100, 100 - (100 * planterSecondsLeft(harvestTime)) / total));
 }
 
+const PLANTER_DUE_REFRESH_MS = 5000;
+let planterDueReadAt = 0;
+
 // The backend need not send new task data just because another minute elapsed.
+//runs on every button poll, but the times come from files, so they are read only every few seconds
 async function refreshPlanterCountdowns() {
   if (!homeIsVisible()) return;
   const panel = document.getElementById("planter-timers-container");
   if (!panel?.classList.contains("show") || panel.classList.contains("d-none")) return;
   const timers = panel.querySelectorAll(".time[data-harvest-time]");
   if (!timers.length) return;
+  if (Date.now() - planterDueReadAt < PLANTER_DUE_REFRESH_MS) return;
+  planterDueReadAt = Date.now();
   planterHeldSeconds = await eel.getPlanterHeldSeconds()();
   const due = await eel.getPlanterDueTimes()();
   for (const timer of timers) {

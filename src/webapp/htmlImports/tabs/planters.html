@@ -29,6 +29,19 @@
     </script>
 </div>
 
+<div id="drop-cooldowns-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="drop-cooldowns-title">
+    <div class="modal-dialog poppins-regular">
+        <h3 id="drop-cooldowns-title">Drop Cooldowns</h3>
+        <p>Enter the days left until you can get each drop again, like 12 or 12.5. Leave it at 0 if it's ready. The macro fills these in itself when it harvests one.</p>
+        <div id="drop-cooldowns-list"></div>
+        <p id="drop-cooldowns-error" class="profiles-modal-error" role="alert" hidden></p>
+        <div class="modal-actions">
+            <button type="button" class="btn-cancel" onclick="closeDropCooldowns()">Cancel</button>
+            <button type="button" class="btn-confirm" onclick="saveDropCooldowns()">Save Cooldowns</button>
+        </div>
+    </div>
+</div>
+
 <div id="import-planters-modal" class="modal-overlay">
     <div class="modal-dialog poppins-regular">
         <h3>Import Planter Settings</h3>

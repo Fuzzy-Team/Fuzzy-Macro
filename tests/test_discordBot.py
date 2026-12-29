@@ -1281,6 +1281,7 @@ def discord_app(profile, monkeypatch):
     ("quest", "polar_bear", "true"), ("collectible", "glue", "true"), ("mob", "ladybug", "true"),
     ("field", "rose", "true"), ("swapfield", "rose", "clover"), ("enablegoo", "rose"), ("disablegoo", "rose"),
     ("privateserver", "https://www.roblox.com/share?code=1&type=Server"),
+    ("backupserver", 2, "https://www.roblox.com/share?code=1&type=Server"),
 ], ids=lambda command: command[0])
 @pytest.mark.parametrize("save_fails", [False, True], ids=["saved", "failed"])
 def test_a_setting_changed_from_discord_shows_in_the_app(discord_app, monkeypatch, command, save_fails):
@@ -1294,6 +1295,22 @@ def test_a_setting_changed_from_discord_shows_in_the_app(discord_app, monkeypatc
         monkeypatch.setattr(settingsManager, "updateGatherEntries", fail)
     discord_app.command(*command)
     assert discord_app.updateGUI.value == (0 if save_fails else 1)
+
+
+def test_backup_servers_can_be_shown_set_and_cleared_privately(discord_app):
+    def reply(*args):
+        sent = discord_app.command("backupserver", *args).send_message.await_args
+        assert sent.kwargs["ephemeral"]
+        return sent.args[0]
+
+    link = "https://www.roblox.com/share?code=1&type=Server"
+    assert reply().count("Not set") == 3
+    assert link in reply(2, link)
+    assert settingsManager.loadAllSettings()["fallback_private_server_link_2"] == link
+    assert reply(2, None) == f"**Backup server 2:** {link}"
+    assert "Choose" in reply(None, "none")
+    assert "cleared" in reply(2, "None")
+    assert settingsManager.loadAllSettings()["fallback_private_server_link_2"] == ""
 
 
 @pytest.mark.parametrize("command,key,updated,confirmation", [
@@ -1325,6 +1342,36 @@ def test_command_reply_and_cache_match_the_save(discord_app, monkeypatch, comman
     assert discordBot.get_cached_settings()[key] == settingsManager.loadAllSettings()[key] == expected
 
 
+@pytest.mark.parametrize("task, position, expected", [
+    ("kill_mantis", 1, ["kill_mantis", "kill_spider", "kill_ladybug", "collect_wealth_clock"]),
+    ("Kill: Ladybug", 2, ["collect_wealth_clock", "kill_spider", "kill_ladybug", "kill_mantis"]),
+    ("kill_ladybug", 3, ["collect_wealth_clock", "kill_spider", "kill_mantis", "kill_ladybug"]),
+    ("kill_ladybug", 1, None),  # already there
+    ("kill_ladybug", 4, None),
+    ("kill_ladybug", 0, None),
+    ("kill_spider", 1, None),  # off, so /tasklist does not show it
+])
+def test_movetask_moves_a_task_among_the_enabled_ones(discord_app, task, position, expected):
+    before = ["kill_ladybug", "kill_spider", "collect_wealth_clock", "kill_mantis"]
+    for key, value in {"task_priority_order": before, "ladybug": True, "spider": False, "wealth_clock": True, "mantis": True}.items():
+        settingsManager.saveGeneralSetting(key, value)
+    others = [t for t in settingsManager.loadAllSettings()["task_priority_order"] if t not in before]
+    discord_app.command("movetask", task, position)
+    order = settingsManager.loadAllSettings()["task_priority_order"]
+    assert [t for t in order if t in before] == (expected or before)
+    assert [t for t in order if t not in before] == others
+
+
+def test_movetask_says_when_the_order_was_not_saved(discord_app, monkeypatch):
+    def fail(setting, value):
+        raise OSError("disk full")
+    settingsManager.saveGeneralSetting("ladybug", True)
+    monkeypatch.setattr(settingsManager, "saveGeneralSetting", fail)
+    reply = discord_app.command("movetask", "kill_ladybug", 1).send_message.await_args.args[0]
+    assert reply == "❌ Could not save the task order."
+    assert discord_app.updateGUI.value == 0
+
+
 def test_the_settings_panel_refreshes_the_app(discord_app):
     home = discord_app.command("settings").send_message.await_args.kwargs["view"]
     pages = {}
@@ -1341,6 +1388,168 @@ def test_the_settings_panel_refreshes_the_app(discord_app):
         discord_app.updateGUI.value = 0
         discord_app.choose(view, *choice)
         assert discord_app.updateGUI.value == 1, choice
+
+
+class AppRun:
+    """The shared run value once /start has asked for 1: each read answers with the next state
+    the app publishes, and the last one stays."""
+
+    def __init__(self, states, initial=3):
+        self.states, self.initial, self.requested = list(states), initial, None
+
+    @property
+    def value(self):
+        if self.requested is None:
+            return self.initial
+        return self.states.pop(0) if len(self.states) > 1 else self.states[0]
+
+    @value.setter
+    def value(self, state):
+        self.requested = state
+
+
+class StopRecord:
+    """The app's shared record of a stop or refused start, as the bot reads it. Without a time,
+    `at` is the app's clock when the bot asks: the real app records a reason after /start."""
+    def __init__(self, reason, at=None, waitingTool=False, signInPending=False):
+        self.reason, self._at, self.waitingTool, self.signInPending = reason, at, waitingTool, signInPending
+
+    @property
+    def at(self):
+        return time.time() if self._at is None else self._at
+
+
+def recordedStop(reason, at=None, waitingTool=False, signInPending=False):
+    return StopRecord(reason, at, waitingTool, signInPending)
+
+
+def startReply(monkeypatch, states, command_style="slash", remote_state=None, initial=3):
+    """Drive the real /start while the app publishes `states`. Returns the texts sent and, for a
+    slash command, the edit of the reply."""
+    from modules.discord_bot import discordBot
+
+    bots = []
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class=None: None)
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    monkeypatch.setattr(discordBot, "START_OUTCOME_POLL", 0.01, raising=False)
+    run = AppRun(states, initial)
+    shared = {"remote_state": remote_state} if remote_state is not None else {}  # main has no such argument
+    discordBot.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None,
+                          command_style=command_style, **shared)
+    bot = bots[0]
+    sent, edited = [], AsyncMock()
+
+    async def send_message(content=None, **kwargs):
+        sent.append(content)
+
+    if command_style == "prefix":
+        ctx = SimpleNamespace(author=SimpleNamespace(id=1), channel=SimpleNamespace(id=2), guild=None,
+                              bot=bot, message=None, send=send_message)
+        asyncio.run(bot.get_command("start").callback(ctx))
+    else:
+        interaction = SimpleNamespace(response=SimpleNamespace(send_message=send_message),
+                                      edit_original_response=edited)
+        asyncio.run(bot.tree.get_command("start").callback(interaction))
+    return SimpleNamespace(sent=sent, edited=edited)
+
+
+def test_start_edits_its_reply_once_the_macro_is_running(monkeypatch):
+    reply = startReply(monkeypatch, states=[1, 2])
+    assert reply.sent == ["Starting Macro"]
+    assert reply.edited.await_args.kwargs["embed"].description == "The macro is running."
+
+
+def test_start_edits_its_reply_with_the_apps_reason_when_the_start_is_refused(monkeypatch):
+    reason = "Tool Still Running: A tool is still finishing its current step and has not stopped yet."
+    reply = startReply(monkeypatch, states=[3], remote_state=recordedStop(reason))
+    assert reply.edited.await_args.kwargs["embed"].description == f"The macro did not start: {reason}"
+
+
+def test_a_stop_during_startup_is_not_reported_as_an_older_refusal(monkeypatch):
+    """/stop while the macro starts also ends it on the stopped state: only a reason the app
+    recorded since /start explains this start."""
+    reply = startReply(monkeypatch, states=[0, 3],
+                       remote_state=recordedStop("Missing Permission: Terminal does not have the Accessibility permission.",
+                                                 at=time.time() - 3600))
+    assert reply.edited.await_args.kwargs["embed"].description == "The macro did not start: Stopped"
+
+
+def test_start_says_the_macro_is_still_starting_when_the_window_ends(monkeypatch):
+    from modules.discord_bot import discordBot
+
+    monkeypatch.setattr(discordBot, "START_OUTCOME_SECONDS", 0.05, raising=False)
+    reply = startReply(monkeypatch, states=[1])
+    description = reply.edited.await_args.kwargs["embed"].description
+    assert "still starting" in description and "/status" in description
+
+
+@pytest.mark.parametrize("state", [0, 1, 2, 4, 6])
+def test_start_while_the_macro_is_not_stopped_keeps_its_answer(monkeypatch, state):
+    reply = startReply(monkeypatch, states=[], initial=state)
+    assert reply.sent == ["Macro is not fully stopped yet"]
+    reply.edited.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("states", "outcome"), [
+    ([1, 2], "The macro is running."),
+    ([3], "The macro did not start: Stopped"),
+])
+def test_prefix_start_sends_the_outcome_as_a_second_message(monkeypatch, states, outcome):
+    reply = startReply(monkeypatch, states, command_style="prefix")
+    assert reply.sent == ["Starting Macro", outcome]
+
+
+def statusFields(monkeypatch, run_value, remote_state):
+    from modules.discord_bot import discordBot
+
+    shared = {"remote_state": remote_state} if remote_state is not None else {}  # main has no such argument
+
+    bots = []
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class=None: None)
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    discordBot.discordBot("offline", run=SimpleNamespace(value=run_value), status=SimpleNamespace(value=""),
+                          skipTask=None, **shared)
+    send = AsyncMock()
+    asyncio.run(bots[0].tree.get_command("status").callback(SimpleNamespace(response=SimpleNamespace(send_message=send))))
+    embed = send.await_args.kwargs["embed"]
+    assert len(embed.title) <= 256 and all(len(field.value) <= 1024 for field in embed.fields)
+    return {field.name: field.value for field in embed.fields}
+
+
+def test_status_says_why_the_macro_last_stopped_and_how_long_ago(monkeypatch):
+    stoppedAt = time.time() - 120
+    reason = "Macro stopped after 6 rapid crashes. Check the error log before starting again."
+    fields = statusFields(monkeypatch, 3, recordedStop(reason, at=stoppedAt))
+    assert fields["State"] == "⏹️ Stopped"
+    assert fields["Last stop"] == f"{reason}\n<t:{int(stoppedAt)}:R>"
+    assert fields["Waiting for"] == "Nothing"
+
+
+def test_status_says_what_a_start_is_waiting_for(monkeypatch):
+    fields = statusFields(monkeypatch, 1, recordedStop("", waitingTool=True))
+    assert fields["Last stop"] == "Nothing recorded yet"
+    assert fields["Waiting for"] == "A tool still finishing its current step"
+
+
+def test_status_says_when_the_rejoin_is_waiting_for_a_sign_in(monkeypatch):
+    state = recordedStop("Stopped", signInPending=True)
+    assert statusFields(monkeypatch, 2, state)["Waiting for"] == "You to sign in to Roblox, so the rejoin can continue"
+    # the macro process can leave the flag up when it is killed: a stopped macro waits for nothing
+    assert statusFields(monkeypatch, 3, state)["Waiting for"] == "Nothing"
+
+
+def test_status_without_a_shared_record_still_answers(monkeypatch):
+    fields = statusFields(monkeypatch, 3, None)
+    assert fields["Last stop"] == "Nothing recorded yet"
+    assert fields["Waiting for"] == "Nothing"
+
+
+def test_a_long_reason_is_cut_to_discords_limits(monkeypatch):
+    state = recordedStop("x" * 5000)
+    lastStop = statusFields(monkeypatch, 3, state)["Last stop"]
+    assert lastStop.startswith("x" * 900) and len(lastStop) <= 1024
+    description = startReply(monkeypatch, states=[3], remote_state=state).edited.await_args.kwargs["embed"].description
+    assert description.startswith("The macro did not start: " + "x" * 900) and len(description) <= 4096
 
 
 @pytest.fixture

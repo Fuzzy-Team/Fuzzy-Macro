@@ -146,6 +146,29 @@ def test_the_log_carries_on_past_the_gap_between_cards(scale):
     assert quests.findLogEnd(log) == 200 * scale
 
 
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("row", range(10))
+@pytest.mark.parametrize("color", [(222, 195, 150), (247, 240, 229)])
+def test_a_few_world_pixels_in_the_gap_do_not_end_the_log(scale, row, color):
+    log = np.zeros((300 * scale, 300 * scale, 3), np.uint8)
+    for top in (0, 110):
+        log[top * scale:(top + 30) * scale] = (247, 240, 229)
+        log[(top + 30) * scale:(top + 100) * scale] = (222, 195, 150)
+    log[(100 + row) * scale, :3 * scale] = color  # snow or sky behind the see-through gap
+    assert quests.findLogEnd(log) == 210 * scale
+    assert len(quests.findTitleBars(log)) == 2
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_a_title_colored_stripe_in_the_world_is_not_a_card(scale):
+    log = np.zeros((300 * scale, 300 * scale, 3), np.uint8)
+    log[:30 * scale] = (247, 240, 229)
+    log[30 * scale:100 * scale] = (222, 195, 150)
+    log[110 * scale:, :3 * scale] = (222, 195, 150)
+    log[113 * scale, :180 * scale] = (247, 240, 229)
+    assert quests.findLogEnd(log) == 100 * scale
+
+
 def test_a_stray_world_row_above_the_log_is_not_its_start():
     log = np.zeros((300, 300, 3), np.uint8)
     log[0] = log[80:200] = (247, 240, 229)
@@ -322,6 +345,34 @@ def test_the_giver_is_talked_to_again_only_while_it_helps(monkeypatch, reads, ta
     macro.giveHandIn = lambda giver: True
     assert macro.talkUntilQuestsSettled("polar bear")
     assert presses == ["e"] * talks
+
+
+def test_only_beesmas_quests_leaves_the_normal_ones_alone(monkeypatch):
+    macro = twoCards(["kill_2_ant"], ["gather_pumpkin"])
+    assert macro.findQuest("honey bee") == ["kill_2_ant", "gather_pumpkin"]
+    macro.setdat["quest_only_beesmas"] = True  # the normal quest read before is dropped too
+    for screens in (None, [object()]):
+        assert macro.findQuest("honey bee", questScreens=screens) == ["gather_pumpkin"]
+        assert {row["title"] for row in macro.questObservations["honey bee"]} == {"polar bear's beesmas feast"}
+    assert macro.findQuest("polar bear") == ["kill_2_ant", "gather_pumpkin"]
+    monkeypatch.setattr(quests.QuestMixin, "beesmasOn", lambda self: False)
+    assert not macro.onlyBeesmasQuests("honey bee")
+
+
+def test_a_beesmas_quest_missed_on_the_way_back_is_looked_for_again(monkeypatch):
+    monkeypatch.setattr(quests, "sleep", lambda seconds: None)
+    monkeypatch.setattr(quests, "is_stopped", lambda: False)
+    macro = twoCards(None, ["gather_pumpkin"])
+    macro.setdat["quest_only_beesmas"] = True
+    readQuestCard = macro.readQuestCard
+    macro.goToQuestGiver = lambda giver, reason: True
+    macro.giveHandIn = macro.declineHandIn = lambda giver: False
+    macro.clickdialog, macro.keyboard = lambda: True, SimpleNamespace(press=lambda key: None)
+    macro.reset = lambda **kwargs: setattr(macro, "readQuestCard", lambda *args: None)
+    assert macro.getNewQuest("honey bee", False) is None
+    assert macro.questCards["honey bee"] == {}  # not known to be gone
+    macro.readQuestCard = readQuestCard
+    assert macro.findQuest("honey bee") == ["gather_pumpkin"]
 
 
 def test_beesmas_quests_are_left_alone_out_of_season(monkeypatch):

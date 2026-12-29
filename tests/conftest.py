@@ -49,6 +49,6 @@ def questState(monkeypatch):
     """What the macro sets up for its quest reads, for tests that build only that part of it. Beesmas is off."""
     quests = sys.modules.get("modules.macro.quests")
     if quests:
-        for name, value in {"questCards": {}, "questSetAside": {}, "questObservations": {}, "_last_quest_title": {},
+        for name, value in {"setdat": {}, "questCards": {}, "questSetAside": {}, "questObservations": {}, "_last_quest_title": {},
                             "beesmasOn": lambda self: False}.items():
             monkeypatch.setattr(quests.QuestMixin, name, value, raising=False)

@@ -16,7 +16,7 @@
         "Discord",
         ["discord", "icons/config/discord.svg", "Setup & Messages"],
         ["reports", "icons/config/reports.svg", "Reports"],
-        ["pings", "icons/config/pings.svg", "Pings"],
+        ["pings", "icons/config/pings.svg", "Pings & Sounds"],
         ["access", "icons/config/access.svg", "Routes & Permissions"],
         "This app",
         ["look", "icons/config/look.svg", "Appearance"],
@@ -84,6 +84,7 @@
         withSubSettings(settingTextbox("max_convert_time", "Max Convert Time", "Minutes before the macro gives up on converting", "int", 2, saveGeneralTriggerFunction), {}, [
           settingDropdown("convert_timeout_behavior", "When Time Runs Out", "Go to the next task or rejoin the game", ["Move On", "Rejoin"], saveGeneralTriggerFunction),
         ]),
+        settingSwitch("convert_exact_honey", "Exact Balloon Honey", "Show the honey made from the balloon as the full number in the Discord message, like 41,554,000,000 instead of 41.554B", saveGeneralTriggerFunction),
       ]);
 
       const configRules = splitPanel("config-rules");
@@ -372,7 +373,7 @@
         },
       ]);
 
-      const configPings = splitPanel("config-pings", { untitled: true });
+      const configPings = splitPanel("config-pings");
       buildStandardContainer(configPings, "Discord Pings", "", [
         {
           id: "discord_user_id",
@@ -397,6 +398,14 @@
         settingSwitch("ping_gummyball", "Gummyball Buff", "Ping when the 8x or 9x Gummyball buff appears", saveGeneralTriggerFunction),
         settingSwitch("ping_guiding_star", "Guiding Star", "Ping when a Guiding Star field announcement is detected", saveGeneralTriggerFunction),
         settingSwitch("ping_night", "Night Detected", "Ping when night is detected (requires Stinger Hunt)", saveGeneralTriggerFunction),
+      ]);
+
+      buildStandardContainer(configPings, "Buff Sounds", "Play a sound on this computer when a buff appears. Separate from the Discord pings.", [
+        withSubSettings(settingDropdown("buff_sound", "Gummyball Sound", "Once plays when the buff appears. Repeat plays every 10 seconds until it is gone", ["Off", "Once", "Repeat"], saveGeneralTriggerFunction), "!off", [
+          settingDropdown("buff_sound_gummyball", "Gummyball Level", "The level to play the sound for", [{ label: "8x or 9x", value: "8x" }, { label: "9x only", value: "9x" }], saveGeneralTriggerFunction),
+          settingDropdown("buff_sound_tone", "Sound", "The sound to play", ["Chime", "Beep", "Alarm"], saveGeneralTriggerFunction),
+          settingTextbox("buff_sound_volume", "Volume", "How loud the sound is, from 1% to 100%. Your computer's volume applies too", "int", 3, saveGeneralTriggerFunction),
+        ]),
       ]);
 
       const configAccess = splitPanel("config-access");
@@ -461,7 +470,7 @@
         [
           "discord_permission_profile_access_ids",
           "Profile Access",
-          "Commands: /privateserver, /swapprofile",
+          "Commands: /backupserver, /privateserver, /swapprofile",
         ],
         [
           "discord_permission_streaming_ids",

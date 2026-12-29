@@ -182,6 +182,8 @@ function planterBonusLootHTML(){
         + planterSection(`<h2>Drop ranking</h2><p id="planter-drop-hint"></p>
             <ol id="planter-drop-ranking"></ol>
             ${planterDropdownHTML("planter-drop-add", [], "addPlanterDrop(getDropdownValue(this))")}`)
+        + planterSection(planterRowHTML("drop-cooldowns-button", "Drop Cooldowns", "Tell the macro which waxes and other drops you already collected yourself, so it doesn't plant for them too early",
+            `<button type="button" id="drop-cooldowns-button" class="bar-button" onclick="openDropCooldowns()">Set</button>`))
         + planterSection(`<h2>Wax from planters</h2>${planterSheetHTML("planters", "Wax from Planters Cheat Sheet")}`)
 }
 
@@ -566,7 +568,7 @@ function renderPlanterDropRanking(){
     const names = Object.fromEntries(planterDrops.map(drop => [drop.id, drop.name]))
     planterDropOrder = planterDropOrder.filter(id => names[id])
     document.getElementById("planter-drop-hint").textContent = planterDropOrder.length
-        ? "Bonus Loot and Monthly Waxes only plant for the drops on this list, highest first."
+        ? "Bonus Loot and Monthly Waxes only plant for the drops on this list, highest first. A chain that has already started is finished before the rest."
         : "Bonus Loot and Monthly Waxes plant for every drop they cover, ordered by the nectar you need. Add drops to choose and rank them."
     const move = (i, step, name, arrow, blocked) => `<button type="button" title="Move ${name}" aria-label="Move ${names[planterDropOrder[i]]} ${name}" onclick="movePlanterDrop(${i}, ${step})" ${blocked ? "disabled" : ""}>${arrow}</button>`
     document.getElementById("planter-drop-ranking").innerHTML = planterDropOrder.map((id, i) => `<li>
@@ -631,6 +633,59 @@ async function loadPlanterDropRanking(settings, version){
     renderPlanterDropRanking()
     updatePlanterDropToggles()
     planterDropsReady = true
+}
+
+async function openDropCooldowns(){
+    const drops = await eel.getDropCooldowns()()
+    const fieldText = names => new Set(names).size === 1 && names.length > 1
+        ? `${toTitleCase(names[0])} x${names.length}` : names.map(toTitleCase).join(", ")
+    const table = (title, setting) => `<table class="planter-forecast-table drop-cooldowns-table">
+        <caption>${title}</caption>
+        <tr><th scope="col">Planter</th><th scope="col">Field</th><th scope="col">Drop</th><th scope="col">Days left</th></tr>
+        ${drops.filter(drop => drop.setting === setting).map(drop => `<tr>
+            <td>${planterName(drop.planter)}</td>
+            <td>${fieldText(drop.fields)}</td>
+            <td>${drop.drop}</td>
+            <td><input type="text" class="poppins-regular textbox" value="${drop.left}" data-drop="${drop.id}" data-days="${drop.days}" data-input-type="float" data-input-limit="6" onfocus="this.select()" onkeypress="return textboxRestriction(this, event)" aria-label="Days left on ${drop.drop} from ${fieldText(drop.fields)}"> of ${drop.days}</td>
+        </tr>`).join("")}
+    </table>`
+    document.getElementById("drop-cooldowns-list").innerHTML =
+        table("Monthly Waxes", "planter_monthly_waxes") + table("Bonus Loot", "planter_bonus_loot")
+    document.getElementById("drop-cooldowns-error").hidden = true
+    document.getElementById("drop-cooldowns-modal").style.display = "flex"
+    document.querySelector("#drop-cooldowns-list input").focus()
+}
+
+function closeDropCooldowns(){
+    document.getElementById("drop-cooldowns-modal").style.display = "none"
+}
+
+async function saveDropCooldowns(){
+    const error = document.getElementById("drop-cooldowns-error")
+    const changed = {}
+    let invalid = null
+    for (const input of document.querySelectorAll("#drop-cooldowns-list input")){
+        const days = Number(input.value)
+        const valid = days >= 0 && days <= Number(input.dataset.days)
+        input.setAttribute("aria-invalid", !valid)
+        if (!valid) invalid ||= input
+        //an untouched drop keeps its exact time, which the macro may have just changed
+        else if (input.value !== input.defaultValue) changed[input.dataset.drop] = days
+    }
+    error.hidden = true
+    if (invalid){
+        error.textContent = `Enter a number from 0 to ${invalid.dataset.days}.`
+        error.hidden = false
+        invalid.focus()
+        return
+    }
+    try{
+        if (Object.keys(changed).length) await eel.setDropCooldowns(changed)()
+        closeDropCooldowns()
+    }catch(e){
+        error.textContent = `The cooldowns weren't saved: ${e?.errorText || e}`
+        error.hidden = false
+    }
 }
 
 let planterLoadVersion = 0
@@ -797,10 +852,10 @@ async function changePreset(ele){
         return saveSetting(ele, "profile")
     }
     const saved = (await loadSettings()).auto_preset
-    const name = planterName(preset)
+    const name = escapeHtml(planterName(preset))
     const now = readPlanterNectars()
     const nectarRow = (label, order, isChanged) => `<span>${label}</span>${order.map((x, i) =>
-        `<div class="${isChanged(x, i) ? "changed" : ""}">${planterPicture(nectarIcons[x.nectar])}<b>${planterName(x.nectar)}</b><small>${x.min}%</small></div>`).join("")}`
+        `<div class="${isChanged(x, i) ? "changed" : ""}">${planterPicture(nectarIcons[x.nectar])}<b>${escapeHtml(planterName(x.nectar))}</b><small>${x.min}%</small></div>`).join("")}`
     closePresetDialog()
     document.body.insertAdjacentHTML("beforeend", `<div id="preset-modal" class="modal-overlay">
         <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="preset-title">

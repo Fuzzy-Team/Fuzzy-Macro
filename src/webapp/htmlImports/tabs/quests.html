@@ -20,10 +20,13 @@
       buildStandardContainer(questSchedulingParent, "", "", [
         settingDropdown("quest_scheduling", "Scheduling Mode", "Quest Giver Priority gathers for the first quest giver in your Home page Tasks list, then the next one.<br>Optimize Completion gathers in the field that helps the most quests first", ["Quest Giver Priority", { label: "Optimize Completion", value: "optimize quest completion" }]),
         settingDropdown("cooldown_field", "Cooldown Field", "Gather here while waiting, using the field's Gather settings", [{ label: "None - Wait at Hive", value: "none" }]),
+        settingSwitch("quest_only_beesmas", "Only Beesmas Quests", "During Beesmas, work on your quest givers' Beesmas quests and leave their normal ones alone. Polar Bear's normal quests are still done"),
       ]);
 
       const questItemsParent = splitPanel("quests-items", { docs: "using-the-macro/quests" });
       buildTaskTiles(questItemsParent, "", "Items quests may use up. Anything switched off stays yours to do, and you get a ping.", [
+        settingSwitch("quest_goo", "Goo", "Use Gumdrops for quests that ask for goo"),
+        settingSwitch("quest_feed_bees", "Feed Bees", "Feed treats and berries to your bees when a quest asks for it"),
         settingSwitch("quest_use_jelly_beans", "Jelly Beans", "Share Jelly Beans at the hub when a quest asks for it"),
         settingSwitch("quest_use_magic_beans", "Magic Beans", "Use Magic Beans while gathering when a quest asks for it"),
         settingSwitch("quest_use_field_dice", "Field Dice", "Use Field Dice while converting when a quest asks for it"),

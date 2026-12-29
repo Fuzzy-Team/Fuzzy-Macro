@@ -1,5 +1,6 @@
 import ast
 import copy
+import filecmp
 import os
 import shutil
 import json
@@ -41,6 +42,10 @@ from .settings_defaults import (
     DEFAULT_TIMINGS,
     FIELD_PATTERN_PRESETS_KEY,
 )
+
+# The same patterns as update.py's PATTERN_OVERWRITE_EXCEPTIONS. Importing that file here would load requests
+# before the app can say what is wrong with a damaged package.
+BUILT_IN_AI_PATTERNS = {"blooms_ai.py", "fuzzy_ai_gather.py", "red_ai_gather.py"}
 
 profileName = DEFAULT_CURRENT_PROFILE
 _macro_profile_store = None
@@ -279,7 +284,11 @@ def ensureUserFile(filename):
     return path
 
 def ensureDefaultPatterns():
-    """Copy shipped patterns missing from settings/patterns. Existing user files are never replaced."""
+    """Copy shipped patterns missing from settings/patterns.
+
+    The built-in AI patterns must match the modules they import, so an older copy of one is replaced,
+    as the updater does. Every other existing file is left alone.
+    """
     defaults_dir = os.path.join(getSettingsDir(), "defaults", "patterns")
     patterns_dir = getPatternsDir()
     if not os.path.isdir(defaults_dir):
@@ -288,9 +297,17 @@ def ensureDefaultPatterns():
     for filename in os.listdir(defaults_dir):
         if os.path.splitext(filename)[1].lower() not in (".py", ".ahk"):
             continue
+        source = os.path.join(defaults_dir, filename)
         target = os.path.join(patterns_dir, filename)
         if not os.path.exists(target):
-            shutil.copy2(os.path.join(defaults_dir, filename), target)
+            shutil.copy2(source, target)
+        elif filename in BUILT_IN_AI_PATTERNS and os.path.getmtime(source) > os.path.getmtime(target):
+            try:
+                if not filecmp.cmp(source, target, shallow=False):
+                    shutil.copy2(source, target + ".new") # a copy cut short must not replace the working one
+                    os.replace(target + ".new", target)
+            except OSError as e:
+                terminal.warn(f"Could not update the built-in pattern {filename}: {e}")
 
 def migrateProfilesToGeneralSettings():
     """Give each profile its own generalsettings.txt, copied from the old global one.

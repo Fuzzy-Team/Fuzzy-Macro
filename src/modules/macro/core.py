@@ -214,6 +214,7 @@ class macro(
         self.windyBeeLastAnnounced = {}
         self.gummyballLevel = None
         self.gummyballLastSeen = 0
+        self.gummyballSoundAt = None  # when its sound last played, or None before it has for this buff
         self.buffBarBoostPausedUntil = 0
         self.stickerSproutDetectedAt = 0
         self.stickerSproutLastAnnounced = 0
