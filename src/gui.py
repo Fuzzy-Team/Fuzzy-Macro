@@ -615,8 +615,6 @@ class HotbarBuffRunner:
                         continue
                     if self._stop_event.is_set() or self._paused_at is not None:
                         break # stopped or paused while reading the buff bar: press nothing and leave the timer alone
-                    if isSprinklerSlot(settingsManager.loadAllSettings(), slot):
-                        continue # the sprinkler was moved here since the settings were read
 
                     with self._lock:
                         self._waiting_buffs.discard(slot)
@@ -625,6 +623,8 @@ class HotbarBuffRunner:
                     for index in range(count):
                         if self._stop_event.is_set() or self._paused_at is not None:
                             break
+                        if isSprinklerSlot(settingsManager.loadAllSettings(), slot):
+                            break # the sprinkler was moved here since the settings were read
                         sent = []
                         send = lambda: sent.append(keyboardModule.keyboard.pagPress(str(slot), allowed=self._can_press)) or sent[0]
                         if not hotbar_limit.press(settings, slot, send) or not sent[0]:

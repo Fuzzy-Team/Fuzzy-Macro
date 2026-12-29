@@ -979,7 +979,8 @@ select:focus {
   cursor: pointer;
 }
 
-.color-swatch:focus-visible {
+.color-swatch:focus-visible,
+.custom-select .select-area:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }

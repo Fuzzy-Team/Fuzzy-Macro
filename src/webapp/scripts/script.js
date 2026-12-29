@@ -387,6 +387,8 @@ async function saveSettingValue(type, id, value) {
 
 //saves still running, so switching profiles can wait for them and they can't end up in the new profile
 let settingSaves = Promise.resolve();
+//a hotbar slot is checked, saved and matched with the other slot settings before the next one starts
+let hotbarSlotSaves = Promise.resolve();
 
 async function finishSettingSaves() {
   for (let saves; saves !== settingSaves; ) await (saves = settingSaves);
@@ -460,15 +462,21 @@ async function saveSettingNow(ele, type) {
     return false;
   }
 
-  if (typeof sprinklerSlotConflict === "function" && /_slot$|^hotbar\d_item$|^AFB_slot/.test(id)) {
-    const conflict = sprinklerSlotConflict(await loadAllSettings(), id, valueToSave);
-    if (conflict) {
-      await rejectSettingChange(id, conflict);
-      return false;
-    }
-  }
-
-  if ((type == "profile" || type == "general") && !(await saveSettingValue(type, id, valueToSave))) {
+  const saveValue = async () => (type != "profile" && type != "general") || saveSettingValue(type, id, valueToSave);
+  if (typeof syncHotbarSlots === "function" && /_slot$|^hotbar\d_(item|from_inventory)$|^AFB_(slot|dice)/.test(id)) {
+    const save = hotbarSlotSaves.then(async () => {
+      const conflict = sprinklerSlotConflict(await loadAllSettings(), id, valueToSave);
+      if (conflict) {
+        await rejectSettingChange(id, conflict);
+        return false;
+      }
+      if (!(await saveValue())) return false;
+      await syncHotbarSlots(id);
+      return true;
+    });
+    hotbarSlotSaves = save.catch(() => {});
+    if (!(await save)) return false;
+  } else if (!(await saveValue())) {
     return false;
   }
 
@@ -493,7 +501,6 @@ async function saveSettingNow(ele, type) {
       }
     });
   }
-  if (typeof syncHotbarSlots === "function") await syncHotbarSlots(id);
   return true;
 }
 
@@ -1064,6 +1071,7 @@ function dropdownClicked(event) {
     if (dropdownOpen !== optionsEle) {
       dropdownOpen = optionsEle;
       optionsEle.style.display = "block";
+      selectArea.setAttribute("aria-expanded", "true");
       const currValue = parent.children[0].children[0].dataset.value;
       if (isMultiSelectDropdown(parent)) {
         const selectedValues = normalizeDropdownMultiValue(currValue);
@@ -1093,7 +1101,7 @@ function dropdownClicked(event) {
         selectArea.style.transform = "rotate(180deg)";
       }
     } else {
-      optionsEle.style.display = "none";
+      closeAllDropdowns();
       dropdownOpen = false;
     }
     return;
@@ -1163,8 +1171,67 @@ function setDropdownValue(ele, value) {
 //if ele is undefined, close all menus
 function closeAllDropdowns(ele) {
   Array.from(document.getElementsByClassName("select-menu")).forEach((x) => {
-    if (ele !== x) x.style.display = "none";
+    if (ele === x) return;
+    x.style.display = "none";
+    const selectArea = x.parentElement.previousElementSibling;
+    selectArea.setAttribute("aria-expanded", "false");
+    selectArea.removeAttribute("aria-activedescendant");
   });
+}
+
+function highlightDropdownOption(selectArea, options, option) {
+  options.forEach((x) => x.classList.toggle("hovered", x === option));
+  if (!option) return;
+  option.parentElement.setAttribute("role", "listbox");
+  options.forEach((x, i) => {
+    x.id = `${selectArea.parentElement.id}-option-${i}`;
+    x.setAttribute("role", "option");
+    x.setAttribute("aria-selected", x.classList.contains("selected"));
+  });
+  selectArea.setAttribute("aria-activedescendant", option.id);
+  option.scrollIntoView({ block: "nearest" });
+}
+
+//arrows, Enter and Space work as they do in a native select
+function dropdownKeydown(event) {
+  const selectArea = event.target.closest?.(".select-area");
+  if (!selectArea || keybindRecording || event.ctrlKey || event.metaKey || event.altKey) return;
+  const menu = selectArea.nextElementSibling.firstElementChild;
+  const open = dropdownOpen === menu;
+  const visibleOptions = () => Array.from(menu.querySelectorAll(".option")).filter((x) => x.style.display !== "none");
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+
+  if (event.key === "Tab" || event.key === "Escape") {
+    if (!open) return;
+    if (event.key === "Escape") event.preventDefault();
+    closeAllDropdowns();
+    dropdownOpen = false;
+  } else if (step || event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    if (!open) {
+      selectArea.click();
+      const options = visibleOptions();
+      highlightDropdownOption(selectArea, options, options.find((x) => x.classList.contains("selected")) || options[0]);
+      return;
+    }
+    const options = visibleOptions();
+    const current = options.findIndex((x) => x.classList.contains("hovered"));
+    if (step) {
+      const next = current < 0 ? 0 : Math.min(options.length - 1, Math.max(0, current + step));
+      highlightDropdownOption(selectArea, options, options[next]);
+    } else {
+      (options[current] || selectArea).click();
+    }
+  }
+}
+
+//a dropdown built without a label is named after the text in front of it
+function nameDropdown(event) {
+  const selectArea = event.target.closest?.(".select-area");
+  if (!selectArea || selectArea.hasAttribute("aria-label")) return;
+  const dropdown = selectArea.parentElement;
+  const label = dropdown.closest("form")?.querySelector("label") || dropdown.previousElementSibling;
+  if (label?.textContent.trim()) selectArea.setAttribute("aria-label", label.textContent.trim());
 }
 function dropdownHover(event) {
   const option = event.target.closest?.(".option");
@@ -1184,6 +1251,8 @@ function dropdownHoverLeave(event) {
   }
 }
 document.addEventListener("click", dropdownClicked);
+document.addEventListener("keydown", dropdownKeydown);
+document.addEventListener("focusin", nameDropdown);
 document.addEventListener("mouseover", dropdownHover);
 document.addEventListener("mouseout", dropdownHoverLeave);
 

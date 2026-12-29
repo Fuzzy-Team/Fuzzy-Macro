@@ -48,8 +48,8 @@ function planterTextboxHTML(id, inputType, inputLimit, name, triggerFunction = s
     return `<input type="text" id="${id}" class="poppins-regular textbox" aria-label="${name}" data-input-type="${inputType}" data-input-limit="${inputLimit}" onkeypress="return textboxRestriction(this, event)" onchange="${triggerFunction}">`
 }
 
-function planterDropdownHTML(id, data, triggerFunction = saveProfileTriggerFunction){
-    return buildInput(id, { name: "dropdown", data, triggerFunction })
+function planterDropdownHTML(id, data, triggerFunction = saveProfileTriggerFunction, label = ""){
+    return buildInput(id, { name: "dropdown", data, triggerFunction, label })
 }
 
 function planterResetHTML(id, triggerFunction){
@@ -126,7 +126,7 @@ function planterNectarsHTML(){
     return planterSection(`<p>The macro keeps each nectar above its percentage. The first one is the most important. Drag to reorder.</p>
         <div id="auto-nectar-priority">${nectars.map((_, i) => `<div class="planter-nectar" data-nectar-index="${i}">
             <div role="button" tabindex="0" class="planter-nectar-handle" draggable="true" title="Drag to reorder, or use the arrow keys"><b>${i + 1}</b><img src="./assets/icons/${nectarIcons[nectars[i]]}.png" alt="" draggable="false"></div>
-            ${planterDropdownHTML(`auto_priority_${i}_nectar`, nectarArray, "swapPlanterNectar(this)")}
+            ${planterDropdownHTML(`auto_priority_${i}_nectar`, nectarArray, "swapPlanterNectar(this)", `Nectar ${i + 1}`)}
             <small></small>
             <div class="planter-nectar-min"><span class="long-label">Keep above</span><span class="short-label">Min</span><span>${planterTextboxHTML(`auto_priority_${i}_min`, "int", 3, `Nectar ${i + 1} minimum percent`)} %</span></div>
         </div>`).join("")}</div>
@@ -181,7 +181,7 @@ function planterBonusLootHTML(){
         + drop("auto_drops_monthly_waxes", "planter_monthly_waxes", "Monthly Waxes", "Plant the planter and field pairs that drop a Caustic or Swirled Wax when their cooldown is up. These go before the other planters and grow fully. Uses the planters and fields you allowed"))
         + planterSection(`<h2>Drop ranking</h2><p id="planter-drop-hint"></p>
             <ol id="planter-drop-ranking"></ol>
-            ${planterDropdownHTML("planter-drop-add", [], "addPlanterDrop(getDropdownValue(this))")}`)
+            ${planterDropdownHTML("planter-drop-add", [], "addPlanterDrop(getDropdownValue(this))", "Add a drop")}`)
         + planterSection(planterRowHTML("drop-cooldowns-button", "Drop Cooldowns", "Tell the macro which waxes and other drops you already collected yourself, so it doesn't plant for them too early",
             `<button type="button" id="drop-cooldowns-button" class="bar-button" onclick="openDropCooldowns()">Set</button>`))
         + planterSection(`<h2>Wax from planters</h2>${planterSheetHTML("planters", "Wax from Planters Cheat Sheet")}`)

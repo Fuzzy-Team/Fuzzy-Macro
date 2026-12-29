@@ -119,6 +119,20 @@ def test_tool_gives_way_to_a_macro_started_from_discord(monkeypatch, tmp_path):
     assert "macro started" in runner.get_status()["message"]
 
 
+def test_tool_stops_pressing_a_slot_the_sprinkler_moved_to(monkeypatch, tmp_path):
+    import gui
+
+    def moveSprinkler(runner, run, presses):
+        if len(presses) == 2:
+            settings = {**gui.settingsManager.loadAllSettings(), "sprinkler_slot": 1}
+            monkeypatch.setattr(gui.settingsManager, "loadAllSettings", lambda: settings)
+            stop = runner._stop_event.set
+            runner._stop_event.wait = lambda seconds: stop() if seconds == 1 else None  # end after this pass
+
+    _, presses = hotbarTool(monkeypatch, tmp_path, moveSprinkler)
+    assert len(presses) == 2
+
+
 def test_cooldown_starts_at_the_last_press(monkeypatch, tmp_path):
     def cut(runner, run, presses):
         if len(presses) == 2:

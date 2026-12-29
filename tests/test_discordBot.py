@@ -209,11 +209,12 @@ def test_tasklist_shows_a_gather_with_its_own_place_in_the_order(tasklist_reply)
         "fields_enabled": [True, False, True],
         "wealth_clock": True,
     }
-    assert tasklist_reply(settings).description.splitlines() == ["⏭️ 1. Gather: Rose", "• 2. Collect: Wealth Clock"]
+    assert tasklist_reply(settings).description.splitlines() == [
+        "⏭️ 1. Gather: Rose", "• 2. Collect: Wealth Clock", "• 3. Gather: Rose"]
 
     # either Rose entry may be running, and different tasks follow them
     embed = tasklist_reply(settings, current="gather_rose")
-    assert embed.description.splitlines() == ["🟢 1. Gather: Rose", "• 2. Collect: Wealth Clock"]
+    assert embed.description.splitlines() == ["🟢 1. Gather: Rose", "• 2. Collect: Wealth Clock", "🟢 3. Gather: Rose"]
     assert {field.name: field.value for field in embed.fields}["Next"] == "Unknown"
 
     # with that entry off, the field runs at its own place instead
@@ -1360,6 +1361,23 @@ def test_movetask_moves_a_task_among_the_enabled_ones(discord_app, task, positio
     order = settingsManager.loadAllSettings()["task_priority_order"]
     assert [t for t in order if t in before] == (expected or before)
     assert [t for t in order if t not in before] == others
+
+
+@pytest.mark.parametrize("task, position, expected", [
+    ("slot:2", 3, ["slot:1", "collect_wealth_clock", "gather_rose", "slot:2"]),
+    ("gather_rose", 1, ["slot:1", "gather_rose", "slot:2", "collect_wealth_clock"]),
+    ("Collect: Wealth Clock", 1, ["slot:1", "collect_wealth_clock", "slot:2", "gather_rose"]),
+    ("slot:1", 1, None),  # that gather is off
+])
+def test_movetask_keeps_every_gather_with_its_own_place(discord_app, task, position, expected):
+    before = ["slot:1", "slot:2", "collect_wealth_clock", "gather_rose"]
+    saved = {"fields": ["rose", "clover", "rose"], "fields_enabled": [True, False, True],
+             "wealth_clock": True, "task_priority_order": before}
+    for key, value in saved.items():
+        settingsManager.saveGeneralSetting(key, value)
+    discord_app.command("movetask", task, position)
+    order = settingsManager.loadAllSettings()["task_priority_order"]
+    assert [t for t in order if t in before] == (expected or before)
 
 
 def test_movetask_says_when_the_order_was_not_saved(discord_app, monkeypatch):

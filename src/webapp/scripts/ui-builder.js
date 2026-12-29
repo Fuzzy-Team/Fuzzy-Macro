@@ -175,7 +175,7 @@ function buildInput(id, type) {
         <div data-onchange="${type.triggerFunction
       }" id = ${id} class="custom-select poppins-regular" data-default="${type.default ?? ""}" data-multiple="${type.multiple ? "true" : "false"}" data-max-selections="${type.maxSelections ? type.maxSelections : 0}" style="width: ${type.length ? type.length : 10
       }rem; margin-top: 0.6rem;">
-            <div class="select-area">
+            <div class="select-area" tabindex="0" role="combobox" aria-haspopup="listbox" aria-expanded="false"${type.label ? ` aria-label="${type.label}"` : ""}>
                 <div class = "value" data-value='${defaultDataValue}'>None</div>
                 <div class = "chevron"></div>
             </div>

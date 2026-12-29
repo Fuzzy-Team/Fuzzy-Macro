@@ -1811,8 +1811,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         return _is_task_toggle_enabled(task_id, settings)
 
-    def _get_enabled_task_order(settings: Dict) -> List[str]:
-        """The tasks in the order they run. A field with entries in more than one place is in it more than once."""
+    def _get_enabled_task_order(settings: Dict) -> List[Tuple[str, str]]:
+        """The tasks in the order they run, each as its key in the saved order and its task ID.
+        A field with entries in more than one place is in it more than once, under different keys."""
         task_list_order = _get_task_list_order(settings)
         enabled_tasks = []
         for key in task_list_order:
@@ -1821,34 +1822,37 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if task_id.startswith("gather_") and not gather_entries(settings, {}, queue_key=key, order=task_list_order):
                 continue
             if _is_task_enabled(task_id, settings):
-                enabled_tasks.append(task_id)
+                enabled_tasks.append((key, task_id))
 
         macro_mode = settings.get("macro_mode", "normal")
 
         if macro_mode == "vic":
-            return ["vic_hop"]
+            return [("vic_hop", "vic_hop")]
 
         if macro_mode == "alt":
             alt_field = str(
                 settings.get("alt_mode_field")
                 or settings.get("tad_alt_default_field", "pine tree")
             ).replace(" ", "_")
-            return [f"gather_{alt_field}"]
+            return [(f"gather_{alt_field}", f"gather_{alt_field}")]
 
-        if macro_mode == "field" and not enabled_tasks:
+        if enabled_tasks:
+            return list(dict.fromkeys(enabled_tasks))
+
+        if macro_mode == "field":
             fields = settings.get("fields", [])
             fields_enabled = settings.get("fields_enabled", [])
             for i, field_name in enumerate(fields):
                 if i < len(fields_enabled) and fields_enabled[i]:
                     enabled_tasks.append(f"gather_{field_name.replace(' ', '_')}")
 
-        if macro_mode == "quest" and not enabled_tasks:
+        if macro_mode == "quest":
             for quest_key, _ in QUEST_SETTINGS:
                 if quest_key.endswith("_quest") and settings.get(quest_key, False):
                     quest_name = quest_key.replace("_quest", "")
                     enabled_tasks.append(f"quest_{quest_name}")
 
-        if macro_mode == "bug" and not enabled_tasks:
+        if macro_mode == "bug":
             for mob_key, _ in MOB_SETTINGS:
                 if settings.get(mob_key, False):
                     enabled_tasks.append(f"kill_{mob_key}")
@@ -1856,7 +1860,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 enabled_tasks.append("ant_challenge")
             if settings.get("stinger_hunt", False):
                 enabled_tasks.append("stinger_hunt")
-        return enabled_tasks
+        return [(task_id, task_id) for task_id in dict.fromkeys(enabled_tasks)]
 
     def _normalize_current_task_to_priority_task(current_task: str, settings: Dict, queue_order: List[str]) -> Optional[str]:
         if not current_task:
@@ -2870,23 +2874,22 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         try:
             settings = get_cached_settings()
             queue_order = [gather_task_id(key, settings) for key in _get_task_list_order(settings)]
-            run_order = _get_enabled_task_order(settings)
-            enabled_tasks = list(dict.fromkeys(run_order))
+            enabled_tasks = [task_id for _, task_id in _get_enabled_task_order(settings)]
 
             current_task_raw = status.value if hasattr(status, 'value') and status.value else ""
             current_task_id = _normalize_current_task_to_priority_task(current_task_raw, settings, queue_order)
 
-            next_task_id = None
-            if enabled_tasks:
-                if current_task_id in enabled_tasks:
-                    # The status doesn't say which of a field's entries is running, so if different
-                    # tasks follow them, the next one isn't known.
-                    following = {after for task_id, after in zip(run_order, run_order[1:] + run_order[:1])
-                                 if task_id == current_task_id}
-                    next_task_id = following.pop() if len(following) == 1 else None
-                elif str(current_task_raw).strip().lower() in ("", "none"):
-                    # Phase statuses (travelling/converting/rejoining/waiting) have no next task.
-                    next_task_id = enabled_tasks[0]
+            upcoming = [] # where the next task is in the list
+            if current_task_id in enabled_tasks:
+                # The status doesn't say which of a field's entries is running, so if different
+                # tasks follow them, the next one isn't known.
+                following = [(i + 1) % len(enabled_tasks) for i, task_id in enumerate(enabled_tasks) if task_id == current_task_id]
+                if len({enabled_tasks[i] for i in following}) == 1:
+                    upcoming = following
+            elif enabled_tasks and str(current_task_raw).strip().lower() in ("", "none"):
+                # Phase statuses (travelling/converting/rejoining/waiting) have no next task.
+                upcoming = [0]
+            next_task_id = enabled_tasks[upcoming[0]] if upcoming else None
 
             macro_mode = settings.get("macro_mode", "normal")
             mode_label = dict(MACRO_MODE_OPTIONS).get(macro_mode, macro_mode)
@@ -2904,13 +2907,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
             task_lines = []
             for i, task_id in enumerate(enabled_tasks, start=1):
-                marker = "•"
-                if task_id == current_task_id and task_id == next_task_id:
-                    marker = "🟢⏭️"
-                elif task_id == current_task_id:
-                    marker = "🟢"
-                elif task_id == next_task_id:
-                    marker = "⏭️"
+                marker = ("🟢" if task_id == current_task_id else "") + ("⏭️" if i - 1 in upcoming else "") or "•"
                 task_lines.append(f"{marker} {i}. {_format_task_name(task_id)}")
 
             embed = discord.Embed(
@@ -2930,8 +2927,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     async def movable_task_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for the tasks /tasklist shows"""
-        names = [(task_id, _format_task_name(task_id)) for task_id in _get_enabled_task_order(get_cached_settings())]
-        return [app_commands.Choice(name=name, value=task_id) for task_id, name in names if current.lower() in name.lower()][:25]
+        tasks = _get_enabled_task_order(get_cached_settings())
+        ids = [task_id for _, task_id in tasks]
+        # a field with entries in more than one place is told apart by its number in /tasklist
+        names = [(key, _format_task_name(task_id) + (f" (number {i})" if ids.count(task_id) > 1 else ""))
+                 for i, (key, task_id) in enumerate(tasks, start=1)]
+        return [app_commands.Choice(name=name, value=key) for key, name in names if current.lower() in name.lower()][:25]
 
     @bot.tree.command(name="movetask", description="Move an enabled task to another place in the task list")
     @requires_discord_permission("configuration")
@@ -2942,25 +2943,29 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         clear_settings_cache()
         settings = get_cached_settings()
         order = list(settings.get("task_priority_order", []) or [])
-        shown = [task_id for task_id in _get_enabled_task_order(settings) if task_id in order]
+        tasks = {key: task_id for key, task_id in _get_enabled_task_order(settings) if key in order}
+        shown = list(tasks)
         wanted = task.strip().lower().replace(": ", "_").replace(" ", "_")
-        if wanted not in shown:
+        if wanted not in tasks:
+            # a field's name means its first entry when none is left under the field itself
+            wanted = next((key for key, task_id in tasks.items() if task_id == wanted), None)
+        if wanted is None:
             await interaction.response.send_message("❌ That task is not in the task list. The tasklist command shows the enabled tasks.")
             return
         if not 1 <= position <= len(shown):
             await interaction.response.send_message(f"❌ Position must be from 1 to {len(shown)}.")
             return
         # Tasks that are off keep their places: only the slots of the enabled ones are filled again.
-        slots = [i for i, task_id in enumerate(order) if task_id in shown]
+        slots = [i for i, key in enumerate(order) if key in tasks and key not in order[:i]]
         shown.remove(wanted)
         shown.insert(position - 1, wanted)
-        for slot, task_id in zip(slots, shown):
-            order[slot] = task_id
+        for slot, key in zip(slots, shown):
+            order[slot] = key
         success, _ = update_setting("task_priority_order", order)
         if success:
             _refresh_app()
         await interaction.response.send_message(
-            f"✅ Moved {_format_task_name(wanted)} to number {position}" if success else "❌ Could not save the task order.")
+            f"✅ Moved {_format_task_name(tasks[wanted])} to number {position}" if success else "❌ Could not save the task order.")
 
     @bot.tree.command(name="nectar", description="Show current nectar percentages")
     @requires_discord_permission("observation")

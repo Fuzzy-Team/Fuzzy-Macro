@@ -53,7 +53,7 @@ function buildActivityTimers(id) {
         <div class="activity-timer" data-activity="${value}">
             <span>${label}</span>
             <input type="text" class="poppins-regular textbox" data-input-type="float" data-input-limit="0" aria-label="${label} interval" placeholder="Use Every" onkeypress="return textboxRestriction(this, event)" onchange="${save}">
-            ${buildInput(`${id}_${value}_format`, { name: "dropdown", data: ["Secs", "Mins"], triggerFunction: save, length: 6 })}
+            ${buildInput(`${id}_${value}_format`, { name: "dropdown", data: ["Secs", "Mins"], triggerFunction: save, length: 6, label: `${label} unit` })}
         </div>`).join("")}
     </div>`
 }
@@ -143,7 +143,8 @@ function hotbarSlotChanges(settings, changedId) {
     if (!link || !isHotbarLinkActive(link, next)) return []
     const slot = Number(next[changedId])
     point(link, slot)
-    clearOthers(link.item, slot)
+    //0 looks for the item on the hotbar before the inventory, so it can stay where it is
+    if (slot) clearOthers(link.item, slot)
     if (link.item === sprinklerItem) releasePlanters(slot)
     if (slot && held(slot) !== link.item) {
         set("profile", `hotbar${slot}_item`, link.item)
@@ -174,12 +175,17 @@ function timersSkipSlot(slot) {
 
 //why a setting can't be saved because it would put something else in the sprinkler's slot, or ""
 function sprinklerSlotConflict(settings, id, value) {
-    const itemSlot = id.match(/^hotbar(\d)_item$/)
+    const hotbar = id.match(/^hotbar(\d)_(item|from_inventory)$/)
     const namesSlot = id === "sprouts_magic_bean_slot" || /^planter_hotbar_.+_slot$/.test(id)
         || hotbarSlotLinks.some((link) => link.item !== sprinklerItem && id in link.settings)
-    if (!itemSlot && !namesSlot) return ""
-    if (itemSlot && (value === sprinklerItem || settings[`hotbar${itemSlot[1]}_from_inventory`])) return ""
-    const slot = Number(itemSlot ? itemSlot[1] : value)
+    if (!hotbar && !namesSlot) return ""
+    if (hotbar) {
+        const picksItem = hotbar[2] === "item"
+        const item = String(picksItem ? value : settings[`hotbar${hotbar[1]}_item`] ?? "none")
+        const fromInventory = picksItem ? settings[`hotbar${hotbar[1]}_from_inventory`] : value
+        if (item === sprinklerItem || (fromInventory && item !== "other") || (!picksItem && item === "none")) return ""
+    }
+    const slot = Number(hotbar ? hotbar[1] : value)
     if (slot !== Number(settings.sprinkler_slot)) return ""
     return `slot ${slot} is your Sprinkler Slot. Move the sprinkler to another slot first.`
 }
@@ -193,23 +199,23 @@ function warnSprinklerOverlap(settings) {
     if (names.length) alert(`Your sprinkler is now in slot ${slot}, but ${names.join(" and ")} still ${names.length > 1 ? "say" : "says"} ${slot} too. Change ${names.length > 1 ? "them" : "it"} to the right slot.`)
 }
 
-let hotbarSlotSync = Promise.resolve()
-
-//called after every save, one at a time so two quick changes can't read each other's half-saved slots
-function syncHotbarSlots(id) {
+//called after every save. saveSettingNow runs these one at a time, so two quick changes can't read each other's
+//half-saved slots
+async function syncHotbarSlots(id) {
     const linked = /^hotbar\d_(item|from_inventory)$/.test(id) || id === "AFB_dice" || hotbarSlotLinks.some((x) => id in x.settings)
     if (!linked) return
-    hotbarSlotSync = hotbarSlotSync.then(async () => {
-        const saved = {}
+    try {
         const settings = await loadAllSettings()
+        const saved = { [id]: settings[id] }
         for (const [type, key, value] of hotbarSlotChanges(settings, id)) {
             if (!(await saveSettingValue(type, key, value))) break
             saved[key] = value
         }
         loadInputs(saved)
         if (id === "sprinkler_slot" || "sprinkler_slot" in saved) warnSprinklerOverlap({ ...settings, ...saved })
-    }).catch((error) => console.error("Could not match the hotbar slots", error))
-    return hotbarSlotSync
+    } catch (error) {
+        console.error("Could not match the hotbar slots", error)
+    }
 }
 
 //a slot without an item saved shows the item a slot setting already puts there, such as the default goo slot.
