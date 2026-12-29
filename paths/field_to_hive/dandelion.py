@@ -1,18 +1,15 @@
-self.keyboard.walk("a",1, False)
-self.keyboard.keyDown("s")
-self.keyboard.keyDown("d")
-time.sleep(10)
-self.keyboard.keyUp("s")
-self.keyboard.keyUp("d")
-self.keyboard.walk("d",2.5, False)
-self.keyboard.keyDown("w")
-time.sleep(7)
-for _ in range(10):
-    self.keyboard.press("space")
-    time.sleep(1)
-self.keyboard.keyUp("w")
+# dandelion to the ramp side of the hive row. Starts at the center of the field facing the hive (after faceDirection south), ends facing the same way.
+# A gather can end anywhere on the field, so line up on the right part of the fence first, then back off to the way between the white stand and the bee shop.
+self.keyboard.tileWalk("d", 9)
+self.keyboard.tileWalk("w", 25)
+self.keyboard.tileWalk("s", 9)
+# behind the stand until the Sunflower fence stops the walk, so the next steps start from the same place
+self.keyboard.tileWalk("d", 30)
+# past the shop to the hives, left of the brown board
+self.keyboard.tileWalk("a", 1.5)
+self.keyboard.tileWalk("w", 45)
 self.keyboard.walk("s",0.35)
-self.keyboard.walk("d",2, False)
+self.keyboard.walk("d",3, False)
 self.keyboard.walk("w",0.8)
 self.keyboard.multiWalk(["s","a"], 0.9)
 self.keyboard.walk("d",0.25)
