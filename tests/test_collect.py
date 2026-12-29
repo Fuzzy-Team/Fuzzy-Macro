@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
 import cv2
@@ -9,6 +10,18 @@ from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateTransparentImage
 
 SRC = Path(__file__).parents[1] / "src"
+
+
+@pytest.mark.parametrize("enabled, got_pass", [(False, False), (True, False), (True, True)])
+def test_ant_challenge_respects_free_dispenser_setting(monkeypatch, enabled, got_pass):
+    monkeypatch.setattr(collectibles.time, "sleep", lambda _: None)
+    macro = MagicMock(setdat={"ant_pass_dispenser": enabled}, questCollectBackoff={})
+    macro.getTextBesideE.side_effect = ["Need 1 Ant Pass", "" if got_pass else "Need 1 Ant Pass"]
+    macro.isBesideE.return_value = False
+    collectibles.CollectiblesMixin.antChallenge(macro)
+    assert macro.collect.call_args_list == ([call("ant_pass_dispenser")] if enabled else [])
+    assert ("ant_challenge" in macro.questCollectBackoff) is not got_pass
+    macro.keyboard.press.assert_not_called()
 
 
 @pytest.mark.parametrize("objective, prompt, maxed", [
@@ -165,3 +178,141 @@ def test_sticker_stack_only_runs_out_of_tickets_when_it_used_one(monkeypatch, st
 
     assert collectibles.CollectiblesMixin.claimStickerStack(host) is stickerFound
     assert saved == ({} if stickerFound else {"sticker_stack": False})
+
+
+def _walker(monkeypatch):
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    macro = MagicMock()
+    macro.unreachedDispenser = None
+    macro.collectCooldowns = dict.fromkeys(["coconut_dispenser", "treat_dispenser"], 4 * 60 * 60)
+
+    def visit(objective="coconut_dispenser", arrives=False):
+        """Run one visit and return (trips, resets between them)."""
+        macro.reset_mock()
+        macro.isBesideE.return_value = "use dispenser" if arrives else False
+        collectibles.CollectiblesMixin.collect(macro, objective)
+        return macro.runPath.call_args_list.count(((f"collect/{objective}",), {"fileMustExist": False})), macro.reset.call_count
+
+    return macro, visit
+
+
+def test_a_backed_off_dispenser_gets_one_try_until_it_is_reached(monkeypatch):
+    macro, visit = _walker(monkeypatch)
+    assert visit() == (3, 2)
+    assert visit("treat_dispenser", arrives=True) == (1, 0)  # reaching another dispenser proves nothing about this one
+    for _ in range(2):
+        assert visit() == (1, 0)
+        macro.saveTiming.assert_called_once_with("coconut_dispenser", remaining=60 * 60)
+    assert visit(arrives=True) == (1, 0)
+    assert macro.unreachedDispenser is None
+    assert visit() == (3, 2)
+
+
+def test_other_dispensers_keep_three_tries(monkeypatch):
+    macro, visit = _walker(monkeypatch)
+    visit()
+    for _ in range(2):
+        assert visit("treat_dispenser") == (3, 2)
+    assert macro.unreachedDispenser == "coconut_dispenser"
+
+
+@pytest.mark.parametrize("objective, cooldown, wait", [
+    ("treat_dispenser", 60 * 60, 30 * 60),
+    ("treat_dispenser", 10 * 60, 10 * 60),
+    ("honeystorm", 4 * 60 * 60, 30 * 60),
+    ("buy_ant_pass", 0, None),
+])
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_collect_that_was_not_reached_is_left_for_a_while(monkeypatch, objective, cooldown, wait, stopped):
+    macro, visit = _walker(monkeypatch)
+    macro.collectBackedOff = None
+    macro.collectCooldowns[objective] = cooldown
+    macro.leaveUnreached = lambda name: collectibles.CollectiblesMixin.leaveUnreached(macro, name)
+    if stopped:
+        macro.logger.webhook.side_effect = lambda _title, text, *_a, **_k: (
+            monkeypatch.setattr(collectibles, "is_stopped", lambda: True) if "Failed to reach" in text else None)
+    visit(objective)
+    if wait and not stopped:
+        macro.saveTiming.assert_called_once_with(objective, remaining=wait)
+        assert macro.collectBackedOff == objective  # the retry rules count it as a failure
+        assert macro.logger.webhook.call_args.args[1].endswith(f"for {wait // 60} minutes")
+    else:
+        macro.saveTiming.assert_not_called()
+        assert macro.collectBackedOff is None
+
+
+def test_an_unreached_sticker_stack_is_left_for_half_an_hour(monkeypatch):
+    macro, _visit = _walker(monkeypatch)
+    macro.stickerStackRetryAt = 0
+    monkeypatch.setattr(collectibles.time, "time", lambda: 1000)
+    collectibles.CollectiblesMixin.leaveUnreached(macro, "sticker_stack")
+    assert macro.stickerStackRetryAt == 1000 + 30 * 60
+    assert not collectibles.CollectiblesMixin.hasStickerStackRespawned(macro)
+    macro.saveTiming.assert_not_called()  # the buff length was not read, so its cooldown is left alone
+
+
+def test_an_unreached_sticker_printer_is_left_for_half_an_hour(monkeypatch):
+    macro, _visit = _walker(monkeypatch)
+    macro.collectCooldowns = {"sticker_printer": 60 * 60}
+    macro.isBesideE.return_value = None
+    macro.leaveUnreached = lambda objective: collectibles.CollectiblesMixin.leaveUnreached(macro, objective)
+    collectibles.CollectiblesMixin.collectStickerPrinter(macro)
+    macro.saveTiming.assert_called_once_with("sticker_printer", remaining=30 * 60)
+    assert macro.collectBackedOff == "sticker_printer"
+
+
+def test_a_summoned_honey_storm_clears_an_earlier_miss(monkeypatch):
+    macro, _visit = _walker(monkeypatch)
+    monkeypatch.setattr(collectibles.time, "sleep", lambda _seconds: None)
+    macro.setdat = {}
+    macro.collectBackedOff = "honeystorm"
+    macro.isBesideE.return_value = "summon honey storm"
+    collectibles.CollectiblesMixin.collect(macro, "honeystorm")
+    macro.saveTiming.assert_called_once_with("honeystorm")
+    assert macro.collectBackedOff is None
+
+
+def test_a_stop_during_the_one_try_saves_no_wait(monkeypatch):
+    macro, visit = _walker(monkeypatch)
+    visit()
+    macro.runPath.side_effect = lambda *_a, **_k: monkeypatch.setattr(collectibles, "is_stopped", lambda: True)
+    assert visit() == (1, 0)
+    macro.saveTiming.assert_not_called()
+
+
+def test_a_failed_wreath_does_not_give_the_dispenser_three_tries_again(monkeypatch):
+    macro, visit = _walker(monkeypatch)
+    macro.collectCooldowns["wreath"] = 30 * 60
+    visit()
+    visit("wreath")
+    assert macro.collectBackedOff == "wreath"
+    assert visit() == (1, 0)
+
+
+@pytest.mark.parametrize("quest, stopAfter, waits", [(False, None, True), (True, None, False), (False, 3, False)],
+                         ids=["used-up", "quest-item", "stopped"])
+def test_a_missing_wind_shrine_offering_waits_before_the_next_trip(monkeypatch, quest, stopAfter, waits):
+    """It saved no time, so every pass went back to the shrine for an item that had run out."""
+    macro = MagicMock(collectBackedOff=None, questItemShort={}, collectCooldowns={"wind_shrine": 3600})
+    macro.getTiming.return_value = 0
+    macro.setdat = {"wind_shrine_item": "field_dice", "wind_shrine_quantity": 1}
+    macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, mh=1080, multi=1, yOffset=0)
+    macro.pendingQuestObjectives.return_value = [{"id": "row", "action": "donate_5_treat"}] if quest else []
+    macro.questItemsLeft.return_value = 5
+    macro.convertCyrillic = lambda text: text
+    macro.adjustImage.side_effect = FileNotFoundError
+    seen = []  # one entry for each item looked at in the list
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: stopAfter is not None and len(seen) >= stopAfter)
+    monkeypatch.setattr(collectibles.sys, "platform", "darwin")
+    monkeypatch.setattr(collectibles, "mouse", MagicMock())
+    monkeypatch.setattr(collectibles, "time", SimpleNamespace(time=lambda: 100_000.0, sleep=lambda seconds: None))
+    monkeypatch.setattr(collectibles, "mssScreenshot", MagicMock())
+    monkeypatch.setattr(collectibles, "locateImageOnScreen", lambda *a, **k: None)
+    monkeypatch.setattr(collectibles, "locateTransparentImageOnScreen", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(collectibles.ocr, "ocrRead", lambda *a, **k: seen.append(1) or [(None, ("Royal Jelly", 0.99))])
+
+    assert collectibles.CollectiblesMixin.collectWindShrine(macro, "inspect the wind shrine") is None
+    assert macro.saveTiming.call_args_list == ([call("wind_shrine", remaining=30 * 60)] if waits else [])
+    assert macro.collectBackedOff == ("wind_shrine" if waits else None)
+    assert list(macro.questItemShort) == (["row"] if quest else [])
+    assert stopAfter is None or (len(seen) == stopAfter and not macro.logger.webhook.called)

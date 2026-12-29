@@ -7,6 +7,7 @@ import time
 import requests
 from PIL import Image, ImageDraw
 
+from modules.logging import terminal
 from modules.screen.screenshot import mssScreenshot
 from modules.logging.log import resolve_bot_route, resolve_route, resolve_webhook_route
 
@@ -27,11 +28,16 @@ class LiveGatherReport:
             self.route, self.route_category, self.route_kind = resolve_route(route_settings or {}, route_category, "")
             if not self.route:
                 self.route, self.route_category, self.route_kind = resolve_webhook_route(route_settings or {}, route_category, webhook_url)
+            if not self.route:
+                # the saved Channel ID is where the logger sends a message with no route of its own
+                self.route, self.route_category, self.route_kind = resolve_bot_route(
+                    route_settings or {}, route_category, (route_settings or {}).get("_default_channel_id", "")
+                )
         else:
             self.route, self.route_category, self.route_kind = resolve_webhook_route(route_settings or {}, route_category, webhook_url)
         self.webhook_url = self.route if self.route_kind == "webhook" else ""
         self.channel_id = self.route if self.route_kind == "bot" else ""
-        self.bot_token = bot_token or ""
+        self.bot_token = str(bot_token or "").strip()
         self.ping_user_id = ping_user_id
         self.roblox_window = roblox_window
         self.interval = max(10, min(20, int(interval or 15)))
@@ -81,7 +87,7 @@ class LiveGatherReport:
                 self._publish_current(field, gather_time_limit, get_elapsed_seconds(), activity)
             except Exception as e:
                 # Connection errors embed the webhook URL (and its token) in their text.
-                print(f"Live Gather Report Error: {e if isinstance(e, requests.HTTPError) or not isinstance(e, requests.RequestException) else type(e).__name__}")
+                terminal.warn(f"Live Gather Report Error: {e if isinstance(e, requests.HTTPError) or not isinstance(e, requests.RequestException) else type(e).__name__}")
 
             if self.stop_event.wait(self.interval):
                 break

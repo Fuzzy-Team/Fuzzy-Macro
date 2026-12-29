@@ -1,11 +1,12 @@
 import sys
-import traceback
 import cv2
 import numpy as np
 import modules.controls.mouse as mouse
+import modules.controls.sleep as sleepModule
 import modules.misc.settingsManager as settingsManager
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time
 from modules.hive_acquisition import confirm_claim, DetectionAfterWalkError
+from modules.logging import terminal
 from modules.macro.game_data import resetKernel, resetLower1, resetLower2, resetUpper1, resetUpper2
 from modules.misc.imageManipulation import pillowToCv2
 from modules.screen.imageSearch import locateImageOnScreen
@@ -25,13 +26,15 @@ def formatHoney(n):
     return str(n)
 
 
-def convertReport(duration, limit, startHoney=0, endHoney=0):
+def convertReport(duration, limit, startHoney=0, endHoney=0, exact=False):
     """The title and lines of the webhook after converting. limit: the convert limit in minutes when
-    that ended it, or None. startHoney and endHoney are 0 when the balloon's honey is not known."""
+    that ended it, or None. startHoney and endHoney are 0 when the balloon's honey is not known.
+    exact: write the balloon's honey out in full instead of as 41.554B."""
     title = f"Stopped converting at the {limit} min limit" if limit is not None else "Finished converting"
     lines = []
     if startHoney and endHoney >= startHoney:
-        lines.append(f"Honey made from the balloon: {formatHoney(endHoney - startHoney)}")
+        made = endHoney - startHoney
+        lines.append(f"Honey made from the balloon: {f'{made:,}' if exact else formatHoney(made)}")
         lines.append(f"Your honey went from {startHoney:,} to {endHoney:,}")
         if limit is not None:
             lines.append("The balloon isn't finished. The number on it is the honey still left in it.")
@@ -87,7 +90,12 @@ def _restore_reset_state_on_interrupt(func):
     return wrapper
 
 
+RESETS_WITHOUT_HIVE_LIMIT = 3 #resets in a row that don't end at the player's hive before the macro rejoins
+
+
 class HiveMixin:
+    #None on a server joined without claiming a hive, where missing it is expected
+    resetsWithoutHive = 0
     conversions = 0 #finished conversions, for the "after converting" task rule
     lastResetTime = 0 #when the character last reset, which empties the backpack without making honey
     startHoneyUnchecked = False #True from reading the session's starting honey until the hive is reached
@@ -95,6 +103,10 @@ class HiveMixin:
     def isBalloonEveryDue(self):
         conv_setting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
         return conv_setting == "every" and self.hasRespawned("convert_balloon", int(self.setdat.get("convert_balloon_every", 30))*60)
+
+    def noteHiveSeen(self):
+        if self.resetsWithoutHive is not None:
+            self.resetsWithoutHive = 0
 
     def convert(self, bypass = False, forced_convert_balloon=None):
         return bool(self._tryConvert(bypass, forced_convert_balloon))
@@ -109,10 +121,12 @@ class HiveMixin:
             except InterruptRequested:
                 raise
             except Exception:
-                print(f"Could not check the starting honey: {traceback.format_exc()}")
+                terminal.exception("Could not check the starting honey")
         if not bypass and not self.isBesideEImage("makehoney"):
             self.alreadyConverted = False
             return None
+        if not bypass:
+            self.noteHiveSeen()
         # Pressing E adds honey, so a check that failed can't be repeated after it
         self.startHoneyUnchecked = False
         for _ in range(3):  #must always be an odd number
@@ -174,7 +188,8 @@ class HiveMixin:
             balloonStartHoney = 0
             inactiveHoneyChecks = 0
 
-            if self.enableNightDetection:
+            watchNight = self.enableNightDetection or self.stingerHuntOn()
+            if watchNight:
                 self.keyboard.press(",")
         
             while True:
@@ -208,7 +223,7 @@ class HiveMixin:
                             if liveGatherReport:
                                 liveGatherReport.stop()
                                 liveGatherReport = None
-                            if self.enableNightDetection:
+                            if watchNight:
                                 self.keyboard.press(".")
                             self.converting = False
                             try:
@@ -225,12 +240,7 @@ class HiveMixin:
 
                 self.useInventoryTimers()
 
-                if (
-                    self.vicFields
-                    and self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "boost")
-                    and self.night
-                    and self.setdat["stinger_hunt"]
-                ):
+                if self.stingerHuntDue():
                     self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
                     if liveGatherReport:
                         liveGatherReport.stop()
@@ -315,7 +325,7 @@ class HiveMixin:
 
                 if self.setdat["Auto_Field_Boost"] and not self.AFBLIMIT and not self.afb:
                     #glitter is not up, but dice is
-                    if self.hasAFBRespawned("AFB_dice_cd", self.setdat["AFB_rebuff"]*60) and not self.AFBglitter and not self.failed:
+                    if self.AFBDiceReady() and not self.AFBglitter and not self.failed:
                         self.cAFBDice = True
                         self.logger.webhook("Rebuffing","AFB", "brown")
                         time.sleep(1)
@@ -323,7 +333,7 @@ class HiveMixin:
                         self.cAFBDice = False
                         self.logger.webhook("", "Still converting", "brown")
                     #glitter is up, g
-                    elif self.setdat["AFB_glitter"] and self.hasAFBRespawned("AFB_glitter_cd", self.setdat["AFB_rebuff"]*60+30) and self.AFBglitter and not self.failed and not self.afb: #if used dice before
+                    elif self.AFBGlitterReady(30) and self.AFBglitter and not self.failed and not self.afb: #if used dice before
                         self.clear_task_status()
                         self.cAFBglitter = True
                         self.logger.webhook("Converting: interrupted","AFB", "orange")
@@ -361,7 +371,7 @@ class HiveMixin:
                 # The buff bar keeps the Balloon Blessing the balloon converted with.
                 balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
             title, lines = convertReport(self.convertSecsToMinsAndSecs(time.time()-st), max_convert_time if timedOut else None,
-                                         balloonStartHoney, endHoney)
+                                         balloonStartHoney, endHoney, self.setdat.get("convert_exact_honey", False))
             try:
                 if float(balloonBlessing) > 0:
                     lines.append(f"Balloon Blessing x{balloonBlessing}")
@@ -373,7 +383,7 @@ class HiveMixin:
                 self.logger.webhook("", f'Waiting for an additional {wait} seconds', "light green")
             time.sleep(wait)
 
-            if self.enableNightDetection:
+            if watchNight:
                 self.keyboard.press(".")
             self.converting = False
             if not timedOut:
@@ -400,6 +410,9 @@ class HiveMixin:
 
         if is_stopped():
             return _finish_reset(False)
+        #a route can reset from inside its walk
+        if sleepModule.walkCheck:
+            sleepModule.walkCheck.cancel()
         self.closeQuestMenu()
         self.alreadyConverted = False
         self.keyboard.releaseMovement()
@@ -418,12 +431,10 @@ class HiveMixin:
             self.canDetectNight = False
             st = time.time()
             closeImg = self.adjustImage("./images/menu", "close") #sticker printer
-            print(f"adjusted sticker printer image: {time.time()-st}")
             if locateImageOnScreen(closeImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(100), self.robloxWindow.mw/4, self.robloxWindow.mh/3.5, 0.7, prescreen=True):
                 if is_stopped():
                     return _finish_reset(False)
                 self.keyboard.press("e")
-            print(f"check sticker printer popup: {time.time()-st}")
             
             mmImg = self.adjustImage("./images/menu", "mmopen") #memory match
             if locateImageOnScreen(mmImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/4), self.robloxWindow.mw/4, self.robloxWindow.mh/3.5, 0.8, prescreen=True):
@@ -433,15 +444,12 @@ class HiveMixin:
                 # solving it with the wrong reward list. The reset keys below use ESC too.
                 self.keyboard.press("esc")
                 time.sleep(0.3)
-            print(f"checked memory match popup: {time.time()-st}")
 
             blenderImg = self.adjustImage("./images/menu", "blenderclose") #blender
             if locateImageOnScreen(blenderImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/5), self.robloxWindow.mw/7, self.robloxWindow.mh/4, 0.8, prescreen=True):
                 self.closeBlenderGUI()
-            print(f"checked blender popup: {time.time()-st}")
             
             self.clickdialog(mustFindDialog=True)
-            print(f"checked dialog: {time.time()-st}")
 
             # Keep old and yes/no are searched in a middle-lower band, 35% to 80% of window height.
             # keepOldCheck() is untouched; its other callers still search the full height.
@@ -461,7 +469,6 @@ class HiveMixin:
                 mouse.click()
 
             self.clickNo() #yes/no popup
-            print(f"checked yes/no popup: {time.time()-st}")
 
             stickerBookImg = self.adjustImage("./images/menu", "stickerbookclose") #sticker book
             x = self.robloxWindow.mx+250
@@ -477,7 +484,8 @@ class HiveMixin:
                 mouse.moveBy(1,3)
                 time.sleep(0.1)
                 mouse.click()
-            print(f"checked sticker book popup: {time.time()-st}")
+
+            popupSeconds = time.time() - st
 
             # ensure movement is released immediately before pressing reset keys
             if is_stopped():
@@ -515,7 +523,8 @@ class HiveMixin:
             else:
                 time.sleep(8-3)
 
-            print(f"respawn complete: {time.time()-st}")
+            terminal.info(f"Reset: checked for open menus in {terminal.duration(popupSeconds)}"
+                          f"{'' if healthBar else ', empty health bar not seen'}")
             self.keyboard.releaseMovement()
 
             if is_stopped():
@@ -545,6 +554,7 @@ class HiveMixin:
                     return _finish_reset(False)
                 self.keyboard.press("o")
             if atHive:
+                self.noteHiveSeen()
                 self.cannonFromHive = True
                 result = True
                 if convert:
@@ -556,7 +566,12 @@ class HiveMixin:
             else:
                 self.keyboard.walk("w", 5)
                 result = True
-                if convert:
+                #the game can move the player to another server with no disconnect message, where no hive is theirs
+                if self.resetsWithoutHive is not None:
+                    self.resetsWithoutHive += 1
+                lastChance = (self.resetsWithoutHive or 0) >= RESETS_WITHOUT_HIVE_LIMIT
+                #before rejoining, walk to the hive even when not converting, in case only the respawn pad was missed
+                if convert or lastChance:
                     if is_stopped():
                         return _finish_reset(False)
                     self.cannonFromHive = True
@@ -570,7 +585,23 @@ class HiveMixin:
                     self.walkHiveSlots(dir, abs(self.setdat["hive_number"]-3))
                     if is_stopped():
                         return _finish_reset(False)
-                    result = bool(self.convert(forced_convert_balloon=forced_convert_balloon))
+                    if convert:
+                        result = bool(self.convert(forced_convert_balloon=forced_convert_balloon))
+                    #one failed image check isn't enough to rejoin
+                    if not convert or (lastChance and self.resetsWithoutHive):
+                        for _ in range(3):
+                            time.sleep(0.4)
+                            if self.isMakeHoneyPrompt():
+                                self.noteHiveSeen()
+                                if convert:
+                                    result = bool(self.convert(bypass=True, forced_convert_balloon=forced_convert_balloon))
+                                break
+                    #convert() and the prompt check clear the count when the hive is there
+                    if lastChance and self.resetsWithoutHive and not is_stopped():
+                        self.resetsWithoutHive = 0
+                        result = bool(self.rejoin(
+                            rejoinMsg=f"No hive after {RESETS_WITHOUT_HIVE_LIMIT} resets, rejoining to claim one",
+                            forced_convert_balloon=forced_convert_balloon))
                 else:
                     self.keyboard.walk("s", 0.15)
                     self.cannonFromHive = False
@@ -592,7 +623,7 @@ class HiveMixin:
             mask = cv2.erode(mask, resetKernel)
             #get contours. If contours exist, direction is correct
             contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            print(f"spin {i+1}")
+            terminal.debug(f"Looking for the hive, camera turn {i+1}")
             if contours:
                 return True
             #failed to detect, spin
@@ -660,7 +691,7 @@ class HiveMixin:
                     time.sleep(0.2)
             if not promptVisible and not stopped:
                 stopped = self._hiveAcquisitionControlStatus() == "stopped"
-            print(f"Step back after claim: Make Honey prompt visible={promptVisible} (stopped={stopped})")
+            terminal.debug(f"Step back after claim: Make Honey prompt visible={promptVisible} (stopped={stopped})")
             if not promptVisible and not stopped:
                 self.walkStuds("s", 4)
 
@@ -1183,6 +1214,7 @@ class HiveMixin:
             self.logger.webhook("", "Could not find Make Honey while rechecking hive slot", "orange", "screen")
             return False
 
+        self.noteHiveSeen()
         self.setdat["hive_number"] = hiveNumber
         settingsManager.saveGeneralSetting("hive_number", hiveNumber)
         self.cannonFromHive = True

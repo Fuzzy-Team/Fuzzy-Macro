@@ -15,6 +15,9 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'fields': ['pine tree', 'sunflower', 'dandelion', 'pine tree', 'sunflower'],
  # each gather-list entry's own field settings, by index. Filled from the field settings when an entry is added
  'fields_settings': [],
+ # the settings each entry had in the other fields it was set to, by index and then field name.
+ # {} marks a field whose settings were edited and are still in fields_settings
+ 'fields_remembered': [],
  'wealth_clock': False,
  'honey_dispenser': False,
  'blueberry_dispenser': False,
@@ -35,6 +38,9 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'honey_bee_quest_gather_interrupt': False,
  'bucko_bee_quest_gather_interrupt': False,
  'riley_bee_quest_gather_interrupt': False,
+ 'quest_only_beesmas': False,
+ 'quest_goo': True,
+ 'quest_feed_bees': True,
  'quest_use_jelly_beans': False,
  'quest_use_magic_beans': False,
  'quest_use_field_dice': False,
@@ -43,7 +49,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'quest_donate_wind_shrine': False,
  'quest_give_items': False,
  'quest_play_memory_match': False,
- 'quest_hunt_vicious': False,
+ 'quest_stinger_hunt': True,
  'quest_blender_item': 'none',
  'panda_bear_quest_gather_interrupt': False,
  'science_bear_quest_gather_interrupt': False,
@@ -85,6 +91,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'ladybug_fields': ['strawberry', 'mushroom', 'clover'],
  'rhinobeetle_fields': ['clover', 'blue flower', 'bamboo', 'pineapple'],
  'mantis_fields': ['pineapple', 'pine tree'],
+ 'bug_run_ai_loot': True,
  'ladybug_loot': True,
  'ladybug_min_kill_interval': 0,
  'rhinobeetle_loot': True,
@@ -169,6 +176,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'pine_tap_duration_mult': 1.0,
  'tad_alt_sync_enabled': False,
  'tad_alt_1_enabled': False,
+ 'alt_material_webhook_id': '',
  'tad_alt_1_webhook': '',
  'tad_alt_2_enabled': False,
  'tad_alt_2_webhook': '',
@@ -330,12 +338,12 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'auto_degradation_weight': 1.0,
  'auto_upkeep_nectars': 5,
  'auto_preset': 'blue',
- 'auto_priority_0_nectar': 'comforting',
- 'auto_priority_1_nectar': 'motivating',
+ 'auto_priority_0_nectar': 'motivating',
+ 'auto_priority_1_nectar': 'comforting',
  'auto_priority_2_nectar': 'satisfying',
  'auto_priority_3_nectar': 'refreshing',
  'auto_priority_4_nectar': 'invigorating',
- 'auto_priority_0_min': 70,
+ 'auto_priority_0_min': 80,
  'auto_priority_1_min': 80,
  'auto_priority_2_min': 80,
  'auto_priority_3_min': 80,
@@ -512,11 +520,14 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'sprinkler_slot': 1,
  'movespeed': 29,
  'sprinkler_type': 'saturator',
- 'spread_sprinklers': True,
- 'sprinkler_spacing': 0,
+ 'buff_sound': 'off',
+ 'buff_sound_gummyball': '8x',
+ 'buff_sound_tone': 'chime',
+ 'buff_sound_volume': 50,
  'use_sprinkler_model_for_drift_compensation': True,
  'blooms_ai_model': 'Standard',
  'convert_wait': 5,
+ 'convert_exact_honey': False,
  'private_server_link': '',
  'hive_hub_private_server': False,
  'fallback_private_server_link_1': '',
@@ -531,6 +542,7 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'inactive_honey_reset': True,
  'inactive_honey_timeout': 30,
  'full_bag_timeout': 0,
+ 'blocked_walk_check': False,
  'pause_when_unfocused': False,
  'pause_when_unfocused_limit': 10,
  'cannon_hive_resync_attempts': 0,
@@ -618,6 +630,7 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'start_keybind': 'F1',
  'stop_keybind': 'F3',
  'pause_keybind': 'F2',
+ 'alt_material_keybind': '',
  'hotbar_buff_start_keybind': 'F4',
  'autoclicker_keybind': '',
  'auto_gifted_basic_bee_start_keybind': '',
@@ -625,9 +638,6 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'server_hop_keep_hopping': False,
  'server_hop_limit': 10,
  'server_hop_stop_at_night': False,
- 'vic_hop_per_night': 0,
- 'vic_hop_minutes_per_server': 10,
- 'vic_hop_loss_backoff_secs': 60,
  'ignore_petal_quests': False,
  # values below match the fallbacks the macro already used for these settings
  'max_cannon_attempts': 3,
@@ -688,10 +698,14 @@ for _slot in range(1, 8):
         f"hotbar{_slot}_buff_conditions": [],
         f"hotbar{_slot}_activity_timers": {},
         f"hotbar{_slot}_from_inventory": False,
+        f"hotbar{_slot}_daily_limit": 0,
+        f"hotbar_buff_tool_slot{_slot}_item": "none",
         f"hotbar_buff_tool_slot{_slot}_enabled": False,
         f"hotbar_buff_tool_slot{_slot}_use_every_value": 30,
         f"hotbar_buff_tool_slot{_slot}_use_every_format": "secs",
         f"hotbar_buff_tool_slot{_slot}_delay": 0,
+        f"hotbar_buff_tool_slot{_slot}_presses": 2,
+        f"hotbar_buff_tool_slot{_slot}_gap_ms": 400,
         f"hotbar_buff_tool_slot{_slot}_buff_conditions": [],
     })
 
@@ -760,6 +774,8 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
         ('pine_dupe_detection', 'Pixel'),
         ('sprinkler_offset_x', 0),
         ('sprinkler_offset_y', 0),
+        ('spread_sprinklers', True),
+        ('sprinkler_spacing', 0),
         ('alignment', 0),
         ('repetitions', 1),
         ('camera_tilt', 0),
@@ -914,8 +930,16 @@ DEFAULT_AI_PATTERN_PRESETS = {
 }
 
 
+def hotbar_slot_for(settings, item):
+    """The hotbar slot (1-7) the user set this item in on the Hotbar tab, or 0 if there is none."""
+    for slot in range(1, 8):
+        if settings.get(f"hotbar{slot}_item") == str(item).lower() and not settings.get(f"hotbar{slot}_from_inventory"):
+            return slot
+    return 0
+
+
 def glitter_slot(settings, key="glitter_slot"):
-    """Glitter's hotbar slot (1-7), or 0 to find Glitter in the inventory."""
+    """Glitter's hotbar slot (1-7), or 0 for the hotbar slot Glitter is set in, else the inventory."""
     try:
         slot = int(settings.get(key, 1))
     except (TypeError, ValueError):

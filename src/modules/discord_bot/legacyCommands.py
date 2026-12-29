@@ -8,6 +8,10 @@ that needs buttons or forms replies with a note instead.
 
 Newer installs can opt into the same prefix commands with the Command Style setting; the
 bot then also clears its old slash commands from Discord.
+
+One question needs an answer, not just a note: the Auto Gifted Basic Bee tool's keep-or-reroll
+question. In prefix mode discordBot.py posts it as text and takes the answer from the
+"fuzz!bee keep <n>" / "fuzz!bee reroll <n>" command instead of buttons.
 """
 import inspect
 import types
@@ -15,6 +19,7 @@ from typing import Optional
 
 import discord
 from discord.ext import commands
+from modules.logging import terminal
 
 IS_LEGACY = int(discord.__version__.split(".")[0]) < 2
 PREFIX = "fuzz!"
@@ -293,4 +298,4 @@ def attach(bot):
         if isinstance(error, (commands.MissingRequiredArgument, commands.BadArgument, commands.TooManyArguments)):
             await ctx.send(f"❌ Usage: {ctx.command.usage}")
             return
-        print(f"Discord command error: {error}")
+        terminal.warn(f"Discord command error: {error}")

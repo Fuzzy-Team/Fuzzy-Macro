@@ -12,6 +12,7 @@ import threading
 import time
 from datetime import datetime
 
+from modules.logging import terminal
 from modules.misc import settingsManager
 from modules.reports.buffs import (BUFF_LABELS, BUFF_RENDER_CONFIG, DEFAULT_UPTIME_BUFFS, expandUptimeBuffDataKeys,
                                    normalizeUptimeBuffSelection, uptimeChartMax)
@@ -25,6 +26,9 @@ BUFF_NAMES = {key: BUFF_LABELS[key] for key in ("jb_share", "reindeerfetch", "pi
 UPTIME_STEP = 6
 HONEY_STEP = 60
 CACHE_SECONDS = 2
+# A gather this short with a full bag went home early; one this long had time to fill the bag.
+OVERFILL_SECONDS = 6 * 60
+UNDERFILL_SECONDS = 8 * 60
 
 _lock = threading.Lock()
 _report = None
@@ -50,7 +54,7 @@ def _loadSettings():
     try:
         return settingsManager.loadAllSettings()
     except Exception as error:
-        print(f"Interactive report could not load settings: {error}")
+        terminal.warn(f"Interactive report could not load settings: {error}")
         return {}
 
 
@@ -168,6 +172,37 @@ def _buffGrid(selection, valuesByKey, gather, endTime, step, floor):
     return {"t0": t0 + drop * step, "step": step, "gather": gatherPadded, "rows": rows}
 
 
+def _fillHint(backpack, buffs):
+    """A line saying the bag usually fills too fast or stays too empty, or None. The hourly report guide shows both:
+    a full bag that ends gathers early, and long gathers that never reach 60% before the Pop Star at the end."""
+    gathers, start = [], None
+    for index, gathering in enumerate(buffs["gather"] + [None]):
+        at = buffs["t0"] + index * buffs["step"]
+        if gathering and start is None:
+            start = at
+        elif not gathering and start is not None:
+            # the first and last samples can cut a gather short, so its real length isn't known
+            if start > buffs["t0"] and gathering is not None:
+                gathers.append((start, at))
+            start = None
+
+    readings = [(backpack["t0"] + index * backpack["step"], value) for index, value in enumerate(backpack["values"])]
+    judged = over = under = 0
+    for start, end in gathers:
+        ending = [value for at, value in readings if end - 60 <= at <= end + 60]
+        before = [value for at, value in readings if start <= at <= end - 90]
+        if end - start < 120 or not ending or not before:
+            continue
+        judged += 1
+        over += end - start < OVERFILL_SECONDS and max(ending) >= 90
+        under += end - start >= UNDERFILL_SECONDS and 0 < max(before) < 50  # 0 is a bag that couldn't be read
+    if judged >= 3 and over >= judged * 2 / 3:
+        return f"Likely overfilling: the bag was full in under {OVERFILL_SECONDS // 60} minutes in {over} of {judged} gathers"
+    if judged >= 3 and under >= judged * 2 / 3:
+        return f"Likely underfilling: the bag was still under 50% near the end of {under} of {judged} gathers"
+    return None
+
+
 def _hourly(report, savedAt, selection):
     stats = report.hourlyReportStats
     hourStart = datetime.fromtimestamp(savedAt).replace(minute=0, second=0, microsecond=0).timestamp()
@@ -177,13 +212,15 @@ def _hourly(report, savedAt, selection):
     rawHoney = stats.get("honey_per_min") or []
     startHoney = _number(stats.get("start_honey", 0))
     honey, spent = _honeySeries(rawHoney, next((v for v in rawHoney if v), 0) or startHoney)
-    honeyValues, honeyT0 = _tail(honey, minuteEnd, HONEY_STEP)
+    # the list can start with the last reading of the hour before, a minute early, so its gain is counted
+    honeyValues, honeyT0 = _tail(honey, minuteEnd + HONEY_STEP, HONEY_STEP)
+    honeyT0 -= HONEY_STEP
     backpack, backpackT0 = _tail(stats.get("backpack_per_min") or [], minuteEnd, HONEY_STEP)
 
     lastSlot = min(599, int(elapsed // UPTIME_STEP))
     uptime = report.uptimeBuffsValues or {}
     gather = (report.buffGatherIntervals or [])[:lastSlot + 1]
-    floor = min([t for t, v in ((honeyT0, honeyValues), (backpackT0, backpack)) if v] or [0])
+    floor = max(0, min([t for t, v in ((honeyT0, honeyValues), (backpackT0, backpack)) if v] or [0]))
     buffs = _buffGrid(selection, lambda k: (uptime.get(k) or [])[:lastSlot + 1], gather,
                       lastSlot * UPTIME_STEP, UPTIME_STEP, floor=floor)
 
@@ -211,7 +248,8 @@ def _session(report, savedAt, selection):
     origin = startTime or (savedAt - duration)
 
     honeyValues, honeyT0 = _tail(honey, duration, HONEY_STEP)
-    backpack, backpackT0 = _tail(stats.get("backpack_per_min") or [], duration, HONEY_STEP)
+    # Read at the start of a minute, so the last reading stays put while the report is saved again within it
+    backpack, backpackT0 = _tail(stats.get("backpack_per_min") or [], savedAt // 60 * 60 - origin, HONEY_STEP)
 
     stride = max(1, int(report.sessionUptimeStride or 1))
     sessionUptime = report.sessionUptimeBuffsValues or {}
@@ -220,7 +258,9 @@ def _session(report, savedAt, selection):
     if not gather or not any(sessionUptime.values()):
         # older saves have no session history, so the last hour stands in for it
         uptime, gather, stride = report.uptimeBuffsValues or {}, list(report.buffGatherIntervals or []), 1
-    buffs = _buffGrid(selection, lambda k: uptime.get(k) or [], gather, duration, UPTIME_STEP * stride, floor=0)
+    # A long session keeps one sample in every few, so the last one kept can be older than the save
+    unkept = (_number(getattr(report, "sessionUptimeSampleCount", 0)) - 1) % stride * UPTIME_STEP
+    buffs = _buffGrid(selection, lambda k: uptime.get(k) or [], gather, max(0, duration - unkept), UPTIME_STEP * stride, floor=0)
 
     earned = max(0, honeyValues[-1] - startHoney) if honeyValues and startHoney else 0
     return {
@@ -236,6 +276,7 @@ def _finish(kind, data, session):
     """Add the figures both reports share."""
     data["kind"] = kind
     data["title"] = "Hourly Report" if kind == "hourly" else "Session Report"
+    data["fillHint"] = _fillHint(data["backpack"], data["buffs"])
     data["sessionHoney"] = session["earned"]
     data["sessionTime"] = session["duration"]
     data["startHoney"] = session["startHoney"]
@@ -279,10 +320,8 @@ def buildReportPayload(setdat=None):
                     "session": _finish("session", session, session),
                 }
                 payload["hasData"] = bool(report.hourlyReportStats.get("honey_per_min") or session["honey"]["total"])
-            except Exception as error:
-                import traceback
-                traceback.print_exc()
-                print(f"Interactive report could not read the saved data: {error}")
+            except Exception:
+                terminal.exception("Interactive report could not read the saved data")
         _cache = (time.monotonic(), payload)
         return payload
 
@@ -369,15 +408,15 @@ def archiveSession(report, setdat=None):
         entry["end"] = savedAt
         _saveEntry("session", entry)
     except Exception as error:
-        print(f"Could not save the session to the report history: {error}")
+        terminal.warn(f"Could not save the session to the report history: {error}")
 
 
-def archiveHour(report, setdat=None):
-    """Keep the hour that just ended; call at the top of the hour before the hourly stats reset."""
+def archiveHour(report, setdat=None, hourStart=None):
+    """Keep the hour that just ended, or the one from hourStart; call before the hourly stats reset."""
     try:
         setdat = setdat if isinstance(setdat, dict) else _loadSettings()
         selection = _selectionFor(setdat)
-        hourEnd = datetime.fromtimestamp(time.time()).replace(minute=0, second=0, microsecond=0).timestamp()
+        hourEnd = hourStart + 3600 if hourStart else datetime.fromtimestamp(time.time()).replace(minute=0, second=0, microsecond=0).timestamp()
         hourly = _hourly(report, hourEnd - 1, selection)
         if len(hourly["honey"]["total"]) < 2:
             return
@@ -385,7 +424,7 @@ def archiveHour(report, setdat=None):
         entry["end"] = hourEnd
         _saveEntry("hourly", entry)
     except Exception as error:
-        print(f"Could not save the hour to the report history: {error}")
+        terminal.warn(f"Could not save the hour to the report history: {error}")
 
 
 def listHistory():

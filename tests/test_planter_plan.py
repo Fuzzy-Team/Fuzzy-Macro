@@ -206,6 +206,7 @@ def test_an_interval_forecast_keeps_its_estimate_when_time_is_held(clock):
     ("8:30pm, 9 am", [(9, 0), (20, 30)]),
     ("12:00 AM, 12pm", [(0, 0), (12, 0)]),
     ("8 p.m.", [(20, 0)]),
+    ("8  pm", [(20, 0)]),
     ("20.30.", [(20, 30)]),
     ("8pm-10pm", [(20, 0), (22, 0)]),
     ("13pm, 0am, 8, 1.5, 8 amber", []),
@@ -299,6 +300,40 @@ def test_every_rankable_drop_names_a_real_cooldown():
     known = {row[2] for row in loot.WAXES + loot.SINGLES + loot.SEQUENCES + loot.REPEATS}
     for _, keys in loot.DROPS.values():
         assert keys and set(keys) <= known
+
+
+def test_days_left_keep_a_drop_from_being_planted(tmp_path, monkeypatch):
+    loot = planter_bonus_loot
+    monkeypatch.setattr(settingsManager, "getUserDataDir", lambda: str(tmp_path))
+    now = time.time()
+    monkeypatch.setattr(loot, "time", SimpleNamespace(time=lambda: now))
+    setdat = {"planter_bonus_loot": True, "planter_monthly_waxes": True, "auto_field_stump": True}
+
+    def picks():
+        return set(loot.choosePicks(setdat, ["petal", "candy"], ["strawberry"], 9, {}, lambda field: 0)[0])
+
+    wax, glue = ("petal", "dandelion"), ("candy", "stump")
+    assert picks() >= {wax}
+    loot.saveState({"candy_glue_counter": 1})
+    assert glue in picks()
+    loot.setDropCooldowns({"petal_caustic": 12.5, "candy_glue_datetime": 3})
+    assert not picks() & {wax, glue}
+    left = {row["id"]: row["left"] for row in loot.dropCooldowns() if row["left"]}
+    assert left == {"petal_caustic": 12.5, "candy_glue_datetime": 3}
+
+    now += 12.5 * 86400
+    assert picks() >= {wax}
+    loot.setDropCooldowns({"petal_caustic": 12.5})
+    loot.setDropCooldowns({"petal_caustic": 0})
+    assert wax in picks()
+
+
+@pytest.mark.parametrize("days", [-1, 31.5, float("nan")])
+def test_days_left_outside_the_cooldown_save_nothing(tmp_path, monkeypatch, days):
+    monkeypatch.setattr(settingsManager, "getUserDataDir", lambda: str(tmp_path))
+    with pytest.raises(ValueError):
+        planter_bonus_loot.setDropCooldowns({"petal_swirl": 5, "petal_caustic": days})
+    assert not any(row["left"] for row in planter_bonus_loot.dropCooldowns())
 
 
 def test_nectar_read_looks_again_for_a_missed_icon(monkeypatch):

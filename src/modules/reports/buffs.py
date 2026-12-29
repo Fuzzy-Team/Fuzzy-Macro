@@ -1,6 +1,7 @@
 """Read buff stacks and nectar levels from the screen, plus the buff lists reports track."""
 import ast
 import hashlib
+import re
 from collections import OrderedDict
 from threading import Lock
 import sys
@@ -8,6 +9,7 @@ import cv2
 import numpy as np
 import time
 from PIL import Image, ImageOps
+from modules.logging import terminal
 from modules.misc import appManager
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateTransparentImage
@@ -157,6 +159,10 @@ COLOUR_MATCHED_BUFFS = ("tabby_love", "blessing")
 
 # Buff tiles are 38px wide at 1x and sit side by side from the left edge of the buff bar.
 BUFF_TILE_WIDTH = 38
+
+# Buffs with a low cap, whose counts are read by matching the digits. The text reader takes a 9 for a 6, a 2 for
+# a 7 and often finds nothing at all, which counts as one stack.
+DIGIT_MATCHED_BUFFS = ("focus", "bomb_combo", "balloon_aura")
 
 # Buffs found by the colour along the bottom of their tile, which is the last part to drain: key -> RGB.
 # Bomb Combo's dark colour is also in Melody's note and in the scenery, so only the bottom of a tile counts.
@@ -338,6 +344,7 @@ class BuffDetector():
         # Text already read from an image, by the image's hash. The same few stack counts keep coming back.
         self._readTexts = OrderedDict()
         self._readTextsMax = 512
+        self._digitReader = None
 
     def _tileCacheKey(self, kind, bgrImg, *params):
         return (kind, params, bgrImg.shape, bgrImg.dtype.str, bgrImg.tobytes())
@@ -379,6 +386,20 @@ class BuffDetector():
             blankReads.add(key)
         return text
 
+    def _readDigits(self, screen, tileLeft):
+        """A DIGIT_MATCHED_BUFFS count, or None to leave it to the text reader."""
+        if self._digitReader is None:
+            # imported here because it imports from this module
+            from modules.submacros.hasteCompensation import HasteCompensationRevamped
+            self._digitReader = HasteCompensationRevamped(self.robloxWindow, 0)
+        return self._digitReader.readStackCount(screen, tileLeft)
+
+    def _readEnlargedCount(self, tile):
+        """The "x1000" style count read from the tile's bottom half at twice the size, or "0" without one."""
+        bottom = cv2.resize(tile[tile.shape[0] // 2:], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        count = re.search(r"[xX×](\d+)$", self._readText(Image.fromarray(bottom)).strip())
+        return count[1] if count else "0"
+
     def screenshotBuffArea(self):
         return mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+self.robloxWindow.yOffset+33, self.robloxWindow.mw, 45)
 
@@ -395,10 +416,11 @@ class BuffDetector():
                     y1=30*self.robloxWindow.multi, y2=50*self.robloxWindow.multi,
                     variation=UPTIME_BUFF_COLOR_VARIATIONS.get(key, 0), searchDirection=7,
                 )
+                or (key == "popstar" and self.findDrainedPopStar(screen))
                 for key in conditions
             )
         except Exception as error:
-            print(f"Could not read the buff bar: {error}")
+            terminal.warn(f"Could not read the buff bar: {error}")
             return False
 
     @staticmethod
@@ -422,13 +444,17 @@ class BuffDetector():
         def hasBottom(left):
             return left in lefts and edges[:, left + scale:left + width - scale].mean(axis=1).max() >= 0.85
 
+        def hasSide(x):
+            sides = screen[12 * scale:32 * scale, x - 6 * scale:x + 6 * scale, :3].astype(int)
+            return (np.abs(np.diff(sides, axis=1)).sum(axis=2) > 18).mean(axis=0).max() >= 0.9
+
         def followed(left):
             sides = screen[12 * scale:32 * scale, left + width - 1:left + width + 1, :3].astype(int)
             return hasBottom(left + width) and (np.abs(np.diff(sides, axis=1)).sum(axis=2) > 18).mean() >= 0.9
 
         end = missed = 0
         for left in lefts:
-            if hasBottom(left) and (missed < 2 or followed(left)):
+            if hasBottom(left) and (missed < 2 or followed(left) or (hasSide(left - width) and hasSide(left) and hasSide(left + width))):
                 end, missed = left + width, 0
             else:
                 missed += 1
@@ -441,6 +467,18 @@ class BuffDetector():
                 end += width // 4 + int(np.flatnonzero(isSide)[-1]) + 1
         return end
 
+    def findDrainedPopStar(self, screen):
+        # The blue fill drains away, leaving the teal star and pale bubbles.
+        scale = self._stripScale(screen)
+        width = BUFF_TILE_WIDTH * scale
+        for left in range(0, self.buffBarWidth(screen), width):
+            tile = screen[:36 * scale, left:left + width, :3]
+            star = cv2.inRange(tile, (212, 199, 134), (228, 215, 150))
+            bubbles = cv2.inRange(tile, (233, 226, 193), (249, 242, 209))
+            if cv2.countNonZero(star) >= 50 * scale**2 and cv2.countNonZero(bubbles) >= 8 * scale**2:
+                return (left, 0, width, width)
+        return None
+
     def findFillTile(self, screen, key):
         """The tile of a TILE_FILL_COLORS buff as (x, y, w, h), or None."""
         scale = self._stripScale(screen)
@@ -449,6 +487,14 @@ class BuffDetector():
         colour = np.array([TILE_FILL_COLORS[key] >> shift & 0xFF for shift in (0, 8, 16)])
         for left in range(0, self.buffBarWidth(screen), width):
             tile = screen[max(0, height - 41 * scale):height - 3 * scale, left:left + width, :3]
+            if key == "bomb_combo":
+                # An animated tile can shift right and carry its bottom below the strip.
+                top = screen[3 * scale:7 * scale, left:left + width + 6 * scale, :3]
+                dark = cv2.inRange(top, (31, 31, 31), (47, 47, 47))
+                if (dark > 0).sum(axis=1).max() >= 32 * scale:
+                    offset = int(np.flatnonzero(dark.any(axis=0))[0])
+                    if 0 < offset <= 6 * scale:
+                        return (left + offset, height - 41 * scale, width, width)
             bottom = tile[-2 * scale:, 2 * scale:-2 * scale].astype(int)
             if (np.abs(bottom - colour).max(axis=2) <= 8).mean(axis=1).max() < 0.25:
                 continue
@@ -638,6 +684,10 @@ class BuffDetector():
         # The colour can start at the tile's own edge, and the number to its left would then be read
         iconX = x + buffRect[2] // 2
         tileLeft = iconX // (BUFF_TILE_WIDTH * scale) * BUFF_TILE_WIDTH * scale
+        if buff in DIGIT_MATCHED_BUFFS:
+            count = self._readDigits(bgrScreen, tileLeft)
+            if count:
+                return str(count)
         cropX = int(np.clip(max(x + xOffset, tileLeft), 0, max(0, width - self.buffSize - 5)))
         # Tiles sit on the bottom row of the strip, so the stack count is drawn in its last rows
         cropY = max(0, height - self.buffSize - 2)
@@ -796,7 +846,7 @@ class BuffDetector():
                     break
 
                 if tileRaw.size == 0:
-                    print(f"Warning: Empty image for buff '{buff}' at ({cropX}, {cropY})")
+                    terminal.warn(f"Empty image for buff '{buff}' at ({cropX}, {cropY})")
                     finalBuffValues.append(1)
                     if not ownScreen:
                         break
@@ -810,6 +860,13 @@ class BuffDetector():
                     cv2.imwrite(f"{buff}-{time.time()}.png", self._ensureBgrBuffScreen(tileRaw))
 
                 buffVal = self.getBuffQuantityFromImgOcrRobust(fullBuffImgBGR, transform, buff=buff)
+                # Apple Vision often misses Tabby Love's small "x1000" or reads only part of it. The Windows
+                # reader takes its digits for letters at any size, so it isn't asked again.
+                maxValue = HOURLY_BUFF_OCR_MAX_VALUES.get(buff)
+                if buff == "tabby_love" and float(buffVal) < maxValue and ocr.ocrLib == "ocrmac":
+                    enlarged = self._readEnlargedCount(fullBuffImgBGR)
+                    if float(buffVal) < float(enlarged) <= maxValue:
+                        buffVal = enlarged
                 finalBuffValues.append(buffVal)
                 if buffVal != "1" or not ownScreen:
                     break
@@ -835,9 +892,7 @@ class BuffDetector():
         cropped = screen[int(y1):int(y2), max(int(x1),0):int(x2)]
 
         if cropped is None or cropped.size == 0:
-            print("Image is blank")
-            print(f"Image Size: {screen.size}")
-            print(f"Crop info: {(x1,y1,x2,y2)}")
+            terminal.warn(f"Nothing to read: {(x1, y1, x2, y2)} is outside the {screen.shape[1]}x{screen.shape[0]} image")
             return []
 
         mask = cv2.inRange(cropped, lower, upper)
@@ -961,6 +1016,10 @@ class BuffDetector():
                     bottom = max(bottom, ry + rh)
                     expanded = True
         buffH = bottom - top
+        # A short fill lies under the icon, so it crosses the tile. A tint leaves only a few blended
+        # pixels of the fill's edge in range, which is not a low nectar.
+        if buffH < h * 0.15 and mainW < w // 2:
+            return 0
         quantity = max(min(100, (buffH/h*100)), 1)
         return quantity
 
@@ -968,12 +1027,24 @@ class BuffDetector():
     def getNectars(self):
         # one missed icon would show an active nectar as 0%, so look again for the ones not found
         nectarQuantity = dict.fromkeys(self.nectars, 0)
+        failure, anyRead = None, False
         for attempt in range(3):
             if attempt:
                 time.sleep(0.5)
-            screen = self.screenshotBuffArea()
+            try:
+                screen = self.screenshotBuffArea()
+            except Exception as error:
+                failure = error
+                continue
             for nectar in [name for name, quantity in nectarQuantity.items() if not quantity]:
-                nectarQuantity[nectar] = self.getNectar(nectar, screen)
+                try:
+                    nectarQuantity[nectar] = self.getNectar(nectar, screen)
+                    anyRead = True
+                except Exception as error:
+                    failure = error
             if all(nectarQuantity.values()):
                 break
+        # one failure keeps the nectars that were read; with none read, callers must know it failed
+        if failure and not anyRead:
+            raise failure
         return list(nectarQuantity.values())

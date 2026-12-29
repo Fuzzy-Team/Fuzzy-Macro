@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 import pyautogui as pag
+from modules.logging import terminal
 from modules.misc import roblox_launcher
 #A cursor resting on a screen corner makes the next pyautogui call raise, which crashed the macro and the GUI.
 #Every process that moves the mouse or presses keys imports this module, so it is turned off here once.
@@ -128,7 +129,7 @@ def openWith(*args, timeout=30):
     try:
         return subprocess.run(["open", *args], timeout=timeout).returncode == 0
     except subprocess.TimeoutExpired:
-        print("open timed out")
+        terminal.warn("macOS took too long to open an app")
         return False
 
 def startRobloxBesideOtherAccount(cancelled=lambda: False):
@@ -297,7 +298,7 @@ def closeApp(app):
     try:
         subprocess.run(["osascript", "-e", 'quit application "{}"'.format(app)], timeout=10)
     except subprocess.TimeoutExpired:
-        print("quit application timed out")
+        terminal.warn(f"{app} took too long to quit")
     deadline = time.monotonic() + 10
     for runningApp in runningApps:
         while not runningApp.isTerminated():
@@ -392,20 +393,25 @@ def quitRobloxPlayers(players, hold, stopped):
                 except ProcessLookupError:
                     pass
                 except (OSError, subprocess.SubprocessError) as error:
-                    print(f"Could not close Roblox: {error}")
+                    terminal.warn(f"Could not close Roblox: {error}")
             if exited() or hold():
                 return
         if not stopped():
-            print("Roblox did not exit")
+            terminal.warn("Roblox did not exit")
     except (OSError, subprocess.SubprocessError) as error:
-        print(f"Could not close Roblox: {error}")
+        terminal.warn(f"Could not close Roblox: {error}")
 
 def getWindowSize(windowName):
     if virtual_display.active() and "roblox" in windowName.lower():
         virtual_display.state(require_window=True)
         return (0, 0) + virtual_display.size()
+    # Window not found, most likely fullscreen (but unfocused)
+    return _findWindowMac(windowName) or (0, 0, mw, mh)
+
+def _findWindowMac(windowName):
+    """Bounds of the on-screen window with this name, or None."""
     import Quartz
-    
+
     windowList = Quartz.CGWindowListCopyWindowInfo(
         Quartz.kCGWindowListExcludeDesktopElements | Quartz.kCGWindowListOptionOnScreenOnly, 
         Quartz.kCGNullWindowID
@@ -424,9 +430,11 @@ def getWindowSize(windowName):
                 w = int(bounds.get('Width', mw))
                 h = int(bounds.get('Height', mh))
                 return x, y, w, h
-    
-    # Window not found, most likely fullscreen (but unfocused)
-    return 0, 0, mw, mh
+    return None
+
+def robloxWindowVisibleMac():
+    """False when there is no game window to capture, such as a minimized or hidden Roblox."""
+    return _findWindowMac("roblox roblox") is not None
 
 def enterRobloxFullscreen():
     """Make a windowed Roblox fullscreen so its title bar is gone and screen coordinates start at the top of the game."""
@@ -439,7 +447,7 @@ def enterRobloxFullscreen():
         try:
             import ApplicationServices as AX
         except ImportError:
-            print("Accessibility frameworks unavailable; skipping the Roblox fullscreen request.")
+            terminal.warn("Accessibility frameworks unavailable; skipping the Roblox fullscreen request.")
             return
     # The pid comes from the live window list. NSWorkspace's list goes stale in the macro's child process.
     for win in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListExcludeDesktopElements | Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID):
@@ -450,7 +458,7 @@ def enterRobloxFullscreen():
                 if err == 0 and not fullscreen:
                     err = AX.AXUIElementSetAttributeValue(windows[0], "AXFullScreen", True)
                     if err != 0:
-                        print(f"Roblox fullscreen request failed with AX error {err}; window bounds may include the title bar.")
+                        terminal.warn(f"Roblox fullscreen request failed with AX error {err}; window bounds may include the title bar.")
                     time.sleep(1.5) # the fullscreen animation
             return
 
@@ -606,14 +614,22 @@ def closeAppWin(app):
     subprocess.call(["taskkill", "/F"] + [arg for exe in ROBLOX_EXES for arg in ("/IM", exe)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     creationflags=subprocess.CREATE_NO_WINDOW)
 
-def getWindowSizeWin(windowName):
-    best = None
+def mainRobloxWindowWin():
+    """The Roblox window the macro captures, the largest one, or None when none is open or all are minimised."""
+    best, area = None, 0
     for hwnd in _robloxWindows():
-        x, y, w, h = _clientBounds(hwnd)
-        if w >= 200 and h >= 200 and (best is None or w * h > best[2] * best[3]):
-            best = (x, y, w, h)
+        _, _, w, h = _clientBounds(hwnd)
+        if w >= 200 and h >= 200 and w * h > area:
+            best, area = hwnd, w * h
+    return best
+
+def getWindowSizeWin(windowName):
+    hwnd = mainRobloxWindowWin()
     # Window not found or minimised, assume fullscreen
-    return best or (0, 0, mw, mh)
+    return _clientBounds(hwnd) if hwnd else (0, 0, mw, mh)
+
+def robloxWindowVisibleWin():
+    return mainRobloxWindowWin() is not None
 
 _fullscreenRequested = None #the window F11 was last pressed for
 
@@ -648,6 +664,7 @@ if IS_WINDOWS:
     openDeeplink = openDeeplinkWin
     closeApp = closeAppWin
     getWindowSize = getWindowSizeWin
+    robloxWindowVisible = robloxWindowVisibleWin
     enterRobloxFullscreen = enterRobloxFullscreenWin
     missingPermissions = missingPermissionsWin
 else:
@@ -656,3 +673,4 @@ else:
     isAppFocused = isAppFocusedMac
     robloxInFront = robloxInFrontMac
     isRobloxPlayerFocused = isRobloxPlayerFocusedMac
+    robloxWindowVisible = robloxWindowVisibleMac

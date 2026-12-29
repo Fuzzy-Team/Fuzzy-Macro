@@ -170,6 +170,7 @@ def test_a_process_that_exits_finishes_its_screenshots_first():
 def _stop_on_join_error(botQueue, run):
     from modules.macro import rejoin
     rejoin.mouse = rejoin.keyboard = MagicMock()  # no real input
+    rejoin.appManager = MagicMock()  # Roblox is in front, so the message gets its picture
     logModule.mssScreenshot = lambda *a, **k: SlowImage(delay=1)
     macro = rejoin.RejoinMixin()
     macro.logger, macro.run = botLogger(botQueue), run
@@ -219,6 +220,7 @@ def test_the_reason_for_an_automatic_stop_comes_before_macro_stopped(stop, reaso
 def _stop_on_join_error_with_a_webhook(url, run):
     from modules.macro import rejoin
     rejoin.mouse = rejoin.keyboard = MagicMock()  # no real input
+    rejoin.appManager = MagicMock()  # Roblox is in front, so the message gets its picture
     logModule.mssScreenshot = lambda *a, **k: SlowImage()
     logModule.log._resolve_delivery = lambda *a, **k: (url, "default", "webhook")
     macro = rejoin.RejoinMixin()
@@ -315,10 +317,10 @@ class Run:
         self.__dict__["sentAtStop"] = list(self.sent)
 
 
-@pytest.mark.parametrize("stop", ["vic hop model", "startup rejoin", "background display", "loop display"])
+@pytest.mark.parametrize("stop", ["startup rejoin", "background display", "loop display"])
 def test_automatic_stops_wait_for_messages_to_be_sent(monkeypatch, stop):
     from modules import macro_loop
-    from modules.macro import core, vicious
+    from modules.macro import core
     from modules.screen.virtual_display import DisplayError
 
     monkeypatch.setattr(logModule, "mssScreenshot", lambda *a, **k: SlowImage(delay=0.3))
@@ -329,14 +331,11 @@ def test_automatic_stops_wait_for_messages_to_be_sent(monkeypatch, stop):
     logger = logModule.log(Queue(), True, WEBHOOK, True, robloxWindow=Window())
     logger.webhook("earlier", "", "red", "screen")
     run = Run(sent)
-    macro = MagicMock(logger=logger, run=run, questVicHopped=False)
+    macro = MagicMock(logger=logger, run=run)
     macro.setdat = {"always_rejoin": True}
     macro.checkPauseAndWait.return_value = False
 
-    if stop == "vic hop model":
-        macro._loadViciousModel.side_effect = RuntimeError("missing")
-        vicious.ViciousMixin.viciousHop(macro)
-    elif stop == "startup rejoin":
+    if stop == "startup rejoin":
         macro.rejoin.return_value = False
         assert core.macro.start(macro) is False
     elif stop == "background display":
@@ -351,7 +350,7 @@ def test_automatic_stops_wait_for_messages_to_be_sent(monkeypatch, stop):
         monkeypatch.setattr(macro_loop, "_run_macro", MagicMock(side_effect=DisplayError("gone")))
         macro_loop.macro(None, Queue(), None, run, None)
 
-    reason = {"vic hop model": ["Vic Hop"], "background display": ["Virtual Display Error"]}.get(stop, [])
+    reason = {"background display": ["Virtual Display Error"]}.get(stop, [])
     assert run.sentAtStop == ["earlier"] + reason
 
 

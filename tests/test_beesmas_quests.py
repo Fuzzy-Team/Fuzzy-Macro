@@ -6,8 +6,8 @@ from PIL import Image
 
 from modules.macro import quests
 from modules.macro.game_data import quest_data
-from modules.quest_planning import (BEESMAS_LINE_QUESTS, FIXED_LINE_GIVERS, empty_hand_in_switch_off,
-                                    objective_matches_text)
+from modules.quest_planning import (BEESMAS_QUESTS, FIXED_LINE_GIVERS, empty_hand_in_switch_off,
+                                    loot_tasks, objective_matches_text)
 
 # Each card's rows, worded as the game shows them
 CARDS = {
@@ -37,6 +37,82 @@ CARDS = {
         "chase 77 fireflies. 0/77",
         "obtain 1 traffic light sticker to give to science bear. 0/1",
     ],
+    ("polar bear", "polar bear's beesmas feast"): [
+        "collect 10,000,000 pollen from the pumpkin patch. 0/10,000,000",
+        "collect 2 hours of satisfying nectar. (0%)",
+        "pop 10 puffshrooms in the pumpkin patch. 0/10",
+        "pop 10 puffshrooms in the strawberry field. 0/10",
+        "pop 1 rare puffshroom. 0/1",
+        "collect 500 sunflower seeds. complete!",
+        "collect 10 gingerbread bears. 1/10",
+    ],
+    ("brown bear", "brown bear's stockings"): [
+        "collect 1,000,000 pollen from the clover field. complete!",
+        "collect 500 ability tokens. complete!",
+        "collect 250 tokens from sprouts. 21/250",
+        "collect 25 bitterberries. complete!",
+        "collect 5 field dice. complete!",
+        "collect 5 micro-converters. complete!",
+    ],
+    ("black bear", "black bear's honey wreath"): [
+        "make 5,000 honey. complete!",
+        "collect 2,500 white pollen. 1,608/2,500",
+        "catch 25 bloom petals. 0/25",
+        "collect 25 honey tokens. 0/25",
+        "collect 10 tokens from leaves. 0/10",
+        "collect 10 snowflakes. 1/10",
+    ],
+    ("mother bear", "mother bear's gingerbread house"): [
+        "collect 10,000 pollen from the sunflower field. complete!",
+        "collect 100 treat tokens. complete!",
+        "collect 100 strawberries. complete!",
+        "collect 100 blueberries. complete!",
+        "collect 100 gumdrops. 50/100",
+        "collect 10 moon charms. complete!",
+    ],
+    ("honey bee", "honey bee's honey wreath"): [
+        "make 999,999,999 honey. 0/999,999,999",
+        "complete 99,999 honey conversion links. 0/99,999",
+        "collect 99,999 honey tokens. 0/99,999",
+        "collect 9,999 tokens from honeystorms. 0/9,999",
+        "catch 999 yellow bloom petals. 0/999",
+        "collect 999 honey tokens in the hub field. 0/999",
+        "collect 999 honey gift lobs. 0/999",
+        "discover the handsome hive combo. 0/1",
+        "give honey bee a honey bee bear sticker. 0/1",
+    ],
+    ("bucko bee", "bucko bee's snow machine"): [
+        "collect 500,000,000 pollen from the bamboo field. 0/500,000,000",
+        "collect 1,000 snowflakes. 656/1,000",
+        "catch 500 blue bloom petals. 162/500",
+        "catch 100 cyan bloom petals. 10/100",
+        "grow 50 bamboo shoots. 2/50",
+        "collect 10 blue extracts from bamboo shoots. 1/10",
+        'discover the "explosively cool" hive combo. 0/1',
+        'discover the "blue team go!" hive combo. 0/1',
+    ],
+    ("riley bee", "riley bee's honeyday candles"): [
+        "collect 500,000,000 pollen from the rose field. 388,968,847/500,000,000",
+        "collect 100 soft waxes. 5/100",
+        "collect 1 hour of flame heat. 0s (0%)",
+        "defeat 10 fire ants. complete!",
+        "defeat 500 brambles. 0/500",
+        "collect 10 red extracts from the rosebud. 0/10",
+        'discover the "mischief maker" hive combo. 0/1',
+        'discover the "red team go!" hive combo. 0/1',
+    ],
+    ("spirit bear", "spirit bear's galentine's shrine"): [
+        "collect 4,000,000,000 white pollen. 0/4,000,000,000",
+        "collect 40,000,000 goo from the rose field. 0/40,000,000",
+        "catch 4,000 white bloom petals. 0/4,000",
+        "collect 1,100 tokens from wild windy bee. 0/1,100",
+        "let lobs bounce 400 times. 0/400",
+        "share 400 jelly bean tokens. 0/400",
+        "match 80 pairs in memory match games. 0/80",
+        "grow a rosebud to level 10. 0/10",
+        "donate 1 star jelly to the wind shrine. 0/1",
+        "obtain 1 pink chair sticker to give to spirit bear. 0/1",
+    ],
 }
 
 
@@ -49,7 +125,7 @@ def test_every_row_matches_its_own_objective_and_no_other(card):
         assert [row for row, action in enumerate(actions) if objective_matches_text(action, text)] == [index]
 
 
-@pytest.mark.parametrize("giver", ["onett", "panda bear", "science bear"])
+@pytest.mark.parametrize("giver", ["onett", "panda bear", "science bear", "mother bear", "spirit bear"])
 def test_the_last_quest_of_a_line_is_not_the_beesmas_one(giver):
     assert "beesmas" not in list(quest_data[giver])[-1] and "'s " not in list(quest_data[giver])[-1]
 
@@ -68,6 +144,29 @@ def test_the_log_carries_on_past_the_gap_between_cards(scale):
     log[110 * scale:200 * scale] = (247, 240, 229)
     log[260 * scale:] = (247, 240, 229)  # something in the game world, well below the log
     assert quests.findLogEnd(log) == 200 * scale
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("row", range(10))
+@pytest.mark.parametrize("color", [(222, 195, 150), (247, 240, 229)])
+def test_a_few_world_pixels_in_the_gap_do_not_end_the_log(scale, row, color):
+    log = np.zeros((300 * scale, 300 * scale, 3), np.uint8)
+    for top in (0, 110):
+        log[top * scale:(top + 30) * scale] = (247, 240, 229)
+        log[(top + 30) * scale:(top + 100) * scale] = (222, 195, 150)
+    log[(100 + row) * scale, :3 * scale] = color  # snow or sky behind the see-through gap
+    assert quests.findLogEnd(log) == 210 * scale
+    assert len(quests.findTitleBars(log)) == 2
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_a_title_colored_stripe_in_the_world_is_not_a_card(scale):
+    log = np.zeros((300 * scale, 300 * scale, 3), np.uint8)
+    log[:30 * scale] = (247, 240, 229)
+    log[30 * scale:100 * scale] = (222, 195, 150)
+    log[110 * scale:, :3 * scale] = (222, 195, 150)
+    log[113 * scale, :180 * scale] = (247, 240, 229)
+    assert quests.findLogEnd(log) == 100 * scale
 
 
 def test_a_stray_world_row_above_the_log_is_not_its_start():
@@ -96,7 +195,9 @@ def test_past_a_gap_only_a_title_bar_carries_the_log_on(color):
 @pytest.mark.parametrize("card", CARDS)
 def test_a_beesmas_hand_in_never_saves_the_giver_off(card):
     giver, title = card
-    assert giver in FIXED_LINE_GIVERS and title in BEESMAS_LINE_QUESTS and title in quest_data[giver]
+    assert title in BEESMAS_QUESTS and title in quest_data[giver]
+    if giver not in FIXED_LINE_GIVERS:
+        return
     last = list(quest_data[giver])[-1]
     assert empty_hand_in_switch_off(title, last, True, 1) == "skip"
     assert empty_hand_in_switch_off(title, last, False, 1) is None
@@ -120,6 +221,14 @@ BOTH_CARDS = [
     ("onett", "star journey 1", "onett's yard art on the lid"),
     ("panda bear", "panda bear: lesson on ladybugs", "panda bear's snowbear"),
     ("science bear", "science bear: preliminary research", "science bear's beesmas lights"),
+    ("polar bear", "polar bear: beetle brew", "polar bear's beesmas feast"),
+    ("brown bear", "brown bear: straw-spide", "brown bear's stockings"),
+    ("black bear", "black bear: just blue", "black bear's honey wreath"),
+    ("mother bear", "treat tutorial", "mother bear's gingerbread house"),
+    ("honey bee", "honey bee: honey hunt", "honey bee's honey wreath"),
+    ("bucko bee", "bucko bee: medley", "bucko bee's snow machine"),
+    ("riley bee", "riley bee: rampage", "riley bee's honeyday candles"),
+    ("spirit bear", "spirit's starter", "spirit bear's galentine's shrine"),
 ]
 
 
@@ -144,7 +253,8 @@ def questReader(monkeypatch, screens):
     macro.readQuestScreen = lambda screen: texts[id(screen)]
     macro.questMenuOpen, macro.questGiverSteps, macro.questItemUses = False, {}, {}
     macro.questMenuStep = None
-    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image: [])
+    macro.noteTimedBearQuest = lambda giver, quest: None
+    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image, *, bgr=False: [])
     monkeypatch.setattr(quests, "is_stopped", lambda: False)
     monkeypatch.setattr(quests, "sleep", lambda seconds: None)
     monkeypatch.setattr(quests, "time", SimpleNamespace(sleep=lambda seconds: None, time=lambda: 0))
@@ -153,177 +263,124 @@ def questReader(monkeypatch, screens):
 
 
 def titleRead(macro, giver, screens, **kwargs):
-    macro._last_quest_title = {}
-    macro.findQuest(giver, questScreens=[image for image, _ in screens], logDetection=False, **kwargs)
-    return macro._last_quest_title.get(giver)
+    titles = []
+    macro.logger = SimpleNamespace(webhook=lambda heading, text, *args, **kwargs: (
+        titles.append(text.split(": ", 1)[1]) if text.startswith("Quest Title") else None))
+    macro.findQuest(giver, questScreens=[image for image, _ in screens], **kwargs)
+    return titles[-1] if titles else None
+
+
+def expectedTitle(giver, card):
+    short = card.split(": ")[-1]
+    return short if giver == "brown bear" or card in BEESMAS_QUESTS else quests.matchQuestTitle(giver, short)
+
+
+@pytest.fixture(autouse=True)
+def beesmasOn(monkeypatch, questState):
+    monkeypatch.setattr(quests.QuestMixin, "beesmasOn", lambda self: True)
 
 
 @pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
-@pytest.mark.parametrize("layout", ["beesmas above", "beesmas below", "beesmas on an earlier screen", "beesmas only"])
-def test_the_beesmas_card_is_only_read_when_the_giver_has_no_other(monkeypatch, giver, normal, beesmas, layout):
+@pytest.mark.parametrize("layout", ["beesmas below", "beesmas on an earlier screen"])
+def test_each_of_a_givers_two_cards_is_read_in_either_order(monkeypatch, giver, normal, beesmas, layout):
     screens = {
-        "beesmas above": [logScreen(beesmas, normal)],
         "beesmas below": [logScreen(normal, beesmas)],
         "beesmas on an earlier screen": [logScreen(beesmas), logScreen(normal)],
-        "beesmas only": [logScreen(beesmas), logScreen()],
     }[layout]
     macro = questReader(monkeypatch, screens)
-    wanted = beesmas if layout == "beesmas only" else quests.matchQuestTitle(giver, normal.split(": ")[-1])
-    assert titleRead(macro, giver, screens) == wanted
+    assert titleRead(macro, giver, screens, beesmas=False) == expectedTitle(giver, normal)
+    assert titleRead(macro, giver, screens, beesmas=True) == beesmas
 
 
-@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
+@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS[:3])
 @pytest.mark.parametrize("ending", [". 0/1", ".", "", " 0/1", ". 3/6"])
 def test_the_end_of_a_wrapped_row_is_not_a_title(monkeypatch, giver, normal, beesmas, ending):
     macro = questReader(monkeypatch, [])
-    for title in (beesmas, normal):
+    for title, isBeesmas in ((beesmas, True), (normal, False)):
         for screens in ([logScreen(title, giver + ending)], [logScreen(title), logScreen(giver + ending)]):
             macro.readQuestScreen = lambda screen, texts={id(image): boxes for image, boxes in screens}: texts[id(screen)]
-            macro.beesmasOnlyGivers = set()
-            assert titleRead(macro, giver, screens) == quests.matchQuestTitle(giver, title.split(": ")[-1])
+            assert titleRead(macro, giver, screens, beesmas=isBeesmas) == expectedTitle(giver, title)
 
 
 @pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
-def test_a_normal_title_cut_down_to_the_givers_name_is_not_the_beesmas_one(giver, normal, beesmas):
-    for text in (giver, giver[:-1], giver + ":", giver + " les", giver + "'s"):
-        assert quests.matchQuestTitle(giver, text) != beesmas
-    assert quests.matchQuestTitle(giver, beesmas) == quests.matchQuestTitle(giver, beesmas[:-1]) == beesmas
-    for title in quest_data[giver]:
-        assert quests.matchQuestTitle(giver, title) == title
-        assert title == beesmas or quests.matchQuestTitle(giver, f"{giver} {title}") != beesmas
+def test_only_the_beesmas_title_is_told_as_one(giver, normal, beesmas):
+    for text in (giver, giver[:-1], giver + ":", giver + " les", *(title for title in quest_data[giver] if title != beesmas)):
+        assert not quests.isBeesmasTitle(giver, text)
+    assert quests.isBeesmasTitle(giver, beesmas) and quests.isBeesmasTitle(giver, beesmas[:-1])
 
 
-@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
-def test_one_watched_screen_does_not_show_there_is_no_normal_card(monkeypatch, giver, normal, beesmas):
-    macro, setCards, find = openList(monkeypatch, [beesmas], [])
-    watched, readLive = [logScreen(beesmas)], macro.readQuestScreen
-    macro.readQuestScreen = lambda screen: watched[0][1] if screen is watched[0][0] else readLive(screen)
-    assert titleRead(macro, giver, watched, wholeList=False) is None
-    # once a search of the whole list has shown only the Beesmas card, the watched screen is enough
-    assert find(giver)[0] == beesmas
-    assert titleRead(macro, giver, watched, wholeList=False) == beesmas
+def twoCards(normal, beesmas):
+    """A macro whose card reads give these pending rows; None is a card that isn't there."""
+    macro = quests.QuestMixin()
+    macro.setdat, macro.questItemUses = {}, {}
+    cards = {False: normal, True: beesmas}
+    titles = {False: "polar bear: beetle brew", True: "polar bear's beesmas feast"}
+
+    def readQuestCard(giver, screens, keepOpen, log, cache, beesmas):
+        if cards[beesmas] is None:
+            return None
+        macro._last_quest_title = {giver: titles[bool(beesmas)]}
+        macro.recordQuestObjectives(giver, titles[bool(beesmas)], ["gather_pumpkin", "kill_2_ant"],
+                                    ["incomplete" if action in cards[bool(beesmas)] else "complete"
+                                     for action in ("gather_pumpkin", "kill_2_ant")])
+        return cards[bool(beesmas)]
+    macro.readQuestCard = readQuestCard
+    return macro
 
 
-def listScroller(screens, position):
-    """Scrolls a list where every notch is 50 pixels and brings up the next screen."""
-    def scroll(screen, notches):
-        before = position[0]
-        position[0] = max(0, min(before + notches, len(screens) - 1))
-        return screens[position[0]][0], (position[0] - before) * 50
-    return scroll
-
-
-@pytest.mark.parametrize("cards, wanted, endsAt", [
-    (["beesmas", "nothing", "normal"], "lesson on ladybugs", 2),
-    (["beesmas", "nothing", "nothing"], "panda bear's snowbear", 0),
-    (["nothing", "nothing", "beesmas"], "panda bear's snowbear", 2),
+@pytest.mark.parametrize("reads, talks", [
+    ([([], ["gather_pumpkin"]), (["kill_2_ant"], ["gather_pumpkin"])], 1),  # one talk was not enough
+    ([(["kill_2_ant"], ["gather_pumpkin"])], 0),  # both there, neither ready
+    ([(["kill_2_ant"], None), (["kill_2_ant"], None)], 1),  # nothing more to give
+    ([(None, []), (None, None), ([], None), (None, None), (["kill_2_ant"], None)], 3),  # no endless talking
 ])
-def test_a_live_search_reaches_the_end_of_the_list_before_using_the_beesmas_card(monkeypatch, cards, wanted, endsAt):
-    titles = {"beesmas": ["panda bear's snowbear"], "normal": ["panda bear: lesson on ladybugs"], "nothing": []}
-    screens = [logScreen(*titles[card]) for card in cards]
-    macro = questReader(monkeypatch, screens)
-    position = [0]
-    macro.toggleInventory = lambda state: None
-    macro.toggleQuest = macro.moveMouseToDefault = lambda: None
-    macro._scrollQuestsToTop = lambda: not position.__setitem__(0, 0)
-    monkeypatch.setattr(quests, "screenshotQuest", lambda window: screens[position[0]][0])
-
-    macro.scrollQuestList = listScroller(screens, position)
-    # where the list stood when the title was picked, before reading its rows scrolls on
-    pickedAt = []
-    macro.logger = SimpleNamespace(webhook=lambda title, text, *args, **kwargs: (
-        pickedAt.append(position[0]) if text.startswith("Quest Title") else None))
-    macro.findQuest("panda bear", keepQuestMenuOpen=True)
-    assert macro._last_quest_title["panda bear"] == wanted
-    assert macro.questGiverSteps["panda bear"] == endsAt * 50
-    assert pickedAt == [endsAt]
+def test_the_giver_is_talked_to_again_only_while_it_helps(monkeypatch, reads, talks):
+    monkeypatch.setattr(quests, "sleep", lambda seconds: None)
+    monkeypatch.setattr(quests, "is_stopped", lambda: False)
+    macro = quests.QuestMixin()
+    presses, left = [], list(reads)
+    macro.findQuest = lambda giver, **kwargs: macro.questCards.__setitem__(giver, dict(enumerate(left.pop(0))))
+    macro.keyboard = SimpleNamespace(press=presses.append)
+    macro.clickdialog = lambda: True
+    macro.giveHandIn = lambda giver: True
+    assert macro.talkUntilQuestsSettled("polar bear")
+    assert presses == ["e"] * talks
 
 
-def openList(monkeypatch, *cards):
-    """A live quest list with these titles on its screens. Closing the menu goes through the real toggleQuest."""
-    screens = [logScreen(*titles) for titles in cards]
-    macro = questReader(monkeypatch, screens)
-    position, trips, pickedAt = [0], [], []
-    # where the list stood when the title was picked, before reading its rows scrolls on
-    macro.logger = SimpleNamespace(webhook=lambda title, text, *args, **kwargs: (
-        pickedAt.append(position[0]) if text.startswith("Quest Title") else None))
-    macro.toggleInventory = lambda state: setattr(macro, "questMenuOpen", False)
-    macro.moveMouseToDefault = lambda: None
-    macro._scrollQuestsToTop = lambda: trips.append("top") or not position.__setitem__(0, 0)
-    macro.scrollQuestList = listScroller(screens, position)
-    macro.questNotch, macro.questMostNotches = 50, 1
-    macro.questScrollStep = lambda screen: 1
-    for name in ("moveTo", "moveBy", "click"):
-        monkeypatch.setattr(quests.mouse, name, lambda *args: None)
-    monkeypatch.setattr(quests, "screenshotQuest", lambda window: screens[position[0]][0])
-
-    def setCards(*cards):
-        screens[:] = [logScreen(*titles) for titles in cards]
-        texts = {id(image): boxes for image, boxes in screens}
-        macro.readQuestScreen = lambda screen: texts[id(screen)]
-
-    def find(giver):
-        macro._last_quest_title = {}
-        trips.clear()
-        macro.findQuest(giver, keepQuestMenuOpen=True)
-        return macro._last_quest_title.get(giver), pickedAt[-1], len(trips)
-    return macro, setCards, find
+def test_only_beesmas_quests_leaves_the_normal_ones_alone(monkeypatch):
+    macro = twoCards(["kill_2_ant"], ["gather_pumpkin"])
+    assert macro.findQuest("honey bee") == ["kill_2_ant", "gather_pumpkin"]
+    macro.setdat["quest_only_beesmas"] = True  # the normal quest read before is dropped too
+    for screens in (None, [object()]):
+        assert macro.findQuest("honey bee", questScreens=screens) == ["gather_pumpkin"]
+        assert {row["title"] for row in macro.questObservations["honey bee"]} == {"polar bear's beesmas feast"}
+    assert macro.findQuest("polar bear") == ["kill_2_ant", "gather_pumpkin"]
+    monkeypatch.setattr(quests.QuestMixin, "beesmasOn", lambda self: False)
+    assert not macro.onlyBeesmasQuests("honey bee")
 
 
-@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
-def test_a_recorded_beesmas_card_is_returned_to_without_searching(monkeypatch, giver, normal, beesmas):
-    macro, setCards, find = openList(monkeypatch, [], [], [beesmas], [], ["polar bear: beetle brew"])
-    assert find(giver) == (beesmas, 2, 2)  # to the top to search, then again to go back to the card
-    assert find("polar bear")[1] == 4
-    assert find(giver) == (beesmas, 2, 0)
-    assert macro.questGiverSteps[giver] == 100 and giver in macro.beesmasOnlyGivers
+def test_a_beesmas_quest_missed_on_the_way_back_is_looked_for_again(monkeypatch):
+    monkeypatch.setattr(quests, "sleep", lambda seconds: None)
+    monkeypatch.setattr(quests, "is_stopped", lambda: False)
+    macro = twoCards(None, ["gather_pumpkin"])
+    macro.setdat["quest_only_beesmas"] = True
+    readQuestCard = macro.readQuestCard
+    macro.goToQuestGiver = lambda giver, reason: True
+    macro.giveHandIn = macro.declineHandIn = lambda giver: False
+    macro.clickdialog, macro.keyboard = lambda: True, SimpleNamespace(press=lambda key: None)
+    macro.reset = lambda **kwargs: setattr(macro, "readQuestCard", lambda *args: None)
+    assert macro.getNewQuest("honey bee", False) is None
+    assert macro.questCards["honey bee"] == {}  # not known to be gone
+    macro.readQuestCard = readQuestCard
+    assert macro.findQuest("honey bee") == ["gather_pumpkin"]
 
 
-@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
-@pytest.mark.parametrize("cards", ["normal below", "normal above"])
-def test_a_normal_card_beside_a_recorded_beesmas_one_wins(monkeypatch, giver, normal, beesmas, cards):
-    macro, setCards, find = openList(monkeypatch, [], [beesmas], [])
-    find(giver)
-    setCards([], [beesmas, normal] if cards == "normal below" else [normal, beesmas], [])
-    assert find(giver) == (quests.matchQuestTitle(giver, normal.split(": ")[-1]), 1, 0)
-    assert giver not in macro.beesmasOnlyGivers
-
-
-@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
-@pytest.mark.parametrize("where", [0, 3])
-def test_a_normal_quest_taken_after_the_beesmas_card_was_recorded_is_found(monkeypatch, giver, normal, beesmas, where):
-    macro, setCards, find = openList(monkeypatch, [], [beesmas], [], [])
-    assert find(giver)[0] == beesmas
-    macro.closeQuestMenu()  # every trip to a quest giver starts with a reset, which does this
-    cards = [[], [beesmas], [], []]
-    cards[where] = [normal]
-    setCards(*cards)
-    assert find(giver)[:2] == (quests.matchQuestTitle(giver, normal.split(": ")[-1]), where)
-
-
-@pytest.mark.parametrize("giver, normal, beesmas", BOTH_CARDS)
-def test_saved_screens_that_miss_the_normal_title_do_not_hide_it_from_the_live_read(monkeypatch, giver, normal, beesmas):
-    macro, setCards, find = openList(monkeypatch, [normal], [], [beesmas], [])
-    saved = [logScreen(), logScreen(), logScreen(beesmas), logScreen()]  # no title read on the first, and no rows
-    texts, readLive = {id(image): boxes for image, boxes in saved}, macro.readQuestScreen
-    macro.readQuestScreen = lambda screen: texts[id(screen)] if id(screen) in texts else readLive(screen)
-    macro.questMenuOpen, macro.questMenuStep, macro.questScanSteps = True, 0, [0, 50, 100, 150]
-    assert macro.findQuest(giver, questScreens=[image for image, _ in saved], logDetection=False) is None
-    assert find(giver)[:2] == (quests.matchQuestTitle(giver, normal.split(": ")[-1]), 0)
-
-
-def test_a_beesmas_card_that_moved_is_searched_for_from_the_top(monkeypatch):
-    macro, setCards, find = openList(monkeypatch, [], [], ["panda bear's snowbear"], [])
-    find("panda bear")
-    setCards(["panda bear's snowbear"], [], [], [])
-    assert find("panda bear") == ("panda bear's snowbear", 0, 2)
-
-
-def test_a_beesmas_card_at_a_place_recorded_for_a_normal_one_does_not_count(monkeypatch):
-    macro, setCards, find = openList(monkeypatch, [], ["panda bear: lesson on ladybugs"], [], [])
-    find("panda bear")
-    setCards([], ["panda bear's snowbear"], [], ["panda bear: lesson on ladybugs"])
-    assert find("panda bear")[:2] == ("lesson on ladybugs", 3)
+def test_beesmas_quests_are_left_alone_out_of_season(monkeypatch):
+    macro = twoCards(["kill_2_ant"], ["gather_pumpkin"])
+    monkeypatch.setattr(quests.QuestMixin, "beesmasOn", lambda self: False)
+    assert macro.findQuest("polar bear", questScreens=[object()]) == ["kill_2_ant"]
+    monkeypatch.setattr(quests.QuestMixin, "beesmasOn", lambda self: True)
+    assert macro.findQuest("polar bear", questScreens=[object()]) == ["kill_2_ant", "gather_pumpkin"]
 
 
 @pytest.mark.parametrize("scale", [1, 2])
@@ -347,21 +404,118 @@ def test_a_beesmas_title_bar_is_cut_off_before_its_rows_are_read(monkeypatch):
     actions = quest_data["science bear"]["science bear's beesmas lights"]
     monkeypatch.setitem(quest_data["science bear"], "science bear's beesmas lights", actions[:2])
     # the screen is BGR by the time it is read: the green bar reads as finished, the red row as not
-    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image: [[None, (
+    monkeypatch.setattr(quests.ocr, "ocrRead", lambda image, *, bgr=False: [[None, (
         "complete!" if np.array(image)[..., 1].mean() > np.array(image)[..., 2].mean() else "0/1", 1.0)]])
     # the second row is off screen, and the title bar must not stand in for it
     assert macro.findQuest("science bear", questScreens=[screen[0]], logDetection=False) is None
 
 
-def test_a_stop_on_the_way_back_to_the_beesmas_card_records_nothing(monkeypatch):
-    screens = [logScreen(), logScreen("panda bear's snowbear")]
+@pytest.mark.parametrize("title", sorted(BEESMAS_QUESTS))
+def test_a_cut_off_beesmas_title_is_never_read_as_a_normal_quest(monkeypatch, title):
+    giver = next(giver for giver in quest_data if title in quest_data[giver])
+    for cut in [title.rsplit(" ", 1)[0]] + [title[:length].rstrip() for length in range(len(giver) + 3, len(title))]:
+        screens = [logScreen(cut)]
+        macro = questReader(monkeypatch, screens)
+        # Read as the Beesmas quest or not at all
+        assert titleRead(macro, giver, screens, beesmas=False) is None, cut
+
+
+@pytest.fixture
+def visited(monkeypatch):
+    """Visit Polar Bear, whose log shows these two quests throughout, at a time that can be moved."""
+    clock = [100000.0]
+    monkeypatch.setattr(quests, "time", SimpleNamespace(time=lambda: clock[0]))
+    monkeypatch.setattr(quests, "sleep", lambda seconds: None)
+    monkeypatch.setattr(quests, "is_stopped", lambda: False)
+
+    def run(normal, beesmas, declines=False):
+        macro = twoCards(normal, beesmas)
+        macro.goToQuestGiver = lambda giver, reason: True
+        macro.giveHandIn, macro.declineHandIn = lambda giver: False, lambda giver: declines
+        macro.clickdialog, macro.keyboard, macro.reset = lambda: True, SimpleNamespace(press=lambda key: None), lambda: None
+        return macro, clock, macro.getNewQuest("polar bear", True)
+    return run
+
+
+def test_a_beesmas_quest_that_stays_finished_is_left_for_an_hour(visited):
+    macro, clock, left = visited(["kill_2_ant"], [])
+    assert left == macro.findQuest("polar bear") == ["kill_2_ant"]
+    clock[0] += 60 * 60
+    assert macro.findQuest("polar bear") == []
+
+
+@pytest.mark.parametrize("normal, beesmas, left", [
+    (["kill_2_ant"], [], ["kill_2_ant"]),
+    ([], ["gather_pumpkin"], ["gather_pumpkin"]),
+    ([], [], None),  # no telling which one asked
+])
+def test_a_declined_hand_in_leaves_only_the_quest_that_asked(visited, normal, beesmas, left):
+    macro, _, result = visited(normal, beesmas, declines=True)
+    assert result == quests.HAND_IN_DECLINED
+    assert macro.setAsideDeclinedQuest("polar bear") == left
+    # The same quest asks again on every talk, which no longer ends the visit
+    assert macro.handInDeclined("polar bear") is (left is None)
+
+
+def test_a_quest_that_is_not_in_the_list_is_searched_for_again_only_after_a_talk():
+    macro = twoCards(["kill_2_ant"], None)
+    read, readQuestCard = [], macro.readQuestCard
+    macro.readQuestCard = lambda *args: read.append(args[-1]) or readQuestCard(*args)
+    macro.findQuest("polar bear")
+    macro.findQuest("polar bear")
+    macro.questCards.pop("polar bear")
+    macro.findQuest("polar bear")
+    assert read == [False, True, False, False, True]
+
+
+def test_a_quest_the_read_lost_is_looked_for_again():
+    macro = twoCards(["kill_2_ant"], ["gather_pumpkin"])
+    macro.findQuest("polar bear")
+    readQuestCard, macro.readQuestCard = macro.readQuestCard, lambda *args: None
+    assert macro.findQuest("polar bear") is None
+    macro.readQuestCard = readQuestCard
+    assert macro.findQuest("polar bear") == ["kill_2_ant", "gather_pumpkin"]
+
+
+def test_a_scan_that_misses_a_quests_rows_leaves_the_last_read_alone():
+    macro = twoCards(["kill_2_ant"], ["gather_pumpkin"])
+    macro.findQuest("polar bear")
+    before, readQuestCard = macro.questObservations["polar bear"], macro.readQuestCard
+
+    def missedRows(*args):
+        macro.questCardSeen = True  # the Beesmas title shows, but not all its rows
+        return None if args[-1] else readQuestCard(*args)
+    macro.readQuestCard = missedRows
+    assert macro.findQuest("polar bear", questScreens=[object()]) is None
+    assert macro.questObservations["polar bear"] == before
+
+
+@pytest.mark.parametrize("title, match", [
+    ("Honey Wreath?", True), ("Honey Bee's Honey Wreath?", True), ("Honey Wreatn", True),
+    ("Black Bear's Honey Wreath", False), ("Black Bear's Honey Wreatn", False),
+    ("Honey Bee: Honey Hunt", False), ("Honey Bee Bear sticker", False),
+])
+def test_only_honey_bees_wreath_matches(monkeypatch, title, match):
+    screens = [logScreen(title)]
     macro = questReader(monkeypatch, screens)
-    position, trips = [0], []
-    macro.toggleInventory = lambda state: None
-    macro.toggleQuest = macro.moveMouseToDefault = lambda: None
-    macro._scrollQuestsToTop = lambda: trips.append("top") or len(trips) == 1
-    monkeypatch.setattr(quests, "is_stopped", lambda: len(trips) > 1)
-    monkeypatch.setattr(quests, "screenshotQuest", lambda window: screens[position[0]][0])
-    macro.scrollQuestList = listScroller(screens, position)
-    assert macro.findQuest("panda bear", keepQuestMenuOpen=True, logDetection=False) is None
-    assert len(trips) == 2 and macro.questGiverSteps == {}
+    assert titleRead(macro, "honey bee", screens, beesmas=True) == ("honey bee's honey wreath" if match else None)
+    if match:
+        assert titleRead(macro, "black bear", screens, beesmas=True) is None
+
+
+@pytest.mark.parametrize("action, settings, tasks", [
+    ("loot_25_bitterberries", {"spider": True}, ["kill_spider"]),
+    ("loot_25_bitterberries", {"spider": True, "spider_loot": False}, []),
+    ("loot_5_micro-converter", {"coconut_crab": True}, ["kill_coconut_crab"]),
+    ("loot_5_micro-converter", {"mondo_buff": True, "mondo_buff_loot": True}, ["mondo_buff"]),
+    ("loot_5_micro-converter", {"mondo_buff": True}, []),
+    ("loot_5_micro-converter", {"mondo_buff": True, "mondo_buff_loot": True, "mondo_buff_damage": True}, []),
+    ("loot_100_soft wax", {"quest_blender_item": "soft wax", "winter_memory_match": True},
+     ["blender_quest_craft", "collect_winter_memory_match"]),
+    ("loot_100_gumdrops", {"quest_blender_item": "field dice", "memory_match": True,
+                           "memory_match_disabled_rewards": ["gumdrops"]}, []),
+    ("nectar_satisfying", {"planters_mode": 2, "auto_priority_1_nectar": "satisfying"}, ["planters"]),
+    ("nectar_satisfying", {"planters_mode": 2, "auto_priority_1_nectar": "satisfying", "auto_upkeep_nectars": 1}, []),
+])
+def test_a_drop_only_uses_sources_the_player_enabled(action, settings, tasks):
+    assert loot_tasks({"action": action}, settings) == tasks

@@ -1,5 +1,6 @@
 """Static Bee Swarm Simulator data used by the macro."""
 import json
+from pathlib import Path
 from modules.quest_planning import load_quest_catalog
 
 import cv2
@@ -604,6 +605,16 @@ PING_SETTING_KEYS = [
     "ping_crafting",
     "ping_stream",
 ]
+
+def readBeesmasFile():
+    """Whether beesmas.txt at the repo root, which ships with each release, says Beesmas is running."""
+    try:
+        return (Path(__file__).parents[3] / "beesmas.txt").read_text(encoding="utf-8").strip().lower() == "true"
+    except OSError:
+        return False
+
+
+BEESMAS_ON = readBeesmasFile()
 
 # Collect tasks that only exist in the game while Beesmas is on. Out of season every trip to them fails.
 BEESMAS_COLLECTS = frozenset({"stockings", "wreath", "feast", "gingerbread", "samovar", "snow_machine",

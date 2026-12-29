@@ -4,9 +4,11 @@ import os
 import re
 import threading
 from difflib import SequenceMatcher
+from modules.misc import hotbar_limit
 from modules.controls.keyboard import keyboard
 # path files run by goToPlanter use time and sleep
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
+from modules.logging import terminal
 from modules.macro.game_data import planterFullGrowSeconds
 from modules.macro.planter_plan import scheduledHarvest
 from modules.misc.docs import guide
@@ -162,7 +164,6 @@ class PlanterMixin:
         self.lastPlanterPlacementFailure = None
         self.glitterUsedOnPlanter = False
         name = planter.lower().replace(" ","").replace("-","")
-        hotbarSlot = self.getPlanterHotbarSlot(planter)
 
         def updateHourlyTime():
             # Add only the slice since the previous call: retries call this more
@@ -193,6 +194,10 @@ class PlanterMixin:
             if is_stopped():
                 updateHourlyTime()
                 return False
+            # A slot at its daily limit places from the inventory, which doesn't use the planter up
+            hotbarSlot = self.getPlanterHotbarSlot(planter)
+            if hotbarSlot and not hotbar_limit.available(self.setdat, hotbarSlot):
+                hotbarSlot = 0
             findPlanterInventoryThread = None
             stopInventorySearch = threading.Event()
             # The blue text log keeps a message up for several seconds, so remember what was
@@ -229,8 +234,13 @@ class PlanterMixin:
                     return False
                 if hotbarSlot:
                     self.logger.webhook("", f"Placing {planter.title()} (slot {hotbarSlot})", "dark brown")
-                    self.keyboard.press(str(hotbarSlot))
-                else:
+                    # A key that was not sent is caught by the placement check below
+                    if (not hotbar_limit.press(self.setdat, hotbarSlot, lambda: self.keyboard.press(str(hotbarSlot)))
+                            and not hotbar_limit.available(self.setdat, hotbarSlot)):
+                        # The slot's last use went elsewhere on the way here
+                        hotbarSlot = 0
+                        startInventorySearch()
+                if not hotbarSlot:
                     #wait for thread to finish; a legitimate scan may take >5 s
                     joinInventorySearch()
                     if is_stopped():
@@ -324,7 +334,7 @@ class PlanterMixin:
             if placedPlanter: 
                 self.logger.webhook("",f"Placed {planter.title()} Planter", "light green", "screen")
                 if glitter and not is_stopped():
-                    self.glitterUsedOnPlanter = self.useItemInInventory("glitter")
+                    self.glitterUsedOnPlanter = self.useItem("glitter")
                 updateHourlyTime()
                 return True
             if placementError == "maxplanters" and recoverAlreadyPlacedPlanterState():
@@ -419,7 +429,7 @@ class PlanterMixin:
                 time.sleep(0.02)
                 #taking too long, just give up
                 if i >= 100:
-                    print("give up")
+                    terminal.warn("Gave up lining up with the planter")
                     keyboard.releaseMovement()
                     break
                 location = getPlanterLocation()

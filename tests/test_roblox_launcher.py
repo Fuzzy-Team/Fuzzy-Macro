@@ -23,7 +23,8 @@ def opened(monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, "website_player", lambda: WEBSITE)
     monkeypatch.setattr(launcher, "store_link_class", lambda: "AppXstore")
     monkeypatch.setattr(launcher, "_open_with_class", lambda link, name: calls.append(("store", [name, link])))
-    monkeypatch.setattr(launcher, "subprocess", SimpleNamespace(Popen=lambda args, **kwargs: calls.append(("website", args))))
+    monkeypatch.setattr(launcher, "subprocess", SimpleNamespace(
+        DEVNULL=subprocess.DEVNULL, Popen=lambda args, **kwargs: calls.append(("website", args))))
     monkeypatch.setattr(launcher.os, "startfile", lambda link: calls.append(("default", link)), raising=False)
     return calls
 
@@ -70,17 +71,6 @@ def test_another_process_remembers_the_store_version(opened, tmp_path):
     subprocess.run([sys.executable, "-c", code, str(tmp_path), STORE], check=True, env=env)
     launcher.open_link(LINK)
     assert opened == [("store", ["AppXstore", LINK])]
-
-
-def test_performance_stats_reads_the_newest_settings_file(tmp_path):
-    assert not launcher.performance_stats_visible(str(tmp_path))
-    old, new = tmp_path / "GlobalBasicSettings_12.xml", tmp_path / "GlobalBasicSettings_13.xml"
-    old.write_text('<bool name="PerformanceStatsVisible">false</bool>')
-    new.write_text('<bool name="PerformanceStatsVisible">true</bool>')
-    os.utime(old, (1, 1))
-    assert launcher.performance_stats_visible(str(tmp_path))
-    os.utime(new, (0, 0))
-    assert not launcher.performance_stats_visible(str(tmp_path))
 
 
 @pytest.mark.parametrize("seen, chosen, used", [

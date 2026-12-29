@@ -1,8 +1,10 @@
+const keyHint = (key) => (key ? ` [${key}]` : "");
+
 //show the start/stop button for a run state (0 = stopping, 1 = starting, 2 = running, 3 = stopped, 4 = reconnecting, 6 = paused)
 function renderRunButtons(runState, settings) {
-  const startKey = settings.start_keybind || "F1";
-  const pauseKey = settings.pause_keybind || "F2";
-  const stopKey = settings.stop_keybind || "F3";
+  const startKey = keyHint(settings.start_keybind ?? "F1");
+  const pauseKey = keyHint(settings.pause_keybind ?? "F2");
+  const stopKey = keyHint(settings.stop_keybind ?? "F3");
   const startBtn = document.getElementById("start-btn");
   const stopBtn = document.getElementById("stop-btn");
 
@@ -12,7 +14,7 @@ function renderRunButtons(runState, settings) {
     if (stopBtn) {
       stopBtn.classList.remove("d-none");
       stopBtn.disabled = false;
-      stopBtn.textContent = `Stop [${stopKey}]`;
+      stopBtn.textContent = `Stop${stopKey}`;
     }
   } else if (runState === 0) {
     // Stopping: keep controls disabled until backend cleanup finishes
@@ -29,7 +31,7 @@ function renderRunButtons(runState, settings) {
     if (stopBtn) {
       stopBtn.classList.remove("d-none");
       stopBtn.disabled = false;
-      stopBtn.textContent = `Starting... Stop [${stopKey}]`;
+      stopBtn.textContent = `Starting... Stop${stopKey}`;
     }
   } else if (runState === 4) {
     // Reconnecting: the supervisor still owns the session, so Start must stay
@@ -38,7 +40,7 @@ function renderRunButtons(runState, settings) {
     if (stopBtn) {
       stopBtn.classList.remove("d-none");
       stopBtn.disabled = false;
-      stopBtn.textContent = `Reconnecting... Stop [${stopKey}]`;
+      stopBtn.textContent = `Reconnecting... Stop${stopKey}`;
     }
   } else if (runState === 6) {
     // Paused: show Unpause button
@@ -46,7 +48,7 @@ function renderRunButtons(runState, settings) {
       startBtn.classList.remove("d-none");
       startBtn.classList.remove("active");
       startBtn.disabled = false;
-      startBtn.textContent = `Unpause [${pauseKey}]`;
+      startBtn.textContent = `Unpause${pauseKey}`;
     }
     if (stopBtn) stopBtn.classList.add("d-none");
   } else {
@@ -55,7 +57,7 @@ function renderRunButtons(runState, settings) {
       startBtn.classList.remove("d-none");
       startBtn.classList.remove("active");
       startBtn.disabled = false;
-      startBtn.textContent = `Start [${startKey}]`;
+      startBtn.textContent = `Start${startKey}`;
     }
     if (stopBtn) stopBtn.classList.add("d-none");
   }
@@ -95,9 +97,9 @@ function createLogEntry(time = "", msg = "", color = "") {
   const logEntry = document.createElement("div");
   logEntry.className = "log-msg";
   logEntry.innerHTML = `<span style="background-color: #${color}; align-self: start"></span>`;
-  // Python joins title and description with <br>; everything else is plain text.
+  // Python joins title and description with <br>, and a description can have several lines.
   logEntry.append(`${timeText} `);
-  msg.split("<br>").forEach((part, i) => {
+  msg.split(/<br>|\n/).forEach((part, i) => {
     if (i) logEntry.append(document.createElement("br"));
     // Only our own docs links become buttons; the rest stays plain text.
     part.split(DOCS_LINK).forEach((piece, index) => {
@@ -354,8 +356,6 @@ async function renderTasksOnce(setdat) {
     }
   }
 
-  syncHomePanels();
-
   if (setdat.macro_mode === "alt") {
     out += taskHTML("Alt Mode", "Gathers the host-assigned field indefinitely");
     out += taskHTML("Host Controlled", "The host assigns the field before every Alt Mode run");
@@ -440,13 +440,6 @@ async function renderTasksOnce(setdat) {
       }
     }
 
-    setTaskListHTML(out);
-    return;
-  }
-
-  // Show the dedicated server-hopping mode.
-  if (setdat.macro_mode === "vic") {
-    out += taskHTML("Vic Hop Mode", "Search public servers for night and hunt Vicious Bee");
     setTaskListHTML(out);
     return;
   }
@@ -834,13 +827,19 @@ function planterSecondsLeft(harvestTime) {
   return harvestTime - (Date.now() / 1000 - planterHeldSeconds);
 }
 
+const PLANTER_DUE_REFRESH_MS = 5000;
+let planterDueReadAt = 0;
+
 // The backend need not send new task data just because another minute elapsed.
+//runs on every button poll, but the times come from files, so they are read only every few seconds
 async function refreshPlanterCountdowns() {
   if (!homeIsVisible()) return;
   const panel = document.getElementById("planter-timers-container");
   if (!panel?.classList.contains("show") || panel.classList.contains("d-none")) return;
   const timers = panel.querySelectorAll(".time[data-harvest-time]");
   if (!timers.length) return;
+  if (Date.now() - planterDueReadAt < PLANTER_DUE_REFRESH_MS) return;
+  planterDueReadAt = Date.now();
   planterHeldSeconds = await eel.getPlanterHeldSeconds()();
   const due = await eel.getPlanterDueTimes()();
   for (const timer of timers) {
@@ -870,7 +869,6 @@ async function checkAndUpdateButtonState() {
       const currentValue = settings.macro_mode || "normal";
       if (macroModeDropdown.value !== currentValue) {
         macroModeDropdown.value = currentValue;
-        refreshVicHopStats();
       }
     }
   } catch (error) {
@@ -903,15 +901,11 @@ $("#home-placeholder")
     const logSearchInput = document.getElementById("log-search-input");
     if (logSearchInput) logSearchInput.addEventListener("input", filterLogs);
 
-    // loadTasks already set the dropdown; log replay can outlast a mode change.
-    refreshVicHopStats();
-
     if (!buttonStateInterval) {
       buttonStateInterval = setInterval(checkAndUpdateButtonState, 500);
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden) {
           checkAndUpdateButtonState();
-          refreshVicHopStats();
         }
       });
     }
@@ -1020,21 +1014,11 @@ $("#home-placeholder")
   })
   .on("click", "#export-logs-btn", async (event) => {
     try {
-      const recentLogs = await eel.getRecentLogs()();
-      if (!recentLogs || recentLogs.length === 0) {
+      const logText = await eel.exportLogs()();
+      if (!logText) {
         alert("No logs to export.");
         return;
       }
-
-      let logText = "Fuzzy Macro Logs\n";
-      logText += "================\n\n";
-
-      recentLogs.forEach((logEntry) => {
-        const time = logEntry.time || "";
-        const title = logEntry.title || "";
-        const desc = logEntry.desc ? logEntry.desc.replace(/<br>/g, "\n") : "";
-        logText += `[${time}] ${title}\n${desc}\n\n`;
-      });
 
       const blob = new Blob([logText], { type: "text/plain" });
       const url = window.URL.createObjectURL(blob);
@@ -1089,7 +1073,6 @@ $(document)
       await eel.saveGeneralSetting("macro_mode", selectedValue)();
 
       await loadTasks();
-      await refreshVicHopStats();
     } finally {
       // Clear the flag after a short delay to allow any pending updates
       setTimeout(() => {
@@ -1098,43 +1081,3 @@ $(document)
     }
   });
 
-
-function syncHomePanels() {
-  const panel = document.getElementById("vic-hop-stats");
-  if (!panel) return false;
-  const visible = document.getElementById("macro_mode")?.value === "vic";
-  panel.classList.toggle("d-none", !visible);
-  document.getElementById("planter-timers-container")?.classList.toggle("d-none", visible);
-  return visible;
-}
-
-let vicHopStatsInFlight = false;
-async function refreshVicHopStats() {
-  if (!syncHomePanels() || !homeIsVisible() || vicHopStatsInFlight) return;
-  vicHopStatsInFlight = true;
-  try {
-    const rows = await eel.getVicHopStats()();
-    const body = document.getElementById("vic-hop-stats-body");
-    if (!body) return;
-    body.replaceChildren(...rows.map(values => {
-      const row = document.createElement("tr");
-      values.forEach((value, index) => {
-        const cell = document.createElement(index === 0 ? "th" : "td");
-        if (index === 0) cell.scope = "row";
-        cell.textContent = String(value);
-        cell.style.padding = "0.35rem 0.75rem";
-        cell.style.textAlign = index === 0 ? "left" : "right";
-        row.appendChild(cell);
-      });
-      return row;
-    }));
-  } catch (error) {
-    console.warn("Could not refresh Vic Hop statistics", error);
-  } finally {
-    vicHopStatsInFlight = false;
-  }
-}
-$("#tabs-placeholder").on("click", "#home-tab", refreshVicHopStats);
-setInterval(() => {
-  if (homeIsVisible()) refreshVicHopStats();
-}, 5000);

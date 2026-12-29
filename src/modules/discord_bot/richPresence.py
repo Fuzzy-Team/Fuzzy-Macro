@@ -2,13 +2,14 @@ import json
 import os
 import time
 from threading import Thread
+from modules.logging import terminal
 
 try:
     from pypresence import Presence
     PYPRESENCE_AVAILABLE = True
 except ImportError:
     PYPRESENCE_AVAILABLE = False
-    print("pypresence not installed - Discord Rich Presence will not be available")
+    terminal.warn("pypresence not installed - Discord Rich Presence will not be available")
 
 
 def withOverrides(activity, overrides):
@@ -28,7 +29,7 @@ class RichPresenceManager:
     # Hardcoded Application ID for Fuzzy Macro
     DISCORD_APP_ID = "1468035015194710068"
     
-    def __init__(self, status_value, enabled: bool = False, presence_value=None):
+    def __init__(self, status_value, enabled: bool = False, presence_value=None, *, run_value=None):
         """
         Initialize Rich Presence Manager
         
@@ -36,10 +37,12 @@ class RichPresenceManager:
             status_value: Shared multiprocessing.Value containing current macro status
             enabled: Whether Rich Presence is enabled
             presence_value: Optional shared Value for rich presence overrides
+            run_value: Optional shared Value for the macro run state
         """
         self.application_id = self.DISCORD_APP_ID
         self.status = status_value
         self.presence = presence_value
+        self.run = run_value
         self.enabled = enabled
         self.rpc = None
         self.last_activity = ""
@@ -97,7 +100,7 @@ class RichPresenceManager:
             self.rpc.connect()
             self.connected = True
             self.last_activity = ""  # resend the current status on the new connection
-            print("Discord Rich Presence connected")
+            terminal.info("Discord Rich Presence connected")
             return True
         except Exception:
             # Silently fail if Discord client isn't running
@@ -116,7 +119,7 @@ class RichPresenceManager:
                 pass
         self.connected = False
         self.rpc = None
-        print("Discord Rich Presence disconnected")
+        terminal.info("Discord Rich Presence disconnected")
 
     def parse_activity(self, status_str: str) -> dict:
         """Parse status string into Rich Presence data"""
@@ -223,18 +226,25 @@ class RichPresenceManager:
                     time.sleep(2)
                     continue
                 
-                # Get current status (presence overrides status when available)
-                presence_status = ""
-                if self.presence is not None:
-                    try:
-                        presence_status = self.presence.value
-                    except Exception:
-                        presence_status = ""
-
-                if presence_status and str(presence_status).strip().lower() not in ("", "none"):
-                    current_status = presence_status
+                run_state = self.run.value if self.run is not None else None
+                if run_state == 6:
+                    # Pause is a display state; leave the live task intact for Resume.
+                    current_status = "paused"
+                elif run_state == 0:
+                    # Stop can reach this poll before the app clears the task override.
+                    current_status = "idle_main_menu"
                 else:
-                    current_status = self.status.value
+                    presence_status = ""
+                    if self.presence is not None:
+                        try:
+                            presence_status = self.presence.value
+                        except Exception:
+                            presence_status = ""
+
+                    if presence_status and str(presence_status).strip().lower() not in ("", "none"):
+                        current_status = presence_status
+                    else:
+                        current_status = self.status.value or "idle_main_menu"
                 
                 if current_status != self.last_activity:
                     activity_data = self.parse_activity(current_status)

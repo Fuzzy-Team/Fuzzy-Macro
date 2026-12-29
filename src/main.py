@@ -49,13 +49,24 @@ def is_bundled_module_name(module_name):
 if __name__ == "__main__":
     defer_install = os.environ.pop("FUZZY_DEFER_INSTALL", None) == "1"
     after_install = os.environ.pop("FUZZY_AFTER_INSTALL", None) == "1"
+
+    def printStartupDetails():
+        """For a failure before runApp prints them."""
+        try:
+            from modules.logging import terminal
+            from modules.misc.settingsManager import getMacroVersion
+            terminal.startup(getMacroVersion())
+        except Exception:
+            pass  # the part that is missing or damaged; the error itself is still printed
+
     try:
         # Check all startup imports before deleting backups, downloading models, or launching the app.
         import requests  # noqa: F401
-        from modules.app import runApp
+        from modules.app import runApp, shutDown
         from modules.macro_loop import macro
         import gui  # noqa: F401
     except ModuleNotFoundError as exc:
+        printStartupDetails()
         print(f"Missing dependency: {exc}", file=sys.stderr)
         if is_bundled_module_name(exc.name):
             messageBox.msgBox(
@@ -73,6 +84,9 @@ if __name__ == "__main__":
             )
             sys.exit(1)
         exitForMissingDependencies("Dependencies are not installed. Refer to Discord for help.")
+    except Exception:
+        printStartupDetails()
+        raise
 
     try:
         from modules.misc.update import delete_backup_if_pending
@@ -86,10 +100,14 @@ if __name__ == "__main__":
         try:
             ensure_missing_supported_models()
         except Exception as exc:
-            print(f"[models] Could not download missing models: {exc}")
+            terminal.warn(f"Could not download missing models: {exc}", "models")
 
     import threading
+    from modules.logging import terminal
     from modules.misc.modelManager import ensure_missing_supported_models
     threading.Thread(target=downloadMissingModels, name="model-download", daemon=True).start()
 
-    runApp(macro)
+    try:
+        runApp(macro)
+    finally:
+        shutDown()

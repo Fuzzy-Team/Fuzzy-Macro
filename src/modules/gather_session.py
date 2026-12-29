@@ -4,6 +4,7 @@ import os
 
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import paused_seconds
+from modules.misc.pattern_names import resolve_pattern_name
 from modules.quest_planning import FIELDS
 
 
@@ -197,11 +198,14 @@ class GatherPatternRunner:
             self._run(FALLBACK_PATTERN, namespace)
         return self.active_pattern
 
-    def warmup(self, namespace):
+    def warmup(self, namespace, owner=None):
         """Run an AI pattern's existing warmup without changing its implementation.
         Returns the pattern the gather should use."""
         try:
             self._run(self.active_pattern, namespace)
+            error = self._ai_runtime_error(namespace, owner)
+            if error:
+                raise RuntimeError(error)
         except self._fatal_exceptions:
             raise
         except Exception as exc:
@@ -258,4 +262,10 @@ class GatherPatternRunner:
         name = os.path.basename(str(pattern))
         if name != pattern or name in ("", ".", ".."):
             raise ValueError("invalid pattern name")
-        return os.path.join(directory, f"{name}.py")
+        filename = f"{name}.py"
+        try:
+            filenames = os.listdir(directory)
+        except OSError:
+            # Let stat report the original path's error if the directory can't be listed.
+            filenames = ()
+        return os.path.join(directory, resolve_pattern_name(filename, filenames) or filename)

@@ -16,6 +16,7 @@
           type: { name: "dropdown", data: [{ label: "None - Wait at Hive", value: "none" }],
             triggerFunction: saveProfileTriggerFunction, length: 16 },
         },
+        settingCheckbox("quest_only_beesmas", "Only Beesmas Quests", "During Beesmas, work on your quest givers' Beesmas quests and leave their normal ones alone. Polar Bear's normal quests are still done"),
       ]);
 
       buildStandardContainer(questsSettingsParent, "Objective Gather Settings", "Each objective uses the same mapping for every quest giver. A field named by the quest always wins.", [
@@ -103,6 +104,8 @@
       ]);
 
       buildStandardContainer(questsSettingsParent, "Quest Items", "Items quests may use up. Anything switched off stays yours to do, and you get a ping.", [
+        settingCheckbox("quest_goo", "Goo", "Use Gumdrops for quests that ask for goo"),
+        settingCheckbox("quest_feed_bees", "Feed Bees", "Feed treats and berries to your bees when a quest asks for it"),
         settingCheckbox("quest_use_jelly_beans", "Jelly Beans", "Share Jelly Beans at the hub when a quest asks for it"),
         settingCheckbox("quest_use_magic_beans", "Magic Beans", "Use Magic Beans while gathering when a quest asks for it"),
         settingCheckbox("quest_use_field_dice", "Field Dice", "Use Field Dice while converting when a quest asks for it"),
@@ -111,8 +114,8 @@
         settingCheckbox("quest_donate_wind_shrine", "Wind Shrine Donations", "Donate to the Wind Shrine when a quest asks for it, instead of your Wind Shrine item. Spirit Bear's quests can spend Gold, Silver and Basic Eggs, Royal Jelly and thousands of Treats this way"),
         settingCheckbox("quest_give_items", "Give Items to Bears", "Press Yes when a bear asks to take your stickers or items to complete a quest. This gives them away for good. Some quests take items without asking, even with this off"),
         settingCheckbox("quest_play_memory_match", "Memory Match", "Play Memory Match for quest pairs, even if the Memory Matches are off"),
-        settingCheckbox("quest_hunt_vicious", "Vicious Bees", "Vic hop public servers when a quest asks for vicious bee kills, checking every field they spawn in, then rejoin your server"),
-        settingDropdown("quest_blender_item", "Blender Crafts", "Item to craft when a quest asks for blender crafts. None leaves those to you", toImgArray(blenderIcons), saveProfileTriggerFunction, 16),
+        settingCheckbox("quest_stinger_hunt", "Vicious Bees", "When a quest asks for vicious bee kills, hunt at night in your Stinger Hunt fields, even if Stinger Hunt is off"),
+        settingDropdown("quest_blender_item", "Blender Crafts", "Item to craft when a quest asks for blender crafts, or when a Beesmas quest asks you to collect this item. Uses your ingredients. None leaves those to you", toImgArray(blenderIcons), saveProfileTriggerFunction, 16),
       ]);
 
       buildStandardContainer(questsSettingsParent, "Petal Gather", "Petal objectives use BloomsAI by default. Individual objective settings take priority.", [

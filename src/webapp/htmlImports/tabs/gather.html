@@ -77,6 +77,8 @@
           settingDropdown("distance", "Distance", "Distance to travel in the direction of the start location. Does nothing if start location is set to center", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], triggerFunction),
           settingTextbox("sprinkler_offset_x", "Sprinkler Offset X", "Flowers to move the sprinkler right of the start location before placing it (negative moves it left). Leave at 0 unless lag makes the sprinkler land off center", "float", 6, triggerFunction, { allowNegative: true }),
           settingTextbox("sprinkler_offset_y", "Sprinkler Offset Y", "Flowers to move the sprinkler up from the start location before placing it (negative moves it down)", "float", 6, triggerFunction, { allowNegative: true }),
+          settingCheckbox("spread_sprinklers", "Spread Out Sprinklers", "Place Silver, Golden and Diamond sprinklers across this field. When off, they are all placed in one spot", triggerFunction),
+          settingTextbox("sprinkler_spacing", "Sprinkler Spacing (studs)", "With Spread Out Sprinklers on: studs between Silver, Golden and Diamond sprinklers, placed around the start location. Set to 0 to spread them across the whole field", "int", 3, triggerFunction),
         ]
       );
 
@@ -120,6 +122,7 @@
               </div>
               <div class="profiles-toolbar">
                 <div class="token-presets">
+                  <button type="button" id="loot-only-fuzzy-ai-tokens-button" class="token-move">Loot Only</button>
                   <button type="button" id="select-all-fuzzy-ai-tokens-button" class="token-move">Select all</button>
                   <button type="button" id="select-none-fuzzy-ai-tokens-button" class="token-move">Select none</button>
                 </div>

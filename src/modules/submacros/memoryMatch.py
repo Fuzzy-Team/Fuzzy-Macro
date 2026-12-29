@@ -8,6 +8,7 @@ from PIL import Image
 
 import modules.controls.mouse as mouse
 from modules.controls.sleep import is_stopped, pause_aware_time as time, paused_seconds, wait_while_paused
+from modules.logging import terminal
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.screen.ocr import ocrRead, readBlueText
 from modules.misc.imageManipulation import adjustImage, average_hash, ImageHash
@@ -112,7 +113,7 @@ class MemoryMatch:
                 image = Image.open(os.path.join(type_dir, filename)).convert("RGBA")
                 template = cv2.cvtColor(np.array(image), cv2.COLOR_RGBA2BGRA)
             except Exception as e:
-                print(f"[MM] Failed to load reward template '{reward}': {e}")
+                terminal.warn(f"Failed to load reward template '{reward}': {e}", "memory")
                 continue
             templates[reward] = self._prepare_template_variants(template)
         return templates
@@ -134,7 +135,7 @@ class MemoryMatch:
                 best_score = score
 
         if best_score >= self.REWARD_MATCH_THRESHOLD:
-            print(f"[MM] Classified reward '{best_reward}' with score {best_score:.2f}")
+            terminal.debug(f"Classified reward '{best_reward}' with score {best_score:.2f}", "memory")
             return best_reward
         return None
 
@@ -195,7 +196,7 @@ class MemoryMatch:
             cap = mssScreenshot(middle_x - 275 - offset_x, middle_y - 146, 100, 100)
             return int(''.join([x[1][0] for x in ocrRead(cap) if x[1][0].isdigit()]))
         except Exception as e:
-            print(f"Error reading attempts: {e}")
+            terminal.warn(f"Error reading attempts: {e}")
             return None
 
     def _get_attempts_count(self, middle_x: int, middle_y: int, offset_x: int) -> int:
@@ -206,7 +207,7 @@ class MemoryMatch:
         """
         attempts_ocr = self._read_chances(middle_x, middle_y, offset_x)
         if attempts_ocr is not None and self.MIN_ATTEMPTS <= attempts_ocr <= self.MAX_ATTEMPTS:
-            print(f"Number of attempts: {attempts_ocr}")
+            terminal.debug(f"Number of attempts: {attempts_ocr}")
             self.used_default_attempts = False
             return attempts_ocr
         self.used_default_attempts = True
@@ -255,7 +256,7 @@ class MemoryMatch:
         finished = False
         current_attempt = 0
         while current_attempt < attempts and not is_stopped():
-            print(f"Attempt {current_attempt}")
+            terminal.debug(f"Attempt {current_attempt}")
 
             # Only the fallback count can outlast the real board, so verify it is
             # still open before clicking any tile. Trust a valid OCR count directly.
@@ -271,7 +272,7 @@ class MemoryMatch:
             target_pair = self._find_known_pair(tile_rewards, preferred_rewards, disabled_rewards, claimed_coords, any_reward=all_flipped)
             if target_pair is not None:
                 first_idx, second_idx = target_pair
-                print(f"Known match found: {tile_rewards[first_idx]}")
+                terminal.debug(f"Known match found: {tile_rewards[first_idx]}")
                 x1, y1 = grid_coords[first_idx]
                 x2, y2 = grid_coords[second_idx]
                 self._click_tile(x1 - offset_x, y1 - offset_y)
@@ -358,7 +359,7 @@ class MemoryMatch:
 
     def _winnings_visible(self) -> bool:
         try:
-            txt = readBlueText().lower()
+            txt = readBlueText(self.robloxWindow).lower()
             if "winner" in txt or "better luck" in txt or "next time" in txt:
                 return True
         except Exception:
@@ -454,7 +455,7 @@ class MemoryMatch:
             
             match_found = self._lookup_seen(tile_hash, claimed_coords, exclude_index=None)
             if match_found is not None:
-                print(f"[MM] Match found on first tile: indices {i} & {match_found}")
+                terminal.debug(f"Match found on first tile: indices {i} & {match_found}", "memory")
             
             tile_rewards[i] = tile_reward
             self._record_seen(tile_hash, i)
@@ -494,7 +495,7 @@ class MemoryMatch:
                 if not is_last_chance:
                     match_found = None
             if match_found is not None:
-                print("Match found, clicking matching tile")
+                terminal.debug("Match found, clicking matching tile")
                 x, y = grid_coords[match_found]
                 self._click_tile(x - offset_x, y - offset_y)
                 if is_stopped():
@@ -538,11 +539,11 @@ class MemoryMatch:
                 match_found = self._lookup_seen(tile_hash, claimed_coords, exclude_index=i)
             if match_found is not None:
                 if match_found == first_tile_index:
-                    print(f"[MM] Match found on second tile, same attempt: indices {i} & {match_found}")
+                    terminal.debug(f"Match found on second tile, same attempt: indices {i} & {match_found}", "memory")
                     claimed_coords.add(i)
                     claimed_coords.add(match_found)
                 else:
-                    print(f"[MM] Match found on second tile: indices {i} & {match_found}")
+                    terminal.debug(f"Match found on second tile: indices {i} & {match_found}", "memory")
                     if (self._is_disabled_pair(tile_reward, tile_rewards[match_found], disabled_rewards)
                             or not self._should_claim_match(tile_reward, tile_rewards[match_found], preferred_rewards)):
                         tile_rewards[i] = tile_reward
@@ -589,10 +590,10 @@ class MemoryMatch:
         for k, (bucket_hash, indices) in enumerate(self.seen_buckets):
             if self._are_images_similar(tile_hash, bucket_hash):
                 indices.append(index)
-                print(f"[MM] Recorded hash-bucket index {index} (bucket {k})")
+                terminal.debug(f"Recorded hash-bucket index {index} (bucket {k})", "memory")
                 return
         self.seen_buckets.append((tile_hash, [index]))
-        print(f"[MM] Created new hash-bucket for index {index}")
+        terminal.debug(f"Created new hash-bucket for index {index}", "memory")
 
 
     def _normalize_reward_name(self, reward: str) -> str:
@@ -639,6 +640,6 @@ class MemoryMatch:
                         continue
                     if exclude_index is not None and idx == exclude_index:
                         continue
-                    print(f"[MM] Found hash-match in bucket for index {idx}")
+                    terminal.debug(f"Found hash-match in bucket for index {idx}", "memory")
                     return idx
         return None

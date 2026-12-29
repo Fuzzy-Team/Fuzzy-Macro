@@ -62,18 +62,6 @@ function hotbarItemSettings() {
       type: { name: "dropdown", data: ["Basic", "Silver", "Golden", "Diamond", "Saturator"], triggerFunction: saveGeneralTriggerFunction },
     },
     {
-      id: "spread_sprinklers",
-      title: "Spread Out Sprinklers",
-      desc: "Place Silver, Golden and Diamond sprinklers across the field when gathering. When off, they are all placed in one spot",
-      type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
-    },
-    {
-      id: "sprinkler_spacing",
-      title: "Sprinkler Spacing (studs)",
-      desc: "With Spread Out Sprinklers on: studs between Silver, Golden and Diamond sprinklers, placed around the start location. Set to 0 to spread them across the whole field",
-      type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveGeneralTriggerFunction },
-    },
-    {
       id: "sprinkler_slot",
       title: "Sprinkler Slot",
       desc: "The hotbar slot of the sprinkler",
@@ -88,7 +76,7 @@ function hotbarItemSettings() {
     {
       id: "glitter_slot",
       title: "Glitter Slot",
-      desc: "The hotbar slot of your Glitter, used by field booster extending. Set to 0 to find Glitter in the inventory. Auto Field Boost and alts have their own Glitter slots.",
+      desc: "The hotbar slot of your Glitter, used by field booster extending. Set to 0 to use the Hotbar slot with Glitter as its Item, or else the inventory. Auto Field Boost and alts have their own Glitter slots.",
       type: { name: "dropdown", data: [0, 1, 2, 3, 4, 5, 6, 7], triggerFunction: saveGeneralTriggerFunction },
     },
   ];
@@ -711,6 +699,7 @@ async function refreshAllSettings(profile) {
     // Update all input elements with new settings
     loadInputs(settings);
     updateDiscordUniversalRouteText();
+    if (typeof refreshToolStopHotkey === "function") await refreshToolStopHotkey();
 
     // Reload gather tab (field settings)
     const currentGatherTab = document.querySelector(".gather-tab-item.active");

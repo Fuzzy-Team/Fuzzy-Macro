@@ -34,3 +34,21 @@ def statisticsFile(tmp_path, monkeypatch):
     monkeypatch.setattr(statistics, "_counted", type(statistics._counted)(maxlen=64))
     monkeypatch.setattr(statistics, "_lastFlush", 0.0)
     return path
+
+
+@pytest.fixture(autouse=True)
+def freshTerminal():
+    """One test's warnings and process name must not change what the next one prints."""
+    from modules.logging import terminal
+    terminal._repeats.clear()
+    terminal.setSource("app")
+
+
+@pytest.fixture(autouse=True)
+def questState(monkeypatch):
+    """What the macro sets up for its quest reads, for tests that build only that part of it. Beesmas is off."""
+    quests = sys.modules.get("modules.macro.quests")
+    if quests:
+        for name, value in {"setdat": {}, "questCards": {}, "questSetAside": {}, "questObservations": {}, "_last_quest_title": {},
+                            "beesmasOn": lambda self: False}.items():
+            monkeypatch.setattr(quests.QuestMixin, name, value, raising=False)

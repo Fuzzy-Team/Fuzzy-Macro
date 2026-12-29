@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import uuid
+from modules.logging import terminal
 
 from modules.controls.sleep import check_run_state
 
@@ -98,7 +99,7 @@ def publish_session(directory):
         os.replace(temporary, POINTER)
     except OSError as error:
         # The display is already running; a failed publish only costs children the session.
-        print("Could not publish the Fuzzy Display session: {}".format(error))
+        terminal.warn("Could not publish the Fuzzy Display session: {}".format(error))
 
 
 def unpublish_session(directory):
@@ -138,7 +139,7 @@ def state(require_window=False, allow_error=False, wait=True):
             stalledFor = age
             time.sleep(0.1)
         if stalledFor:
-            print("Fuzzy Display recovered after not responding for {:.1f}s.".format(stalledFor))
+            terminal.info("Fuzzy Display recovered after not responding for {:.1f}s.".format(stalledFor))
         if result.get("error") and not allow_error:
             raise DisplayError(result["error"])
         if require_window and not result.get("window_ready"):
@@ -146,6 +147,11 @@ def state(require_window=False, allow_error=False, wait=True):
         return result
     except (OSError, ValueError, KeyError) as error:
         raise DisplayError("Cannot read Fuzzy Display status: {}".format(error))
+
+
+def stall_count():
+    """Goes up during every stall, so a caller can tell whether there was one since it last asked."""
+    return _stalls
 
 
 def stalled():
@@ -202,7 +208,7 @@ def input_allowed(kind):
     if unconfirmed:
         from modules.misc.appManager import isRobloxPlayerFocusedMac
         if not isRobloxPlayerFocusedMac(assumeOnFailure=False):
-            print("Key held back: Roblox is not confirmed in front after Fuzzy Display stalled.")
+            terminal.warn("Key held back: Roblox is not confirmed in front after Fuzzy Display stalled.")
             return False
     # Last: Stop must hold back the very next input, and the checks above give the user time to pause.
     if any(check_run_state()):
