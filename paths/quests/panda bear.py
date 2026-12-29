@@ -7,11 +7,11 @@ for _ in range(2):
     self.keyboard.slowPress("space")
     sleep(0.3)
     self.keyboard.keyUp("d")
-# Go south past the leaderboard post, then along the platform to his disk, stepping in until the prompt shows.
+# Go south past the leaderboard post, then along the platform to his disk, stepping until the prompt shows.
+# How far the hops carry varies, so check after every step: one long walk can pass his disk and drop off the far edge.
 self.keyboard.tileWalk("s", 6)
-self.keyboard.tileWalk("d", 6)
-for _ in range(5):
+for key in ["d"] * 6 + ["s"] * 5:
     sleep(0.3)
     if self.isBesideE(["talk", "panda"]):
         break
-    self.keyboard.tileWalk("s", 1)
+    self.keyboard.tileWalk(key, 1)
