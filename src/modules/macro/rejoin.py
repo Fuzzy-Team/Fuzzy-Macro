@@ -286,6 +286,18 @@ def _savingKick(text):
     return previous in message or (_readingFold("file is still saving on") in message and _readingFold("rejoin in") in message)
 
 
+# What the text reader makes of "Your position in line: 4", which Roblox writes at the bottom of its
+# loading screen while a full private server queues the player. One of the three words may be misread;
+# with two, ordinary loading text would get through.
+_QUEUE_TEXT = re.compile(
+    r"\bposition in line"
+    r"|\b[a-z0-9]{6,9} in line"
+    r"|\bposition [a-z0-9]{1,4} line"
+    r"|\bposition in [a-z0-9]{2,6}"
+)
+_QUEUE_POSITION = re.compile(r"[:;. ]*\s*([0-9]{1,4})")
+
+
 class RejoinMixin:
     signInPending = SimpleNamespace(value=0) #the app shares its own, so that a resume leaves the user to sign in
     offline = False #an outage is being waited out
@@ -524,6 +536,19 @@ class RejoinMixin:
         text = " ".join(result[1][0] for result in ocr.ocrRead(self._captureJoinDialog()))
         return self._joinErrorFromText(text)
 
+    def _queuePosition(self):
+        """Where a full private server has queued the player: Roblox keeps its loading screen up and writes
+        "Your position in line: N" along the bottom. Only that strip is read, so the check stays cheap.
+        The number as text, "" when it was not read, or None when the strip shows no queue."""
+        w = self.robloxWindow
+        strip = mssScreenshot(w.mx, w.my + w.mh * 0.9, w.mw, w.mh * 0.1)
+        text = " ".join(" ".join(str(line[1][0]) for line in ocr.ocrRead(strip) or []).lower().split())
+        match = _QUEUE_TEXT.search(text)
+        if not match:
+            return None
+        number = _QUEUE_POSITION.match(text, match.end())
+        return number.group(1) if number else ""
+
     def _joinErrorFromDialog(self, dialog):
         """Read a join error from OCR boxes near the centre of the crop.
 
@@ -683,6 +708,7 @@ class RejoinMixin:
         invalidServerLinks = set()
         shareLinkSkipped = False
         privateLinkTried = False
+        fullServerFallback = False
         launchedAttempts = 0
         privateLaunchedAttempts = 0
         # Public hops have their own budgets, and /finditem has no Stop button.
@@ -706,7 +732,7 @@ class RejoinMixin:
                 privateLaunchedAttempts += not again
                 serverName = "primary private server" if serverKey == "private_server_link" else serverKey.replace("_", " ")
                 self.logger.webhook("", f"Rejoin attempt {privateLaunchedAttempts}/{privateAttemptBudget}: {serverName}", "dark brown")
-            elif privateServerLinks and i == firstPublicAttempt and not again and (privateLinkTried or not shareLinkSkipped):
+            elif privateServerLinks and i == firstPublicAttempt and not again and not fullServerFallback and (privateLinkTried or not shareLinkSkipped):
                 self.logger.webhook("", "Private-server reconnects failed; falling back to a public server", "red", _joinScreenshot(self), ping_category="ping_disconnects")
             
             # A Roblox deeplink can teleport an already-running client and
@@ -767,6 +793,7 @@ class RejoinMixin:
             # deeplink teleport starts.
             sawLoadingScreen = False
             loadingGoneChecks = 0
+            queueReads = 0
             # Backup for a join too fast to catch the loading screen: the hotbar
             # sprinkler counts, but an already-open client must see it disappear
             # first, since the old server's sprinkler is still up after launch.
@@ -850,6 +877,21 @@ class RejoinMixin:
                             if loadingGoneChecks >= 2:
                                 gameLoaded = True
                                 break
+                        # A full private server keeps the loading screen up and queues the player instead
+                        # of loading. Only a join that has a public server to fall back on looks for that,
+                        # and only while the loading screen is up.
+                        queuePosition = _readJoinScreen(self._queuePosition) if joinPS and allowPublicFallback and loadingScreen else None
+                        # Two passes in a row, so one noisy frame cannot end the join.
+                        queueReads = queueReads + 1 if queuePosition is not None else 0
+                        if queueReads >= 2:
+                            position = f" (position in line: {queuePosition})" if queuePosition else ""
+                            self.logger.webhook("", f"The private server is full{position}; joining a public server", "orange", _joinScreenshot(self))
+                            # A backup private link can be full as well, so this rejoin goes straight to a
+                            # public server. The next rejoin tries the private links again.
+                            invalidServerLinks.update(link for _, link in privateServerLinks)
+                            fullServerFallback = True
+                            rejoinSuccess = False
+                            break
                         sprinklerVisible = _readJoinScreen(_sprinklerShowing, self, sprinklerImg)
                         if sprinklerVisible is False:
                             sawSprinklerGap = True
