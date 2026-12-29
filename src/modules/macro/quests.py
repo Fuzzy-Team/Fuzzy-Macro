@@ -412,7 +412,11 @@ class QuestMixin:
 
     def doesBeesmasQuests(self):
         """Whether the givers' Beesmas quests are worked on: Beesmas is on and "Do Beesmas Quests" is too."""
-        return self.beesmasOn() and bool(self.setdat.get("quest_beesmas", True))
+        return self.beesmasOn() and not self.leavesBeesmasQuests()
+
+    def leavesBeesmasQuests(self):
+        """Whether givers can hold a Beesmas quest that is left to the player."""
+        return self.beesmasOn() and not self.setdat.get("quest_beesmas", True)
 
     def onlyBeesmasQuests(self, questGiver):
         """Whether this giver's normal quests are left alone. Polar Bear's are always done."""
@@ -474,6 +478,8 @@ class QuestMixin:
         self.questCards.pop(questGiver, None)
         self.findQuest(questGiver, logDetection=False)
         finished = [card for card, left in self.questCards.get(questGiver, {}).items() if left == []]
+        if not finished and self.leavesBeesmasQuests():
+            finished = [True]  # only the Beesmas quest, which isn't read, can have asked
         if len(finished) != 1:
             return None  # there is no telling which one asked
         self.questSetAside[questGiver, finished[0]] = float("inf")
@@ -2275,6 +2281,8 @@ class QuestMixin:
 
     def giveHandIn(self, questGiver):
         """Press Yes on a hand-in box when the player allows quests to take items."""
+        if self.leavesBeesmasQuests():
+            return False  # the box doesn't say which quest is asking, and a Yes can't be undone
         # "Bears" only: Onett and the bees never get the player's items
         if not (self.setdat.get("quest_give_items") and questGiver.endswith("bear") and self.acceptHandIn(questGiver)):
             return False

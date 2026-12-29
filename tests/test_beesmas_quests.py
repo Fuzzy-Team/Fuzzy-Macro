@@ -486,6 +486,15 @@ def test_a_declined_hand_in_leaves_only_the_quest_that_asked(visited, normal, be
     assert macro.handInDeclined("polar bear") is (left is None)
 
 
+@pytest.mark.parametrize("normal, left", [(["kill_2_ant"], ["kill_2_ant"]), ([], None)])
+def test_a_declined_beesmas_quest_that_is_left_alone_does_not_stop_the_normal_one(visited, normal, left):
+    macro, _, _ = visited(normal, [], declines=True)
+    macro.setdat["quest_beesmas"] = False
+    assert macro.setAsideDeclinedQuest("polar bear") == left
+    if left:
+        assert not macro.handInDeclined("polar bear")  # the next talk carries on past the box
+
+
 def test_a_quest_that_is_not_in_the_list_is_searched_for_again_only_after_a_talk():
     macro = twoCards(["kill_2_ant"], None)
     read, readQuestCard = [], macro.readQuestCard
