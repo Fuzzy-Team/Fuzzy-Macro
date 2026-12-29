@@ -1282,6 +1282,8 @@ class GatherMixin:
             #a prompt that was seen and overrun is nudged back to below, so only sweep on when there was none
             missed = not (seenHive or atHive)
             if missed:
+                if self.checkPauseAndWait() or is_stopped():
+                    return False
                 if walkEnd:
                     try:
                         walkEnd.save(settingsManager.getUserDataPath(f"missed_walk_home_{field}.png"))

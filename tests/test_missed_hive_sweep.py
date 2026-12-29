@@ -88,6 +88,19 @@ def test_no_key_is_pressed_after_a_stop(monkeypatch, tmp_path, during, sweeps):
     assert swept == sweeps
 
 
+def test_a_stop_during_the_last_look_left_reports_no_missed_hive(monkeypatch, tmp_path):
+    walk, swept, saved = walk_home(monkeypatch, tmp_path, None)
+    owner, released, stopped, messages = walk.__globals__["self"], [], [], []
+    walk.__globals__["is_stopped"] = lambda: bool(stopped)
+    owner.keyboard.keyUp = lambda key, *args: released.append(key)
+    owner.isBesideEImage = lambda name: released and stopped.append(True)
+    owner.logger.webhook = lambda title, message, *args, **kwargs: messages.append(message)
+
+    assert walk() is False
+    assert swept == ["a"] and saved == []
+    assert not any("sweeping" in message for message in messages)
+
+
 @pytest.mark.parametrize("hiveSide", ["a", "d"])
 def test_the_screenshot_is_dropped_before_converting(monkeypatch, tmp_path, hiveSide):
     walk, _, _ = walk_home(monkeypatch, tmp_path, hiveSide)
