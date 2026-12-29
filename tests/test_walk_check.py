@@ -548,6 +548,17 @@ def test_a_clear_route_runs_to_its_end(monkeypatch, name):
         Route(monkeypatch, name).walk()
 
 
+@pytest.mark.parametrize("asked", [0.5, 2.0, 7.0, 12.0])
+def test_skipping_the_task_ends_the_dandelion_walk_after_the_current_step(monkeypatch, asked):
+    route = Route(monkeypatch, "field_to_hive/dandelion")
+    action = property(lambda slot: sleepModule.INTERRUPT_SKIP if route.now >= asked else sleepModule.INTERRUPT_NONE)
+    monkeypatch.setattr(sleepModule, "_interrupt_action", type("Slot", (), {"value": action})())
+    monkeypatch.setattr(sleepModule, "_interruptDepth", 1)
+    with pytest.raises(sleepModule.InterruptRequested):
+        route.walk()
+    assert route.now - asked < 7
+
+
 def test_another_key_ends_the_step():
     with WalkCheck("field_to_hive/rose", None) as check:
         check.begin(88)
