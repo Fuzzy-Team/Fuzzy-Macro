@@ -66,6 +66,6 @@ def test_a_tone_is_a_playable_file_at_the_chosen_volume():
             return max(array("h", file.readframes(file.getnframes())))
 
     for name in tones.TONES:
-        assert peak(name, 0) == 0
+        assert peak(name, 0) == 0 < peak(name, 100)
         assert peak(name, 25) == pytest.approx(peak(name, 100) / 4, rel=0.01)
     assert peak("missing", "x") == pytest.approx(peak("chime", 50), rel=0.01)
