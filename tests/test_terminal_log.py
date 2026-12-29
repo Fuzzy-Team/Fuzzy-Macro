@@ -221,7 +221,9 @@ except KeyboardInterrupt:
     os.close(terminalEnd)
     assert b"\033[30;43mWARN" in shown and b"[############------------] half" in shown
     deadline = time.monotonic() + 5
-    while "Ctrl+C" not in (saved := next(tmp_path.glob("terminal-*.log")).read_text(encoding="utf-8")) and time.monotonic() < deadline:
+    saved = ""
+    while "Ctrl+C" not in saved and time.monotonic() < deadline:
+        saved = next(tmp_path.glob("terminal-*.log")).read_text(encoding="utf-8")
         time.sleep(0.05)
     assert "\033" not in saved and "half" not in saved and "] all" in saved and saved.endswith("stopped by Ctrl+C\n")
 
