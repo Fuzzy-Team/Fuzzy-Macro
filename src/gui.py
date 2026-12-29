@@ -1,5 +1,5 @@
 import eel
-from modules.gather_session import PATTERN_FIELDS
+from modules.gather_session import PATTERN_FIELDS, unused_pattern_settings
 import gevent
 import gevent.lock
 from gevent.exceptions import ConcurrentObjectUseError
@@ -34,6 +34,7 @@ from modules.submacros.alarms import AlarmClock
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 import modules.controls.keyboard as keyboardModule
+from modules.macro.hotbar import isSprinklerSlot
 from modules.reports import pattern_trips
 from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.screen.robloxWindow import RobloxWindowBounds
@@ -626,7 +627,7 @@ class HotbarBuffRunner:
                 for slot in range(1, 8):
                     if self._stop_event.is_set() or self._paused_at is not None:
                         break
-                    if not settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False):
+                    if not settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False) or isSprinklerSlot(settings, slot):
                         continue
                     enabled_count += 1
 
@@ -654,6 +655,8 @@ class HotbarBuffRunner:
                     for index in range(count):
                         if self._stop_event.is_set() or self._paused_at is not None:
                             break
+                        if isSprinklerSlot(settingsManager.loadAllSettings(), slot):
+                            break # the sprinkler was moved here since the settings were read
                         sent = []
                         send = lambda: sent.append(keyboardModule.keyboard.pagPress(str(slot), allowed=self._can_press)) or sent[0]
                         if not hotbar_limit.press(settings, slot, send) or not sent[0]:
@@ -737,6 +740,13 @@ _report_stream = None
 def configureInteractiveReport(stream):
     global _report_stream
     _report_stream = stream
+
+
+@eel.expose
+def getSessionSummary():
+    """The Home page's figures for the last session the macro ran."""
+    from modules.reports.interactive import sessionSummary
+    return sessionSummary()
 
 
 @eel.expose
@@ -901,6 +911,13 @@ def getPatterns():
             # an imported .ahk pattern sits beside the .py it was converted to
             if ext.lower() == ".ahk" and root.lower() in python_patterns:
                 continue
+            unused = []
+            if ext.lower() == ".py":
+                try:
+                    with open(os.path.join(patterns_dir, x), encoding="utf-8") as pattern_file:
+                        unused = unused_pattern_settings(pattern_file.read())
+                except (OSError, ValueError):
+                    pass
             patterns.append(
                 {
                     "name": root,
@@ -908,6 +925,7 @@ def getPatterns():
                     "value": root,
                     "type": ext.lstrip(".").lower(),
                     "supported_fields": sorted(PATTERN_FIELDS[root.lower()]) if root.lower() in PATTERN_FIELDS else None,
+                    "unused_settings": unused,
                 }
             )
     except Exception:
@@ -1897,6 +1915,7 @@ eel.expose(settingsManager.saveGatherEntry)
 eel.expose(settingsManager.setGatherEntryField)
 eel.expose(settingsManager.addGatherEntry)
 eel.expose(settingsManager.removeGatherEntry)
+eel.expose(settingsManager.moveGatherEntry)
 eel.expose(settingsManager.loadSettings)
 eel.expose(settingsManager.loadAllSettings)
 eel.expose(settingsManager.applyMacroProfileChange)

@@ -3,7 +3,7 @@
 Mini Window (mini.html)
 =============================================
 A small window with the run state, the current task, the run buttons, the Hotbar Buff tool
-and Alt Sync's Send To Field. gui.py opens it (Config > App Settings > Mini Window, or
+and Alt Sync's Send To Field. gui.py opens it (Config > Keybinds & Mini Window, or
 Hide on Run), keeps it on top and fits its window to the page.
 */
 
@@ -78,7 +78,6 @@ function renderMini(status) {
   const stopped = state === 3;
   if (stopped) setIconButton(miniEls.run, "start", `Start${keyLabel(miniKeys.start)}`);
   else setIconButton(miniEls.run, "stop", `Stop${keyLabel(miniKeys.stop)}`);
-  miniEls.run.classList.toggle("is-stop", !stopped);
   miniEls.run.disabled = state === 0;
   miniEls.pause.hidden = state !== 2 && state !== 6;
   // Paused shows the play icon, as the way to carry on
@@ -188,7 +187,7 @@ async function loadMiniAlts(settings, request) {
       ...numbers.map((number) => {
         const button = document.createElement("button");
         button.type = "button";
-        button.className = "btn-cancel";
+        button.className = "purple-button";
         button.textContent = `Alt ${number}`;
         button.setAttribute("aria-label", `Send Alt ${number} to the field`);
         button.addEventListener("click", () => sendMiniAlt(number, button));

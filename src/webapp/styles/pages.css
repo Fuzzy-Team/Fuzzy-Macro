@@ -1,0 +1,3467 @@
+/* The bar across the top. It is the same in both layouts; top-nav.css also puts the tabs in it. */
+.app-bar {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, clamp(14rem, 100vw - 42rem, 36vw)) minmax(max-content, 1fr);
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0 1.25rem;
+  background-color: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.app-bar-start,
+.run-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.app-icon {
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.app-name {
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+/* Every control in the bar and in the Home card headers is the same height. */
+.bar-button,
+.run-controls .purple-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  height: 2.25rem;
+  min-width: 2.25rem;
+  margin: 0;
+  border-radius: var(--control-radius);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* A page's main action is a filled .purple-button. Every other button is outlined in the accent colour. */
+.bar-button {
+  padding: 0 0.875rem;
+  border: 1px solid var(--primary);
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.85rem;
+  font-weight: 500;
+  transition: background-color 0.15s;
+}
+
+.run-controls .bar-button {
+  padding: 0;
+}
+
+.run-controls .purple-button {
+  gap: 0.6rem;
+}
+
+.profiles-import-btn {
+  padding: 0.38rem 0.7rem;
+  font-size: 0.8rem;
+}
+
+.bar-button:hover {
+  background-color: rgba(var(--primary-rgb), 0.12);
+}
+
+.bar-button:disabled,
+.bar-button.active {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.bar-button:focus-visible,
+.sidebar-item:focus-visible,
+.run-controls .purple-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* The hotkey, drawn as a key. An outline keeps it readable on every accent color. */
+.run-key {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 1.35rem;
+  padding: 0 0.45rem;
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.run-key::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  opacity: 0.45;
+}
+
+.narrow .run-state,
+.run-state:empty,
+.run-key:empty,
+#pause-btn .resume-icon,
+#pause-btn.paused .pause-icon {
+  display: none;
+}
+
+#pause-btn.paused .resume-icon {
+  display: inline;
+}
+
+.app-sidebar {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 12.5rem;
+  padding: 0.75rem;
+  overflow-y: auto;
+  background-color: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+#sidebar-toggle {
+  margin-top: auto;
+}
+
+#sidebar-toggle svg {
+  flex-shrink: 0;
+}
+
+#sidebar-toggle .expand-icon,
+.sidebar-collapsed #sidebar-toggle .collapse-icon,
+.sidebar-collapsed .sidebar-item span {
+  display: none;
+}
+
+.sidebar-collapsed #sidebar-toggle .expand-icon {
+  display: inline;
+}
+
+.sidebar-collapsed .app-sidebar {
+  width: 3.75rem;
+}
+
+.sidebar-collapsed .sidebar-item {
+  justify-content: center;
+  padding: 0;
+}
+
+.settings-search::before {
+  content: "";
+  position: absolute;
+  z-index: 11;
+  left: 0.625rem;
+  top: 0.625rem;
+  width: 1rem;
+  height: 1rem;
+  pointer-events: none;
+  background-color: var(--text-main);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='M15.5 15.5 21 21'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.settings-search input::placeholder {
+  color: transparent;
+}
+
+/* Only sidebar navigation puts search in its own centered column. */
+.app-bar > .settings-search {
+  width: 100%;
+  max-width: 32rem;
+  justify-self: center;
+}
+
+.app-bar > .settings-search ul {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  width: 100%;
+}
+
+.app-bar > .settings-search input,
+.settings-search:hover input,
+.settings-search:focus-within input {
+  width: 13.75rem;
+  border-color: var(--border);
+  background-color: var(--textbox-bg);
+  color: var(--text-main);
+  cursor: text;
+}
+
+.app-bar > .settings-search input {
+  width: 100%;
+}
+
+/* The shortcut disappears with the placeholder so queries can use the full field. */
+.settings-search kbd {
+  display: none;
+  position: absolute;
+  z-index: 11;
+  right: 0.75rem;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+.app-bar > .settings-search input:placeholder-shown + kbd,
+.settings-search input:focus:placeholder-shown + kbd {
+  display: block;
+}
+
+.settings-search:focus-within input {
+  border-color: var(--primary);
+}
+
+.app-bar > .settings-search input::placeholder,
+.settings-search:hover input::placeholder,
+.settings-search:focus-within input::placeholder {
+  color: var(--text-dim);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-search input {
+    transition: none;
+  }
+}
+
+/* Every tab but Home: a list of cards on the left, the open one's settings beside it */
+#gather-placeholder,
+#collect-placeholder,
+#kill-placeholder,
+#boost-placeholder,
+#planters-placeholder,
+#quests-placeholder,
+#tools-placeholder,
+#config-placeholder {
+  flex: 1;
+  min-height: 0;
+}
+
+.split-page {
+  display: grid;
+  grid-template-columns: 17.5rem minmax(0, 1fr);
+  gap: 0.875rem;
+  flex: 1;
+  min-height: 24rem;
+}
+
+.split-list,
+.split-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+  border-radius: 12px;
+  background-color: var(--surface);
+}
+
+.sub-tab-panel {
+  display: none;
+}
+
+.split-list {
+  padding: 1rem 1.25rem;
+}
+
+.split-list h2,
+.split-header h2 {
+  color: var(--text-main);
+  font-size: 1.1rem;
+  font-weight: 600;
+  line-height: 2.25rem;
+}
+
+.split-list h2 {
+  margin-bottom: 0.875rem;
+}
+
+/* only the cards scroll, so adding one and importing patterns stay in reach */
+.split-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-height: 0;
+  margin-right: -0.75rem;
+  padding-right: 0.75rem;
+  overflow-y: auto;
+}
+
+.split-card {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  min-height: 3.5rem;
+  padding: 0.3rem 0.75rem 0.3rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.split-card:hover {
+  background-color: var(--surface-hover);
+}
+
+.split-card.active {
+  border-color: var(--primary);
+  background-color: var(--selection-bg);
+}
+
+.split-card .item-icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.split-card.off .item-icon {
+  opacity: 0.5;
+}
+
+.split-card-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.95rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.split-card-text > *,
+.split-card-text small > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+/* a long pattern name is cut short, the time after it is not */
+.split-card-text small {
+  display: flex;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+#import-patterns-button {
+  gap: 0.3rem;
+  margin-top: auto;
+}
+
+.split-card:focus-visible,
+.gather-add-field:focus-visible,
+.split-sections button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.split-panel {
+  padding-top: 1rem;
+  overflow: hidden;
+}
+
+.split-header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-shrink: 0;
+  padding: 0 1.25rem;
+}
+
+.split-header h2 {
+  margin-right: auto;
+}
+
+.task-enable {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--text-main);
+  font-size: 0.85rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.task-enable > label {
+  cursor: pointer;
+}
+
+/* settings search reads this; on the page it is the hover text */
+.task-enable p {
+  display: none;
+}
+
+/* Every on/off setting is a switch. Checkboxes are only for small choices inside a tile, chip or popup */
+.switch.checkbox-container {
+  flex-shrink: 0;
+  width: 2.4rem;
+  height: 1.35rem;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.switch .checkmark {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border-radius: 1rem;
+  background-color: var(--border);
+}
+
+/* the empty track, visible on cards as well as on the panel */
+.switch .checkmark:before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 1rem;
+  background-color: var(--text-dim);
+  opacity: 0.3;
+}
+
+.switch input:checked ~ .checkmark:before {
+  display: none;
+}
+
+.switch .checkmark:after {
+  display: block;
+  top: 50%;
+  left: 0.2rem;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin-top: -0.45rem;
+  border: 0;
+  border-radius: 50%;
+  background-color: var(--text-main);
+  transform: none;
+  transition: transform 0.15s ease-out;
+}
+
+.switch input:checked ~ .checkmark:after {
+  background-color: var(--on-primary);
+  transform: translateX(1rem);
+}
+
+.switch input:focus-visible ~ .checkmark {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch .checkmark:after {
+    transition: none;
+  }
+}
+
+#remove-field-button {
+  padding: 0;
+}
+
+.log-filters.split-sections {
+  flex-shrink: 0;
+  margin: 0.75rem 0 0;
+  padding: 0 1.25rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+
+/* the names line up with the settings below them */
+.split-sections button:first-child {
+  margin-left: -0.5rem;
+}
+
+.split-sections [hidden],
+.short-label,
+.narrow .long-label {
+  display: none;
+}
+
+.narrow .short-label {
+  display: inline;
+}
+
+.split-settings {
+  /* holds the chips' hidden checkboxes, which would otherwise make the whole window scroll */
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 0 1.25rem;
+  overflow-y: auto;
+}
+
+.split-settings .standard-container {
+  margin: 0;
+  padding: 1.1rem 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.split-settings > .standard-container + .standard-container,
+.split-settings > div > .standard-container {
+  border-top: 1px solid var(--border);
+}
+
+.split-settings .standard-container h2 {
+  margin: 0 0 0.35rem;
+  padding: 0;
+  border: 0;
+  font-size: 1rem;
+}
+
+/* the panel's own heading names the first section */
+#gather-field,
+.split-settings .standard-container > h2:empty,
+.split-settings .standard-container > p:empty,
+.split-settings .seperator {
+  display: none;
+}
+
+.split-settings .standard-container p {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+/* text and rows from buildStandardContainer carry their own inline size and spacing */
+.split-settings .standard-container > p {
+  font-size: 0.8rem !important;
+  font-weight: 400 !important;
+}
+
+.split-settings form {
+  gap: 1.25rem;
+  align-items: center !important;
+  margin-top: 0.85rem !important;
+  padding-right: 0 !important;
+}
+
+.split-settings form p:empty {
+  display: none;
+}
+
+.split-settings form > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.split-settings form label {
+  margin: 0 !important;
+}
+
+.split-settings form > .custom-select,
+.split-settings form > .textbox,
+.split-settings form > .purple-button,
+.split-settings form > .bar-button {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 14rem !important;
+  margin: 0 !important;
+}
+
+.split-settings .textbox,
+.split-settings .keybind-input,
+.split-settings .select-area {
+  box-sizing: border-box;
+  height: 2.25rem;
+}
+
+/* a setting the chosen pattern doesn't read: its note takes the description's place */
+.unused-note,
+.unused-setting p {
+  display: none;
+}
+
+.unused-setting .unused-note {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.82rem;
+}
+
+.unused-setting label:first-child,
+.unused-setting > :last-child {
+  opacity: 0.45;
+}
+
+/* Settings that only matter for some choices of the one above them (see withSubSettings) */
+.sub-settings {
+  margin: 0.6rem 0 0 0.15rem;
+  padding-left: 1rem;
+  border-left: 2px solid var(--border);
+}
+
+.sub-settings[hidden] {
+  display: none;
+}
+
+.sub-settings > form:first-child,
+.sub-settings > .sub-group:first-child > form:first-child,
+.sub-settings > .tool-chips:first-child {
+  margin-top: 0 !important;
+}
+
+.split-settings form > .checkbox-container:not(.switch) {
+  flex-shrink: 0;
+  width: 20px;
+  padding: 0;
+}
+
+/* a page's first setting starts where another page's heading or description would */
+.untitled .standard-container > p:empty + .seperator + form,
+.untitled .standard-container > p:empty + .seperator + .sub-group > form:first-child,
+.split-settings .standard-container > h2:empty + p:empty + .seperator + form,
+.split-settings .standard-container > #gather-field + p + .seperator + form,
+.split-settings .standard-container > form:first-child {
+  margin-top: 0 !important;
+}
+
+/* a page without section shortcuts */
+.split-header + .split-settings {
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+/* Collect, Kill, Boost and Quests tasks: side by side when they are only on or off, a heading when settings follow */
+.task-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.standard-container > p:not(:empty) ~ .task-tiles,
+.task-heading ~ div:not(.sub-group) {
+  margin-top: 0.75rem;
+}
+
+.split-settings .task-tile,
+.split-settings .task-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0 !important;
+}
+
+.split-settings .task-tile {
+  box-sizing: border-box;
+  min-height: 3.75rem;
+  padding: 0.4rem 0.875rem 0.4rem 0.5rem !important;
+  border-radius: var(--control-radius);
+  border: 1px solid var(--border);
+}
+
+.split-settings .task-tile:not(.off) {
+  background-color: var(--selection-bg);
+  border-color: rgba(var(--primary-rgb), 0.45);
+}
+
+.task-tile .item-icon,
+.task-heading .item-icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.task-tile.off .item-icon,
+.task-heading.off .item-icon {
+  opacity: 0.5;
+}
+
+.task-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.split-settings .task-text label {
+  display: block;
+  font-weight: 500;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.split-settings .task-text h2 {
+  margin: 0;
+  line-height: 1.35;
+}
+
+.split-settings .task-tile p {
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+/* the heading already names the task; settings search reads the label, and the hover text repeats the description */
+.task-heading label:not(.switch),
+.names-only p {
+  display: none;
+}
+
+.task-tiles.names-only {
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+}
+
+.gather-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  flex-shrink: 0;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--border);
+}
+
+/* beside the open sidebar */
+.narrow:not(.sidebar-collapsed) .split-page {
+  grid-template-columns: 14.5rem minmax(0, 1fr);
+}
+
+.narrow:not(.sidebar-collapsed) .split-card {
+  gap: 0.5rem;
+  padding: 0.3rem 0.5rem 0.3rem 0.25rem;
+}
+
+.narrow .split-list {
+  padding: 1rem 0.875rem;
+}
+
+.narrow .split-sections {
+  gap: 0;
+  padding-right: 0.5rem;
+}
+
+.narrow .split-sections button {
+  padding: 0.3rem;
+}
+
+.narrow .split-sections button:first-child {
+  margin-left: -0.3rem;
+}
+
+.very-narrow .split-sections button {
+  font-size: 0.7rem;
+}
+
+.narrow .split-settings form > .custom-select,
+.narrow .split-settings form > .textbox,
+.narrow .split-settings form > .purple-button,
+.narrow .split-settings form > .bar-button {
+  width: 10.25rem !important;
+}
+
+.narrow:not(.sidebar-collapsed) .task-tiles:not(.names-only) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* no room for the names: the list keeps the pictures */
+.narrow.very-narrow .split-page {
+  grid-template-columns: 4.75rem minmax(0, 1fr);
+}
+
+.very-narrow .split-list {
+  padding: 1rem 0.5rem;
+}
+
+.very-narrow .split-list h2 {
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.very-narrow .split-wide {
+  display: none;
+}
+
+.very-narrow .split-cards {
+  margin-right: -0.5rem;
+  padding-right: 0.5rem;
+}
+
+.narrow.very-narrow .split-card {
+  justify-content: center;
+  padding: 0.3rem 0;
+}
+
+.very-narrow #import-patterns-button {
+  padding: 0;
+  font-size: 0.75rem;
+}
+
+/* a tiny window: the sidebar closes (themes.js), and what no longer fits moves to its own line */
+.tiny .app-icon,
+.tiny .app-name,
+.tiny .settings-search input:placeholder-shown + kbd {
+  display: none;
+}
+
+.tiny .app-bar {
+  padding: 0 0.875rem;
+}
+
+.tiny .gather-actions,
+.tiny .split-header,
+.tiny .choice-list,
+.narrow .planter-row,
+.tiny .split-settings form:not(.task-tile) {
+  flex-wrap: wrap;
+  row-gap: 0.5rem;
+}
+
+.narrow .planter-row > div:first-child,
+.tiny .split-settings form:not(.task-tile) > div:first-child {
+  flex-basis: 9rem;
+}
+
+.tiny .task-tiles {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.tiny .choice-buttons .choice-list {
+  min-width: 0;
+}
+
+/* The hotbar on Boost and Hotbar Buff looks like the one in the game, so its greys stay the same in every theme */
+.game-hotbar {
+  display: flex;
+  gap: 0.25rem;
+  flex-shrink: 0;
+  padding: 0.75rem 1.25rem 0.9rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.game-hotbar-slot {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-main);
+  font: inherit;
+  cursor: pointer;
+}
+
+.game-slot-frame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 5rem;
+  height: 5rem;
+  border: 0.5rem solid #9b9b9d;
+  border-radius: 1.05rem;
+  background: #e6e8ea;
+  box-shadow: inset 0 0 0 1px #85868a, inset 0 2px 3px rgba(0, 0, 0, 0.25);
+}
+
+/* the light and dark edges of the frame */
+.game-slot-frame::before {
+  content: "";
+  position: absolute;
+  top: -0.5rem;
+  right: -0.5rem;
+  bottom: -0.5rem;
+  left: -0.5rem;
+  border-radius: 1.05rem;
+  box-shadow: inset 0 2px 1px rgba(255, 255, 255, 0.35), inset 0 -2px 1px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+}
+
+.game-slot-item img {
+  display: block;
+  width: 3.3rem;
+  height: 3.3rem;
+  object-fit: contain;
+}
+
+.game-slot-frame b,
+.game-slot-frame i {
+  position: absolute;
+  color: #ffffff;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1;
+  text-shadow: 1px 0 #26262a, -1px 0 #26262a, 0 1px #26262a, 0 -1px #26262a, 1px 1px #26262a, -1px -1px #26262a, 1px -1px #26262a, -1px 1px #26262a, 0 2px 2px rgba(0, 0, 0, 0.4);
+}
+
+.game-slot-frame b {
+  top: -0.1rem;
+  left: 0.05rem;
+  font-size: 0.85rem;
+}
+
+.game-slot-frame i {
+  right: -0.15rem;
+  bottom: -0.1rem;
+  font-size: 1rem;
+}
+
+.game-slot-name {
+  max-width: 100%;
+  margin-top: 0.5rem;
+  overflow: hidden;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-hotbar-slot small {
+  min-height: 0.95rem;
+  color: var(--text-dim);
+  font-size: 0.7rem;
+  line-height: 1.35;
+}
+
+.game-hotbar-slot.active .game-slot-frame {
+  border-color: var(--primary);
+}
+
+.game-hotbar-slot.active .game-slot-name {
+  color: var(--primary);
+}
+
+.game-hotbar-slot.off .game-slot-frame {
+  background: #b9bbbe;
+}
+
+.game-hotbar-slot.off .game-slot-item {
+  opacity: 0.45;
+}
+
+.game-hotbar-slot.off .game-slot-name,
+.game-hotbar-slot.off small {
+  opacity: 0.55;
+}
+
+/* the hotbar above already has a line under it */
+.split-settings > .game-hotbar-panel.standard-container {
+  border-top: 0;
+}
+
+.game-hotbar-panel:not(.active) {
+  display: none;
+}
+
+/* the sprinkler's slot has no timer settings, because gathering places it */
+.game-hotbar-panel:not(.sprinkler-slot) .sprinkler-note,
+.boost-hotbar-panel.sprinkler-slot > :not(:first-child),
+#tools-placeholder .hotbar-buff-tool-panel.sprinkler-slot > :not(p) {
+  display: none;
+}
+
+.split-settings .boost-hotbar-form-row {
+  flex-direction: row;
+}
+
+.split-settings .boost-hotbar-form-row + .boost-hotbar-form-row {
+  margin-top: 0.85rem;
+}
+
+.split-settings .boost-hotbar-form-row:first-child {
+  margin-top: 0 !important;
+}
+
+.split-settings .boost-hotbar-activity-row,
+.split-settings .boost-hotbar-buffs-row {
+  flex-direction: column;
+}
+
+.split-settings .boost-hotbar-frequency {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  gap: 0.4rem;
+  width: 12rem;
+}
+
+.split-settings .boost-hotbar-frequency > * {
+  flex: 1;
+  box-sizing: border-box;
+  width: 50% !important;
+  min-width: 0;
+  margin: 0 !important;
+}
+
+.split-settings .buff-preset {
+  flex-wrap: wrap;
+}
+
+.split-settings .buff-preset > * {
+  flex: 0 0 auto;
+  width: 100% !important;
+}
+
+/* Short lists show every option: joined buttons, cards, or the hotbar's slots (see choicesHTML in ui-builder.js) */
+.split-settings form > .custom-select.choices,
+.narrow .split-settings form > .custom-select.choices {
+  width: auto !important;
+  max-width: 100%;
+}
+
+.split-settings form.choice-row {
+  flex-wrap: wrap;
+  row-gap: 0.6rem;
+}
+
+.split-settings form.choice-row > div:first-child {
+  flex: 1 1 14rem;
+}
+
+.split-settings form.cards-row {
+  gap: 0.75rem;
+}
+
+.choice-list {
+  display: flex;
+}
+
+.choices .option {
+  margin: 0;
+  color: var(--text-main);
+  font: inherit;
+  cursor: pointer;
+}
+
+.choices .option:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.choice-buttons .choice-list {
+  gap: 2px;
+  box-sizing: border-box;
+  min-width: 14rem;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background-color: var(--textbox-bg);
+}
+
+.choice-buttons .option {
+  flex: 1 0 auto;
+  padding: 0.38rem 0.6rem;
+  border: 0;
+  border-radius: calc(var(--control-radius) - 2px);
+  background: none;
+  font-size: 0.85rem;
+  line-height: 1.3;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.choice-buttons .option.selected {
+  background-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.narrow .choice-buttons .option {
+  padding: 0.38rem 0.4rem;
+}
+
+/* the start location's arrows (see settingStartLocation) */
+.choice-pad .choice-list {
+  display: grid;
+  grid-template-columns: repeat(3, 2.35rem);
+  grid-auto-rows: 2.35rem;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+  background-color: var(--textbox-bg);
+}
+
+.choice-pad .option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--control-radius) - 2px);
+  background: none;
+}
+
+.choice-pad .option.hovered {
+  background-color: var(--surface-hover);
+}
+
+.choice-pad .option.selected {
+  background-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.choice-pad .option svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+/* the pad sits beside both the direction and the distance, so its height leaves no gap between them */
+:root:not(.narrow) .pad-group {
+  position: relative;
+  box-sizing: border-box;
+  min-height: 7.8rem;
+  padding-right: 9rem;
+}
+
+:root:not(.narrow) .pad-group .choice-pad {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+[data-start-name],
+[data-start-flowers] {
+  display: block;
+  color: var(--text-main);
+  font-weight: 500;
+}
+
+.split-settings form.cards-row > .custom-select.choice-cards {
+  width: 100% !important;
+}
+
+.choice-cards .choice-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 0.65rem;
+}
+
+.choice-cards .option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: 0.75rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: none;
+  text-align: center;
+}
+
+.choice-cards .option.hovered {
+  background-color: var(--surface-hover);
+}
+
+.choice-cards .option.selected {
+  border-color: var(--primary);
+  background-color: var(--selection-bg);
+  color: var(--text-main);
+  font-weight: inherit;
+}
+
+.choice-cards .option svg,
+.choice-cards .option img {
+  width: 2.1rem;
+  height: 2.1rem;
+  margin: 0;
+  object-fit: contain;
+}
+
+.choice-cards .option svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.choice-cards .option b {
+  margin: 0.35rem 0;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.choice-cards .option small {
+  color: var(--text-dim);
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+.choice-slots .choice-list {
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.choice-slots .option {
+  position: relative;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 0.22rem solid #9b9b9d;
+  border-radius: 0.6rem;
+  background: #e6e8ea;
+}
+
+.choice-slots .option.hovered,
+.choice-slots .option.selected {
+  border-color: var(--primary);
+  background: #e6e8ea;
+}
+
+.choice-slots .option b {
+  position: absolute;
+  z-index: 1;
+  top: -0.1rem;
+  left: 0.12rem;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-shadow: 1px 0 #26262a, -1px 0 #26262a, 0 1px #26262a, 0 -1px #26262a;
+}
+
+.choice-slots .option img {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin: auto;
+  object-fit: contain;
+  opacity: 0.4;
+}
+
+.choice-slots .option.selected img {
+  opacity: 1;
+}
+
+.choice-slots .option[aria-disabled="true"] {
+  border-color: #9b9b9d;
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* the button that looks for the item instead of naming a slot */
+.choice-slots .option[data-value="0"] {
+  width: auto;
+  margin-right: 0.35rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--border);
+  background: var(--textbox-bg);
+  font-size: 0.78rem;
+}
+
+.choice-slots .option[data-value="0"].hovered {
+  border-color: var(--primary);
+  background: var(--textbox-bg);
+  color: var(--text-main);
+}
+
+.choice-slots .option[data-value="0"].selected {
+  border-color: var(--primary);
+  background: var(--selection-bg);
+  color: var(--text-main);
+  font-weight: inherit;
+}
+
+/* narrower windows: smaller slots, then no names beside the open sidebar */
+.narrow .game-hotbar {
+  padding-right: 0.75rem;
+  padding-left: 0.75rem;
+}
+
+.narrow .game-slot-frame {
+  width: 4.25rem;
+  height: 4.25rem;
+  border-width: 0.4rem;
+}
+
+.narrow .game-slot-frame::before {
+  top: -0.4rem;
+  right: -0.4rem;
+  bottom: -0.4rem;
+  left: -0.4rem;
+}
+
+.narrow .game-slot-item img {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+.narrow:not(.sidebar-collapsed) .game-slot-frame {
+  width: 3.25rem;
+  height: 3.25rem;
+  border-width: 0.3rem;
+  border-radius: 0.75rem;
+}
+
+.icon-tabs:not(.sidebar-collapsed) .game-slot-frame {
+  width: 3rem;
+  height: 3rem;
+}
+
+.very-narrow:not(.sidebar-collapsed) .game-slot-frame {
+  width: 2.7rem;
+  height: 2.7rem;
+}
+
+.narrow:not(.sidebar-collapsed) .game-slot-frame::before {
+  top: -0.3rem;
+  right: -0.3rem;
+  bottom: -0.3rem;
+  left: -0.3rem;
+  border-radius: 0.75rem;
+}
+
+.narrow:not(.sidebar-collapsed) .game-slot-item img {
+  width: 2.1rem;
+  height: 2.1rem;
+}
+
+.very-narrow:not(.sidebar-collapsed) .game-slot-item img {
+  width: 1.9rem;
+  height: 1.9rem;
+}
+
+.narrow:not(.sidebar-collapsed) .game-slot-frame b,
+.narrow:not(.sidebar-collapsed) .game-slot-frame i {
+  font-size: 0.75rem;
+}
+
+.narrow:not(.sidebar-collapsed) .game-slot-name,
+.narrow:not(.sidebar-collapsed) .game-hotbar-slot small {
+  display: none;
+}
+
+.narrow .split-settings .boost-hotbar-frequency {
+  width: 9.5rem;
+}
+
+/* an alt's webhook and its switch share a row */
+.split-settings form > .textbox + .switch {
+  flex-shrink: 0;
+  margin-left: -0.5rem;
+}
+
+/* the panel's heading already names its only section */
+.split-settings.untitled h2 {
+  display: none;
+}
+
+/* click to record; it looks like a text box */
+.keybind-input {
+  box-sizing: border-box;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background-color: var(--textbox-bg);
+  color: var(--text-main);
+  font-size: 0.9rem;
+  line-height: 1.2;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+/* the down arrow of every dropdown */
+.custom-select .chevron,
+.model-downloads summary::after {
+  flex-shrink: 0;
+  width: 0.6rem;
+  height: 0.3rem;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%), linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
+  background-position: left center, right center;
+  background-size: 0.3rem 0.3rem;
+  background-repeat: no-repeat;
+}
+
+.pattern-results {
+  margin-top: 1rem;
+}
+
+.pattern-results .bar-button {
+  margin-top: 0.75rem;
+}
+
+.ticket-calc-price-row .tool-select {
+  flex: 0 0 4.75rem;
+}
+
+/* Memory Match rewards, chosen in a popup */
+.reward-dialog {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-width: 51.25rem;
+  border-radius: 12px;
+}
+
+.reward-dialog p {
+  font-size: 0.85rem;
+}
+
+.reward-dialog p[hidden] {
+  display: none;
+}
+
+.reward-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.reward-toolbar .textbox {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+.multi-checklist-rewards {
+  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+  grid-auto-rows: max-content;
+  gap: 0.5rem;
+  flex: 1 1 auto;
+  min-height: 8rem;
+  max-height: none;
+  width: 100%;
+  margin: 0 !important;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
+.multi-checklist-rewards[hidden],
+.multi-checklist-rewards .multi-check-option[hidden] {
+  display: none;
+}
+
+.multi-checklist-rewards .multi-check-option {
+  position: relative;
+  display: flex;
+}
+
+.multi-checklist-rewards .multi-check-tile {
+  display: grid;
+  grid-template-columns: 2.1rem minmax(0, 1fr);
+  align-content: center;
+  gap: 0 0.5rem;
+  width: 100%;
+  min-height: 3.25rem;
+  aspect-ratio: auto;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--surface-hover);
+  color: var(--text-main);
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: left;
+}
+
+.multi-checklist-rewards .multi-check-tile img {
+  grid-row: 1 / 3;
+  align-self: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  object-fit: contain;
+}
+
+.multi-checklist-rewards .multi-check-label {
+  align-self: end;
+}
+
+.multi-checklist-rewards .multi-check-badge {
+  position: static;
+  max-width: none;
+  padding: 0;
+  background: none;
+  color: var(--text-dim);
+  font-size: 0.7rem;
+  font-weight: 400;
+  line-height: 1.25;
+}
+
+.multi-checklist-rewards .multi-check-option:hover .multi-check-tile {
+  border-color: var(--border);
+}
+
+.multi-checklist-rewards .multi-check-option input:checked ~ .multi-check-tile {
+  border-color: var(--primary);
+  background: rgba(var(--primary-rgb), 0.16);
+  box-shadow: none;
+}
+
+.multi-checklist-rewards .multi-check-option input:focus-visible ~ .multi-check-tile {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.standard-container .multi-checklist-chips .multi-check-tile .icon-img {
+  width: 20px;
+  height: 20px;
+  margin-right: 0.35rem;
+}
+
+.home-column {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  min-height: 0;
+}
+
+.home-column > .standard-container {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 1rem 1.25rem;
+  border: 0;
+  box-shadow: none;
+}
+
+.home-column > .home-fill {
+  flex: 1 1 0%;
+  min-height: 12rem;
+}
+
+.home-column h2 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  line-height: 2.25rem;
+}
+
+/* beside the sidebar at a large text size there is only room for one column (themes.js sets .very-narrow) */
+.very-narrow #home-parent {
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.home-card-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.home-card-header h2 {
+  margin-right: auto;
+}
+
+/* the session's totals in the Interactive Report card */
+#session-summary p {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 0.82rem;
+  font-weight: 400;
+}
+
+#session-summary > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+#session-summary > div > div {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+#session-summary .item-icon,
+.preset-fields .item-icon {
+  flex-shrink: 0;
+  width: 2.1rem;
+  height: 2.1rem;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+#session-summary b {
+  display: block;
+  color: var(--text-main);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+#session-summary small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.76rem;
+  font-weight: 400;
+  line-height: 1.25;
+}
+
+.icon-img.icon-after {
+  margin: 0 0 0 0.4rem;
+}
+
+/* Quests: a tile per giver with both of its settings, and a tile per objective */
+.quest-givers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14.5rem, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.quest-giver {
+  padding: 0.5rem 0.875rem 0.5rem 0.5rem;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+}
+
+.quest-giver form {
+  display: flex;
+  gap: 0.75rem;
+  margin: 0 !important;
+}
+
+.quest-giver .item-icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.quest-giver small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.quest-giver form + form {
+  margin-top: 0.5rem !important;
+  padding: 0.5rem 0 0 0.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.quest-giver form + form label {
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+
+.quest-giver form + form .checkbox-container {
+  margin: 0 !important;
+}
+
+/* settings search reads this; on the page it is the hover text */
+.quest-giver [hidden] {
+  display: none !important;
+}
+
+/* the empty box, visible on a tile */
+.quest-giver form + form input:not(:checked) ~ .checkmark {
+  border-color: var(--text-dim);
+  background-color: var(--surface);
+}
+
+.quest-giver .off .item-icon,
+.quest-giver .off + form {
+  opacity: 0.5;
+}
+
+#quest-objective-groups {
+  flex-wrap: wrap;
+  margin: 0.75rem 0 0 -0.5rem;
+}
+
+.quest-objective {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.55rem 0.2rem 0.45rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 0.75rem;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.quest-objective:hover {
+  border-color: var(--border);
+}
+
+.quest-objective[aria-pressed="true"] {
+  border-color: var(--primary);
+  background-color: var(--selection-bg);
+}
+
+.quest-objective:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.quest-objective .item-icon {
+  width: 2.6rem;
+  height: 2.6rem;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+/* a dot; the word is for screen readers */
+.quest-changed {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background-color: var(--primary);
+  font-size: 0;
+}
+
+/* the modes take a few lines to explain, so the choice goes below them */
+.narrow #quests-scheduling-tab .split-settings form {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.narrow #quests-scheduling-tab .split-settings form > div:first-child {
+  flex-basis: 100%;
+}
+
+.narrow #quests-scheduling-tab .split-settings form > .custom-select {
+  width: 14rem !important;
+}
+
+.narrow #quests-placeholder .select-area .value {
+  font-size: 0.8rem;
+}
+
+/* the game's pollen colors, the same in every theme */
+.quest-objective .quest-color {
+  box-sizing: border-box;
+  width: 1.8rem;
+  height: 1.8rem;
+  margin: 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+}
+
+.quest-color.red {
+  background: #e5484d;
+}
+
+.quest-color.blue {
+  background: #3b82f6;
+}
+
+.quest-color.white {
+  background: #f3f4f6;
+}
+
+.quest-color.any {
+  background: conic-gradient(#e5484d 0 33.3%, #3b82f6 0 66.6%, #f3f4f6 0);
+}
+
+/* Planters: the mode sits above the cards, and every page is drawn from its inputs (planters.js) */
+.planters-page [hidden] {
+  display: none !important;
+}
+
+.planter-modes {
+  display: flex;
+  gap: 0.2rem;
+  flex-shrink: 0;
+  margin-bottom: 0.75rem;
+  padding: 0.2rem;
+  border-radius: 9px;
+  background-color: var(--surface-hover);
+}
+
+.planter-modes button {
+  flex: 1;
+  min-width: 0;
+  padding: 0.4rem 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.planter-modes button:hover {
+  color: var(--text-main);
+}
+
+.planter-modes button[aria-pressed="true"] {
+  background-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.planter-actions button {
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
+  text-align: center;
+}
+
+.planter-modes button:focus-visible,
+.planters-page .planter-cell:focus-visible,
+.planter-tile-open:focus-visible,
+.planter-nectar-handle:focus-visible,
+.planter-off button:focus-visible,
+#planter-drop-ranking button:focus-visible,
+.planter-stamp input:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.planter-row {
+  display: flex;
+  justify-content: space-between;
+}
+
+.preset-controls {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.75rem;
+}
+
+.narrow .preset-controls {
+  flex-direction: column-reverse;
+  align-items: flex-end;
+}
+
+.preset-controls .bar-button {
+  width: auto !important;
+}
+
+.preset-controls .custom-select {
+  width: 9rem !important;
+  margin: 0 !important;
+}
+
+#auto_preset_note {
+  color: var(--text-main);
+  font-size: 0.82rem;
+}
+
+#preset-modal .modal-dialog {
+  box-sizing: border-box;
+  max-width: 38rem;
+}
+
+.preset-nectars {
+  display: grid;
+  grid-template-columns: 3.5rem repeat(5, minmax(0, 1fr));
+  gap: 0.6rem 0.4rem;
+  align-items: center;
+  margin-bottom: 1.1rem;
+  color: var(--text-dim);
+  font-size: 0.85rem;
+}
+
+.preset-nectars > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.5rem 0.2rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+}
+
+.preset-nectars > .changed {
+  border-color: var(--primary);
+}
+
+.preset-nectars img {
+  width: 1.9rem;
+  height: 1.9rem;
+  object-fit: contain;
+}
+
+.preset-nectars b {
+  color: var(--text-main);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+
+.preset-nectars small,
+.preset-fields small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+}
+
+.preset-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: 0.6rem 0.75rem;
+}
+
+.preset-fields > div {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--text-main);
+  font-size: 0.88rem;
+}
+
+.planters-page .switch input:disabled ~ .checkmark {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.planters-page h3 {
+  margin: 0;
+  color: var(--text-main);
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.planter-off {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+}
+
+.planter-off button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 1.6rem 1.2rem;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background-color: var(--surface-hover);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  text-align: center;
+  cursor: pointer;
+}
+
+.planter-off button:hover {
+  border-color: var(--border);
+}
+
+.planter-off img {
+  width: 4rem;
+  height: 4rem;
+  object-fit: contain;
+}
+
+.planter-off b {
+  color: var(--text-main);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+/* Cycles: a row for each cycle, with the open slot's settings below */
+#planter-grid {
+  display: grid;
+  grid-template-columns: 4rem repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.75rem;
+  color: var(--text-main);
+}
+
+#planter-grid em {
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-style: normal;
+}
+
+#planter-grid b {
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+#planter-grid b.unused {
+  opacity: 0.5;
+}
+
+.planter-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 3.6rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  color: var(--text-main);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.planter-cell:hover {
+  border-color: var(--border);
+}
+
+.planter-cell.empty {
+  justify-content: center;
+  border: 1px dashed var(--border);
+  background: none;
+  color: var(--text-dim);
+  font-size: 1.1rem;
+}
+
+.planter-cell.empty:hover {
+  background-color: var(--surface-hover);
+}
+
+.planter-cell.active,
+.planter-tile.active {
+  border-color: var(--primary);
+  background-color: var(--selection-bg);
+}
+
+/* the planter stands in front of its field's stamp */
+.planter-cell-picture {
+  position: relative;
+  flex-shrink: 0;
+  width: 3.5rem;
+  height: 2.9rem;
+}
+
+.planters-page .planter-cell-picture .item-icon {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2.6rem;
+  height: 2.6rem;
+}
+
+.planter-cell-picture img:not(.item-icon) {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 1.9rem;
+  height: 1.9rem;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.6));
+}
+
+.planter-cell-text {
+  min-width: 0;
+  font-size: 0.85rem;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.planter-cell-text > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.planter-cell-text small {
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+/* planters with a switch (Auto) or a hotbar slot (Manual) */
+.planter-tiles,
+.planter-hotbar-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13.25rem, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.planter-hotbar-tiles {
+  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+}
+
+.split-settings .planter-tile,
+.planter-hotbar-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  min-height: 3.25rem;
+  margin: 0 !important;
+  padding: 0.35rem 0.7rem 0.35rem 0.5rem !important;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  color: var(--text-main);
+}
+
+.split-settings .planter-tile.active {
+  border-color: var(--primary);
+  background-color: var(--selection-bg);
+}
+
+.split-settings .planter-tile:not(.active):hover {
+  border-color: var(--border);
+}
+
+.planter-tile > img,
+.planter-hotbar-tile > img {
+  flex-shrink: 0;
+  width: 2.25rem;
+  height: 2.25rem;
+  object-fit: contain;
+}
+
+.planter-tile.off > img {
+  opacity: 0.5;
+}
+
+.planter-tile > div,
+.planter-hotbar-tile > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.88rem;
+  font-weight: 500;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.split-settings .planter-tile label {
+  font-size: 0.88rem;
+}
+
+.split-settings .planter-tile p {
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 0.72rem;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+
+/* the whole tile opens the planter, except its switch */
+.planter-tile-open {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  cursor: pointer;
+}
+
+.planter-hotbar-tile {
+  flex-wrap: wrap;
+}
+
+.planter-hotbar-tile .custom-select {
+  width: 100%;
+}
+
+.planter-hotbar-tile .choice-list {
+  gap: 0.2rem;
+}
+
+.planter-hotbar-tile .choice-slots .option {
+  height: 1.85rem;
+}
+
+.planter-hotbar-tile .choice-slots .option:not([data-value="0"]) {
+  width: 1.85rem;
+  border-width: 0.17rem;
+  border-radius: 0.45rem;
+}
+
+.planter-hotbar-tile .choice-slots .option[data-value="0"] {
+  margin-right: 0.2rem;
+  padding: 0 0.45rem;
+  font-size: 0.72rem;
+}
+
+.planter-hotbar-tile .choice-slots .option img {
+  width: 1.2rem;
+  height: 1.2rem;
+}
+
+.planter-hotbar-tile .choice-slots .option b {
+  font-size: 0.65rem;
+}
+
+/* fields, lit when the macro may use them */
+.planter-stamps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(5.6rem, 1fr));
+  gap: 0.4rem;
+  margin-top: 0.75rem;
+}
+
+.planters-page h3 + .planter-stamps {
+  margin-top: 0.5rem;
+}
+
+.planters-page [data-planter-panel] h3 {
+  margin-top: 1.1rem;
+}
+
+.split-settings .planter-stamps form {
+  display: block;
+  margin: 0 !important;
+}
+
+.planter-stamp {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.55rem 0.2rem 0.45rem;
+  color: var(--text-dim);
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+/* the checkbox is the tile behind the field, lit when checked */
+.planter-stamp input {
+  -webkit-appearance: none;
+  appearance: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  cursor: pointer;
+}
+
+.planter-stamp input:checked {
+  border-color: rgba(var(--primary-rgb), 0.6);
+  background-color: rgba(var(--primary-rgb), 0.12);
+}
+
+.planter-stamp > span {
+  position: relative;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+}
+
+.planter-stamp-art {
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+.planter-stamp-nectar {
+  position: absolute;
+  right: -0.4rem;
+  bottom: -0.18rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  background: var(--nectar-badge);
+  box-shadow: 0 0 0 1.5px var(--surface), 0 1px 3px #0004;
+}
+
+.planter-stamp .planter-stamp-nectar img {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  object-fit: contain;
+}
+
+.planter-stamp .item-icon {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0.4;
+}
+
+.planter-stamp:hover .item-icon {
+  opacity: 0.7;
+}
+
+.planter-stamp input:checked ~ .planter-stamp-art .item-icon {
+  opacity: 1;
+}
+
+.planter-stamp input:checked ~ span {
+  color: var(--text-main);
+}
+
+#auto-nectar-priority {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.planter-nectar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+  padding: 0 0.3rem 0.7rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  color: var(--text-main);
+}
+
+.planter-nectar.dragging {
+  opacity: 0.5;
+}
+
+.planter-nectar.drop-here:not(.dragging) {
+  border-color: var(--primary);
+}
+
+.planter-nectar-handle {
+  position: relative;
+  align-self: stretch;
+  padding: 0.8rem 0 0.2rem;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  text-align: center;
+  cursor: grab;
+}
+
+.planter-nectar-handle b {
+  position: absolute;
+  top: 0.45rem;
+  left: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+/* dragging starts on the button, not on its picture */
+.planter-nectar-handle img {
+  width: 2.2rem;
+  height: 2.2rem;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+/* the nectar's name is the dropdown that changes it */
+.planter-nectar .custom-select {
+  align-self: stretch;
+  width: auto !important;
+  margin: 0 !important;
+}
+
+.planter-nectar .select-area {
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0;
+  border-color: transparent;
+  background: none;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.planter-nectar .select-area .icon-img {
+  display: none;
+}
+
+.planter-nectar .select-menu {
+  left: 50%;
+  width: 10rem;
+  margin-left: -5rem;
+}
+
+.planter-nectar small {
+  min-height: 1.1rem;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+}
+
+.planter-nectar.low small {
+  color: var(--primary);
+}
+
+.planter-nectar-min {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  margin-top: 0.3rem;
+  color: var(--text-dim);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.planter-nectar-min span {
+  white-space: nowrap;
+}
+
+.planter-nectar-min .textbox {
+  box-sizing: border-box;
+  width: 2.4rem;
+  padding: 0.25rem 0.4rem;
+  font-size: 0.8rem;
+}
+
+.standard-container .planter-sheet {
+  display: block;
+  width: 100%;
+  max-width: 34rem;
+  margin: 0.75rem auto 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+#planter-drop-ranking {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0.75rem 0 0.6rem;
+  padding: 0;
+  list-style: none;
+}
+
+#planter-drop-ranking li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.5rem 0.4rem 0.7rem;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  color: var(--text-main);
+  font-size: 0.88rem;
+}
+
+#planter-drop-ranking img {
+  width: 1.8rem;
+  height: 1.8rem;
+  object-fit: contain;
+}
+
+#planter-drop-ranking span {
+  flex: 1;
+  min-width: 0;
+  margin-left: 0.4rem;
+}
+
+#planter-drop-ranking button {
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  cursor: pointer;
+}
+
+#planter-drop-ranking button:hover:not(:disabled) {
+  background-color: var(--border);
+  color: var(--text-main);
+}
+
+#planter-drop-ranking button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+#planter-drop-add {
+  width: 14rem !important;
+  margin: 0 !important;
+}
+
+.planter-plans {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+}
+
+.planter-plan {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0.875rem 1rem 1rem;
+  border-radius: 12px;
+  background-color: var(--surface-hover);
+}
+
+.planter-plan h3 {
+  font-weight: 600;
+}
+
+.planter-plan > span {
+  margin: 0.55rem 0 0.3rem;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+}
+
+.planter-plan .custom-select {
+  width: 100% !important;
+  margin: 0 !important;
+}
+
+.planter-plan .textbox {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
+.planter-plan small {
+  margin-top: 0.45rem;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* narrow windows scroll the table instead of pushing it off the page */
+#planter-forecast {
+  overflow-x: auto;
+}
+
+.planter-forecast-table th[scope="row"] {
+  text-align: left;
+  white-space: nowrap;
+}
+
+.planter-forecast-table .up {
+  color: #4caf50;
+}
+
+.planter-forecast-table th[scope="col"] img {
+  display: block;
+  width: 2.4rem;
+  height: 2.4rem;
+  margin: 0 auto 0.2rem;
+}
+
+/* cells stack their picture and names. Beside the open sidebar the wide cards take a row each */
+.narrow #planter-grid {
+  grid-template-columns: 1rem repeat(3, minmax(0, 1fr));
+}
+
+.narrow .planter-cell {
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.2rem;
+  height: 6rem;
+  padding: 0.3rem;
+  text-align: center;
+}
+
+.narrow .planter-cell.empty {
+  height: 3rem;
+}
+
+.narrow .planter-cell-text {
+  width: 100%;
+  font-size: 0.75rem;
+}
+
+.narrow:not(.sidebar-collapsed) .planter-plans {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.narrow #auto-nectar-priority {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.narrow .planter-nectar {
+  flex-direction: row;
+  gap: 0.4rem;
+  padding: 0.3rem 0.6rem 0.3rem 0.2rem;
+}
+
+.narrow .planter-nectar-handle {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.1rem 0.4rem;
+}
+
+.narrow .planter-nectar-handle b {
+  position: static;
+}
+
+.narrow .planter-nectar .custom-select {
+  flex: 1;
+  align-self: center;
+}
+
+.narrow .planter-nectar .select-area {
+  justify-content: flex-start;
+}
+
+.narrow .planter-nectar .select-menu {
+  left: 0;
+  margin-left: 0;
+}
+
+.narrow .planter-nectar small,
+.narrow .planter-nectar-min {
+  flex-wrap: nowrap;
+  min-height: 0;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.very-narrow .planter-modes,
+.very-narrow .planter-actions {
+  flex-direction: column;
+}
+
+.very-narrow .planter-modes button {
+  flex: none;
+  font-size: 0.72rem;
+}
+
+.very-narrow .planter-actions button {
+  padding: 0.4rem 0;
+  font-size: 0.72rem;
+}
+
+.planter-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.planter-field {
+  flex: 1;
+}
+
+.planter-timers .time {
+  color: var(--text-dim);
+}
+
+.planter-timers .time.ready {
+  color: #4caf50;
+}
+
+.planter-bar {
+  flex-basis: 100%;
+  height: 0.25rem;
+  overflow: hidden;
+  border-radius: 2px;
+  background-color: var(--border);
+}
+
+.planter-bar > div {
+  height: 100%;
+  background-color: var(--primary);
+}
+
+.planter-timers .planter-empty .planter-field {
+  color: var(--text-dim);
+}
+
+/* Home task rows: the grip and X show while a row is hovered or focused */
+.home-tasks .task-list-scroll {
+  min-height: 0;
+  margin-top: 0.5rem;
+}
+
+.home-task .item-icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 8px;
+}
+
+/* the stickers bring their own light edge */
+.home-task img.item-icon {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.home-task .item-icon-letter {
+  font-size: 1.1rem;
+}
+
+.home-task-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.home-task-type {
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  overflow-wrap: break-word; /* long pattern names */
+}
+
+.home-task-grip,
+.home-task-remove {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  height: 2.25rem;
+  border-radius: 6px;
+  color: var(--text-dim);
+  line-height: 1;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.home-task-grip {
+  width: 1.25rem;
+  cursor: grab;
+}
+
+.home-task-grip:hover {
+  color: var(--text-main);
+}
+
+.home-task-remove {
+  width: 2.25rem;
+  font-size: 1.4rem;
+}
+
+.home-task-remove:hover {
+  background-color: rgba(207, 32, 19, 0.18);
+  color: #ff6b6b;
+}
+
+.home-task-grip:focus-visible,
+.home-task-remove:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+#logs[data-empty]::before {
+  content: attr(data-empty);
+  display: block;
+  padding: 1rem 0.5rem;
+  color: var(--text-dim);
+  font-size: 0.8rem;
+}
+
+.log-msg {
+  display: grid;
+  grid-template-columns: 3.4rem minmax(8rem, auto) minmax(0, 1fr);
+  gap: 0.6rem;
+  box-sizing: border-box;
+  min-height: 1.85rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  line-height: 1.25rem;
+  cursor: pointer;
+}
+
+.log-msg[hidden] {
+  display: none;
+}
+
+.log-msg.stripe {
+  background-color: rgba(128, 128, 128, 0.08);
+}
+
+.log-msg.problem {
+  background-color: rgba(210, 43, 43, 0.16);
+}
+
+.log-time {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  align-self: start;
+  line-height: inherit;
+  cursor: inherit;
+}
+
+.log-action,
+.log-what {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.log-action {
+  position: relative;
+  padding-left: 1.05rem;
+  color: var(--log-color);
+  font-weight: 500;
+}
+
+.log-action::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.35rem;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background-color: currentColor;
+}
+
+/* a whole sentence has nothing beside it */
+.log-action:last-child {
+  grid-column: 2 / -1;
+}
+
+.log-what {
+  color: var(--text-dim);
+  font-size: 0.75rem;
+}
+
+.log-what b {
+  margin-right: 0.35rem;
+  color: var(--text-main);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.log-msg.open .log-action,
+.log-msg.open .log-what {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem;
+  margin: 0.75rem 0 0.6rem;
+}
+
+.log-filters button {
+  padding: 0.3rem 0.5rem;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.log-filters button:hover {
+  color: var(--text-main);
+}
+
+.log-filters button[aria-pressed="true"],
+.log-filters button[aria-current="true"] {
+  background-color: var(--selection-bg);
+  box-shadow: inset 0 0 0 1px rgba(var(--primary-rgb), 0.45);
+  color: var(--text-main);
+}
+
+#log-problem-count {
+  margin-left: 0.2rem;
+  color: #e5534b;
+}
+
+.log-share {
+  position: relative;
+}
+
+#share-logs-btn,
+#clear-logs-btn {
+  padding: 0;
+}
+
+#share-logs-btn[aria-expanded="true"] {
+  background-color: var(--border);
+}
+
+.log-share-menu {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  right: 0;
+  z-index: 20;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 10.5rem;
+  padding: 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+.log-share-menu button {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  height: 2.25rem;
+  padding: 0 0.7rem;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-main);
+  font: inherit;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.log-share-menu button:hover {
+  background-color: var(--border);
+}
+
+.log-share-menu svg {
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+
+.log-time:focus-visible,
+.log-filters button:focus-visible,
+.log-share-menu button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.log-search-row svg {
+  position: absolute;
+  left: 0.7rem;
+  color: var(--text-dim);
+  pointer-events: none;
+}
+
+/* rem, so larger text switches sooner */
+@container (max-width: 40.6rem) {
+  .blender-queue-head {
+    display: none;
+  }
+
+  .blender-queue {
+    margin-top: 0.9rem;
+  }
+
+  .blender-slot {
+    grid-template-columns: 1.75rem 1fr 1.75rem;
+    gap: 0.6rem 0.9rem;
+  }
+
+  .blender-slot .blender-field {
+    grid-column: 2 / -1;
+  }
+
+  .blender-slot .blender-slot-remove {
+    grid-row: 1;
+    grid-column: 3;
+  }
+
+  .blender-slot .blender-field::before {
+    content: attr(data-label);
+    width: 3.5rem;
+    font-size: 0.75rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+  }
+}
+
+/* Tools: a divider between groups of cards, and a bar with a tool's status and its Start and Stop */
+.split-group {
+  flex-shrink: 0;
+  margin: 0.5rem 0 0.1rem;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.split-group:first-child {
+  margin-top: 0;
+}
+
+.very-narrow .split-group {
+  box-sizing: border-box;
+  width: 100%;
+  height: 1px;
+  margin: 0.25rem 0;
+  overflow: hidden;
+  background-color: var(--border);
+  color: transparent;
+}
+
+.very-narrow .split-group:first-child {
+  display: none;
+}
+
+#tools-placeholder .split-settings form {
+  display: flex;
+  justify-content: space-between;
+}
+
+.tools-tab-item.split-card {
+  min-height: 3.1rem;
+}
+
+.tools-tab-item .item-icon {
+  width: 2.4rem;
+  height: 2.4rem;
+}
+
+.tools-tab-item small {
+  display: block;
+}
+
+.tools-tab-item.live small {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.tool-beta {
+  margin-left: 0.5rem;
+  padding: 0.15rem 0.45rem;
+  border-radius: 6px;
+  background-color: var(--surface-hover);
+  color: var(--text-dim);
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+
+.tool-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  min-height: 3.8rem;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.tool-status {
+  flex: 1;
+  min-width: 0;
+  margin-right: 0.5rem;
+  color: var(--text-main);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.tool-state {
+  margin-right: 0.35rem;
+  font-weight: 600;
+}
+
+.tool-state:empty {
+  display: none;
+}
+
+.tool-status small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+/* a whole misread screen can end up in here; the hover text has all of it */
+.tool-status small + small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-bar .purple-button,
+.tool-bar .bar-button {
+  flex-shrink: 0;
+  gap: 0.6rem;
+  box-sizing: border-box;
+  min-width: 6rem;
+  height: 2.25rem;
+  margin: 0;
+  padding: 0 0.875rem;
+  border-radius: 8px;
+}
+
+.tool-select {
+  height: 2.25rem;
+  padding-right: 1.75rem;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%), linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
+  background-position: right 1rem center, right 0.7rem center;
+  background-size: 0.3rem 0.3rem;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.tool-select option {
+  background-color: var(--surface);
+  color: var(--text-main);
+}
+
+.tool-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.tool-chip {
+  position: relative;
+  margin: 0;
+  cursor: pointer;
+}
+
+.tool-chip input {
+  position: absolute;
+  opacity: 0;
+}
+
+.tool-chip span {
+  display: block;
+  padding: 0.4rem 0.8rem;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background-color: var(--surface-hover);
+  color: var(--text-dim);
+  font-size: 0.8rem;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.tool-chip:hover span {
+  border-color: var(--border);
+}
+
+.tool-chip input:checked + span {
+  border-color: var(--primary);
+  background-color: var(--selection-bg);
+  color: var(--text-main);
+}
+
+.tool-chip input:focus-visible + span {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.tool-chip input:disabled + span {
+  border-color: transparent;
+  opacity: 0.45;
+  cursor: default;
+}
+
+#ssa-stat-rows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem 1rem;
+  margin-top: 0.75rem;
+}
+
+#ssa-stat-rows > div {
+  display: flex;
+  gap: 0.5rem;
+}
+
+#ssa-stat-rows .tool-select {
+  flex: 1;
+  min-width: 0;
+}
+
+#ssa-stat-rows input {
+  box-sizing: border-box;
+  width: 5.5rem;
+  font-size: 0.8rem;
+}
+
+.narrow #ssa-stat-rows {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#alarm-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  color: var(--text-dim);
+  font-size: 0.85rem;
+}
+
+.alarm-row {
+  padding: 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  color: var(--text-main);
+}
+
+.alarm-row.active {
+  border-color: var(--primary);
+}
+
+.alarm-row > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.alarm-row > div + div {
+  gap: 0.6rem 0.75rem;
+  margin-top: 0.6rem;
+}
+
+.alarm-row .textbox {
+  box-sizing: border-box;
+  height: 2.25rem;
+  background-color: var(--surface);
+}
+
+.alarm-name {
+  flex: 1;
+  min-width: 8rem;
+  font-weight: 500;
+}
+
+.narrow .alarm-name {
+  min-width: 5rem;
+}
+
+.narrow .alarm-row .bar-button {
+  padding: 0 0.5rem;
+}
+
+.alarm-time {
+  min-width: 5rem;
+  padding: 0 0.25rem;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.alarm-row .purple-button,
+.alarm-row .bar-button {
+  box-sizing: border-box;
+  height: 2.25rem;
+  margin: 0;
+  padding: 0 0.875rem;
+}
+
+.alarm-toggle {
+  min-width: 4.75rem;
+}
+
+.alarm-row .alarm-delete {
+  padding: 0;
+}
+
+.alarm-duration {
+  width: 5rem;
+}
+
+.alarm-row .tool-select {
+  width: 5.5rem;
+}
+
+.alarm-option,
+.alarm-hotkey {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.alarm-hotkey > div {
+  margin: 0 !important;
+}
+
+.alarm-hotkey .keybind-input {
+  background-color: var(--surface);
+  font-size: 0.8rem;
+}
+
+.alarm-add {
+  width: 100%;
+  margin: 0.5rem 0 0;
+  background: none;
+  font-family: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+/* Server Hop tool */
+.server-hop-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.server-hop-actions .purple-button {
+  margin: 0;
+  padding: 0.6rem 0.5rem;
+}
+
+.server-hop-actions .purple-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.server-list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.6rem;
+}
+
+.server-list-toolbar p {
+  margin-left: 0.25rem !important;
+}
+
+#server-list-more {
+  margin-top: 0.6rem;
+}
+
+/* Config: smaller cards, so all its pages fit without scrolling */
+#config-placeholder .split-list h2 {
+  margin-bottom: 0.4rem;
+}
+
+#config-placeholder .split-cards {
+  gap: 0.25rem;
+}
+
+#config-placeholder .split-group {
+  margin: 0.25rem 0 0;
+}
+
+#config-placeholder .split-settings form {
+  display: flex;
+  justify-content: space-between;
+}
+
+.config-tab-item.split-card {
+  min-height: 2.1rem;
+  padding: 0.15rem 0.6rem 0.15rem 0.4rem;
+  gap: 0.75rem;
+}
+
+.config-tab-item .item-icon {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+.config-tab-item .tab-name {
+  font-size: 0.85rem;
+}
+
+/* the longest names have to fit the narrower list */
+.narrow:not(.sidebar-collapsed) .config-tab-item.split-card {
+  padding-right: 0.3rem;
+  gap: 0.45rem;
+}
+
+.narrow:not(.sidebar-collapsed) .config-tab-item .tab-name {
+  font-size: 0.8rem;
+}
+
+.narrow.very-narrow .config-tab-item.split-card {
+  padding: 0.15rem;
+}
+
+#taskrules > .standard-container:first-child {
+  border-top: 0;
+}
+
+#taskrules + .standard-container {
+  border-top: 1px solid var(--border);
+}
+
+.split-settings .task-rules > p {
+  margin-bottom: 0.75rem;
+}
+
+.split-settings .model-downloads {
+  margin-bottom: 1.1rem;
+}
+
+/* buildStandardContainer sets its display inline */
+.config-colors {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 2.5rem;
+}
+
+.config-colors > h2,
+.config-colors > p {
+  grid-column: 1 / -1;
+}
+
+.narrow .config-colors {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#gather-field-list .gather-tab-item {
+  cursor: grab;
+}
+
+#gather-field-list .dragging {
+  opacity: 0.5;
+}
+
+#gather-field-list .gather-tab-item > * {
+  pointer-events: none;
+}

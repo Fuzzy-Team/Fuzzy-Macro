@@ -931,8 +931,11 @@ DEFAULT_AI_PATTERN_PRESETS = {
 
 
 def hotbar_slot_for(settings, item):
-    """The hotbar slot (1-7) the user set this item in on the Hotbar tab, or 0 if there is none."""
+    """The hotbar slot (1-7) the user set this item in on the Hotbar tab, or 0 if there is none.
+    The sprinkler's slot never counts, because gathering places the sprinkler from it."""
     for slot in range(1, 8):
+        if str(settings.get("sprinkler_slot", 1)) == str(slot):
+            continue
         if settings.get(f"hotbar{slot}_item") == str(item).lower() and not settings.get(f"hotbar{slot}_from_inventory"):
             return slot
     return 0
