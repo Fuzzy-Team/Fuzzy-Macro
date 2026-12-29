@@ -1178,7 +1178,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             task_list = settings.get("task_queue", None)
         if not isinstance(task_list, list):
             task_list = settings.get("task_priority_order", [])
-        return [key for key in task_list if (task := gather_task_id(key, settings)) and modeRuns(task)]
+        return [key for key in task_list if gather_task_id(key, settings) and modeRuns(gather_task_id(key, settings))]
 
     def completedQuestGivers():
         """Givers whose last quest-menu read showed a quest with every objective complete, in giver order."""

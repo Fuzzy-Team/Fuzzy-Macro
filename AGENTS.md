@@ -1,6 +1,8 @@
 # Fuzzy Macro
 
-Keep shared features working on Windows 10+ and macOS 10.12+ with Python 3.9 through 3.12. Apple Silicon requires macOS 13+.
+Keep shared features working on Windows 10+ and macOS 10.12+ with Python 3.7 through 3.12. Apple Silicon requires macOS 13+.
+
+Intel Macs run Python 3.7 (below macOS 10.15) or 3.8 (10.15 and later), and CI does not test either. Do not use newer syntax or standard library features, such as `:=` or `f"{value=}"`; one such line stops the macro from starting.
 
 Make the smallest change that fully solves the problem. Leave unrelated cleanup, refactors and formatting out of the PR.
 
