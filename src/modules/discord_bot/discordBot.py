@@ -371,7 +371,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
     "profile_access": {
         "label": "Profile Access",
         "setting": "discord_permission_profile_access_ids",
-        "commands": ["privateserver", "swapprofile"],
+        "commands": ["backupserver", "privateserver", "swapprofile"],
     },
     "streaming": {
         "label": "Streaming",
@@ -3348,6 +3348,29 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message(message)
         except Exception as e:
             await interaction.response.send_message(f"❌ Error retrieving/updating private server link: {str(e)}")
+
+    @bot.tree.command(name="backupserver", description="Show, set or clear the backup private servers")
+    @requires_discord_permission("profile_access")
+    @app_commands.describe(slot="Which backup server to change", link='Private server link to save, or "none" to clear it')
+    @app_commands.choices(slot=[app_commands.Choice(name=f"Backup server {n}", value=n) for n in (1, 2, 3)])
+    async def backup_server(interaction: discord.Interaction, slot: Optional[int] = None, link: Optional[str] = None):
+        """Show the backup servers, or save `link` as one of them. Only the sender sees the replies, as they hold links."""
+        link = (link or "").strip()
+        if not link:
+            settings = get_cached_settings()
+            shown = [f"**Backup server {n}:** {str(settings.get(f'fallback_private_server_link_{n}') or '').strip() or 'Not set'}"
+                     for n in ([slot] if slot else (1, 2, 3))]
+            await interaction.response.send_message("\n".join(shown), ephemeral=True)
+            return
+        if slot is None:
+            await interaction.response.send_message("❌ Choose which backup server to change.", ephemeral=True)
+            return
+        clear = link.lower() == "none"
+        success, message = update_setting(f"fallback_private_server_link_{slot}", "" if clear else link)
+        if success:
+            _refresh_app()
+            message = f"✅ Backup server {slot} cleared." if clear else f"✅ Backup server {slot} updated.\n🔗 {link}"
+        await interaction.response.send_message(message, ephemeral=True)
 
     # === COMPREHENSIVE SETTINGS MANAGEMENT COMMANDS ===
 

@@ -1240,6 +1240,7 @@ def discord_app(profile, monkeypatch):
     ("quest", "polar_bear", "true"), ("collectible", "glue", "true"), ("mob", "ladybug", "true"),
     ("field", "rose", "true"), ("swapfield", "rose", "clover"), ("enablegoo", "rose"), ("disablegoo", "rose"),
     ("privateserver", "https://www.roblox.com/share?code=1&type=Server"),
+    ("backupserver", 2, "https://www.roblox.com/share?code=1&type=Server"),
 ], ids=lambda command: command[0])
 @pytest.mark.parametrize("save_fails", [False, True], ids=["saved", "failed"])
 def test_a_setting_changed_from_discord_shows_in_the_app(discord_app, monkeypatch, command, save_fails):
@@ -1253,6 +1254,22 @@ def test_a_setting_changed_from_discord_shows_in_the_app(discord_app, monkeypatc
         monkeypatch.setattr(settingsManager, "updateGatherEntries", fail)
     discord_app.command(*command)
     assert discord_app.updateGUI.value == (0 if save_fails else 1)
+
+
+def test_backup_servers_can_be_shown_set_and_cleared_privately(discord_app):
+    def reply(*args):
+        sent = discord_app.command("backupserver", *args).send_message.await_args
+        assert sent.kwargs["ephemeral"]
+        return sent.args[0]
+
+    link = "https://www.roblox.com/share?code=1&type=Server"
+    assert reply().count("Not set") == 3
+    assert link in reply(2, link)
+    assert settingsManager.loadAllSettings()["fallback_private_server_link_2"] == link
+    assert reply(2, None) == f"**Backup server 2:** {link}"
+    assert "Choose" in reply(None, "none")
+    assert "cleared" in reply(2, "None")
+    assert settingsManager.loadAllSettings()["fallback_private_server_link_2"] == ""
 
 
 @pytest.mark.parametrize("command,key,updated,confirmation", [
