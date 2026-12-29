@@ -47,7 +47,7 @@ from modules.misc import hotbar_limit
 from modules.misc.settings_defaults import hotbar_slot_for
 from modules.macro.events import EventDetectionMixin
 from modules.macro.sprouts import SproutMixin
-from modules.macro.hotbar import INVENTORY_MIN_SECS, INVENTORY_RETRY_SECS, activitySeconds, inventoryItemName
+from modules.macro.hotbar import INVENTORY_MIN_SECS, INVENTORY_RETRY_SECS, activitySeconds, inventoryItemName, isSprinklerSlot
 from modules.macro.screen import ScreenMixin
 from modules.macro.navigation import NavigationMixin
 from modules.macro.collectibles import CollectiblesMixin
@@ -580,6 +580,8 @@ class macro(
         slotUseWhen = self.setdat[f"hotbar{i}_use_when"]
         #check if use when is correct
         if slotUseWhen == "never":
+            return False
+        elif not self.hotbarInventoryItem(i) and isSprinklerSlot(self.setdat, i):
             return False
         elif self.status.value == "rejoining":
             return False

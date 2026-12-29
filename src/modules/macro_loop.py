@@ -13,7 +13,7 @@ import modules.macro.planter_plan as planterPlan
 from modules.misc.planter_clock import planterTime, start as startPlanterClock
 from modules.misc.formatting import formatHMS
 from modules.macro.game_data import HAND_IN_DECLINED, quest_data, MAIN_GAME_PLACE_ID, planterNectarPercent
-from modules.gather_session import gather_entries
+from modules.gather_session import gather_entries, gather_task_id
 from modules.task_rules import TaskRuleTracker, effective_rules
 from modules.reports import statistics
 from modules.misc.badgeData import badge_id_from_task, gather_overrides, get_badge, resolve_gather_field, setting_key
@@ -435,13 +435,14 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     def ruledTasks(taskIds):
         """The tasks the rules allow now, for the modes with their own loop. Each one that ran is recorded."""
         nonlocal runningTask
-        for taskId in taskIds:
+        for key in taskIds:
+            taskId = gather_task_id(key, macro.setdat)
             if ruleBlocked(taskId):
                 continue
             countedBefore = countedRuns[taskId]
             runningTask = taskId
             chainedKills.clear()
-            yield taskId
+            yield key
             runningTask = None
             if countedRuns[taskId] != countedBefore:
                 recordRuleRun(taskId)
@@ -1177,7 +1178,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             task_list = settings.get("task_queue", None)
         if not isinstance(task_list, list):
             task_list = settings.get("task_priority_order", [])
-        return [taskId for taskId in task_list if modeRuns(taskId)]
+        return [key for key in task_list if (task := gather_task_id(key, settings)) and modeRuns(task)]
 
     def completedQuestGivers():
         """Givers whose last quest-menu read showed a quest with every objective complete, in giver order."""
@@ -1662,31 +1663,23 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             priorityOrder = get_task_list_order(macro.setdat)
             executedTasks = set()
 
-            fieldOnlyTasks = []
-            for taskId in priorityOrder:
-                if taskId.startswith("gather_"):
-                    fieldName = taskId.replace("gather_", "").replace("_", " ")
-                    for i in range(len(macro.setdat["fields_enabled"])):
-                        if macro.setdat["fields_enabled"][i] and macro.setdat["fields"][i] == fieldName:
-                            fieldOnlyTasks.append(taskId)
-                            break
-
-            # If no gather tasks are in priority order, fall back to sequential order of enabled fields
+            # only the ones that are on, so an order naming nothing but turned-off gathers still falls back
+            fieldOnlyTasks = [key for key in priorityOrder
+                              if gather_entries(macro.setdat, macro.fieldSettings, queue_key=key, order=priorityOrder)]
             if not fieldOnlyTasks:
-                for i in range(len(macro.setdat["fields_enabled"])):
-                    if macro.setdat["fields_enabled"][i]:
-                        field = macro.setdat["fields"][i]
-                        fieldOnlyTasks.append(f"gather_{field.replace(' ', '_')}")
+                fieldOnlyTasks = list(dict.fromkeys("gather_" + field.replace(" ", "_") for field, _ in
+                                                    gather_entries(macro.setdat, macro.fieldSettings)))
 
             for taskId in ruledTasks(fieldOnlyTasks):
-                fieldName = taskId.replace("gather_", "").replace("_", " ")
-                if taskId not in executedTasks:
+                fieldName = gather_task_id(taskId, macro.setdat)[7:].replace("_", " ")
+                entries = gather_entries(macro.setdat, macro.fieldSettings, fieldName, queue_key=taskId, order=priorityOrder)
+                if entries and taskId not in executedTasks:
                     mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None
                     if mainField:
                         runTask(macro.gather, args=(mainField,), resetAfter=False)
                     else:
                         # every entry in this field runs, each with its own settings
-                        for entryNumber, (entryField, entrySettings) in enumerate(gather_entries(macro.setdat, macro.fieldSettings, fieldName)):
+                        for entryNumber, (entryField, entrySettings) in enumerate(entries):
                             # the main may have moved on while the previous entry gathered
                             mainField = entryNumber and is_field_alt(macro.setdat) and main_field_for_alt(settingsManager.loadSettings(), time.time())
                             if mainField:
@@ -1865,7 +1858,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         planterDataRaw = None
         
         def executeTask(taskId):
-            if taskId in executedTasks or ruleBlocked(taskId) or waitsForGather(taskId):
+            base = gather_task_id(taskId, macro.setdat)
+            if taskId in executedTasks or ruleBlocked(base) or waitsForGather(base):
                 return False
             return runRuledTask(taskId)
 
@@ -1891,14 +1885,15 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
         runBeforeGather = queueBeforeGather
 
-        def runRuledTask(taskId):
+        def runRuledTask(key):
             """Run one task from the queue and keep what its rules need to know."""
             nonlocal runningTask
             chainedKills.clear()
+            taskId = gather_task_id(key, macro.setdat)
             rules = {} if isQuestRequired(taskId) else rulesFor(taskId)
             if not rules:
                 outerTask, runningTask = runningTask, None
-                result = dispatchTask(taskId)
+                result = dispatchTask(key)
                 runningTask = outerTask
                 return result
             collectName = taskId[8:] if taskId.startswith("collect_") else ""
@@ -1908,7 +1903,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 finishedCalls.clear()
             countedBefore, outerTask = countedRuns[taskId], runningTask
             runningTask = taskId
-            result = dispatchTask(taskId)
+            result = dispatchTask(key)
             # A regular mob runs one field per call, and its limits count all of its fields as one run.
             if result and taskId.startswith("kill_") and taskId[5:] in regularMobData:
                 for _ in regularMobData[taskId[5:]][1:]:
@@ -2081,11 +2076,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         return False
                 return False
             
-            if taskId.startswith("gather_"):
-                fieldName = taskId.replace("gather_", "").replace("_", " ")
+            if taskId.startswith(("gather_", "slot:")):
+                fieldName = gather_task_id(taskId, macro.setdat)[7:].replace("_", " ")
 
                 # Check if this field is enabled in gather tab before quest planning
-                entries = gather_entries(macro.setdat, macro.fieldSettings, fieldName)
+                entries = gather_entries(macro.setdat, macro.fieldSettings, fieldName, queue_key=taskId, order=priorityOrder)
                 if not entries:
                     return False
 
@@ -2102,7 +2097,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if fireflyField:
                     macro.logger.webhook("Fireflies", f"Night: gathering in {fireflyField.title()} instead of {fieldName.title()}", "purple")
                     entries = gather_entries(macro.setdat, macro.fieldSettings, fireflyField)
-                    executedTasks.add(f"gather_{fireflyField.replace(' ', '_')}")
+                    fireflyTask = "gather_" + fireflyField.replace(" ", "_")
+                    executedTasks.update(key for key in priorityOrder if gather_task_id(key, macro.setdat) == fireflyTask)
                 if entries:
                     runBeforeGather()
                     # A field alt gathers in the main's field while the main has one, using that field's settings.
@@ -2231,7 +2227,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     fieldDegradation = data.get("field_degradation", {})
 
                     priorityMap = {}
-                    priorityOrder = []
+                    nectarOrder = []
                     for i in range(5):
                         nectar = macro.setdat[f"auto_priority_{i}_nectar"]
                         if nectar == "none":
@@ -2241,12 +2237,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             "index": i,
                             "weight": max(0.5, 1.35 - (i * 0.12))
                         }
-                        if nectar not in priorityOrder:
-                            priorityOrder.append(nectar)
+                        if nectar not in nectarOrder:
+                            nectarOrder.append(nectar)
 
                     # Below 5, only the first N priority nectars get new planters
                     upkeepCount = max(1, min(5, int(macro.setdat["auto_upkeep_nectars"])))
-                    upkeptNectars = set(priorityOrder[:upkeepCount]) if upkeepCount < 5 else None
+                    upkeptNectars = set(nectarOrder[:upkeepCount]) if upkeepCount < 5 else None
                     # Degradation counts this many times worse when choosing a field, without changing grow times
                     degradationWeight = max(0.0, float(macro.setdat["auto_degradation_weight"]))
 

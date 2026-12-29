@@ -359,21 +359,22 @@ def test_the_tool_only_affects_gather_list_entries_and_can_be_switched_mid_run(m
 PAGE = """
 const source = require("fs").readFileSync(process.argv[1], "utf8");
 const part = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
-const form = { style: {} };
+const builder = require("fs").readFileSync(process.argv[1].replace("script.js", "ui-builder.js"), "utf8");
+const group = { dataset: { when: '{"compare_patterns_mode":"auto"}' } };
 const elements = {
   compare_patterns_mode: { tagName: "SELECT", value: "" },
-  compare_patterns_candidates: { tagName: "SELECT", value: "", closest: () => form },
+  compare_patterns_candidates: { tagName: "SELECT", value: "" },
 };
-globalThis.document = { getElementById: (id) => elements[id] || null, querySelectorAll: () => [] };
-for (const name of ["updateReturnDependentFields", "updateScheduledRejoinDependentFields", "updateHiveSlotFields",
-  "updateQuestProgressFields", "updateBoostHotbarIcons", "syncMemoryMatchBoardRewardTiles", "showBeesmasStatus",
+globalThis.document = { getElementById: (id) => elements[id] || null, querySelectorAll: (selector) => selector === ".sub-settings" ? [group] : [],
+  addEventListener: () => {} };
+for (const name of ["updateHiveSlotFields", "updateQuestCards", "updatePlanterPage", "updateBoostHotbarIcons", "syncMemoryMatchBoardRewardTiles", "showBeesmasStatus",
   "loadCustomColors"]) globalThis[name] = () => {};
 eval(part("function getInputValueFromElement", "async function loadSettings")
-  + part("function loadInputs", "function updateReturnDependentFields")
-  + part("function updateComparePatternFields", "// With Always Rejoin off")
+  + part("function loadInputs", "// With Always Rejoin off")
+  + builder.slice(builder.indexOf("function settingMatches"), builder.indexOf("//id: id of input element"))
   + `console.log(JSON.stringify(process.argv.slice(2).map((mode) => {
        loadInputs({ compare_patterns_mode: mode });
-       return form.style.display;
+       return group.hidden;
      })));`);
 """
 
@@ -382,7 +383,7 @@ eval(part("function getInputValueFromElement", "async function loadSettings")
 def test_switching_profiles_shows_patterns_to_try_only_for_pick_the_best():
     script = Path(__file__).parents[1] / "src/webapp/scripts/script.js"
     run = subprocess.run(["node", "-e", PAGE, str(script), "record", "auto", "record"], capture_output=True, text=True, check=True)
-    assert json.loads(run.stdout) == ["none", "flex", "none"]
+    assert json.loads(run.stdout) == [True, False, True]
 
 
 RESULTS_PAGE = r"""
@@ -444,7 +445,7 @@ def test_results_are_text_and_read_errors_recover_without_hiding_saved_rows():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-def test_emoji_field_labels_save_plain_field_names():
+def test_field_labels_save_plain_field_names():
     webapp = Path(__file__).parents[1] / "src/webapp"
     script = r"""
 const fs = require("fs");
@@ -455,8 +456,8 @@ const emojis = fs.readFileSync(process.argv[1] + "/scripts/emojis.js", "utf8");
 eval(builder.slice(0, builder.indexOf("const saveGeneralTriggerFunction"))
   + builder.slice(builder.indexOf("function optionValueAndLabel"), builder.indexOf("//create option elements"))
   + emojis + `
-    assert.deepStrictEqual(toEmojiArray(fieldEmojis).map(label => optionValueAndLabel(label)[0]),
-      Object.keys(fieldEmojis).map(field => field.replaceAll("_", " ")));
+    assert.deepStrictEqual(gatherFields.map(field => optionValueAndLabel(fieldLabel(field))[0]),
+      gatherFields.map(field => field.replaceAll("_", " ")));
   `);
 """
     subprocess.run(["node", "-e", script, str(webapp)], capture_output=True, text=True, check=True)
