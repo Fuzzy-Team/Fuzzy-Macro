@@ -54,6 +54,7 @@ TARGET_RADIUS = 0.75
 REACHED = 0.3
 CLEAR_DISTANCE = 1.1        # standing or walking this far from a target's middle can't hit it
 SAME_TARGET = 1.0           # detections this close together are one target
+SAME_SPOT = 0.5             # two in one frame are two targets that overlap, unless they are closer than this
 SAME_TOKEN = 0.7
 TARGET_MEMORY = 1.5         # the model loses targets for a few frames at a time under flames and bees
 TARGET_LIFE = 6.0           # a target the camera has moved off is kept this long, so the walk can come back for it
@@ -653,7 +654,8 @@ class RedBrain:
         item["y"] += (y - item["y"]) * share
 
     def _see_target(self, kind, x, y, now):
-        near = [t for t in self.targets if distance((t["x"], t["y"]), (x, y)) < SAME_TARGET]
+        near = [t for t in self.targets if distance((t["x"], t["y"]), (x, y)) < (
+            SAME_SPOT if t["spotted"] == now else SAME_TARGET)]
         if not near:
             self.targets.append({"kind": kind, "far": kind == "far", "x": x, "y": y, "born": now, "seen": now, "spotted": now,
                                  "sightings": 1, "unseen": 0, "missed": 0, "walked": now if kind == "hit" else None, "counted": False, "started": False, "alone": False})

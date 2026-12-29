@@ -689,6 +689,25 @@ def test_hit_target_preserves_zero_walked_timestamp():
     assert b.targets[0]["walked"] == 0.0
 
 
+@pytest.mark.parametrize("first", [0, 1])
+def test_a_target_overlapping_a_hit_one_is_still_walked_to(first):
+    b = brain(precision=False)
+    left, right = (3, 0), (3.8, 0)
+    for look in range(12):
+        seen = [(HIT, *left), (NEAR, *right)]
+        b.observe(seen[first:] + seen[:first], look * 0.1)
+    assert len(b.targets) == 2
+    goal = b.choose((0, 0), 1.2)
+    assert (goal.x, goal.y) == right
+
+
+def test_one_target_found_twice_on_the_same_spot_stays_one():
+    b = brain(precision=False)
+    for look in range(5):
+        b.observe([(NEAR, 3, 0), (FAR, 3.3, 0)], look * 0.1)
+    assert len(b.targets) == 1
+
+
 def test_a_target_that_will_be_gone_first_is_left():
     b = brain(precision=False)
     b.speed = 8.0
