@@ -12,7 +12,7 @@ class Keyboard:
 
 
 class Window:
-    mx, my, mw, mh = 0, 0, 1920, 1080
+    mx, my, mw, mh = 100, 50, 1920, 1080
 
 
 class Macro:
@@ -35,21 +35,31 @@ class Shot:
         return self.spread
 
 
-def jumps(walls):
+# The part of the 1920x1080 window at (100, 50) that shows the tunnel's far wall
+WALL_AREA = (1549, 309, 192, 118)
+GLIDE = [("keyDown", "d"), ("slowPress", "space"), ("slowPress", "space"), ("keyUp", "d")]
+
+
+def run_route(walls):
+    """Runs the route with one wall reading per try, returns the jumps, whether it glided and its result."""
     macro, shots = Macro(), iter(walls)
-    names = {"sleep": lambda seconds: None, "mssScreenshotNP": lambda *area: Shot(*next(shots))}
-    exec(ROUTE.read_text(), names, {"self": macro})
-    assert macro.keyboard.steps[-5:-1] == [
-        ("keyDown", "d"), ("slowPress", "space"), ("slowPress", "space"), ("keyUp", "d"),
-    ]
-    return macro.keyboard.steps.count(("walk", "w", 0.6))
+
+    def capture(*area):
+        assert area == WALL_AREA
+        return Shot(*next(shots))
+
+    names = {"sleep": lambda seconds: None, "mssScreenshotNP": capture}
+    namespace = {"self": macro}
+    exec(ROUTE.read_text(), names, namespace)
+    steps = macro.keyboard.steps
+    return steps.count(("walk", "w", 0.6)), steps[-5:-1] == GLIDE, namespace["result"]
 
 
 def test_jumps_again_until_inside_the_tunnel():
     inside, rock, bee_in_view = (160, 7), (55, 2), (170, 27)
-    assert jumps([inside]) == 1
-    assert jumps([rock, bee_in_view, inside]) == 3
+    assert run_route([inside]) == (1, True, True)
+    assert run_route([rock, bee_in_view, inside]) == (3, True, True)
 
 
-def test_stops_jumping_after_five_misses():
-    assert jumps([(55, 2)] * 5) == 5
+def test_gives_up_without_gliding_after_five_misses():
+    assert run_route([(55, 2)] * 5) == (5, False, False)

@@ -309,6 +309,17 @@ def test_a_popup_on_screen_proves_nothing_for_a_boss_without_an_amulet(fight, mo
     assert fight.bossHeld(mob) is True
 
 
+def test_a_route_that_misses_the_tunnel_is_tried_once_more_without_waiting(fight):
+    fight.runPath = lambda path: False
+
+    fight.tunnelBear()
+
+    assert fight.resets == [{"convert": False}, {}]
+    assert messages(fight).count("Failed to reach Tunnel Bear") == 2
+    assert fight.screen.reads == 0
+    assert fight.bossHeld("tunnel_bear")
+
+
 @pytest.mark.parametrize("mob, label, runner", BOSSES)
 def test_a_travel_failure_starts_no_cooldown_and_no_hold(fight, mob, label, runner):
     fight.travelToField = lambda *args: False

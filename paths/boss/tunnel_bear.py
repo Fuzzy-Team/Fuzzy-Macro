@@ -1,4 +1,5 @@
 window = self.robloxWindow
+result = False
 self.keyboard.walk("s", 7)
 for _ in range(5):
     # Land on the step, then jump over the wall into the tunnel
@@ -20,11 +21,13 @@ for _ in range(5):
         int(window.mw * 0.1), int(window.mh * 0.11),
     )[:, :, :3]
     if wall.mean() > 130 and wall.std() < 20:
+        result = True
         break
-# Glide to the far end, walking is too slow to get past the bear
-self.keyboard.keyDown("d")
-self.keyboard.slowPress("space")
-self.keyboard.slowPress("space")
-sleep(5)
-self.keyboard.keyUp("d")
-self.keyboard.walk("s", 0.5)
+if result:
+    # Glide to the far end, walking is too slow to get past the bear
+    self.keyboard.keyDown("d")
+    self.keyboard.slowPress("space")
+    self.keyboard.slowPress("space")
+    sleep(5)
+    self.keyboard.keyUp("d")
+    self.keyboard.walk("s", 0.5)
