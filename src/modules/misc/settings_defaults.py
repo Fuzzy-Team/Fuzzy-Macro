@@ -766,7 +766,7 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
         extra.setdefault('return_to', return_to)
     field['pattern_presets'] = {
         'fuzzy_ai_gather': _ai_pattern_preset('fuzzy_ai_gather', preset_turn_times, mins, backpack, **extra),
-        'blooms_ai': _ai_pattern_preset('blooms_ai', preset_turn_times, mins, backpack, **extra),
+        'blooms_ai': _ai_pattern_preset('blooms_ai', preset_turn_times, mins, 100, **extra),
     }
     for key, value in (
         ('infinite_gather', False),

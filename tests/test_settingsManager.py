@@ -502,6 +502,22 @@ def test_gather_json_import_preserves_omitted_active_setting_on_same_shape(gathe
     assert saved["pattern_presets"][shape]["shift_lock"] is True
 
 
+def test_blooms_ai_fills_the_bag_by_default_but_keeps_a_saved_limit(profiles, monkeypatch):
+    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
+    monkeypatch.setattr(settingsManager, "profileName", "blooms")
+    settingsManager.initializeMacroProfile("blooms")
+    fields = settingsManager.loadFields()
+    assert {field["pattern_presets"]["blooms_ai"]["backpack"] for field in fields.values()} == {100}
+    assert fields["rose"]["backpack"] == fields["rose"]["pattern_presets"]["fuzzy_ai_gather"]["backpack"] == 95
+
+    rose = fields["rose"]
+    rose["pattern_presets"]["blooms_ai"]["backpack"] = 80
+    assert settingsManager.normalizeFieldSettings("rose", rose)["pattern_presets"]["blooms_ai"]["backpack"] == 80
+    # A profile from before the Blooms AI preset existed starts it from the field's own limit.
+    del rose["pattern_presets"]["blooms_ai"]
+    assert settingsManager.normalizeFieldSettings("rose", rose)["pattern_presets"]["blooms_ai"]["backpack"] == 95
+
+
 @pytest.mark.parametrize("entry", [1, None])
 def test_gather_json_import_without_sprinkler_spread_keeps_the_fields_choice(gather_profile, entry):
     target = settingsManager.loadSettings()["fields"][1]
