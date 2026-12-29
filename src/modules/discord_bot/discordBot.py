@@ -2653,13 +2653,18 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.followup.send("The macro will post the player list here once it is between tasks or gather patterns. This can take a few minutes.")
                 return
             status = "stopped" if state == 3 else "paused"
+            def toolRunning():
+                return bool(getattr(remote_state, "toolRunning", False))
+            if toolRunning():
+                await interaction.followup.send("❌ A tool is running, and opening Roblox's menu would send its clicks there. Try again once the tool has stopped.")
+                return
             from modules.screen import virtual_display
             # Only the macro process knows when its keys may go to the virtual display
             if virtual_display.active():
                 await interaction.followup.send(f"❌ Macro is {status}. With the virtual display on, the player list can only be sent while the macro is running.")
                 return
             from modules.submacros.player_list import capturePlayerList
-            message, images = await loop.run_in_executor(None, capturePlayerList, lambda: run.value == state)
+            message, images = await loop.run_in_executor(None, capturePlayerList, lambda: run.value == state and not toolRunning())
             if not images:
                 await interaction.followup.send(f"❌ Macro was {status}. {message}")
                 return
@@ -4388,7 +4393,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Mob Runs**", value="`/mobs` - View mob configuration\n`/mob <mob> <true/false>` - Enable or disable mob run", inline=False)
 
-        embed.add_field(name="**Profile Management**", value="`/swapprofile <name>` - Switch to a different profile (macro must be stopped)", inline=False)
+        embed.add_field(name="**Profile Management**", value="`/swapprofile <name>` - Switch to a different profile (macro must be stopped)\n`/backupserver [slot] [link]` - Show, set or clear the backup private servers", inline=False)
 
         embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/movetask <task> <position>` - Move a task in the task list\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
         
@@ -4443,7 +4448,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 hr.loadHourlyReportData()
 
                 # Generate the image (saves to hourlyReport.png)
-                hr.generateHourlyReport(setdat)
+                # A stopped session ended when its stats were last saved, not now
+                hr.generateHourlyReport(setdat, endedAt=hr.snapshotSavedAt if run.value == 3 else None)
                 return hr
 
             hr = await asyncio.get_running_loop().run_in_executor(None, _generate)

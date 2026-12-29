@@ -149,6 +149,7 @@
           settingTextbox("inactive_honey_timeout", "Timeout", "Seconds a gather can go without making honey", "int", 3, saveGeneralTriggerFunction),
         ]),
         settingTextbox("full_bag_timeout", "Full Bag Timeout", "Seconds an infinite gather can go on with a full backpack. 0 keeps gathering. Alt gathers never end this way", "int", 4, saveGeneralTriggerFunction),
+        settingTextbox("full_bag_wait", "Full Bag Wait", "Seconds the backpack has to stay at its limit before a gather ends, for bags that read full when they aren't. It is checked between pattern runs. 0 ends it right away", "int", 4, saveGeneralTriggerFunction),
         settingSwitch("blocked_walk_check", "Blocked Walk Check (Beta)", "Reset when the character gets stuck on something while walking back to the hive or to a gather field. It learns each route from your first walks, so it only starts working after a few", saveGeneralTriggerFunction),
         withSubSettings(settingSwitch("pause_when_unfocused", "Pause Gathering When Roblox Isn't in Front", "Pause a gather while you use another window, then continue with the time it had left", saveGeneralTriggerFunction), true, [
           settingTextbox("pause_when_unfocused_limit", "Longest Pause", "Minutes before the macro brings Roblox back and continues, so a popup can't stop it overnight. 0 waits until you return", "float", 4, saveGeneralTriggerFunction),

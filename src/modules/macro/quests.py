@@ -202,6 +202,9 @@ def saysComplete(text):
 def isBeesmasTitle(giver, line):
     """Whether a line is the giver's Beesmas title, cut off or not. It starts with the giver's name, which only
     a normal title like "Mother Bear's Midterm" does too."""
+    # The OCR can lose the space or apostrophe around the name, so the rest of the title is enough too
+    if any(readsAs(line, title[len(giver) + 2:]) for title in quest_data[giver] if title in BEESMAS_QUESTS):
+        return True
     if not re.match(re.escape(giver) + r"['\u2019]?s\b", line):
         return False
     return max(quest_data[giver], key=lambda title: (

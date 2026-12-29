@@ -7,7 +7,7 @@ from modules.logging import terminal
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
 from modules.misc.docs import guide
-from modules.misc.settings_defaults import FUZZY_AI_RUNTIME_DEFAULTS
+from modules.misc.settings_defaults import FUZZY_AI_RUNTIME_DEFAULTS, hotbar_slot_for
 from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.gather_session import (
     pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
@@ -15,6 +15,7 @@ from modules.gather_session import (
 from modules.quest_planning import BEESMAS_QUESTS, quest_check_due, kill_objective_mob
 from modules.reports import pattern_trips
 from modules.screen import virtual_display
+from modules.screen.screenshot import mssScreenshot
 from modules.submacros import patternSync
 from modules.submacros.focus_pause import FocusPauseWatcher
 from modules.submacros.tadAltSync import field_alt_leave_reason, is_field_alt, main_field_for_alt
@@ -24,7 +25,9 @@ from modules.macro.game_data import (
     collectData,
     MAIN_GAME_PLACE_ID,
     regularMobTypesInFields,
+    fieldFlowerSizes,
     startLocationDimensions,
+    turnedFieldSize,
 )
 
 
@@ -278,6 +281,7 @@ class GatherMixin:
             "pattern_live_overlay": bool(self.setdat.get("ai_detection_overlay", False)),
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
             "pattern_field_dimensions": startLocationDimensions.get(field.replace("_", " ")),
+            "pattern_field_size": fieldFlowerSizes.get(field.replace("_", " ")),
             "pattern_sprinkler_spots": list(getattr(self, "placedSprinklerSpots", [(0.0, 0.0)])),
             "pattern_field_center": (
                 [-self.gatherStartTiles[0], -self.gatherStartTiles[1]]
@@ -630,6 +634,9 @@ class GatherMixin:
         # gathers keep the check.
         if startingPatternYaw % 8:
             aiPatternVariables["pattern_field_center"] = None
+            aiPatternVariables["pattern_field_size"] = turnedFieldSize(
+                aiPatternVariables.get("pattern_field_size"), startingPatternYaw
+            )
         # Before the gather timer starts, so inventory time isn't counted as gathering, and before
         # the quest watch opens the menu, since using an item closes it. The Hive Hub has no field
         # to use them in, and a sprout gather has already planted its bean.
@@ -848,6 +855,13 @@ class GatherMixin:
 
         #a gather that ignores the backpack limit ends once the bag has stayed full this long (0 never ends it)
         fullBag = HeldCondition(0 if altMode or isHiveHubField else self.setdat.get("full_bag_timeout", 0))
+        #one misread can show a full bag, so a gather can wait for it to stay at the limit
+        bagAtLimit = HeldCondition(self.setdat.get("full_bag_wait", 0))
+
+        def isBagAtLimit():
+            atLimit = self.getBackpack() >= fieldSetting["backpack"]
+            held = bagAtLimit.update(atLimit, getGatherTime())
+            return held or (atLimit and bagAtLimit.seconds <= 0)
         endedForBalloon = False
         endedForFullBag = False
         gatherStopped = False
@@ -1164,7 +1178,7 @@ class GatherMixin:
                     keepGathering = False
                 elif not infiniteGather and not stopWhen and getGatherTime() > maxGatherTime:
                     if honeyWreathReturnEnabled and isHoneyWreathReady():
-                        backpackFull = self.getBackpack() >= fieldSetting["backpack"]
+                        backpackFull = isBagAtLimit()
                         # A slow or misread bag may never fill, so wait one more time limit at most and claim anyway
                         if backpackFull or getGatherTime() > maxGatherTime * 2:
                             self.logger.webhook(
@@ -1188,14 +1202,13 @@ class GatherMixin:
                         keepGathering = False
                 #check backpack
                 elif isHiveHubField or infiniteGather:
-                    if fullBag.seconds > 0 and fullBag.update(self.getBackpack() >= 100, time.time()):
+                    if fullBag.seconds > 0 and fullBag.update(self.getBackpack() >= 100, getGatherTime()):
                         self.logger.webhook("Gathering: Ended", f"Time: {gatherTime} - Full Bag Timeout - Return: {returnType.title()}", "light green", "screen", route_category="gathering")
                         endedForFullBag = True
                         keepGathering = False
                     continue
                 else:
-                    backpack = self.getBackpack()
-                    if backpack >= fieldSetting["backpack"]:
+                    if isBagAtLimit():
                         if honeyWreathReturnEnabled and isHoneyWreathReady():
                             self.logger.webhook(
                                 "Gathering: Ended",
@@ -1288,13 +1301,29 @@ class GatherMixin:
             except WalkBlocked as blocked:
                 self.walkBlocked(blocked, "the hive")
                 # The reset empties the backpack, so wait on the balloon like when the hive can't be found.
-                self.reset(forced_convert_balloon=convertAtHive)
+                self.hiveRecovered = self.reset(forced_convert_balloon=convertAtHive)
                 return False
             finally:
                 self.canDetectNight = True
             if pathResult is False or is_stopped():
                 return False
+            #where the route ended, saved if the hive isn't found from here so the route can be corrected
+            try:
+                window = self.robloxWindow
+                walkEnd = mssScreenshot(window.mx, window.my, window.mw, window.mh, hide_notifications=True)
+            except Exception:
+                walkEnd = None
+
+            seenHive = False
+            def seesHive():
+                nonlocal seenHive
+                seenHive = bool(self.isBesideEImage("makehoney"))
+                return seenHive
+
             #find hive and convert
+            #a Pause or Stop can arrive while the screen is read, so deal with both before pressing a key
+            if self.checkPauseAndWait() or is_stopped():
+                return False
             try:
                 self.keyboard.keyDown("a")
                 st = time.time()
@@ -1306,7 +1335,7 @@ class GatherMixin:
                     wasPaused = paused_seconds() > pausedBefore
                     if wasPaused:
                         st += time.time() - checkStart
-                    if self.isBesideEImage("makehoney"):
+                    if seesHive():
                         break
                     if time.time() - st >= 10:
                         break
@@ -1320,7 +1349,36 @@ class GatherMixin:
             time.sleep(0.4)
             if is_stopped():
                 return False
-            if self.isBesideEImage("makehoney"):
+            backTowardsHive = "d" #the way to nudge after overrunning
+            atHive = self.isBesideEImage("makehoney")
+            #a prompt that was seen and overrun is nudged back to below, so only sweep on when there was none
+            missed = not (seenHive or atHive)
+            if missed:
+                if self.checkPauseAndWait() or is_stopped():
+                    return False
+                if walkEnd:
+                    try:
+                        walkEnd.save(settingsManager.getUserDataPath(f"missed_walk_home_{field}.png"))
+                    except Exception:
+                        terminal.exception("Could not save where the walk home ended")
+                self.logger.webhook("", "No hive to the left, sweeping back to the right", "orange", "screen")
+            walkEnd = None #a full screen image, so not held through the conversion
+            if missed:
+                if self.checkPauseAndWait() or is_stopped():
+                    return False
+                try:
+                    self.keyboard.keyDown("d")
+                    #the width of the six hive slots: enough from anywhere along them, or one slot short of the first
+                    #the walk itself doesn't look for a Skip or Reset, so ask on each tick like the sweep left does
+                    self.keyboard.tileWait(6 * self.hiveSlotTiles, until=lambda: self.raiseIfInterrupted() or seesHive())
+                finally:
+                    self.keyboard.keyUp("d")
+                time.sleep(0.4)
+                if is_stopped():
+                    return False
+                backTowardsHive = "a"
+                atHive = self.isBesideEImage("makehoney")
+            if atHive:
                 if walkCheck:
                     walkCheck.arrived()
                 if is_stopped():
@@ -1343,7 +1401,7 @@ class GatherMixin:
                     return False
                 if converted:
                     return True
-                self.keyboard.walk("d",0.1)
+                self.keyboard.walk(backTowardsHive,0.1)
                 time.sleep(0.2) #add a delay so that the E can popup
             if is_stopped():
                 return False
@@ -1413,7 +1471,8 @@ class GatherMixin:
                 converted = self._tryConvert(forced_convert_balloon=balloonSetting == "every_gather")
                 if converted is None:
                     self.logger.webhook("","Whirligigs failed, walking to hive", "orange", "screen")
-                    return walkToHive(returnToSprinkler=not whirligigUsed)
+                    # A slot press counts as used even when the slot is empty, so the player may still be in the field
+                    return walkToHive(returnToSprinkler=not whirligigUsed or bool(hotbar_slot_for(self.setdat, "whirligig")))
                 return converted and self.reset(convert=False)
             elif returnType == "walk":
                 return walkToHive()

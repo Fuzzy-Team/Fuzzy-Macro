@@ -138,26 +138,13 @@ function commitBlenderOrder(save){
     if (save) saveBlenderSlots(rows, rows.length, order)
 }
 
-function parseSproutAITokenList(value) {
-    if (!value) return []
-    return value.split(",").map((token) => token.trim()).filter(Boolean)
-}
-
 function getSproutAITokenState() {
     const tokenNames = fuzzyAITokenNames.filter((token) => !NOT_TOKENS.includes(token))
-    const preferred = parseSproutAITokenList(document.getElementById("sprouts_preferred_tokens")?.value || "")
-    const ignored = new Set(parseSproutAITokenList(document.getElementById("sprouts_ignored_tokens")?.value || ""))
-    const ordered = []
-    preferred.forEach((token) => {
-        if (tokenNames.includes(token) && !ordered.includes(token)) ordered.push(token)
-    })
-    tokenNames.forEach((token) => {
-        if (!ordered.includes(token)) ordered.push(token)
-    })
-    return ordered.map((token) => ({
-        name: token,
-        enabled: !ignored.has(token),
-    }))
+    return orderedTokenState(
+        tokenNames,
+        parseTokenList(document.getElementById("sprouts_preferred_tokens")?.value || ""),
+        parseTokenList(document.getElementById("sprouts_ignored_tokens")?.value || ""),
+    )
 }
 
 let sproutAITokenSeq = 0
@@ -177,21 +164,6 @@ async function renderSproutAITokenList(color, isStale) {
     const container = document.getElementById("sprout-ai-token-list")
     if (!container) return false
     return await renderTokenRows(container, "sprout", getSproutAITokenState(), TOKEN_GROUPS, color, isStale)
-}
-
-function refreshSproutAITokenRows() {
-    updateTokenList(document.getElementById("sprout-ai-token-list"))
-}
-
-// the element a dragged row should go in front of, or null to go last
-function getDragAfterRowElement(container, y, rowSelector) {
-    const rows = Array.from(container.querySelectorAll(rowSelector))
-    return rows.reduce((closest, row) => {
-        const box = row.getBoundingClientRect()
-        const offset = y - box.top - box.height / 2
-        if (offset < 0 && offset > closest.offset) return { offset, element: row }
-        return closest
-    }, { offset: Number.NEGATIVE_INFINITY, element: null }).element
 }
 
 async function applySproutAITokenPreset(presetName) {
@@ -222,7 +194,7 @@ async function applySproutAITokenPreset(presetName) {
                     singles = singles.filter((token) => tokenHiveList(token, tokenHives).includes(color))
                 }
                 // abilities follow the loot, in the picked hive colour's order
-                preferred.push("Token Link", ...parseSproutAITokenList(ranking?.preferred_tokens), ...singles)
+                preferred.push("Token Link", ...parseTokenList(ranking?.preferred_tokens), ...singles)
             }
             preferred = preferred.filter((token) => singles.includes(token))
         }
@@ -362,8 +334,6 @@ $("#collect-placeholder")
     event.preventDefault()
     applySproutAITokenPreset(event.currentTarget.dataset.preset)
  })
- .on("click", ".sprout-ai-token-up", (event) => moveTokenRow(event.currentTarget.closest(".sprout-ai-token-row"), -1))
- .on("click", ".sprout-ai-token-down", (event) => moveTokenRow(event.currentTarget.closest(".sprout-ai-token-row"), 1))
  .on("dragstart", ".blender-slot-num", (event) => {
     const slot = event.currentTarget.closest(".blender-slot")
     const box = slot.getBoundingClientRect()
@@ -398,18 +368,5 @@ $("#collect-placeholder")
     commitBlenderOrder(true)
     document.querySelectorAll(".blender-slot-num")[index + step].focus()
  })
- .on("dragstart", ".sprout-ai-token-row", (event) => {
-    event.currentTarget.classList.add("dragging")
- })
- .on("dragend", ".sprout-ai-token-row", (event) => {
-    event.currentTarget.classList.remove("dragging")
-    refreshSproutAITokenRows()
- })
- .on("dragover", "#sprout-ai-token-list", (event) => {
-    event.preventDefault()
-    const dragging = document.querySelector(".sprout-ai-token-row.dragging")
-    if (!dragging) return
-    const afterElement = getDragAfterRowElement(event.currentTarget, event.originalEvent.clientY, ".sprout-ai-token-row:not(.dragging):not([hidden])")
-    if (afterElement == null) event.currentTarget.appendChild(dragging)
-    else event.currentTarget.insertBefore(dragging, afterElement)
- })
+
+bindTokenRowMoves("#collect-placeholder", "sprout")

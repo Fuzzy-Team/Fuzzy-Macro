@@ -1323,6 +1323,11 @@ def test_backup_servers_can_be_shown_set_and_cleared_privately(discord_app):
     assert settingsManager.loadAllSettings()["fallback_private_server_link_2"] == ""
 
 
+def test_help_lists_the_backup_server_command(discord_app):
+    embed = discord_app.command("help").send_message.await_args.kwargs["embed"]
+    assert any("`/backupserver" in field.value for field in embed.fields)
+
+
 @pytest.mark.parametrize("command,key,updated,confirmation", [
     (("field", "clover", "true"), "fields_enabled", [True, True, False], "✅ Enabled field: Clover"),
     (("field", "rose", "false"), "fields_enabled", [False, False, False], "✅ Disabled field: Rose"),
@@ -2493,3 +2498,37 @@ def test_the_bee_slot_moves_only_the_named_question_from_an_allowed_state(state,
     slot = beeSlot(state)
     assert slot.move(7, ("waiting", "sent"), "closed") is moved
     assert slot.value == ("closed:7" if moved else state)
+
+
+@pytest.mark.parametrize("run, hours", [(3, 1), (2, 3)], ids=["stopped", "running"])
+def test_the_hourly_report_ends_a_stopped_session_when_it_stopped(profile, monkeypatch, run, hours):
+    """Two hours after a one hour session, the report said it had run for three and gave a third of the average."""
+    import os
+    from unittest.mock import MagicMock
+
+    from modules.discord_bot import discordBot
+    from modules.reports import buffs, hourly
+    from modules.screen import robloxWindow
+
+    monkeypatch.setattr(robloxWindow, "RobloxWindowBounds", MagicMock())
+    monkeypatch.setattr(buffs, "BuffDetector", lambda window: SimpleNamespace(
+        getBuffsWithImage=lambda keys: [0] * len(keys), getNectars=lambda: [0] * 5))
+    monkeypatch.setattr(hourly, "saveReportCanvas", lambda canvas, path: None)
+    monkeypatch.setattr(discordBot.discord, "File", MagicMock())
+    now = time.time()
+    report = hourly.HourlyReport()
+    report.setSessionStats(10 ** 9, now - 3 * 3600)
+    path = settingsManager.getUserDataPath("hourly_report_stats.pkl")
+    os.utime(path, (now - 2 * 3600, now - 2 * 3600))
+    drawn = []
+    original = hourly.HourlyReportDrawer.drawHourlyReport
+    monkeypatch.setattr(hourly.HourlyReportDrawer, "drawHourlyReport", lambda self, stats, sessionTime, *args, **kwargs: (
+        drawn.append(sessionTime), original(self, stats, sessionTime, *args, **kwargs))[1])
+    bots = []
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    discordBot.clear_settings_cache()
+    discordBot.discordBot("offline", run=SimpleNamespace(value=run), status=None, skipTask=None)
+    interaction = MagicMock()
+    interaction.response.defer = interaction.followup.send = AsyncMock()
+    asyncio.run(bots[0].tree.get_command("hourlyreport").callback(interaction))
+    assert drawn == [pytest.approx(hours * 3600, abs=60)]
