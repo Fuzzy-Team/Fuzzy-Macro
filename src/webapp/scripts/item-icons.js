@@ -136,7 +136,7 @@ const TASK_ICONS = {
   quest_use_cloud_vials: "cloud_vial",
   quest_use_extracts: "../icons/red_extract",
   quest_play_memory_match: "tasks/memory_match",
-  quest_hunt_vicious: "tasks/stinger",
+  quest_stinger_hunt: "tasks/stinger",
   quest_donate_wind_shrine: "tasks/wind_shrine",
   quest_give_items: "tasks/brown_bear",
   badge_goo: "tasks/goo",

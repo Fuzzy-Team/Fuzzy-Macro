@@ -244,7 +244,7 @@ def appLoop(monkeypatch, tmp_path):
     for name, fake in {
         "modules.misc.appManager": appManager, "modules.misc.diagnostics": MagicMock(),
         "modules.reports.hourly": MagicMock(), "modules.reports.final": MagicMock(),
-        "modules.reports.vicious": MagicMock(), "modules.misc.roblox_launcher": MagicMock(),
+        "modules.misc.roblox_launcher": MagicMock(),
     }.items():
         package, attribute = name.rsplit(".", 1)
         monkeypatch.setitem(sys.modules, name, fake)

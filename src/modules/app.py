@@ -1140,7 +1140,6 @@ def runApp(macroTarget):
                 "bug": "Bug Run Mode",
                 "boost": "Boost Mode",
                 "resources": "Resources Mode",
-                "vic": "Vic Hop Mode",
                 "night": "Night Hop",
                 "server_hop": "Server Hop",
             }

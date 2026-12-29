@@ -66,7 +66,7 @@ const DOCS_LINK = /https:\/\/www\.fuzzymacro\.com\/docs\/([a-z0-9/-]+)/;
 const LOG_FILTERS = {
   gathering: /^(Gathering|Sprouts|Fireflies|Pattern Sync|Cooldown gathering|Badge gathering|Walking back to hive)\b/,
   collecting: /^(Collected|Collecting|Looting)\b/,
-  kills: /^(Attacking|Defeated|Damaging|Died to|Could not kill|Stump Snail|Stinger Hunt|Vicious Bee|Vic Hop)\b/,
+  kills: /^(Attacking|Defeated|Damaging|Died to|Could not kill|Stump Snail|Stinger Hunt|Vicious Bee)\b/,
 };
 // Red and orange mark problems, except on these routine messages.
 const PROBLEM_COLORS = ["D22B2B", "FFA500"];
@@ -488,8 +488,6 @@ async function renderTasksOnce(setdat) {
     }
   }
 
-  syncHomePanels();
-
   if (setdat.macro_mode === "alt") {
     out += taskHTML("Alt Mode", "Gathers the host-assigned field indefinitely");
     out += taskHTML("Host Controlled", "The host assigns the field before every Alt Mode run");
@@ -547,13 +545,6 @@ async function renderTasksOnce(setdat) {
       }
     }
 
-    setTaskListHTML(out);
-    return;
-  }
-
-  // Show the dedicated server-hopping mode.
-  if (setdat.macro_mode === "vic") {
-    out += taskHTML("Vic Hop Mode", "Search public servers for night and hunt Vicious Bee");
     setTaskListHTML(out);
     return;
   }
@@ -966,7 +957,6 @@ async function checkAndUpdateButtonState() {
       const currentValue = settings.macro_mode || "normal";
       if (macroModeDropdown.value !== currentValue) {
         macroModeDropdown.value = currentValue;
-        refreshVicHopStats();
       }
     }
   } catch (error) {
@@ -1000,14 +990,14 @@ $("#home-placeholder")
     if (logSearchInput) logSearchInput.addEventListener("input", filterLogs);
 
     // loadTasks already set the dropdown; log replay can outlast a mode change.
-    refreshHomeStats();
+    refreshSessionSummary();
 
     if (!buttonStateInterval) {
       buttonStateInterval = setInterval(checkAndUpdateButtonState, 500);
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden) {
           checkAndUpdateButtonState();
-          refreshHomeStats();
+          refreshSessionSummary();
         }
       });
     }
@@ -1212,7 +1202,6 @@ $(document)
       await eel.saveGeneralSetting("macro_mode", selectedValue)();
 
       await loadTasks();
-      await refreshVicHopStats();
     } finally {
       // Clear the flag after a short delay to allow any pending updates
       setTimeout(() => {
@@ -1220,43 +1209,6 @@ $(document)
       }, 100);
     }
   });
-
-
-function syncHomePanels() {
-  const panel = document.getElementById("vic-hop-stats");
-  if (!panel) return false;
-  const visible = document.getElementById("macro_mode")?.value === "vic";
-  panel.classList.toggle("d-none", !visible);
-  document.getElementById("planter-timers-container")?.classList.toggle("d-none", visible);
-  return visible;
-}
-
-let vicHopStatsInFlight = false;
-async function refreshVicHopStats() {
-  if (!syncHomePanels() || !homeIsVisible() || vicHopStatsInFlight) return;
-  vicHopStatsInFlight = true;
-  try {
-    const rows = await eel.getVicHopStats()();
-    const body = document.getElementById("vic-hop-stats-body");
-    if (!body) return;
-    body.replaceChildren(...rows.map(values => {
-      const row = document.createElement("tr");
-      values.forEach((value, index) => {
-        const cell = document.createElement(index === 0 ? "th" : "td");
-        if (index === 0) cell.scope = "row";
-        cell.textContent = String(value);
-        cell.style.padding = "0.35rem 0.75rem";
-        cell.style.textAlign = index === 0 ? "left" : "right";
-        row.appendChild(cell);
-      });
-      return row;
-    }));
-  } catch (error) {
-    console.warn("Could not refresh Vic Hop statistics", error);
-  } finally {
-    vicHopStatsInFlight = false;
-  }
-}
 
 const honeyFormat = new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: 3 });
 const sessionTotals = [
@@ -1286,11 +1238,7 @@ async function refreshSessionSummary() {
   }
 }
 
-function refreshHomeStats() {
-  refreshVicHopStats();
-  refreshSessionSummary();
-}
-$("#tabs-placeholder").on("click", "#home-tab", refreshHomeStats);
+$("#tabs-placeholder").on("click", "#home-tab", refreshSessionSummary);
 setInterval(() => {
-  if (homeIsVisible()) refreshHomeStats();
+  if (homeIsVisible()) refreshSessionSummary();
 }, 5000);

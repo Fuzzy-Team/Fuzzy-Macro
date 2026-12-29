@@ -43,9 +43,6 @@
       const killStingerHuntParent = splitPanel("kill-stinger_hunt", { docs: "using-the-macro/mobs-and-bosses" });
       buildTaskPage(killStingerHuntParent, "", settingSwitch("stinger_hunt", "Stinger Hunt", "Hunt and kill Vicious Bee at night, in the fields that are on"), [
         settingSwitch("mob_target_sense", "Target Sense Fight", "Walk to tokens and dodge Vicious Bee's attacks, instead of the fixed pattern"),
-        settingTextbox("vic_hop_per_night", "Vic Hop: Servers Per Night", "Vic Hop Mode searches at most this many night servers between noon and noon, then waits until noon. Daytime servers it leaves straight away don't count. 0 is no limit", "int", 4),
-        settingTextbox("vic_hop_minutes_per_server", "Vic Hop: Minutes Per Server", "Vic Hop Mode stops checking fields and moves to the next server after this many minutes. A fight is never cut short. 0 is no limit", "int", 3),
-        settingTextbox("vic_hop_loss_backoff_secs", "Vic Hop: Wait After a Lost Fight", "Seconds Vic Hop Mode waits before the next server after a fight that ends without a defeat", "int", 4),
       ], [
         settingSwitch("stinger_spider", "Spider", "Search for vicious bee in spider field"),
         settingSwitch("stinger_cactus", "Cactus", "Search for vicious bee in cactus field"),

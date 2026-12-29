@@ -41,7 +41,6 @@ QUEST_ITEMS = {
 # Row kinds that need a setting before the macro will spend items or tickets on them.
 QUEST_DONATE_SETTING = "quest_donate_wind_shrine"
 QUEST_PAIRS_SETTING = "quest_play_memory_match"
-QUEST_VICIOUS_SETTING = "quest_hunt_vicious"
 QUEST_BLENDER_SETTING = "quest_blender_item"
 # The Memory Matches that can give each Beesmas drop
 LOOT_BOARDS = {
@@ -210,13 +209,13 @@ def objective_allowed(objective, settings):
         return bool(settings.get(QUEST_DONATE_SETTING))
     if kind == "pairs":
         return bool(settings.get(QUEST_PAIRS_SETTING))
-    if kind == "vicious":
-        return bool(settings.get(QUEST_VICIOUS_SETTING))
     if kind == "craft":
         return settings.get(QUEST_BLENDER_SETTING, "none") not in (None, "none")
     if kind == "quest":
         # Done by working that giver's own quests, so it needs that giver switched on.
         return bool(settings.get(objective["action"].partition("_")[2].replace("-", "_") + "_quest"))
+    if kind == "vicious":
+        return bool(settings.get("quest_stinger_hunt", True))
     return kind != "manual"
 
 

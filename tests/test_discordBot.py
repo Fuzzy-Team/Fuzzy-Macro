@@ -230,7 +230,6 @@ def test_tasklist_shows_a_gather_with_its_own_place_in_the_order(tasklist_reply)
     ("bug", ["gather_rose"], "Kill: Ladybug"),
     ("resources", ["gather_rose", "collect_wealth_clock"], "Collect: Wealth Clock"),
     ("alt", ["gather_rose"], "Gather: Pine Tree"),
-    ("vic", ["gather_rose"], "Vic Hop"),
 ])
 def test_tasklist_keeps_other_modes_selection(tasklist_reply, mode, order, expected):
     embed = tasklist_reply({

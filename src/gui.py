@@ -2150,11 +2150,3 @@ def sendTadAltToField(number, field):
 def getTadAltStatus():
     """Last command batch sent to each alt. Alts can't report back, so this only says what was sent."""
     return tadAltSync.read_status()
-
-
-@eel.expose
-def getVicHopStats():
-    """Return the last completed session alongside lifetime Vic Hop totals."""
-    from modules.reports.vicious import rows, saved_stats
-    current, last, total = saved_stats()
-    return rows(last, total)

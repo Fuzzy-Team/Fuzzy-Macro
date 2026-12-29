@@ -71,14 +71,16 @@ def _camera_features(setdat, field_settings, hop_only):
     if hop_only or mode == "night": #Night Hop and Server Hop only join servers
         return False, False
     quests = mode == "quest" or (mode == "normal" and bool(quest_giver_order(setdat)))
-    vic = (mode == "vic" or (mode not in ("quest", "alt", "boost") and bool(setdat.get("stinger_hunt")))
-           or (quests and bool(setdat.get("quest_hunt_vicious"))))
+    vic = mode not in ("quest", "alt", "boost") and bool(setdat.get("stinger_hunt"))
+    if quests and setdat.get("quest_stinger_hunt", True):
+        # the givers whose quests ask for Vicious Bees
+        vic = vic or not {"panda bear", "science bear"}.isdisjoint(quest_giver_order(setdat))
     fields = []
     if mode in ("normal", "field", "boost"):
         fields += [field for _, field in gather_entries(setdat, field_settings)]
     if mode == "alt" and setdat.get("alt_mode_field_pending"):
         fields.append(field_settings.get(str(setdat.get("alt_mode_field") or "").strip().lower(), {}))
-    if mode not in ("alt", "vic", "field"):
+    if mode not in ("alt", "field"):
         fields.append(field_settings.get(setdat.get("cooldown_field"), {}))
     shift_lock = vic or any(field.get("shift_lock") for field in fields)
     if quests and not shift_lock:
@@ -118,7 +120,7 @@ def setting_problems(setdat, field_settings, hop_only=False, settings=None, scal
         sensitivity = _number(settings.get("MouseSensitivity"))
         wanted = _number(setdat.get("vicious_camera_sensitivity", 1))
         if wanted is not None and wanted <= 0:
-            problems.append(f"vicious_camera_sensitivity in this profile is {wanted:g}, so Vic Hop and Stinger Hunt can't turn the camera. Set it to your Roblox Camera Sensitivity, normally 1.")
+            problems.append(f"vicious_camera_sensitivity in this profile is {wanted:g}, so Stinger Hunt can't turn the camera. Set it to your Roblox Camera Sensitivity, normally 1.")
         elif sensitivity is not None and wanted is not None and abs(sensitivity - wanted) > 0.005:
-            problems.append(f"Camera Sensitivity is {sensitivity:g}, so Vic Hop and Stinger Hunt turn the camera too far or not far enough. Set it to {wanted:g} in Roblox's settings menu.")
+            problems.append(f"Camera Sensitivity is {sensitivity:g}, so Stinger Hunt turns the camera too far or not far enough. Set it to {wanted:g} in Roblox's settings menu.")
     return problems
