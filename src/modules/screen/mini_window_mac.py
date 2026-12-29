@@ -7,6 +7,8 @@ TITLE and X,Y are for the Boost Tracker's window: where its top left opens, meas
 It reads one command per line on stdin: "top 1", "top 0", "height N" or "show". It quits when stdin
 closes, so it never outlives the macro. mini_window.py starts it.
 """
+import os
+import select
 import sys
 import threading
 
@@ -58,6 +60,17 @@ def read_commands(controller):
     AppHelper.callAfter(AppKit.NSApp.terminate_, None)
 
 
+def waiting_commands():
+    """The commands sent while the window was still being set up."""
+    received = b""
+    while select.select([sys.stdin.fileno()], [], [], 0)[0]:
+        chunk = os.read(sys.stdin.fileno(), 1024)  # not sys.stdin, which would buffer later lines too
+        if not chunk:
+            break
+        received += chunk
+    return received.decode().splitlines()
+
+
 def main():
     url, on_top, height = sys.argv[1], sys.argv[2] == "1", int(sys.argv[3])
     app = AppKit.NSApplication.sharedApplication()
@@ -90,10 +103,20 @@ def main():
 
     controller = Controller.alloc().init()
     controller.window = window
+    # The tracker is unpinned when the macro starts. If that happened while this was opening, taking
+    # focus now would take it from Roblox.
+    unpinned = False
+    if len(sys.argv) > 5:
+        for line in waiting_commands():
+            if line.startswith("top "):
+                on_top, unpinned = line == "top 1", line == "top 0"
     controller.setOnTop_(on_top)
     window.setDelegate_(controller)
-    window.makeKeyAndOrderFront_(None)
-    app.activateIgnoringOtherApps_(True)
+    if unpinned:
+        window.orderFrontRegardless()
+    else:
+        window.makeKeyAndOrderFront_(None)
+        app.activateIgnoringOtherApps_(True)
 
     threading.Thread(target=read_commands, args=(controller,), daemon=True).start()
     AppHelper.runEventLoop()

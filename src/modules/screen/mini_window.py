@@ -257,16 +257,16 @@ def _tracker_spot(width, height, scale=1):
     x = max(0, min(left + roblox_width - width - 10, screen_width - width))
     y = max(0, top + int(150 * scale))  # the bar ends about 100 down, or 130 under a title bar
     if y + height > screen_height:
-        above = top + int(50 * scale) - height
+        above = top - height
         y = above if above >= 0 else max(0, screen_height - height)
     return int(x), int(y)
 
 
 def can_pin_tracker():
-    """Whether Always on Top works here: a tab in an ordinary browser on macOS can't be pinned."""
+    """Whether Always on Top works here: a tab in an ordinary browser can't be pinned."""
     if sys.platform == "darwin":
         return importlib.util.find_spec("WebKit") is not None
-    return sys.platform == "win32"
+    return sys.platform == "win32" and not _tracker_in_tab
 
 
 def _tracker_launching():

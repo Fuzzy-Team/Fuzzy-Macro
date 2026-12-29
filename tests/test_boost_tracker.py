@@ -1,10 +1,13 @@
 """The Boost Tracker: reading saved buff bars, timing buffs, unreadable bars and stopping."""
 import base64
+import os
 import re
+import runpy
 import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -496,3 +499,62 @@ def test_the_window_opens_on_screen_and_clear_of_the_buff_bar(monkeypatch, roblo
     left, top, width, _ = roblox or (0, 0, 1920, 1080)
     # the buff bar is 54 to 99 below the top of Roblox, plus up to 30 for a title bar
     assert x + 360 <= left or x >= left + width or y + 460 <= top + 54 or y >= top + 130
+
+
+@pytest.mark.parametrize("scale", [1, 1.5, 2])
+def test_above_the_bar_never_reaches_into_roblox(monkeypatch, scale):
+    monkeypatch.setattr(appManager, "getWindowSize", lambda name: (0, 700, 1920, 380))
+    monkeypatch.setattr(appManager, "mw", 1920)
+    monkeypatch.setattr(appManager, "mh", 1080)
+    _, y = mini_window._tracker_spot(360, 460, scale)
+    assert y + 460 <= 700
+
+
+def test_a_tab_cannot_be_pinned_on_windows(monkeypatch):
+    windows(monkeypatch, [])
+    monkeypatch.setattr(mini_window.webbrowser, "open", lambda *args, **kw: True)
+    monkeypatch.setattr(mini_window.threading, "Thread", lambda **kw: SimpleNamespace(start=lambda: None))
+    assert mini_window.can_pin_tracker()
+    assert mini_window.open_tracker("u", True)
+    assert not mini_window.can_pin_tracker()
+
+
+def run_mac_helper(monkeypatch, queued):
+    """Run the macOS helper with stand-in frameworks and the given commands already waiting. Returns its window."""
+    class NSObject:
+        @classmethod
+        def alloc(cls):
+            return SimpleNamespace(init=cls)
+
+        def performSelectorOnMainThread_withObject_waitUntilDone_(self, *args):
+            pass
+
+    appKit = MagicMock()
+    for name, module in (("AppKit", appKit), ("WebKit", MagicMock()), ("PyObjCTools", MagicMock()),
+                         ("Foundation", SimpleNamespace(NSObject=NSObject, NSURL=MagicMock(),
+                                                        NSURLRequest=MagicMock()))):
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    read, write = os.pipe()
+    os.write(write, queued)
+    os.close(write)
+    with open(read) as stdin:
+        monkeypatch.setattr(sys, "stdin", stdin)
+        monkeypatch.setattr(sys, "argv", ["mini_window_mac.py", "u", "1", "420", "Fuzzy Boost Tracker", "1,2"])
+        helper = runpy.run_path(str(Path(mini_window.__file__).with_name("mini_window_mac.py")))
+        monkeypatch.setattr(helper["threading"], "Thread", lambda **kw: SimpleNamespace(start=lambda: None))
+        helper["main"]()
+    window = appKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_()
+    return window, appKit.NSApplication.sharedApplication(), appKit
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="select only takes sockets on Windows")
+@pytest.mark.parametrize("queued, focus", [(b"", True), (b"top 0\n", False), (b"top 0\ntop 1\n", True)],
+                         ids=["stopped", "macro started while opening", "started and stopped again"])
+def test_the_mac_helper_leaves_focus_alone_once_the_macro_has_started(monkeypatch, queued, focus):
+    window, app, appKit = run_mac_helper(monkeypatch, queued)
+    assert app.activateIgnoringOtherApps_.called == focus
+    assert window.makeKeyAndOrderFront_.called == focus
+    assert window.orderFrontRegardless.called != focus
+    level = appKit.NSFloatingWindowLevel if focus else appKit.NSNormalWindowLevel
+    window.setLevel_.assert_called_with(level)
