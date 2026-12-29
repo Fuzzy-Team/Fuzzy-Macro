@@ -69,7 +69,7 @@ def findLogEnd(scanScreen):
             matched = False
         # Past a gap only another card carries the log on, and a card starts with its title bar. Anything
         # else is the game world, which can match a color in the few see-through pixels before that card.
-        if matched and gap > 3 * scale and not titleBar[row:row + solidRows].any():
+        if matched and gap > 3 * scale and np.mean(titleBar[row:row + solidRows]) <= 0.5:
             matched = False
         if not matched:
             gap += 1

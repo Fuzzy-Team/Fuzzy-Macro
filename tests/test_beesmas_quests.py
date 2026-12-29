@@ -159,6 +159,16 @@ def test_a_few_world_pixels_in_the_gap_do_not_end_the_log(scale, row, color):
     assert len(quests.findTitleBars(log)) == 2
 
 
+@pytest.mark.parametrize("scale", [1, 2])
+def test_a_title_colored_stripe_in_the_world_is_not_a_card(scale):
+    log = np.zeros((300 * scale, 300 * scale, 3), np.uint8)
+    log[:30 * scale] = (247, 240, 229)
+    log[30 * scale:100 * scale] = (222, 195, 150)
+    log[110 * scale:, :3 * scale] = (222, 195, 150)
+    log[113 * scale, :180 * scale] = (247, 240, 229)
+    assert quests.findLogEnd(log) == 100 * scale
+
+
 def test_a_stray_world_row_above_the_log_is_not_its_start():
     log = np.zeros((300, 300, 3), np.uint8)
     log[0] = log[80:200] = (247, 240, 229)
