@@ -13,7 +13,7 @@ import modules.misc.planter_clock as planterClock
 import modules.macro.planter_plan as planterPlan
 import modules.server_list as serverList
 from modules.misc.docs import docsUrl
-from modules.macro.game_data import MAIN_GAME_PLACE_ID, stickerNames
+from modules.macro.game_data import MAIN_GAME_PLACE_ID, MOB_LOOT_IGNORED_TOKENS, MOB_LOOT_TOKEN_PRIORITY, stickerNames
 import os
 import modules.misc.update as updateModule
 import modules.misc.diagnostics as diagnostics
@@ -1443,6 +1443,11 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
 @eel.expose
 def getTokenHiveColors():
     return {"tokens": hive_colors.TOKEN_HIVES, "duped": hive_colors.DUPED_HIVES}
+
+@eel.expose
+def getMobLootDefaults(mob):
+    """The tokens a mob's loot collects by default, in order, and the ones it never does."""
+    return {"preferred": MOB_LOOT_TOKEN_PRIORITY[mob], "never": MOB_LOOT_IGNORED_TOKENS.split(",")}
 
 @eel.expose
 def loadFuzzyAITokenRanking(field_name, color="all"):

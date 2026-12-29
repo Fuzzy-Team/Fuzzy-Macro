@@ -12,6 +12,9 @@ from modules.gather_session import field_pattern_variables, GatherPatternRunner
 from modules.logging import terminal
 import modules.macro.pattern_environment as patternEnvironment
 from modules.macro.game_data import (
+    MOB_LOOT_ALL_TOKENS,
+    MOB_LOOT_IGNORED_TOKENS,
+    MOB_LOOT_TOKEN_PRIORITY,
     mobRespawnTimes,
     regularMobQuantitiesInFields,
     regularMobTypesInFields,
@@ -403,11 +406,19 @@ class MobMixin:
 
     #seconds the loot walk waits for a token to show, and for the next one once it has seen some
     LOOT_SIGHT_WAIT = 3
-    #the AI also detects targets and mark stations, which aren't drops
-    LOOT_IGNORED_TOKENS = ("Activated Target,Unactivated Target,Fully Collected Target,Precise Mark Target,"
-                           "Honey Mark Station,Pollen Mark Station,Precise Mark Station,Festive Mark Station")
+    LOOT_IGNORED_TOKENS = MOB_LOOT_IGNORED_TOKENS
 
-    def lootBySight(self, field):
+    def mobLootTokens(self, mob):
+        """The (preferred, ignored) token lists for a mob's loot: its saved ones, or the default order."""
+        preferred = str(self.setdat.get(f"{mob}_loot_preferred_tokens", "") or "").strip()
+        ignored = str(self.setdat.get(f"{mob}_loot_ignored_tokens", "") or "").strip()
+        default = MOB_LOOT_TOKEN_PRIORITY.get(mob)
+        if default and not preferred and not ignored:
+            preferred = ",".join(default)
+            ignored = ",".join(name for name in MOB_LOOT_ALL_TOKENS if name not in default)
+        return preferred, ",".join(filter(None, (self.LOOT_IGNORED_TOKENS, ignored)))
+
+    def lootBySight(self, field, mob=None):
         """Collect a kill's drops by walking to the tokens Fuzzy AI Gather sees, until none are left. Returns False
         (nothing walked or nothing seen) when AI loot is off, the token model isn't installed, or no token shows up,
         so the fixed loot walk runs instead. Ends with mobRunStatus "done" once it has collected what it saw."""
@@ -416,10 +427,11 @@ class MobMixin:
         from modules.misc import ai_gather_common as agc
         if not any((agc.MODEL_DIR / name).exists() for name in ("token_detection_standard.onnx", "token_detection_standard.mlmodelc")):
             return False
+        preferred, ignored = self.mobLootTokens(mob)
         fieldSetting = {
             **self.fieldSettings.get(field, {}),
             "shape": "fuzzy_ai_gather", "size": "m", "width": 5, "field_drift_compensation": False,
-            "fuzzy_ai_preferred_tokens": "", "fuzzy_ai_ignored_tokens": self.LOOT_IGNORED_TOKENS,
+            "fuzzy_ai_preferred_tokens": preferred, "fuzzy_ai_ignored_tokens": ignored,
             "fuzzy_ai_hive_color": "all",
         }
         runner = GatherPatternRunner(
@@ -634,7 +646,7 @@ class MobMixin:
                     self.keyboard.walk(lastSideKey, 0.1*s)
                     if self.mobRunStatus == "done": return
         try:
-            if not self.lootBySight(field):
+            if not self.lootBySight(field, mob):
                 lootPattern(1.35, 2.5)
         except InterruptRequested:
             self.mobRunStatus = "done"

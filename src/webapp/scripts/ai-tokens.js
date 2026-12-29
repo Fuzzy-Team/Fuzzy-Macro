@@ -1,4 +1,4 @@
-// Rows shared by the AI Gathering and Sprout token popups.
+// Rows shared by the AI Gathering, Sprout and mob loot token popups.
 
 // Look-alike tokens that share one row. Saving still writes every member.
 const BEAR_MORPHS = ["Black", "Brown", "Mother", "Panda", "Polar", "Science"].map((bear) => `${bear} Bear Morph`);
@@ -47,7 +47,8 @@ const HIVE_NAMES = { red: "Red", blue: "Blue", white: "White" };
 async function invalidateAITokenPopups(profile) {
   const sprout = typeof sproutAITokenOwner !== "undefined" && sproutAITokenOwner;
   const gather = typeof fuzzyAITokenOwner !== "undefined" && fuzzyAITokenOwner;
-  if (!sprout && !gather) return;
+  const loot = typeof mobLootOwner !== "undefined" && mobLootOwner;
+  if (!sprout && !gather && !loot) return;
   // A caller without a profile may get its reply after a popup has been reopened.
   if (!profile) {
     try {
@@ -59,6 +60,7 @@ async function invalidateAITokenPopups(profile) {
   }
   if (sprout && sprout === sproutAITokenOwner && sprout.profile !== profile) closeSproutAITokenPopup();
   if (gather && gather === fuzzyAITokenOwner && gather.profile !== profile) closeFuzzyAITokenPopup(true);
+  if (loot && loot === mobLootOwner && loot.profile !== profile) closeMobLootPopup();
 }
 
 async function loadAITokenSettings(owner) {
@@ -81,6 +83,50 @@ function findTokenGroup(name, groups) {
   const base = duped ? name.slice(6) : name;
   const group = Object.keys(groups).find((key) => groups[key].includes(base));
   return group ? (duped ? `Duped ${group}` : group) : null;
+}
+
+function parseTokenList(value) {
+  if (!value) return [];
+  return value.split(",").map((token) => token.trim()).filter(Boolean);
+}
+
+// the preferred tokens first, then the rest of names; ignored ones are off
+function orderedTokenState(names, preferred, ignored) {
+  const off = new Set(ignored);
+  const ordered = [...preferred, ...names].filter((token, index, all) => names.includes(token) && all.indexOf(token) === index);
+  return ordered.map((name) => ({ name, enabled: !off.has(name) }));
+}
+
+// the element a dragged row should go in front of, or null to go last
+function getDragAfterRowElement(container, y, rowSelector) {
+  const rows = Array.from(container.querySelectorAll(rowSelector));
+  return rows.reduce((closest, row) => {
+    const box = row.getBoundingClientRect();
+    const offset = y - box.top - box.height / 2;
+    if (offset < 0 && offset > closest.offset) return { offset, element: row };
+    return closest;
+  }, { offset: Number.NEGATIVE_INFINITY, element: null }).element;
+}
+
+// Up, Down and dragging for the kind-ai-token-* rows inside root
+function bindTokenRowMoves(root, kind) {
+  const row = `.${kind}-ai-token-row`;
+  $(root)
+    .on("click", `.${kind}-ai-token-up`, (event) => moveTokenRow(event.currentTarget.closest(row), -1))
+    .on("click", `.${kind}-ai-token-down`, (event) => moveTokenRow(event.currentTarget.closest(row), 1))
+    .on("dragstart", row, (event) => event.currentTarget.classList.add("dragging"))
+    .on("dragend", row, (event) => {
+      event.currentTarget.classList.remove("dragging");
+      updateTokenList(event.currentTarget.parentElement);
+    })
+    .on("dragover", `#${kind}-ai-token-list`, (event) => {
+      event.preventDefault();
+      const dragging = document.querySelector(`${row}.dragging`);
+      if (!dragging) return;
+      const after = getDragAfterRowElement(event.currentTarget, event.originalEvent.clientY, `${row}:not(.dragging):not([hidden])`);
+      if (after == null) event.currentTarget.appendChild(dragging);
+      else event.currentTarget.insertBefore(dragging, after);
+    });
 }
 
 // state is [{name, enabled}] in priority order; a group sits where its first enabled member does
@@ -161,7 +207,8 @@ function showTokenHive(list, color) {
   dialog.querySelectorAll(".token-colors button").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.hive === hive));
   });
-  dialog.querySelector(".token-color-note").hidden = hive === "all";
+  const note = dialog.querySelector(".token-color-note"); // only popups with hive colours have one
+  if (note) note.hidden = hive === "all";
   updateTokenList(list);
 }
 
