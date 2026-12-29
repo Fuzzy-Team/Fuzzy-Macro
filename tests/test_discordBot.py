@@ -1323,6 +1323,11 @@ def test_backup_servers_can_be_shown_set_and_cleared_privately(discord_app):
     assert settingsManager.loadAllSettings()["fallback_private_server_link_2"] == ""
 
 
+def test_help_lists_the_backup_server_command(discord_app):
+    embed = discord_app.command("help").send_message.await_args.kwargs["embed"]
+    assert any("`/backupserver" in field.value for field in embed.fields)
+
+
 @pytest.mark.parametrize("command,key,updated,confirmation", [
     (("field", "clover", "true"), "fields_enabled", [True, True, False], "✅ Enabled field: Clover"),
     (("field", "rose", "false"), "fields_enabled", [False, False, False], "✅ Disabled field: Rose"),
