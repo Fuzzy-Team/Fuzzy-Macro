@@ -38,6 +38,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'honey_bee_quest_gather_interrupt': False,
  'bucko_bee_quest_gather_interrupt': False,
  'riley_bee_quest_gather_interrupt': False,
+ 'quest_beesmas': True,
  'quest_only_beesmas': False,
  'quest_goo': True,
  'quest_feed_bees': True,
