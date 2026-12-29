@@ -2,6 +2,9 @@
 
 # macOS only. Starts Fuzzy Macro when you log in and again after it crashes, so the Discord bot
 # is available without anyone at the Mac. Run with --uninstall to remove it.
+# Usage: install_keepalive.command [folder] [--uninstall]
+# The folder holds run_macro.command: a plain download, or the Fuzzy Macro Launcher's folder for the macro. With no
+# folder, the one next to this script is used. Dragging a folder onto this script in Finder passes it the same way.
 
 ROOT="$(dirname "$0")"
 ROOT="$(cd "$ROOT" && pwd)"
@@ -31,7 +34,7 @@ write_plist() {
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
-        <string>$ROOT/run_macro.command</string>
+        <string>$MACRO_ROOT/run_macro.command</string>
     </array>
     <key>EnvironmentVariables</key>
     <dict>
@@ -57,8 +60,12 @@ EOF
 }
 
 install_keepalive() {
-    [ -f "$ROOT/run_macro.command" ] || fail "run_macro.command is not next to this script, so this folder is not a complete Fuzzy Macro download."
-    for path in "$ROOT" "$AGENTS_DIR" "$LOG_FILE"; do
+    # The folder may be typed relative to the Terminal or come from Finder with a trailing slash, and launchd needs
+    # one absolute path, so it is resolved the way the shell would enter it.
+    [ -d "$1" ] || fail "\"$1\" is not a folder. Give the folder that holds run_macro.command, such as the Fuzzy Macro Launcher's folder for this macro."
+    MACRO_ROOT="$(cd "$1" && pwd)"
+    [ -f "$MACRO_ROOT/run_macro.command" ] || fail "There is no run_macro.command in $MACRO_ROOT, so the macro could not start from there. Give the folder that holds run_macro.command, such as the Fuzzy Macro Launcher's folder for this macro."
+    for path in "$MACRO_ROOT" "$AGENTS_DIR" "$LOG_FILE"; do
         case "$path" in
             *[[:cntrl:]\&\<\>]*)
                 fail "launchd reads its settings as XML, and this path has a character that cannot be written there:
@@ -71,7 +78,9 @@ Move the folder to a path without &, <, > or control characters, then run this s
     done
 
     mkdir -p "$AGENTS_DIR" "$LOG_DIR" || fail "Could not create $AGENTS_DIR or $LOG_DIR."
-    write_plist
+    # A failed write leaves the previous plist in place, and linting and loading that would report success for
+    # settings launchd never received.
+    write_plist || fail "Could not write $PLIST. Nothing was changed in launchd. Check that your user owns that file and that $AGENTS_DIR is writable, then run this script again."
     plutil -lint "$PLIST" >/dev/null || fail "The generated launch agent $PLIST is not valid."
 
     # Loading an agent that is already loaded fails, so an earlier copy goes first. That stops
@@ -96,8 +105,22 @@ uninstall_keepalive() {
     echo "Its log stays at $LOG_FILE"
 }
 
-case "${1:-}" in
-    "") install_keepalive ;;
-    --uninstall) uninstall_keepalive ;;
-    *) fail "Usage: $(basename "$0") [--uninstall]" ;;
+usage="$(basename "$0") [folder] [--uninstall]"
+folder=""
+mode="install"
+for argument in "$@"; do
+    case "$argument" in
+        --uninstall) mode="uninstall" ;;
+        -*) fail "Usage: $usage" ;;
+        *)
+            [ -z "$folder" ] || fail "Usage: $usage (one folder)"
+            folder="$argument"
+            ;;
+    esac
+done
+
+case "$mode" in
+    # The agent is found by its label, so --uninstall needs no folder.
+    install) install_keepalive "${folder:-$ROOT}" ;;
+    uninstall) uninstall_keepalive ;;
 esac
