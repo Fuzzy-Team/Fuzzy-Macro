@@ -478,8 +478,6 @@ class QuestMixin:
         self.questCards.pop(questGiver, None)
         self.findQuest(questGiver, logDetection=False)
         finished = [card for card, left in self.questCards.get(questGiver, {}).items() if left == []]
-        if not finished and self.leavesBeesmasQuests():
-            finished = [True]  # only the Beesmas quest, which isn't read, can have asked
         if len(finished) != 1:
             return None  # there is no telling which one asked
         self.questSetAside[questGiver, finished[0]] = float("inf")
@@ -2309,6 +2307,8 @@ class QuestMixin:
         if self.giveHandIn(questGiver) or not self.declineHandIn(questGiver):
             return False
         self.declinedThisVisit = True
+        if self.leavesBeesmasQuests():
+            return False  # it can be the Beesmas quest asking, so talk on for the normal one
         # A quest already left to the player asks again on every talk, and the other one still carries on
         return float("inf") not in (self.questSetAside.get((questGiver, card)) for card in (False, True))
 

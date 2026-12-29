@@ -486,13 +486,29 @@ def test_a_declined_hand_in_leaves_only_the_quest_that_asked(visited, normal, be
     assert macro.handInDeclined("polar bear") is (left is None)
 
 
-@pytest.mark.parametrize("normal, left", [(["kill_2_ant"], ["kill_2_ant"]), ([], None)])
-def test_a_declined_beesmas_quest_that_is_left_alone_does_not_stop_the_normal_one(visited, normal, left):
-    macro, _, _ = visited(normal, [], declines=True)
+@pytest.mark.parametrize("normal", [None, []])
+@pytest.mark.parametrize("talks", [2, 3, 99])
+def test_a_beesmas_quest_left_alone_that_asks_for_items_does_not_end_the_visit(visited, normal, talks):
+    """It asks on every talk, and the giver's normal quest only comes up after some of them."""
+    macro, _, _ = visited(["kill_2_ant"], [])
+    presses = []
     macro.setdat["quest_beesmas"] = False
-    assert macro.setAsideDeclinedQuest("polar bear") == left
-    if left:
-        assert not macro.handInDeclined("polar bear")  # the next talk carries on past the box
+    macro.questCards.clear()
+
+    def readQuestCard(*_args):
+        left = ["kill_2_ant"] if len(presses) >= talks else normal
+        if left is not None:
+            macro.recordQuestObjectives("polar bear", "polar bear: beetle brew", ["kill_2_ant"],
+                                        ["incomplete" if left else "complete"])
+        return left
+    macro.readQuestCard = readQuestCard
+    macro.declineHandIn = lambda giver: True
+    macro.keyboard = SimpleNamespace(press=presses.append)
+    result = macro.getNewQuest("polar bear", normal == [])
+    if talks < 99:
+        assert result == ["kill_2_ant"]
+    else:  # a finished one that is never taken is what asked, or can't be handed in
+        assert result == (quests.HAND_IN_DECLINED if normal == [] else None)
 
 
 def test_a_quest_that_is_not_in_the_list_is_searched_for_again_only_after_a_talk():
