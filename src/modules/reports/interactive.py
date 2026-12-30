@@ -393,7 +393,10 @@ def historyLimit(kind):
     try:
         for profile in settingsManager.listProfiles():
             path = os.path.join(settingsManager.getProfilePath(profile), "generalsettings.txt")
-            limits.append(int(settingsManager.readSettingsFile(path).get(setting, default)))
+            limit = settingsManager.readSettingsFile(path).get(setting, default)
+            if type(limit) is not int:  # an edited or imported True would count as 1
+                raise ValueError(f"{setting} is {limit!r} in profile {profile}")
+            limits.append(limit)
     except Exception as error:
         terminal.warn(f"Could not read how many past reports to keep, so none are removed: {error}")
         return None

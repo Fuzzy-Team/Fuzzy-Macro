@@ -429,6 +429,7 @@ def savedSessions(count):
     ({"main": 3, "other": 12}, 12, 12),  # both add to one history, so switching profile must not delete reports
     ({"main": 3, "other": 0}, 30, None),
     ({"main": "abc"}, 30, None),  # unreadable: nothing is deleted
+    ({"main": True}, 30, None),  # not a number
 ])
 def test_as_many_past_sessions_are_kept_as_the_player_asks_for(monkeypatch, tmp_path, profiles, kept, limit):
     keepReports(monkeypatch, tmp_path, **profiles)
