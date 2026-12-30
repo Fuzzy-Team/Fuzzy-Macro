@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from modules.macro import mobs
-from modules.macro.game_data import MOB_LOOT_ALL_TOKENS, MOB_LOOT_TOKEN_PRIORITY
+from modules.macro.game_data import LOOT_ALL_TOKENS, MOB_LOOT_TOKEN_PRIORITY
 from modules.macro.mobs import MobMixin
 from modules.misc import ai_gather_common as agc
 from modules.misc.settings_defaults import DEFAULT_PROFILE_SETTINGS
@@ -41,10 +41,10 @@ def pattern_setting(monkeypatch, tmp_path, mob, **setdat):
     return host.seen
 
 
-def test_defaults_are_each_mobs_drops_with_snowflakes_first_and_token_link_last():
+def test_defaults_are_each_mobs_visible_drops_with_the_rarest_first_and_token_link_last():
     assert set(MOB_LOOT_TOKEN_PRIORITY) == set(REGULAR_MOBS)
-    assert MOB_LOOT_TOKEN_PRIORITY["mantis"] == ["Snowflake", "Treat", "Pineapple", "Blueberry", "Honey Token", "Token Link"]
-    assert MOB_LOOT_TOKEN_PRIORITY["ladybug"] == ["Gingerbread Bear", "Treat", "Strawberry", "Honey Token", "Token Link"]
+    assert MOB_LOOT_TOKEN_PRIORITY["mantis"] == ["Snowflake", "Pineapple", "Blueberry", "Treat", "Honey Token", "Token Link"]
+    assert MOB_LOOT_TOKEN_PRIORITY["ladybug"] == ["Strawberry", "Treat", "Honey Token", "Token Link"]
     for order in MOB_LOOT_TOKEN_PRIORITY.values():
         assert order[-2:] == ["Honey Token", "Token Link"]
 
@@ -58,7 +58,7 @@ def test_empty_lists_mean_the_default_order(monkeypatch, tmp_path, mob):
     assert setting["fuzzy_ai_preferred_tokens"] == ",".join(default)
     ignored = set(setting["fuzzy_ai_ignored_tokens"].split(","))
     assert not ignored & set(default)
-    assert ignored | set(default) >= set(MOB_LOOT_ALL_TOKENS)  # nothing else is walked to
+    assert ignored | set(default) >= set(LOOT_ALL_TOKENS)  # nothing else is walked to
     assert {"Haste", "Duped Treat", "Jelly Bean"} <= ignored
 
 
@@ -94,7 +94,7 @@ def test_a_further_higher_token_beats_a_closer_lower_one_in_the_real_pattern(mon
     def seen(name, x):
         return (x, 0.0, x, 0.0), ids[name], 0.9
 
-    for near, far in (("Token Link", "Snowflake"), ("Token Link", "Treat"), ("Treat", "Snowflake")):
+    for near, far in (("Token Link", "Snowflake"), ("Token Link", "Treat"), ("Treat", "Pineapple")):
         assert ns["_find_best_token"](runtime, [seen(near, 0.5), seen(far, 3.0)])["name"] == far
 
 

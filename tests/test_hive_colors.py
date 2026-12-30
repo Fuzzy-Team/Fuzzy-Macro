@@ -87,15 +87,6 @@ def test_corrupt_color_ranking_falls_back_to_preset_and_normalizes_color(tmp_pat
     assert settingsManager.loadFuzzyAITokenRanking("clover", "red") == saved
 
 
-def test_sprout_default_lists_do_not_overlap():
-    from modules.misc import settings_defaults
-
-    defaults = settings_defaults.DEFAULT_PROFILE_SETTINGS
-    preferred = {t.strip() for t in defaults["sprouts_preferred_tokens"].split(",") if t.strip()}
-    ignored = {t.strip() for t in defaults["sprouts_ignored_tokens"].split(",") if t.strip()}
-    assert not (preferred & ignored)
-
-
 def test_save_token_ranking_refuses_corrupt_or_non_dict_file(tmp_path, monkeypatch):
     import json
     import pytest

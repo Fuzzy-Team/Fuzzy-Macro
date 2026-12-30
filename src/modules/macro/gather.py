@@ -282,7 +282,7 @@ class GatherMixin:
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
             "pattern_field_dimensions": startLocationDimensions.get(field.replace("_", " ")),
             "pattern_field_size": fieldFlowerSizes.get(field.replace("_", " ")),
-            "pattern_sprinkler_spots": list(getattr(self, "placedSprinklerSpots", [(0.0, 0.0)])),
+            "pattern_sprinkler_spots": [] if field.replace("_", " ") == "hive hub" else list(getattr(self, "placedSprinklerSpots", [(0.0, 0.0)])),
             "pattern_field_center": (
                 [-self.gatherStartTiles[0], -self.gatherStartTiles[1]]
                 if getattr(self, "gatherStartTiles", None) is not None

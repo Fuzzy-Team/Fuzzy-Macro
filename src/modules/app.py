@@ -207,6 +207,8 @@ def runApp(macroTarget):
     playerListQueue = manager.Queue()  # channels waiting for a /players picture
     streamControlQueue = manager.Queue()
     gui.remoteStreamControl = streamControlQueue
+    gui.remoteSkipTask = skipTask  # Fuzzy Remote skips and resets tasks and harvests planters the way the Discord bot does
+    gui.remotePlanterCommands = planterCommandQueue
     gui.remoteProtocol = 2  # Launcher reads these for Fuzzy Remote: task, field and stream-link rotation
     standbyCommandQueue = manager.Queue()
     standbyState = manager.Namespace()
