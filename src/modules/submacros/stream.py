@@ -85,12 +85,14 @@ class cloudflaredStream:
         self._configured_resolution = None
         self._frames_unchanged = False
         self._capture_lifecycle_lock = threading.Lock()
+        self._win_stream_started = False
         self._cooldowns_lock = threading.Lock()
-        self._cooldowns_cache = []
+        self._cooldowns_cache = None
         self._cooldowns_cached_at = 0.0
         
         self._frame_chunk = None
         self._frame_id = 0
+        self._frame_kind = "changed"
         self.frame_lock = threading.Lock()
         # Every /video_feed viewer waits on this same condition, so the capture thread's
         # wakeup is broadcast instead of being consumed (and cleared) by one viewer.
@@ -243,6 +245,10 @@ class cloudflaredStream:
                             }
                         };
                         
+                        if (!paused) {
+                            img.src = streamSrc();
+                        }
+
                         // Poll FPS every 2s while the tab is visible
                         setInterval(fetchFps, 2000);
                     }
@@ -342,7 +348,7 @@ class cloudflaredStream:
         </body>
         </html>
         """
-        self.HTML_STREAMING = """<img src="/video_feed?k=%%KEY%%" alt="Live Stream" decoding="async">
+        self.HTML_STREAMING = """<img alt="Live Stream" decoding="async">
                     <div class="stats">FPS: <span id="fps-counter">0.0</span></div>"""
         self.HTML_STOPPED = """<p style="text-align:center; font-size:1.2rem;">🔘 Macro Stopped</p>"""
         self.HTML_REFRESH_BUTTON = """<button id="refresh-stream" class="refresh-btn">Refresh Stream</button>"""
@@ -419,19 +425,21 @@ class cloudflaredStream:
         # same rows as the Discord /cooldowns command; empty when nothing is enabled or the files are unreadable
         now_mono = time.monotonic()
         with self._cooldowns_lock:
-            if now_mono - self._cooldowns_cached_at < self.COOLDOWNS_CACHE_SECONDS:
-                return self._cooldowns_cache
-        try:
-            now = time.time()
-            rows = [{"name": name.replace("_", " ").title(), "ready_in": max(0, ready_at - now)}
-                    for name, ready_at in get_cooldown_rows()]
-        except Exception as e:
-            terminal.warn(f"Cooldowns unavailable: {e}")
-            rows = []
-        with self._cooldowns_lock:
-            self._cooldowns_cache = rows
-            self._cooldowns_cached_at = time.monotonic()
-        return rows
+            cached = (self._cooldowns_cache
+                      if self._cooldowns_cache is not None and now_mono - self._cooldowns_cached_at < self.COOLDOWNS_CACHE_SECONDS
+                      else None)
+        if cached is None:
+            try:
+                cached = [(name.replace("_", " ").title(), ready_at)
+                          for name, ready_at in get_cooldown_rows()]
+            except Exception as e:
+                terminal.warn(f"Cooldowns unavailable: {e}")
+                cached = []
+            with self._cooldowns_lock:
+                self._cooldowns_cache = cached
+                self._cooldowns_cached_at = time.monotonic()
+        now = time.time()
+        return [{"name": name, "ready_in": max(0, ready_at - now)} for name, ready_at in cached]
 
     def update_fps(self, fps_history):
 
@@ -534,21 +542,48 @@ class cloudflaredStream:
         last_screen = None
         last_buffer = None
         last_publish_time = 0.0
+        needs_flush = False
+        had_skip = False
         cached_vd_active = False
         cached_vd_monitor = None
         cached_vd_at = 0.0
         started_screen_stream = False
         started_fps = 0
-        lifecycle_lock = getattr(self, "_capture_lifecycle_lock", None)
 
         def _ensure_screen_stream(fps):
             nonlocal started_screen_stream, started_fps
-            if started_screen_stream and fps <= started_fps:
+            if sys.platform == "win32":
+                # Desktop Duplication probes once per process; grab() handles cheap no-op and background retry.
+                if not self._win_stream_started:
+                    self._win_stream_started = True
+                    screen_stream.start()
+                started_screen_stream = True
+                started_fps = max(1, int(fps))
                 return
-            if started_screen_stream and sys.platform == "darwin":
-                screen_stream.stop()
-            started_fps = max(1, int(fps))
+            if sys.platform != "darwin":
+                started_screen_stream = False
+                return
+            fps = max(1, int(fps))
+            if started_screen_stream and fps == started_fps:
+                return
+            started_fps = fps
             started_screen_stream = bool(screen_stream.start(max_fps=started_fps))
+
+        def _publish_cached(kind):
+            nonlocal last_publish_time
+            with self.frame_condition:
+                if videoKey != self.videoKey or self._frame_chunk is None:
+                    return
+                self._frame_id += 1
+                self._frame_kind = kind
+                self.frame_condition.notify_all()
+                last_publish_time = time.monotonic()
+            self._frames_unchanged = True
+
+        def _sleep_remaining(iteration_start, frame_interval):
+            sleep_for = frame_interval - (time.monotonic() - iteration_start)
+            if sleep_for > 0:
+                time.sleep(sleep_for)
 
         try:
             with new_mss(with_cursor=True) as sct:
@@ -556,10 +591,7 @@ class cloudflaredStream:
                 monitor = base_monitor
                 encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), int(self.jpeg_quality)]
 
-                if lifecycle_lock is not None:
-                    with lifecycle_lock:
-                        _ensure_screen_stream(self.target_fps)
-                else:
+                with self._capture_lifecycle_lock:
                     _ensure_screen_stream(self.target_fps)
 
                 while self.streaming and self.videoEnabled:
@@ -577,11 +609,8 @@ class cloudflaredStream:
                                 self._frame_chunk = None
                             break
 
-                    if started_screen_stream and target_fps > started_fps and sys.platform == "darwin":
-                        if lifecycle_lock is not None:
-                            with lifecycle_lock:
-                                _ensure_screen_stream(target_fps)
-                        else:
+                    if sys.platform == "darwin" and started_screen_stream and not cached_vd_active and target_fps != started_fps:
+                        with self._capture_lifecycle_lock:
                             _ensure_screen_stream(target_fps)
 
                     try:
@@ -598,20 +627,29 @@ class cloudflaredStream:
                         monitor = cached_vd_monitor if cached_vd_active and cached_vd_monitor is not None else base_monitor
 
                         # Fast idle skip on ScreenCaptureKit: avoid locking/copying unchanged buffers.
+                        # Skip screen_stream when the virtual display is active (same as screenshot.py).
                         token = None
-                        if started_screen_stream and sys.platform == "darwin":
-                            token = screen_stream.latest_token(
-                                monitor["left"], monitor["top"], monitor["width"], monitor["height"])
-                            if (token is not None and token is last_buffer
-                                    and now - last_publish_time < self.KEEPALIVE_SECONDS):
-                                self._frames_unchanged = True
-                                sleep_for = frame_interval - (time.monotonic() - iteration_start)
-                                if sleep_for > 0:
-                                    time.sleep(sleep_for)
-                                continue
-
                         screen = None
-                        if started_screen_stream:
+                        if started_screen_stream and not cached_vd_active:
+                            if sys.platform == "darwin":
+                                token = screen_stream.latest_token(
+                                    monitor["left"], monitor["top"], monitor["width"], monitor["height"])
+                                if token is not None and token is last_buffer:
+                                    if needs_flush and self._frame_chunk is not None:
+                                        _publish_cached("flush")
+                                        needs_flush = False
+                                        _sleep_remaining(iteration_start, frame_interval)
+                                        continue
+                                    if now - last_publish_time < self.KEEPALIVE_SECONDS:
+                                        had_skip = True
+                                        self._frames_unchanged = True
+                                        _sleep_remaining(iteration_start, frame_interval)
+                                        continue
+                                    if self._frame_chunk is not None:
+                                        _publish_cached("keepalive")
+                                        had_skip = True
+                                        _sleep_remaining(iteration_start, frame_interval)
+                                        continue
                             screen = screen_stream.grab(
                                 monitor["left"], monitor["top"], monitor["width"], monitor["height"])
                         if screen is None and not cached_vd_active:
@@ -622,7 +660,7 @@ class cloudflaredStream:
 
                         h, w = screen.shape[:2]
                         scale = self.resolution
-                        max_width = getattr(self, "_configured_max_width", 0)
+                        max_width = self._configured_max_width
                         if max_width and w * scale > max_width:
                             scale = max_width / float(w)
                         if scale < 1.0:
@@ -631,15 +669,25 @@ class cloudflaredStream:
                             screen = cv2.resize(screen, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
 
                         # Skip re-encoding identical frames (covers Windows, mss, and older macOS).
-                        if (token is None and last_screen is not None
-                                and now - last_publish_time < self.KEEPALIVE_SECONDS
-                                and np.array_equal(screen, last_screen)):
-                            self._frames_unchanged = True
-                            sleep_for = frame_interval - (time.monotonic() - iteration_start)
-                            if sleep_for > 0:
-                                time.sleep(sleep_for)
-                            continue
+                        if token is None and last_screen is not None and np.array_equal(screen, last_screen):
+                            if needs_flush and self._frame_chunk is not None:
+                                # Re-send once right after a change so Chromium paints the latest frame immediately.
+                                _publish_cached("flush")
+                                needs_flush = False
+                                _sleep_remaining(iteration_start, frame_interval)
+                                continue
+                            if now - last_publish_time < self.KEEPALIVE_SECONDS:
+                                had_skip = True
+                                self._frames_unchanged = True
+                                _sleep_remaining(iteration_start, frame_interval)
+                                continue
+                            if self._frame_chunk is not None:
+                                _publish_cached("keepalive")
+                                had_skip = True
+                                _sleep_remaining(iteration_start, frame_interval)
+                                continue
 
+                        frame_kind = "changed_after_idle" if had_skip else "changed"
                         self._frames_unchanged = False
                         encode_param[1] = int(self.jpeg_quality)
                         ret, buffer = self._encode_jpeg(screen, encode_param)
@@ -657,16 +705,20 @@ class cloudflaredStream:
                                     b"\r\n",
                                 ))
                                 self._frame_id += 1
+                                self._frame_kind = frame_kind
                                 self.frame_condition.notify_all()
                                 last_publish_time = time.monotonic()
                                 last_buffer = token
                                 last_screen = None if token is not None else screen
+                                needs_flush = True
+                                had_skip = False
                             else:
                                 # On a failed encode, clear the slot so no viewer gets the previous frame as live.
                                 self._frame_chunk = None
                                 self.frame_condition.notify_all()
                                 last_buffer = None
                                 last_screen = None
+                                needs_flush = False
                         last_error = None
 
                     except virtual_display.DisplayError as e:
@@ -683,21 +735,18 @@ class cloudflaredStream:
                         terminal.warn(f"Capture error: {e}")
 
                     # no point capturing faster than frames are sent
-                    sleep_for = frame_interval - (time.monotonic() - iteration_start)
-                    if sleep_for > 0:
-                        time.sleep(sleep_for)
+                    _sleep_remaining(iteration_start, frame_interval)
         finally:
             last_screen = None
             last_buffer = None
             if started_screen_stream and sys.platform == "darwin":
-                if lifecycle_lock is not None:
-                    with lifecycle_lock:
-                        with self.viewers_lock:
-                            still_idle = self.viewers == 0 and self.capture_thread is None
-                        if still_idle:
-                            screen_stream.stop()
-                else:
-                    screen_stream.stop()
+                with self._capture_lifecycle_lock:
+                    with self.viewers_lock:
+                        still_idle = self.viewers == 0 and self.capture_thread in (None, threading.current_thread())
+                        if still_idle and self.capture_thread is threading.current_thread():
+                            self.capture_thread = None
+                    if still_idle:
+                        screen_stream.stop()
 
     def generateFrames(self, videoKey):
         self.start_capture_thread(videoKey)
@@ -713,6 +762,7 @@ class cloudflaredStream:
                     return
                 frame_chunk = self._frame_chunk
                 frame_id = self._frame_id
+                frame_kind = self._frame_kind
                 if frame_chunk is None or frame_id == last_frame_id:
                     # Block (rather than poll) until the capture thread publishes a frame.
                     # Waiting on the shared condition wakes every viewer, so no viewer can
@@ -721,8 +771,12 @@ class cloudflaredStream:
                     continue
                 last_frame_id = frame_id
 
-            #update FPS for /stats from this viewer's own frame history
-            self.update_fps(fps_history)
+            # Only count genuinely changed frames; flush/keepalive resends exist for browser paint and liveness.
+            if frame_kind == "changed_after_idle":
+                fps_history.clear()
+                self.update_fps(fps_history)
+            elif frame_kind == "changed":
+                self.update_fps(fps_history)
 
             yield frame_chunk
 

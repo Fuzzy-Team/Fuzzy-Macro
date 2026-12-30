@@ -278,6 +278,26 @@ def _streamFor(x, y, w, h):
         stream.stream.stopCaptureWithCompletionHandler_(
             lambda error: terminal.warn(f"Could not stop the failed stream: {error}", "screen") if error else None)
         return None
+    old_stream = None
+    if stream is not None and getattr(stream, "max_fps", _max_fps) != _max_fps:
+        with _lock:
+            if not _enabled:
+                return None
+            current = _streams.get(key, False)
+            if current is stream and not stream.failed and getattr(stream, "max_fps", _max_fps) != _max_fps:
+                old_stream = stream
+                try:
+                    stream = _Stream(display, (left, top, width, height), max_fps=_max_fps)
+                except Exception as error:
+                    terminal.warn(f"Could not restart stream for display {key}, using mss: {error}", "screen")
+                    _problem = str(error)
+                    stream = None
+                _streams[key] = stream
+            else:
+                stream = current if current is not False else None
+    if old_stream is not None:
+        old_stream.stream.stopCaptureWithCompletionHandler_(
+            lambda error: terminal.warn(f"Could not stop the replaced stream: {error}", "screen") if error else None)
     return stream
 
 
@@ -377,6 +397,7 @@ class _Stream:
             getattr(Quartz, name)
         left, top, width, height = bounds
         self.left, self.top = left, top
+        self.max_fps = max(1, int(max_fps))
         self.scale = _pixelScale(left, top)
         self.width, self.height = width * self.scale, height * self.scale
         self.latest = None
@@ -387,7 +408,7 @@ class _Stream:
         config.setWidth_(self.width)
         config.setHeight_(self.height)
         config.setPixelFormat_(Quartz.kCVPixelFormatType_32BGRA)
-        config.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, max(1, int(max_fps))))
+        config.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, self.max_fps))
         config.setQueueDepth_(4)
         config.setShowsCursor_(False)
         contentFilter = ScreenCaptureKit.SCContentFilter.alloc().initWithDisplay_excludingApplications_exceptingWindows_(

@@ -138,3 +138,38 @@ def test_composite_windows_copies_directly_for_tight_and_padded_rows(monkeypatch
         assert result.dtype == np.uint8
         assert result.flags["WRITEABLE"]
         assert np.array_equal(result, source)
+
+
+def test_stream_for_replaces_stream_when_max_fps_changes(monkeypatch):
+    """Changing _max_fps replaces an existing display stream and stops the old one."""
+    stopped = []
+    created = []
+
+    class FakeStream:
+        def __init__(self, _display, _bounds, max_fps=60):
+            self.max_fps = max_fps
+            self.failed = False
+            self.stream = types.SimpleNamespace(
+                stopCaptureWithCompletionHandler_=lambda _cb: stopped.append(max_fps)
+            )
+            created.append(self)
+
+    display = types.SimpleNamespace(displayID=lambda: 7)
+    old = FakeStream(display, (0, 0, 10, 10), max_fps=60)
+    monkeypatch.setattr(screen_stream, "_enabled", True)
+    monkeypatch.setattr(screen_stream, "_displays", [((0, 0, 10, 10), display)])
+    monkeypatch.setattr(screen_stream, "_streams", {7: old})
+    monkeypatch.setattr(screen_stream, "_max_fps", 15)
+    monkeypatch.setattr(screen_stream, "_Stream", FakeStream)
+
+    current = screen_stream._streamFor(0, 0, 5, 5)
+    assert current is not old
+    assert current.max_fps == 15
+    assert stopped == [60]
+
+    # Raising back up replaces again.
+    monkeypatch.setattr(screen_stream, "_max_fps", 30)
+    newer = screen_stream._streamFor(0, 0, 5, 5)
+    assert newer is not current
+    assert newer.max_fps == 30
+    assert stopped == [60, 15]
