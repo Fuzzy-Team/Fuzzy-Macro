@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent
 PYTHON = sys.executable
 # Find ShellCheck beside this Python even when its environment is not activated.
 os.environ["PATH"] = os.path.dirname(PYTHON) + os.pathsep + os.environ.get("PATH", "")
-# Match src/main.py so xdist workers do not each spin up a full BLAS/OpenMP thread pool.
+# Cap BLAS/OpenMP threads per worker; src/main.py sets OPENBLAS_NUM_THREADS=1 for the macro itself.
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 PORTABLE_TESTS = [
@@ -64,21 +64,34 @@ def available_memory_gb():
     return psutil.virtual_memory().available / (1024 ** 3)
 
 
-def parallel_options(jobs=None):
-    """Split the full suite across up to four processes when CPU and memory have room."""
+def choose_workers(jobs=None):
+    """Return (worker_count, reason) for the full suite."""
     if find_spec("xdist") is None:
-        return []
+        return 1, "pytest-xdist is not installed"
     if jobs is not None:
         if jobs <= 1:
-            return []
-        return ["-n", str(jobs), "--dist", "worksteal"]
+            return 1, f"--jobs {jobs}"
+        return jobs, f"--jobs {jobs}"
+    cores = os.cpu_count() or 1
     load = os.getloadavg()[0] if hasattr(os, "getloadavg") else 0  # not on Windows
-    spare = (os.cpu_count() or 1) - int(load)
+    spare = cores - int(load)
     workers = min(4, spare)
+    parts = [f"{cores} cores", f"load {load:.1f}"]
     available = available_memory_gb()
     if available is not None:
-        # Leave headroom for the rest of the desktop and budget ~1.5 GB per worker.
-        workers = min(workers, int((available - 2.0) // 1.5))
+        # Peak measured RSS on macOS was ~795 MB for one worker (~1.26 GB total at -j 2).
+        mem_cap = int((available - 1.5) // 0.8)
+        workers = min(workers, mem_cap)
+        parts.append(f"{available:.1f} GB available")
+    reason = ", ".join(parts)
+    if workers < 2:
+        return 1, reason
+    return workers, reason
+
+
+def parallel_options(jobs=None):
+    """Split the full suite across up to four processes when CPU and memory have room."""
+    workers, _ = choose_workers(jobs)
     if workers < 2:
         return []
     return ["-n", str(workers), "--dist", "worksteal"]
@@ -118,6 +131,8 @@ if __name__ == "__main__":
     parser.add_argument("-j", "--jobs", type=int, default=None,
                         help="Override pytest worker count for --full (1 runs sequentially)")
     args = parser.parse_args()
+    if args.jobs is not None and not args.full:
+        parser.error("--jobs requires --full")
     if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be at least 1")
     if args.group in ("all", "compile"):
@@ -127,7 +142,14 @@ if __name__ == "__main__":
         lint()
     if args.group in ("all", "test"):
         if args.full:
+            workers, reason = choose_workers(args.jobs)
+            if workers < 2:
+                print(f"Running full suite sequentially ({reason})")
+                options = []
+            else:
+                print(f"Running full suite with {workers} workers ({reason})")
+                options = ["-n", str(workers), "--dist", "worksteal"]
             # tests/conftest.py changes directory, so the test processes need an absolute path.
-            run(PYTHON, "-m", "pytest", "-q", *parallel_options(args.jobs), str(ROOT / "tests"))
+            run(PYTHON, "-m", "pytest", "-q", *options, str(ROOT / "tests"))
         else:
             run(PYTHON, "-m", "pytest", "-q", *PORTABLE_TESTS)

@@ -84,7 +84,7 @@ class Done(BaseException):
 
 
 @pytest.fixture
-def runPlan(monkeypatch, tmp_path):
+def runPlan(monkeypatch, tmp_path, trackAppProcesses):
     pytest.importorskip("eel")
     pytest.importorskip("pyautogui")
     from modules import app
@@ -147,23 +147,7 @@ def runPlan(monkeypatch, tmp_path):
     monkeypatch.setenv("FUZZY_AUTOSTART", "1")
     plan = tmp_path / "plan.json"
     monkeypatch.setenv(PLAN, str(plan))
-
-    managers, processes = [], []
-    orig_manager = app.multiprocessing.Manager
-    orig_process = app.multiprocessing.Process
-
-    def tracked_manager(*args, **kwargs):
-        manager = orig_manager(*args, **kwargs)
-        managers.append(manager)
-        return manager
-
-    def tracked_process(*args, **kwargs):
-        proc = orig_process(*args, **kwargs)
-        processes.append(proc)
-        return proc
-
-    monkeypatch.setattr(app.multiprocessing, "Manager", tracked_manager)
-    monkeypatch.setattr(app.multiprocessing, "Process", tracked_process)
+    trackAppProcesses(app, gui)
 
     def runUntil(steps, finished):
         """Run the app until finished(run, steps left) is true."""
@@ -187,24 +171,7 @@ def runPlan(monkeypatch, tmp_path):
         return titles, appManager.closeApp.call_count
 
     runUntil.sent = logger.webhook.call_args_list  # every webhook call, with its color and route
-    try:
-        yield runUntil
-    finally:
-        gui.run.value = 0
-        for proc in processes:
-            if proc.is_alive():
-                proc.join(5)
-            if proc.is_alive():
-                proc.terminate()
-                proc.join(5)
-        app.app_log.setQueue(None)
-        for attr in ("remoteStreamControl", "remoteStatus", "remotePresence"):
-            setattr(gui, attr, None)
-        for manager in managers:
-            try:
-                manager.shutdown()
-            except Exception:
-                pass
+    return runUntil
 
 
 @pytest.mark.parametrize("step", ["join error", "join error seen by the app first"])
