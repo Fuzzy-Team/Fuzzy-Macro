@@ -1225,10 +1225,41 @@ class RejoinMixin:
 
             if not detectStarted:
                 self.startDetect()
+            night = True
+            # A kick can open after the pop-up was read above, and it hides the sky like daytime does. Look again
+            # before leaving or keeping this server.
+            if nightOnly or serverId: # Night Hop and Server Hop
+                disconnected, joinError = False, None
+                while True:
+                    pausedBefore = paused_seconds()
+                    if nightOnly:
+                        if self.checkPauseAndWait():
+                            return self._finish_rejoin(False)
+                        night = self.viciousSkyIsNight()
+                    # This join already loaded, so a screen that can't be read must not end the hop.
+                    for _ in range(3):
+                        try:
+                            if _disconnectShowing(self, disconnectImage):
+                                disconnected = True
+                                joinError = self._joinErrorFromDialog(self._captureJoinDialog())
+                            break
+                        except InterruptRequested:
+                            raise
+                        except Exception:
+                            time.sleep(0.25)
+                    if self.checkPauseAndWait():
+                        return self._finish_rejoin(False)
+                    if paused_seconds() == pausedBefore: # a box can open during a pause
+                        break
+                if disconnected:
+                    self.lastJoinLoaded = False
+                    if not joinError:
+                        self.logger.webhook("", "Roblox disconnected after loading; retrying rejoin", "orange", _joinScreenshot(self))
+                    elif self._applyJoinError(joinError, joinPS, psLink, invalidServerLinks):
+                        return self._finish_rejoin(False)
+                    continue
             if nightOnly:
-                if self.checkPauseAndWait():
-                    return self._finish_rejoin(False)
-                if not self.viciousSkyIsNight():
+                if not night:
                     self.logger.webhook(self._hopTitle(), "Daytime, moving to the next server", "light blue", "screen")
                     return self._finish_rejoin(False)
             if not claimHive:

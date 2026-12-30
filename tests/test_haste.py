@@ -223,6 +223,54 @@ def test_white_scenery_around_the_icons_is_not_haste(haste, standard_haste, row,
         assert reader.getHaste() == pytest.approx(31.9)
 
 
+def real_crop(name):
+    """Part of a 1920x1080 Mac buff bar."""
+    return np.asarray(Image.open(os.path.join(os.path.dirname(TILE), name)).convert("RGB"))
+
+
+def haste_on(reader, bar):
+    reader.screenshotBuff = lambda: Image.fromarray(bar).convert("RGBA")
+    return reader.getHaste()
+
+
+@pytest.mark.parametrize("top", (0, 48))
+def test_real_white_scenery_is_not_haste(standard_haste, top):
+    """Two white walls, each with the exact white of the time-left bar."""
+    standard_haste.hasteFigure = None    # Windows finds haste by the figure on its icon instead
+    scenery = real_crop("haste-scenery.png")[top:top + 48]
+    assert haste_on(standard_haste, scenery) == pytest.approx(29)
+    # nor is it a second haste icon, which would count as Coconut Haste
+    bar = np.hstack([scenery, np.zeros((48, 80, 3), np.uint8)])
+    bar[4:42, 140:178] = standard_tile(2)
+    assert haste_on(standard_haste, bar) == pytest.approx(29 * 1.2)
+
+
+# the first has a bear morph beside it, and its number is too small to read while it pops in
+@pytest.mark.parametrize("name, top, speed", (
+    ("haste-popping-in.png", 0, (29 + 4) * 1.1), ("haste-popping-in.png", 48, 31.9),
+    ("haste-coconut.png", 0, (29 + 10) * 1.1),
+))
+def test_real_haste_is_still_found(standard_haste, name, top, speed):
+    """An icon that is popping in, one with the scenery showing through, and haste beside Coconut Haste."""
+    standard_haste.hasteFigure = None
+    assert haste_on(standard_haste, real_crop(name)[top:top + 48]) == pytest.approx(speed)
+
+
+@pytest.mark.parametrize("scale, speed", ((1, (29 + 10) * 1.2), (2, (29 + 10) * 2)))
+def test_haste_about_to_run_out_is_still_found(haste, standard_haste, scale, speed):
+    """Only the last rows of the white are left, and they differ by a level."""
+    reader = haste if scale == 2 else standard_haste
+    reader.hasteFigure = None
+    tile = np.asarray(Image.open(TILE).convert("RGB")).copy() if scale == 2 else standard_tile(2)
+    white = (tile == 240).all(axis=2)
+    white[-2 * scale:] = False
+    tile[white] = 150
+    tile[-scale:][(tile[-scale:] == 240).all(axis=2)] = 241
+    bar = np.full((48 * scale, 400 * scale, 3), (60, 90, 120), np.uint8)
+    bar[4 * scale:42 * scale, 76 * scale:152 * scale] = np.hstack((tile, tile))    # and Coconut Haste
+    assert haste_on(reader, bar) == pytest.approx(speed)
+
+
 def report_haste(bar, multi):
     """Where the report's sampler finds the first haste icon."""
     color, size = UPTIME_BUFF_COLORS["haste"]

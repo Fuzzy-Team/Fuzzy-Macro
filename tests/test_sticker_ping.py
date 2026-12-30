@@ -18,6 +18,11 @@ SOURCE = "Pine Tree Forest"
 SRC = Path(__file__).resolve().parents[1] / "src"
 
 
+def on_windows(monkeypatch):
+    """Only the item monitor sees Windows, where a non-Retina screen counts items from the templates."""
+    monkeypatch.setattr(item_monitor, "sys", SimpleNamespace(platform="win32"), raising=False)
+
+
 class Macro:
     def __init__(self, monkeypatch, folder, retina=True):
         self.loop = loop = HourlyLoop(monkeypatch, folder, "2026-01-01T10:05:00")
@@ -180,7 +185,8 @@ def test_a_slow_read_is_counted_by_the_item_monitor_setting_at_capture(monkeypat
     lambda host: host.setdat.update(ping_sticker_pickup=False),
     lambda host: setattr(host, "isGathering", False),
 ])
-def test_non_retina_reads_no_text_unless_a_sticker_could_ping(monkeypatch, tmp_path, off):
+def test_non_retina_windows_reads_no_text_unless_a_sticker_could_ping(monkeypatch, tmp_path, off):
+    on_windows(monkeypatch)
     macro = Macro(monkeypatch, tmp_path, retina=False)
     macro.host.setdat["item_monitor"] = True
     off(macro.host)
@@ -189,7 +195,8 @@ def test_non_retina_reads_no_text_unless_a_sticker_could_ping(monkeypatch, tmp_p
     assert macro.reads == 0
 
 
-def test_non_retina_item_counts_still_come_only_from_the_templates(monkeypatch, tmp_path):
+def test_non_retina_windows_item_counts_still_come_only_from_the_templates(monkeypatch, tmp_path):
+    on_windows(monkeypatch)
     macro = Macro(monkeypatch, tmp_path, retina=False)
     macro.host.setdat["item_monitor"] = True
     macro.step("Treat")
@@ -199,6 +206,7 @@ def test_non_retina_item_counts_still_come_only_from_the_templates(monkeypatch, 
 
 @pytest.mark.parametrize("retina", [True, False])
 def test_the_capture_is_read_at_retina_size(monkeypatch, retina):
+    on_windows(monkeypatch)
     scale = 2 if retina else 1
     grabbed = []
 
@@ -212,7 +220,7 @@ def test_the_capture_is_read_at_retina_size(monkeypatch, retina):
     haystack = monitor._create_haystack(True)
     assert grabbed == [(550 * scale, 199 * scale)]
     assert monitor._ocr_frame(haystack).size == (1100, 398)
-    monitor._create_haystack()  # pings off: non-Retina screens keep the small capture
+    monitor._create_haystack()  # pings off: non-Retina Windows screens keep the small capture
     assert grabbed[-1] == ((698, 398) if retina else (349, 49))
 
 
