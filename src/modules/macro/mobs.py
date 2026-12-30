@@ -348,7 +348,7 @@ class MobMixin:
                 return False
             text = "".join(filter(str.isalpha, text))
             named = [name for name in mobRespawnTimes if name in text]
-            if mob in named or not named:
+            if mob in text or not named:  # bosses aren't in mobRespawnTimes, so look for the name itself
                 return False
             screen[line] = 0  # look for the next message
         return True
@@ -1175,7 +1175,8 @@ class MobMixin:
                     self.bossStatus = "timelimit"
                     break
                 screen = self.blueTextScreen()
-                if self.blueTextImageSearch("defeated", screen=screen):
+                # A rhino beetle can be beaten on the way to the boss, so its message doesn't end the fight.
+                if self.blueTextImageSearch("defeated", screen=screen) and not self.defeatNamesOtherMob(timing_key.replace("_", ""), screen):
                     self.bossStatus = "defeated"
                     # Record the confirmed kill before reward collection can be interrupted.
                     self.hourlyReport.addHourlyStat("bosses", 1)
