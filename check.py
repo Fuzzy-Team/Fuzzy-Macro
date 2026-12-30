@@ -11,6 +11,9 @@ ROOT = Path(__file__).resolve().parent
 PYTHON = sys.executable
 # Find ShellCheck beside this Python even when its environment is not activated.
 os.environ["PATH"] = os.path.dirname(PYTHON) + os.pathsep + os.environ.get("PATH", "")
+# Match src/main.py so xdist workers do not each spin up a full BLAS/OpenMP thread pool.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
 PORTABLE_TESTS = [
     "tests/test_ai_gather_sim.py",
     "tests/test_blas_threads.py",
@@ -54,13 +57,31 @@ def check_js_syntax(script):
     return subprocess.run(["node", "--check", script], cwd=ROOT, capture_output=True)
 
 
-def parallel_options():
-    """Split the full suite over two to four processes, fewer when the machine is already busy."""
+def available_memory_gb():
+    if find_spec("psutil") is None:
+        return None
+    import psutil
+    return psutil.virtual_memory().available / (1024 ** 3)
+
+
+def parallel_options(jobs=None):
+    """Split the full suite across up to four processes when CPU and memory have room."""
     if find_spec("xdist") is None:
         return []
+    if jobs is not None:
+        if jobs <= 1:
+            return []
+        return ["-n", str(jobs), "--dist", "worksteal"]
     load = os.getloadavg()[0] if hasattr(os, "getloadavg") else 0  # not on Windows
     spare = (os.cpu_count() or 1) - int(load)
-    return ["-n", str(max(2, min(4, spare))), "--dist", "worksteal"]
+    workers = min(4, spare)
+    available = available_memory_gb()
+    if available is not None:
+        # Leave headroom for the rest of the desktop and budget ~1.5 GB per worker.
+        workers = min(workers, int((available - 2.0) // 1.5))
+    if workers < 2:
+        return []
+    return ["-n", str(workers), "--dist", "worksteal"]
 
 
 def lint():
@@ -94,7 +115,11 @@ if __name__ == "__main__":
     parser.add_argument("group", nargs="?", default="all",
                         choices=["all", "compile", "lint", "test"])
     parser.add_argument("--full", action="store_true", help="Run all macOS tests instead of the portable tests")
+    parser.add_argument("-j", "--jobs", type=int, default=None,
+                        help="Override pytest worker count for --full (1 runs sequentially)")
     args = parser.parse_args()
+    if args.jobs is not None and args.jobs < 1:
+        parser.error("--jobs must be at least 1")
     if args.group in ("all", "compile"):
         run(PYTHON, "-W", "error::SyntaxWarning", "-m", "compileall", "-q",
             "src", "paths", "settings")
@@ -103,6 +128,6 @@ if __name__ == "__main__":
     if args.group in ("all", "test"):
         if args.full:
             # tests/conftest.py changes directory, so the test processes need an absolute path.
-            run(PYTHON, "-m", "pytest", "-q", *parallel_options(), str(ROOT / "tests"))
+            run(PYTHON, "-m", "pytest", "-q", *parallel_options(args.jobs), str(ROOT / "tests"))
         else:
             run(PYTHON, "-m", "pytest", "-q", *PORTABLE_TESTS)

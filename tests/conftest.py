@@ -2,6 +2,10 @@ from importlib.util import find_spec
 import os
 import sys
 
+# Match src/main.py when pytest is run directly without check.py.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+
 from hypothesis import HealthCheck, settings
 import pytest
 
