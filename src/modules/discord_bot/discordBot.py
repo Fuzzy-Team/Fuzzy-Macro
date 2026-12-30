@@ -4270,15 +4270,18 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @app_commands.autocomplete(field=all_fields_autocomplete, minutes=gather_minutes_autocomplete)
     async def gather_now(interaction: discord.Interaction, field: str, minutes: Optional[str] = None):
         """Queue a gather in any field, whether or not it is in the gather list."""
-        name = field.lower().replace("_", " ").strip()
-        if name not in _load_field_map():
-            await interaction.response.send_message(f"❌ Field '{field[:100]}' not found. Pick one from the suggestions.")
+        # "fuzz!gather pine tree 30" arrives as "pine" and "tree 30", so find the field in all of it.
+        words, fields = f"{field} {minutes or ''}".lower().replace("_", " ").split(), _load_field_map()
+        count = next((n for n in range(len(words), 0, -1) if " ".join(words[:n]) in fields), 0)
+        if not count:
+            await interaction.response.send_message(f"❌ Field '{' '.join(words)[:100]}' not found.")
             return
+        name, minutes = " ".join(words[:count]), " ".join(words[count:])
         length, time_left = "", None
-        if (minutes or "").strip().lower() == "infinite":
-            length, time_left = " until you send /skip or another /gather", math.inf
+        if minutes == "infinite":
+            length, time_left = " until you skip it or ask for another gather", math.inf
         elif minutes:
-            time_left = int(minutes) if minutes.strip().isdecimal() else 0
+            time_left = int(minutes) if minutes.isdecimal() else 0
             if not 1 <= time_left <= MAX_GATHER_MINUTES:
                 await interaction.response.send_message(f"❌ Minutes must be from 1 to {MAX_GATHER_MINUTES}, or `infinite`.")
                 return

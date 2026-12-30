@@ -91,8 +91,12 @@ def test_gather_takes_any_field_and_an_optional_time(bot):
     assert bot.slot.value == INTERRUPT_RUN_TASK
     assert "Gathering in Rose. " in bot.say("gather", "Rose")
     assert bot.commands.get_nowait() == {"action": "gather", "field": "rose", "minutes": None}
-    assert "until you send /skip" in bot.say("gather", "rose", "Infinite")
+    assert "until you skip it" in bot.say("gather", "rose", "Infinite")
     assert bot.commands.get_nowait() == {"action": "gather", "field": "rose", "minutes": math.inf}
+    # how "fuzz!gather pine tree ..." is split
+    for rest, minutes in (("tree", None), ("tree 30", 30), ("tree infinite", math.inf)):
+        bot.say("gather", "pine", rest)
+        assert bot.commands.get_nowait() == {"action": "gather", "field": "pine tree", "minutes": minutes}
 
 
 @pytest.mark.parametrize("command, reply", [
