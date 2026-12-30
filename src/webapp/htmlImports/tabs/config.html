@@ -331,6 +331,7 @@
       buildStandardContainer(configDiscord, "Stream", "Stream your screen in real-time through a web link. The guide explains how to set it up.", [
         withSubSettings(settingSwitch("enable_stream", "Enable Stream", "Start streaming when the macro starts", saveGeneralTriggerFunction), true, [
           settingSwitch("pin_stream_url", "Pin Stream URL in Discord", "Pin the stream link after it is posted. Needs Discord Bot or Both, and the bot must be able to read messages and pin them in that channel", saveGeneralTriggerFunction),
+          settingSwitch("stream_ai_detections", "Show AI Detections on Stream", "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on the stream, even if they aren't shown over Roblox. Applies from the next gather", saveGeneralTriggerFunction),
         ]),
       ]);
 

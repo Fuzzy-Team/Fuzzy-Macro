@@ -36,6 +36,24 @@ BASE_WIDTH = 1280.0
 _helper = {"directory": None, "process": None, "failed": False, "reader": None, "errors": []}
 _lock = threading.Lock()
 
+# The stream captures the screen too, so it never sees the window. It runs in the app's process and
+# draws the boxes into its own frames, from this file.
+STREAM_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "user", "stream_boxes.json")
+# Whether a gather writes STREAM_FILE. Set from the settings before each one.
+on_stream = False
+
+
+def _write(path, origin, size, boxes):
+    payload = {"time": time.time(), "x": origin[0], "y": origin[1], "w": size[0], "h": size[1], "boxes": boxes}
+    try:
+        with open(path + ".tmp", "w") as handle:
+            json.dump(payload, handle)
+        os.replace(path + ".tmp", path)
+    except PermissionError:
+        if sys.platform != "win32":
+            raise
+        # Windows refuses while a reader or a virus scanner has a file open. The next scan writes it again.
+
 
 def publish(origin, size, boxes, wanted=None):
     """Show boxes at `origin` (screen points, top-left) over a `size` area. Boxes are (l, t, r, b, text, kind).
@@ -53,18 +71,16 @@ def publish(origin, size, boxes, wanted=None):
                 # The helper only exits on its own when it can't draw on this computer, so don't relaunch it.
                 _fail(_helper_errors() or "the helper exited")
                 return
-            payload = {"time": time.time(), "x": origin[0], "y": origin[1], "w": size[0], "h": size[1], "boxes": boxes}
-            path = os.path.join(_helper["directory"], FILE)
-            try:
-                with open(path + ".tmp", "w") as handle:
-                    json.dump(payload, handle)
-                os.replace(path + ".tmp", path)
-            except PermissionError:
-                if sys.platform != "win32":
-                    raise
-                # Windows refuses while the helper or a virus scanner has a file open. The next scan writes it again.
+            _write(os.path.join(_helper["directory"], FILE), origin, size, boxes)
         except (OSError, RuntimeError) as error:  # RuntimeError: no thread to read the helper's errors
             _fail(str(error))
+
+
+def publish_to_stream(origin, size, boxes, wanted):
+    """Pass boxes to the stream, in the same form as publish()."""
+    with _lock:
+        if wanted():
+            _write(STREAM_FILE, origin, size, boxes)
 
 
 def stop():
@@ -198,29 +214,67 @@ def canvas_class():
     return Canvas
 
 
+class BoxReader:
+    """Reads a file of published boxes, parsing it only when it changes."""
+
+    def __init__(self, path):
+        self.path = path
+        self.modified = self.data = None
+
+    def latest(self):
+        """The published boxes and where they go, or None when there is nothing to show."""
+        try:
+            status = os.stat(self.path)
+            # HFS+ only keeps whole seconds, but every replace also brings a new file number.
+            stamp = status.st_mtime_ns, status.st_ino
+            if stamp != self.modified:
+                with open(self.path) as handle:
+                    self.data = json.load(handle)
+                self.modified = stamp
+        except (OSError, ValueError):
+            # No file yet, or it was read mid-replace. Keep the last boxes and try again next time.
+            pass
+        data = self.data
+        if data is not None and data["boxes"] and time.time() - data["time"] <= HOLD:
+            return {key: data[key] for key in ("x", "y", "w", "h", "boxes")}
+        return None
+
+
+def draw_on_frame(frame, monitor, view):
+    """Draw a BoxReader's boxes on a BGRA capture of `monitor`, which may have been resized. Returns the frame."""
+    import cv2
+
+    if not frame.flags.writeable:
+        frame = frame.copy()
+    ratio_x, ratio_y = frame.shape[1] / monitor["width"], frame.shape[0] / monitor["height"]
+    scale = max(view["w"] * ratio_x / BASE_WIDTH, 1.0)
+    font, font_size, pad = cv2.FONT_HERSHEY_DUPLEX, 0.45 * scale, round(5 * scale)
+
+    # The target goes last so no other label covers it.
+    for left, top, right, bottom, text, kind in sorted(view["boxes"], key=lambda box: box[5] == "target"):
+        rgb, _, line = STYLES.get(kind, STYLES["token"])
+        color = (*rgb[::-1], 255)
+        left, right = (round((view["x"] + x - monitor["left"]) * ratio_x) for x in (left, right))
+        top, bottom = (round((view["y"] + y - monitor["top"]) * ratio_y) for y in (top, bottom))
+        cv2.rectangle(frame, (left, top), (right, bottom), color, max(1, round(line * scale)))
+        (width, height), _ = cv2.getTextSize(text, font, font_size, 1)
+        label_height = height + 2 * pad
+        label_top = max(top - label_height - pad // 2, 0)
+        cv2.rectangle(frame, (left, label_top), (left + width + 2 * pad, label_top + label_height), color, cv2.FILLED)
+        cv2.putText(frame, text, (left + pad, label_top + pad + height), font, font_size, (*LABEL_INK[::-1], 255), 1, cv2.LINE_AA)
+    return frame
+
+
 def _frames(directory, tick, parent_alive):
     """Until the macro exits, yield what to draw each time it changes: the published boxes and where
     they go, or None when there is nothing to show."""
-    path = os.path.join(directory, FILE)
-    modified = data = shown = None
+    reader = BoxReader(os.path.join(directory, FILE))
+    shown = None
     while True:
         tick(IDLE_TICK if shown is None else TICK)
         if not parent_alive():
             break
-        try:
-            status = os.stat(path)
-            # HFS+ only keeps whole seconds, but every replace also brings a new file number.
-            stamp = status.st_mtime_ns, status.st_ino
-            if stamp != modified:
-                with open(path) as handle:
-                    data = json.load(handle)
-                modified = stamp
-        except (OSError, ValueError):
-            # No file yet, or it was read mid-replace. Keep the last boxes and try again next tick.
-            pass
-        view = None
-        if data is not None and data["boxes"] and time.time() - data["time"] <= HOLD:
-            view = {key: data[key] for key in ("x", "y", "w", "h", "boxes")}
+        view = reader.latest()
         if view != shown:
             shown = view
             yield view

@@ -420,9 +420,10 @@ class cloudflaredStream:
     def _capture_screen(self, videoKey):
         # imported once so the loop can tell a window that is not ready yet
         # (DisplayError) from a real capture failure
-        from modules.screen import screen_stream, virtual_display
+        from modules.screen import overlay, screen_stream, virtual_display
         from modules.screen.mss_session import new_mss
         last_error = None
+        detections = overlay.BoxReader(overlay.STREAM_FILE)
         with new_mss(with_cursor=True) as sct:
             monitor = sct.monitors[1]
             encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), int(self.jpeg_quality)]
@@ -454,6 +455,10 @@ class cloudflaredStream:
                         h, w = screen.shape[:2]
                         new_h, new_w = int(h * self.resolution), int(w * self.resolution)
                         screen = cv2.resize(screen, (new_w, new_h), interpolation=cv2.INTER_NEAREST)
+
+                    found = detections.latest()
+                    if found:
+                        screen = overlay.draw_on_frame(screen, monitor, found)
 
                     # Encode BGRA directly once per frame and share the immutable multipart chunk.
                     encode_param[1] = int(self.jpeg_quality)

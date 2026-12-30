@@ -10,6 +10,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from PIL import Image, ImageChops, ImageFont, ImageGrab
 
@@ -245,6 +246,33 @@ def test_a_file_the_helper_is_reading_only_skips_that_scan(monkeypatch, helper, 
     monkeypatch.setattr(overlay.os, "replace", replace)
     overlay.publish((0, 0), (640, 360), BOXES)
     assert (tmp_path / overlay.FILE).exists()
+
+
+def test_boxes_reach_the_stream_without_the_overlay(monkeypatch, helper, started, run_state, tmp_path):
+    monkeypatch.setattr(overlay, "STREAM_FILE", str(tmp_path / "stream_boxes.json"))
+    runtime = gather_runtime()
+    runtime["last_sprinkler_detection"] = {"time": time.time(), "box": (10, 20, 30, 40), "label": "Supreme"}
+    reader = overlay.BoxReader(overlay.STREAM_FILE)
+    agc.publish_live_overlay(runtime, False, [], {"box": None}, {}, set())
+    assert reader.latest() is None
+    monkeypatch.setattr(overlay, "on_stream", True)
+    agc.publish_live_overlay(runtime, False, [], {"box": None}, {}, set())
+    assert started == []
+    assert reader.latest() == {"x": 0, "y": 0, "w": 640, "h": 360, "boxes": [[10, 20, 30, 40, "Supreme Sprinkler", "sprinkler"]]}
+    monkeypatch.setattr(overlay, "HOLD", -1)
+    assert reader.latest() is None
+
+
+def test_boxes_land_on_the_right_spot_of_a_resized_frame():
+    """The game sits at (100, 50) of a display captured at half size."""
+    frame = np.zeros((500, 800, 4), np.uint8)
+    frame.setflags(write=False)
+    monitor = {"left": -200, "top": 0, "width": 1600, "height": 1000}
+    view = {"x": 100, "y": 50, "w": 1280, "h": 720, "boxes": [[200, 200, 300, 260, "Haste", "target"]]}
+    drawn = overlay.draw_on_frame(frame, monitor, view)
+    gold = [58, 193, 255, 255]
+    assert drawn[125, 275].tolist() == drawn[155, 275].tolist() == drawn[140, 250].tolist() == drawn[140, 300].tolist() == gold
+    assert not drawn[140, 275].any() and not drawn[300, 600].any() and not frame.any()
 
 
 @pytest.mark.parametrize("build, real, tooOld", [

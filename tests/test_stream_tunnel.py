@@ -208,3 +208,37 @@ def test_simultaneous_starts_take_one_port(monkeypatch, stream_module):
         for server in servers:
             server.shutdown()
             server.server_close()
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+def test_the_stream_draws_the_ai_detections_it_was_sent(monkeypatch, tmp_path, stream_module, fresh):
+    cv2, np = pytest.importorskip("cv2"), pytest.importorskip("numpy")
+    from modules.screen import mss_session, overlay, screen_stream, virtual_display
+
+    class Screen:
+        monitors = [None, {"left": 0, "top": 0, "width": 400, "height": 300}]
+        __enter__ = lambda self: self
+        __exit__ = lambda self, *args: None
+        grab = lambda self, monitor: np.zeros((600, 800, 4), np.uint8)  # Retina
+
+    tunnel = stream_module.cloudflaredStream()
+    encode = tunnel._encode_jpeg
+
+    def encode_once(screen, options):
+        tunnel.streaming = False
+        return encode(screen, options)
+
+    monkeypatch.setattr(mss_session, "new_mss", lambda **options: Screen())
+    monkeypatch.setattr(screen_stream, "grab_without_notifications", lambda *area: None)
+    monkeypatch.setattr(virtual_display, "active", lambda: False)
+    monkeypatch.setattr(overlay, "STREAM_FILE", str(tmp_path / "stream_boxes.json"))
+    overlay.publish_to_stream((0, 0), (400, 300), [(100, 100, 200, 200, "Haste", "target")], lambda: True)
+    if not fresh:
+        monkeypatch.setattr(overlay, "HOLD", -1)
+    monkeypatch.setattr(tunnel, "_encode_jpeg", encode_once)
+    tunnel.streaming, tunnel.viewers = True, 1
+    tunnel._capture_screen(tunnel.videoKey)
+    jpeg = tunnel._frame_chunk.split(b"\r\n\r\n", 1)[1]
+    frame = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+    assert bool(frame[300, 198:203].max() > 150) is fresh
+    assert frame[500, 700].max() < 20
