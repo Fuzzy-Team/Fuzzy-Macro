@@ -383,3 +383,30 @@ def test_the_wind_shrine_only_donates_the_chosen_item(monkeypatch, item):
         # the message box that follows is looked for three times
         assert len(looks) == len(listed) + 3, (text, listed[len(looks) - 4])
         others = others[70:] + others[:70]
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+@pytest.mark.parametrize("width, height", [(1920, 1080), (1440, 900), (1280, 800), (1179, 819), (1277, 686)])
+def test_the_wind_shrine_clicks_land_on_the_pickers_buttons(monkeypatch, platform, width, height):
+    """The picker keeps its size, so on a Mac with a window under about 1600 wide the clicks fell left of the arrow."""
+    shown = iter(["Ticket", "Gumdrops", "Treat"])
+    macro = _wind_shrine(monkeypatch, "treat", lambda: next(shown, ""))
+    macro.robloxWindow.mw, macro.robloxWindow.mh = width, height
+    macro.setdat["wind_shrine_quantity"] = 3
+    macro.adjustImage = MagicMock()
+    monkeypatch.setattr(collectibles.sys, "platform", platform)
+    clicks, position = [], [None]
+    monkeypatch.setattr(collectibles, "mouse", SimpleNamespace(
+        moveTo=lambda x, y: position.__setitem__(0, (x, y)), click=lambda: clicks.append(position[0])))
+
+    assert collectibles.CollectiblesMixin.collectWindShrine(macro, "inspect the wind shrine") == 3600
+    # Buttons as measured on frames of three window sizes, from the middle of the 437 wide picker: x, y, width, height
+    middleX, middleY = 0.516 * width, 0.535 * height - 23
+    buttons = {"next": (154, -24, 46, 60), "more": (156, 63, 56, 50), "donate": (-72, 137, 128, 48)}
+
+    def button(x, y):
+        return next((name for name, (bx, by, w, h) in buttons.items()
+                     if abs(x - middleX - bx) < w / 2 and abs(y - middleY - by) < h / 2), None)
+
+    # the first click answers the shrine's question
+    assert [button(*click) for click in clicks[1:]] == ["next", "next", "more", "more", "donate"]

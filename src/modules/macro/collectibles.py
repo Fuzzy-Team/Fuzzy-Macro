@@ -117,13 +117,6 @@ class CollectiblesMixin:
                     continue
             return normalizeShrineItemName(" ".join(textParts))
 
-        # Windows draws the item picker at the same pixel size at every resolution; only its centre moves.
-        def shrineScaleX(value):
-            return value if sys.platform == "win32" else math.floor(value * (self.robloxWindow.mw / 1920))
-
-        def shrineScaleY(value):
-            return value if sys.platform == "win32" else math.floor(value * (self.robloxWindow.mh / 1080))
-
         def clickWindShrineDialogsUntilGone():
             dialogImg = self.adjustImage("./images/menu", "dialog")
             searchX = self.robloxWindow.mx + math.floor(0.25 * self.robloxWindow.mw)
@@ -218,18 +211,19 @@ class CollectiblesMixin:
         # Part of "star jelly", or its picture, could pick another offering for a quest
         wholeName = questDonation and item == "star jelly"
         foundItem = False
+        # The game draws the picker at the same size in every window; only its centre moves.
         selectorCenterX = self.robloxWindow.mx + math.floor(0.515 * self.robloxWindow.mw)
         selectorCenterY = self.robloxWindow.my + math.floor(0.535 * self.robloxWindow.mh)
-        searchX = selectorCenterX - shrineScaleX(250)
-        searchY = selectorCenterY - shrineScaleY(100)
-        searchW = shrineScaleX(500)
-        searchH = shrineScaleY(300)
-        nameX = selectorCenterX - shrineScaleX(230)
-        nameY = selectorCenterY - shrineScaleY(75)
-        nameW = shrineScaleX(200)
-        nameH = shrineScaleY(70)
-        nextX = selectorCenterX + shrineScaleX(157)
-        nextY = selectorCenterY - shrineScaleY(45)
+        searchX = selectorCenterX - 250
+        searchY = selectorCenterY - 100
+        searchW = 500
+        searchH = 300
+        nameX = selectorCenterX - 230
+        nameY = selectorCenterY - 75
+        nameW = 200
+        nameH = 70
+        nextX = selectorCenterX + 157
+        nextY = selectorCenterY - 45
         knownNames = [normalizeShrineItemName(known) for known in windShrineDonationItems]
         for _ in range(80):
             selectedItemText = readSelectedShrineItem(nameX, nameY, nameW, nameH)
@@ -276,8 +270,8 @@ class CollectiblesMixin:
                 self.collectBackedOff = "wind_shrine"
             return None
 
-        addX = selectorCenterX + shrineScaleX(157)
-        addY = selectorCenterY + shrineScaleY(40)
+        addX = selectorCenterX + 157
+        addY = selectorCenterY + 40
         mouse.moveTo(addX, addY)
         for _ in range(max(0, quantity - 1)):
             if is_stopped():
@@ -285,8 +279,8 @@ class CollectiblesMixin:
             mouse.click()
             time.sleep(0.04)
 
-        donateX = selectorCenterX - shrineScaleX(72)
-        donateY = selectorCenterY + shrineScaleY(116)
+        donateX = selectorCenterX - 72
+        donateY = selectorCenterY + 116
         mouse.moveTo(donateX, donateY)
         mouse.click()
         time.sleep(2)
