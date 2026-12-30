@@ -191,6 +191,16 @@ mobRespawnTimes = {
     "scorpion": 20*60, #20mins
     "werewolf": 60*60 #1hr
 }
+bossRespawnTimes = {"coconut_crab": 36*60*60, "king_beetle": 24*60*60,
+                    "tunnel_bear": 48*60*60, "stump_snail": 96*60*60}
+
+def mobRespawnFactor(settings):
+    """The share of a mob's respawn time left after the bonuses set in Config."""
+    factor = 1
+    factor -= 0.15 if settings["gifted_vicious"] else 0
+    factor -= settings["stick_bug_amulet"]/100
+    factor -= settings["icicles_beequip"]/100
+    return factor
 
 # Define the color range for reset detection (in HSL color space)
 #white color respawn pad
