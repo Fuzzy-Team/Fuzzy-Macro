@@ -623,6 +623,37 @@ def test_only_a_finished_badge_is_not_scanned_again(monkeypatch, tmp_path, statu
     assert scans == ["sunflower"] * expected
 
 
+def _claimBadge(monkeypatch, tmp_path, found, claimed, passes):
+    """Runs the badge task with these findBadge and claimBadgeReward results. Returns the number of scans,
+    the tiers claimed and the number of gathers."""
+    scans, claims, gathers = [], [], []
+
+    def findBadge(self, badgeId, keepBadgeMenuOpen=True):
+        scans.append(badgeId)
+        return dict(found[min(len(scans), len(found)) - 1])
+
+    def claimBadgeReward(self, badgeId, info):
+        claims.append(info["tier"])
+        return dict(claimed[min(len(claims), len(claimed)) - 1])
+
+    stubs = {"findBadge": findBadge, "claimBadgeReward": claimBadgeReward, "moveMouseToDefault": lambda self: None,
+             "gather": lambda self, *args, **kwargs: gathers.append(args[0])}
+    _run(monkeypatch, tmp_path, _settings(["badge_sunflower"], {}, sunflower_badge=True), passes=passes, stubs=stubs)
+    return len(scans), claims, len(gathers)
+
+
+def test_a_grandmaster_claim_is_tried_once_more_before_the_badge_is_finished(monkeypatch, tmp_path):
+    ready = {"status": "claimable", "tier": "grandmaster"}
+    assert _claimBadge(monkeypatch, tmp_path, [ready], [ready], 4) == (2, ["grandmaster"] * 2, 0)
+
+
+def test_claiming_hotshot_does_not_finish_a_claimable_grandmaster(monkeypatch, tmp_path):
+    hotshot, ready = {"status": "claimable", "tier": "hotshot"}, {"status": "claimable", "tier": "grandmaster"}
+    done = {"status": "done", "tier": "grandmaster"}
+    # The second scan is the one after gathering, in the same pass.
+    assert _claimBadge(monkeypatch, tmp_path, [hotshot, ready], [ready, done], 3) == (2, ["hotshot", "grandmaster"], 1)
+
+
 def test_a_reset_during_a_badge_scan_does_not_count_a_run(monkeypatch, tmp_path):
     saved = {}
     scans = [0]
