@@ -67,6 +67,15 @@ def test_no_report_without_a_session(app):
     assert "webhooks sent" in app.events  # the report of a Stop just before may still be on its way
 
 
+def test_closing_before_the_settings_load_has_settings_to_read():
+    tree = ast.parse(APP.read_text(encoding="utf-8"))
+    runApp = next(node for node in tree.body if getattr(node, "name", "") == "runApp")
+    assigned = [node.lineno for node in runApp.body if isinstance(node, ast.Assign)
+                and any(getattr(target, "id", "") == "setdat" for target in node.targets)]
+    registered = next(node.lineno for node in runApp.body if ast.unparse(node) == "_exitHandlers.append(onExit)")
+    assert assigned and assigned[0] < registered
+
+
 def brokenQueue():
     raise EOFError
 
