@@ -3104,9 +3104,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                         line_h = font.getsize("Tg")[1] + 4
                         box_w = max(font.getsize(l)[0] for l in lines) + padding*2
                     box_h = line_h * len(lines) + padding*2
-                    draw.rectangle([(10,10),(10+box_w,10+box_h)], fill=(0,0,0,180))
+                    left = img.width - box_w - 10  # the right side, clear of the buff bar
+                    draw.rectangle([(left,10),(left+box_w,10+box_h)], fill=(0,0,0,180))
                     for idx, l in enumerate(lines):
-                        draw.text((10+padding, 10+padding + idx*line_h), l, font=font, fill=(255,255,255))
+                        draw.text((left+padding, 10+padding + idx*line_h), l, font=font, fill=(255,255,255))
                 except Exception:
                     pass  # send the screenshot without the overlay
                 with io.BytesIO() as imageBinary:

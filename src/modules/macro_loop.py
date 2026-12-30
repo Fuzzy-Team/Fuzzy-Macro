@@ -2474,9 +2474,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                         line_h = font.getsize("Tg")[1] + 4
                                         box_w = max(font.getsize(line)[0] for line in lines) + padding * 2
                                     box_h = line_h * len(lines) + padding * 2
-                                    draw.rectangle([(10, 10), (10 + box_w, 10 + box_h)], fill=(0, 0, 0, 180))
+                                    left = img.width - box_w - 10  # the right side, clear of the buff bar
+                                    draw.rectangle([(left, 10), (left + box_w, 10 + box_h)], fill=(0, 0, 0, 180))
                                     for idx, line in enumerate(lines):
-                                        draw.text((10 + padding, 10 + padding + idx * line_h), line, font=font, fill=(255, 255, 255))
+                                        draw.text((left + padding, 10 + padding + idx * line_h), line, font=font, fill=(255, 255, 255))
 
                                     img.save(img_path)
                                     macro.logger.webhook("Nectar Percentages", menuText, "pink", imagePath=img_path)
