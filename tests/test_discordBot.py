@@ -1369,6 +1369,7 @@ def test_collectible_takes_every_collectible_and_the_old_short_names(discord_app
 
 @pytest.mark.parametrize("name, value, key, saved", [
     ("rejoin_every", "2.5", "rejoin_every", 2.5), ("Rejoin every", "3", "rejoin_every", 3),
+    ("rejoin", "every 4", "rejoin_every", 4),  # how "fuzz!setting rejoin every 4" is split
     ("gather_boosted", "off", "gather_boosted", False), ("auto_field_boost", "on", "Auto_Field_Boost", True),
 ])
 def test_setting_changes_a_switch_or_a_number(discord_app, name, value, key, saved):

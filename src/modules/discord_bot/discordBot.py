@@ -3985,18 +3985,21 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def change_setting(interaction: discord.Interaction, setting: str, value: Optional[str] = None):
         """Show or change a setting that has no command of its own"""
         defaults = _remote_settings()
-        wanted = setting.strip().lower().replace(" ", "_")
-        key = next((key for key in defaults if key.lower() == wanted), None)
-        if key is None:
-            await interaction.response.send_message(f"❌ No setting called \"{setting[:100]}\" can be changed here. "
-                                                    + (f"Write its name with underscores, such as `{legacyCommands.PREFIX}setting rejoin_every 3`." if prefixMode else "Pick one from the suggestions."))
+        # "fuzz!setting rejoin every 3" arrives as "rejoin" and "every 3", so find the name in all of it.
+        names = {key.lower(): key for key in defaults}
+        words = f"{setting} {value or ''}".lower().replace("_", " ").split()
+        count = next((n for n in range(len(words), 0, -1) if "_".join(words[:n]) in names), 0)
+        if not count:
+            await interaction.response.send_message(f"❌ No setting called \"{' '.join(words)[:100]}\" can be changed here."
+                                                    + ("" if prefixMode else " Pick one from the suggestions."))
             return
+        key, value = names["_".join(words[:count])], " ".join(words[count:])
         is_switch = isinstance(defaults[key], bool)
 
         def shown(saved):
             return ("on" if saved else "off") if is_switch else str(saved)
 
-        if value is None:
+        if not value:
             await interaction.response.send_message(f"**{_setting_name(key)}** is {shown(get_cached_settings().get(key, defaults[key]))}.")
             return
         if is_switch:
