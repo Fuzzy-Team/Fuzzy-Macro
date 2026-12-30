@@ -2048,7 +2048,7 @@ async function joinFinderServer(server) {
     setFinderMessage(server, result?.message || "Could not open Roblox.", holds);
     if (opening) serverFinder.busy = true; // the next status check says when it's done
   } catch (error) {
-    setFinderMessage(String(error?.errorText || error));
+    setFinderMessage(server, String(error?.errorText || error));
   } finally {
     serverFinder.joining = false;
     renderServerFinder();
