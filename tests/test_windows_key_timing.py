@@ -1,4 +1,4 @@
-"""The paths are timed on a Mac, so the same keys have to take about as long on Windows."""
+"""The paths are timed on a Mac, so the same keys have to take about as long on Windows and Linux."""
 import importlib.util
 import math
 import sys
@@ -18,6 +18,7 @@ TICK = 1 / 64
 SLEEPS = {
     "mac": lambda seconds: seconds + (0.0025 if seconds <= 0.01 else 0.004),
     "windows": lambda seconds: seconds + 0.0005,
+    "linux": lambda seconds: seconds + 0.0002,
     "old windows": lambda seconds: math.ceil(seconds / TICK) * TICK,  # before Python 3.11
 }
 
@@ -46,12 +47,39 @@ def load_keyboard(monkeypatch, system):
         module.keyUp = lambda key, _pause=True: event(key, False, _pause)
         return module
 
+    if system == "linux":
+        def linuxBackend():
+            """pyautogui with linux_input's real key functions behind it, as linux_input.install() leaves it."""
+            module = ModuleType("pyautogui")
+            module.PAUSE = 0.1
+            names = {code: name for name, (code, _) in linux_input.KEY_CODES.items()}
+            names.update({linux_input.KEY_CODES[name][0]: name for name in ("e", "w", "space", ",", ".")})
+            device = SimpleNamespace(send=lambda *sent: events.extend((names[code], bool(down), now[0]) for _, code, down in sent))
+            monkeypatch.setattr(linux_input._devices, "_made", (device, device, device))
+            monkeypatch.setattr(linux_input, "_pressed_at", {})
+            monkeypatch.setattr(linux_input, "_last_camera_key", -1)
+            monkeypatch.setattr(linux_input, "time", clock)
+
+            def paused(send):
+                def key(name, _pause=True):
+                    send(name)
+                    if _pause:
+                        sleep(module.PAUSE)
+                return key
+
+            module.keyDown, module.keyUp = paused(linux_input.key_down), paused(linux_input.key_up)
+            return module
+
     clock = SimpleNamespace(sleep=sleep, time=lambda: now[0], perf_counter=lambda: now[0], monotonic=lambda: now[0])
-    monkeypatch.setitem(sys.modules, "pyautogui", backend("pyautogui", 0.01))
+    if system == "linux":
+        linux_input = pytest.importorskip("modules.controls.linux_input", exc_type=ImportError)
+        monkeypatch.setitem(sys.modules, "pyautogui", linuxBackend())
+    else:
+        monkeypatch.setitem(sys.modules, "pyautogui", backend("pyautogui", 0.01))
     monkeypatch.setitem(sys.modules, "pydirectinput", backend("pydirectinput", 0))
     monkeypatch.setitem(sys.modules, "modules.misc.appManager",
                         SimpleNamespace(robloxWindowGone=lambda: False, useSessionEventTap=lambda: None))
-    monkeypatch.setattr(sys, "platform", "darwin" if system == "mac" else "win32")
+    monkeypatch.setattr(sys, "platform", {"mac": "darwin", "linux": "linux"}.get(system, "win32"))
     monkeypatch.setattr(sys, "version_info", (3, 10, 11) if system == "old windows" else (3, 11, 0))
     spec = importlib.util.spec_from_file_location("keyboard_under_test", ROOT / "src/modules/controls/keyboard.py")
     module = importlib.util.module_from_spec(spec)
@@ -73,11 +101,17 @@ def glider_delay(monkeypatch, system, path):
 
 
 PATHS = ["collect/royal_jelly_dispenser.py", "collect/memory_match.py", "quests/polar bear.py"]
+LINUX_PATHS = PATHS + ["collect/snow_machine.py", "collect/sticker_printer.py", "collect/strawberry_dispenser.py"]
 
 
 @pytest.mark.parametrize("path", PATHS)
 def test_the_glider_opens_as_long_after_the_cannon_on_windows_as_on_a_mac(monkeypatch, path):
     assert glider_delay(monkeypatch, "windows", path) == pytest.approx(glider_delay(monkeypatch, "mac", path), abs=0.02)
+
+
+@pytest.mark.parametrize("path", LINUX_PATHS)
+def test_the_glider_opens_as_long_after_the_cannon_on_linux_as_on_a_mac(monkeypatch, path):
+    assert glider_delay(monkeypatch, "linux", path) == pytest.approx(glider_delay(monkeypatch, "mac", path), abs=0.02)
 
 
 @pytest.mark.parametrize("path", PATHS)

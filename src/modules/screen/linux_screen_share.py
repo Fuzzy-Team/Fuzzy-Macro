@@ -50,9 +50,12 @@ class FrameWriter:
         self.sequence, self.slot, self.size = 0, 0, (0, 0)
 
     def _write_header(self):
-        for sequence in (self.sequence + 1, self.sequence + 2):  # odd while the rest changes
-            layout.HEADER.pack_into(self.memory, 0, layout.MAGIC, sequence, *self.size, self.slot, time.monotonic())
+        # Not pack_into: it blanks the whole header first, and a reader can catch it blank.
+        header = layout.HEADER.pack(layout.MAGIC, self.sequence + 1, *self.size, self.slot, time.monotonic())
+        self.memory[layout.SEQUENCE] = header[layout.SEQUENCE]  # odd while the rest changes
+        self.memory[:len(header)] = header
         self.sequence += 2
+        self.memory[layout.SEQUENCE] = self.sequence.to_bytes(8, "little")
 
     def write(self, data, width, height, stride):
         row = width * 4
@@ -72,8 +75,7 @@ class FrameWriter:
     def still_alive(self):
         """A still screen sends no frames, so say separately that the last one is current."""
         with self.lock:
-            # The sequence only counts frames, so rewrite just the time.
-            layout.HEADER.pack_into(self.memory, 0, layout.MAGIC, self.sequence, *self.size, self.slot, time.monotonic())
+            self._write_header()
 
     def remove(self):
         try:

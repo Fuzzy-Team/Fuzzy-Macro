@@ -3,7 +3,9 @@ import ast
 import json
 import random
 import struct
+import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -106,6 +108,39 @@ def test_a_share_that_ended_is_an_error_and_a_still_screen_is_not(shared, monkey
         session.grab(region)
     shared.still_alive()
     assert np.asarray(session.grab(region))[0, 0, 0] == 7
+
+
+HEADER_WRITER = """
+import os, sys, threading
+sys.path.insert(0, sys.argv[1])
+from modules.screen import linux_screen_share
+linux_screen_share.layout.SLOT_BYTES, linux_screen_share.layout.SHARE_BYTES = 64, 256
+writer = linux_screen_share.FrameWriter(sys.argv[2])
+writer.write(bytes(64), 4, 4, 16)
+print("ready", flush=True)
+threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
+while True:
+    writer.write(bytes(64), 4, 4, 16)
+    writer.still_alive()
+"""
+
+
+def test_a_header_is_never_read_half_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(linux_screen, "SHARE_BYTES", 256)
+    path = str(tmp_path / "frames")
+    source = str(Path(linux_screen.__file__).parents[2])
+    # Its own process, because threads take turns and would never meet in the middle of a write
+    writer = subprocess.Popen([sys.executable, "-c", HEADER_WRITER, source, path], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        assert writer.stdout.readline().strip() == b"ready"
+        frames = linux_screen._Frames(path)
+        end = time.monotonic() + 0.5
+        while time.monotonic() < end:
+            assert frames.size() == (4, 4)
+    finally:
+        writer.stdin.close()
+        writer.wait(timeout=10)
+        writer.stdout.close()
 
 
 # ---- Sober ----
@@ -300,7 +335,6 @@ def test_a_finished_thread_closes_its_x_connection(monkeypatch):
 # ---- scripts ----
 def test_share_helper_reports_missing_libraries(tmp_path):
     """The parent reads this line, so a Python without GStreamer must end cleanly instead of with a traceback."""
-    import subprocess
     helper = subprocess.Popen([sys.executable, "-S", linux_screen_share.__file__, str(tmp_path / "frames"), str(tmp_path / "token")],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:

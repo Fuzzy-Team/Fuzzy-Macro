@@ -46,6 +46,9 @@ UI_SET_PROPBIT = _ioctl_code(1, "U", 110, 4)
 
 # The desktop needs a moment to notice a new device, and loses what is sent before that.
 DEVICE_SETTLE_SECONDS = 1.0
+# On a Mac every key event costs a 0.01 second wait in pyautogui, and each sleep runs a few milliseconds over. The
+# paths are timed there, so without this the glider opens too early after the cannon.
+KEY_CATCH_UP = 0.015
 # Sober misses a key that is released sooner than this after its press.
 MIN_KEY_SECONDS = 0.04
 # Sober turns the camera once when two camera keys come closer together than this.
@@ -185,11 +188,13 @@ def key_down(name):
         if wait > 0:
             time.sleep(wait)
     _press(code, shifted)
+    time.sleep(KEY_CATCH_UP)
 
 
 def key_up(name):
     if name in KEY_CODES:
         _release(*KEY_CODES[name])
+        time.sleep(KEY_CATCH_UP)
 
 
 def _press(code, shifted):

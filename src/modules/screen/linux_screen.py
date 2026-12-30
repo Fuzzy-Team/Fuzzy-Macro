@@ -24,6 +24,7 @@ SHARE_VARIABLE = "FUZZY_SCREEN_SHARE"
 
 # magic, sequence, width, height, slot, seconds (CLOCK_MONOTONIC) when the share was last known to work
 HEADER = struct.Struct("<4sxxxxQIIIxxxxd")
+SEQUENCE = slice(8, 16)  # where the header has it
 HEADER_SIZE = 64
 MAGIC = b"FZSC"
 SLOTS = 3

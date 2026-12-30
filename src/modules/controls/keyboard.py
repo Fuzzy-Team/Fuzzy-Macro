@@ -351,6 +351,8 @@ class keyboard:
             keyboard.keyUp('fn', False)
         elif sys.platform == "win32":
             time.sleep(KEY_CATCH_UP) #a Mac spends this on releasing fn
+        elif sys.platform.startswith("linux"):
+            time.sleep(linux_input.KEY_CATCH_UP)
         with _heldLock:
             if k in _held:
                 _held.remove(k) #this thread's from now on
