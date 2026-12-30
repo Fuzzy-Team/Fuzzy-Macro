@@ -463,6 +463,7 @@ class cloudflaredStream:
         last_screen = None
         last_publish = 0.0
         idle = False
+        due = time.monotonic()
         with new_mss(with_cursor=True) as sct:
             while self.streaming and self.videoEnabled:
                 iteration_start = time.monotonic()
@@ -542,8 +543,11 @@ class cloudflaredStream:
                 except Exception as e:
                     terminal.warn(f"Capture error: {e}")
 
-                # no point capturing faster than frames are sent
-                time.sleep(max(0.0, 1 / self.target_fps - (time.monotonic() - iteration_start)))
+                # No point capturing faster than frames are sent. Counted from when this frame was
+                # due, so late wake-ups don't add up to a rate that looks like a slow viewer.
+                interval = 1 / self.target_fps
+                due = max(due + interval, time.monotonic() - interval)
+                time.sleep(max(0.0, due - time.monotonic()))
 
     def generateFrames(self, videoKey):
         self.start_capture_thread(videoKey)

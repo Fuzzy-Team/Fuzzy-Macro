@@ -224,16 +224,32 @@ def stream(monkeypatch, stream_module):
     return stream
 
 
+def _fake_capture(monkeypatch, stream, grab):
+    """Capture from grab() instead of the screen. Returns the screen_stream starts and stops."""
+    import modules.screen as screen_pkg
+    np = pytest.importorskip("numpy")
+    calls = []
+    fake = types.SimpleNamespace(start=calls.append, stop=lambda: calls.append("stop"), grab=grab)
+    display = types.SimpleNamespace(active=lambda: False, DisplayError=RuntimeError)
+    sct = types.SimpleNamespace(monitors=[{}, dict(left=0, top=0, width=200, height=100)])
+    monkeypatch.setitem(sys.modules, "modules.screen.mss_session",
+                        types.SimpleNamespace(new_mss=lambda **_: contextlib.nullcontext(sct)))
+    for name, module in (("screen_stream", fake), ("virtual_display", display)):
+        monkeypatch.setattr(screen_pkg, name, module, raising=False)
+        monkeypatch.setitem(sys.modules, "modules.screen." + name, module)
+    monkeypatch.setattr(stream, "_encode_jpeg", lambda screen, _: (True, np.zeros(7, np.uint8)))
+    return calls
+
+
 @pytest.mark.parametrize("platform", ["darwin", "win32"])
 def test_capture_sends_only_what_changed(monkeypatch, stream_module, stream, platform):
     """A still screen is sent once more, then only every 2 s; wide screens are capped and still shrink."""
     np = pytest.importorskip("numpy")
     pytest.importorskip("cv2")
-    import modules.screen as screen_pkg
     monkeypatch.setattr(stream_module.sys, "platform", platform)
     still, moved = np.zeros((100, 200, 4), dtype=np.uint8), np.full((100, 200, 4), 9, dtype=np.uint8)
     frames = [still] * 25 + [moved]
-    calls, shapes, sent = [], [], []
+    shapes, sent = [], []
 
     def grab(*_area):
         if len(frames) == 20:
@@ -243,14 +259,7 @@ def test_capture_sends_only_what_changed(monkeypatch, stream_module, stream, pla
             stream.resolution = 0.5  # what a slow viewer causes
         return frames.pop(0)
 
-    fake = types.SimpleNamespace(start=calls.append, stop=lambda: calls.append("stop"), grab=grab)
-    display = types.SimpleNamespace(active=lambda: False, DisplayError=RuntimeError)
-    sct = types.SimpleNamespace(monitors=[{}, dict(left=0, top=0, width=200, height=100)])
-    monkeypatch.setitem(sys.modules, "modules.screen.mss_session",
-                        types.SimpleNamespace(new_mss=lambda **_: contextlib.nullcontext(sct)))
-    for name, module in (("screen_stream", fake), ("virtual_display", display)):
-        monkeypatch.setattr(screen_pkg, name, module, raising=False)
-        monkeypatch.setitem(sys.modules, "modules.screen." + name, module)
+    calls = _fake_capture(monkeypatch, stream, grab)
     monkeypatch.setattr(stream, "_encode_jpeg", lambda screen, _: (shapes.append(screen.shape[:2]) or True, np.zeros(7, np.uint8)))
     monkeypatch.setattr(stream.frame_condition, "notify_all", lambda: sent.append(stream._frame_kind))
     stream.max_width = 100
@@ -261,6 +270,30 @@ def test_capture_sends_only_what_changed(monkeypatch, stream_module, stream, pla
     assert shapes == [(50, 100), (50, 100), (25, 50)]
     assert b"Content-Length: 7\r\n\r\n" in stream._frame_chunk
     assert calls == ["stop", 15, "stop", 5] + ["stop"] * (platform == "darwin")
+
+
+@pytest.mark.parametrize("fps", [15, 30, 60])
+def test_late_wakeups_do_not_slow_the_capture(monkeypatch, stream, fps):
+    """Windows can sleep in 15.6 ms steps; the rate must stay high enough for quality to recover."""
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    tick, grabs = 1 / 64, []
+
+    def grab(*_area):
+        stream.clock[0] += 0.005
+        grabs.append(stream.clock[0])
+        stream.streaming = len(grabs) < 200
+        return np.full((10, 20, 4), len(grabs), dtype=np.uint8)
+
+    def sleep(seconds):
+        if seconds:
+            stream.clock[0] = ((stream.clock[0] + seconds) // tick + 1) * tick
+
+    _fake_capture(monkeypatch, stream, grab)
+    monkeypatch.setattr(sys.modules[type(stream).__module__].time, "sleep", sleep)
+    stream.target_fps = fps
+    stream._run_capture(stream.videoKey)
+    assert fps * 0.9 < (len(grabs) - 1) / (grabs[-1] - grabs[0]) < fps * 1.05
 
 
 @pytest.mark.parametrize("kinds, target, shown, quality", [
