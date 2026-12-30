@@ -195,9 +195,12 @@ const filtersOnly = {...empty, color: "Blue", level: 17, bees: 50};
 const vector = {...server, beeRules: [{name: "Vector Bee", count: 0, gifted: 1, banned: false}]};
 console.log(JSON.stringify([...[full, empty, short, filtersOnly].map((profile) =>
   [finderProfileIsSet(profile), finderCheck(server, profile), finderVerdict(finderCheck(server, profile)).text]),
-  finderVerdict(finderCheck(vector, full)).text]));
+  finderVerdict(finderCheck(vector, full)).text,
+  finderCheck(server, {...empty, beeCounts: {...empty.beeCounts, fuzzy: bee(0, null)}}).missing,
+  finderCheck(server, {...empty, beeCounts: {...empty.beeCounts, fuzzy: bee(1, null)}}).missing,
+  finderCheck({...server, ssa: false}, {...full, ssa: "no"}).missing]));
 """
-    full, empty, short, filtersOnly, vector = json.loads(subprocess.run(
+    full, empty, short, filtersOnly, vector, noFuzzy, oneFuzzy, noAmulet = json.loads(subprocess.run(
         ["node", "-e", script], capture_output=True, text=True, check=True).stdout)
     assert full == [True, {"missing": [], "unknown": []}, "You qualify"]
     assert empty[0] is False and empty[1]["missing"] == []
@@ -205,6 +208,8 @@ console.log(JSON.stringify([...[full, empty, short, filtersOnly].map((profile) =
     assert short[1]["missing"] == ["level 16", "Supreme Saturator", "Supreme Star Amulet", "Pop Star"]
     assert short[2] == "Needs level 16 +3"
     assert vector == "Check 1 gifted Vector"
+    assert noFuzzy == ["1 gifted Fuzzy"] and oneFuzzy == []
+    assert noAmulet == ["Pop Star"]
 
 
 @pytest.mark.parametrize("link", [

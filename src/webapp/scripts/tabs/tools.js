@@ -1625,6 +1625,9 @@ function finderCheck(server, profile) {
     if (have === null) unknown.push(what);
     else if (have < need) missing.push(what);
   };
+  // too few bees of a kind is too few gifted ones as well
+  const giftedAtLeast = (have, need, name) =>
+    atLeast(have.gifted === null && have.count < need ? have.count : have.gifted, need, `${need} gifted ${name}`);
   if (server.hiveColor !== "Any") {
     if (!profile.color) unknown.push(`${server.hiveColor} hive`);
     else if (profile.color !== server.hiveColor) missing.push(`${server.hiveColor} hive`);
@@ -1637,7 +1640,7 @@ function finderCheck(server, profile) {
     else atLeast(profile.sprinkler, rank, server.sprinkler.replace(/^The /, ""));
   }
   if (server.ssa && profile.ssa !== "yes") (profile.ssa ? missing : unknown).push("Supreme Star Amulet");
-  if (server.passive && !profile.passives.includes(server.passive)) {
+  if (server.passive && (profile.ssa === "no" || !profile.passives.includes(server.passive))) {
     (profile.passives.length || profile.ssa === "no" ? missing : unknown).push(server.passive);
   }
   for (const rule of server.beeRules) {
@@ -1648,12 +1651,12 @@ function finderCheck(server, profile) {
       else if (have.count > 0) missing.push(`no ${name}`);
     } else {
       atLeast(have.count, rule.count, `${rule.count} ${name}`);
-      atLeast(have.gifted, rule.gifted, `${rule.gifted} gifted ${name}`);
+      giftedAtLeast(have, rule.gifted, name);
     }
   }
   for (const [kind, need] of Object.entries(server.giftedRules)) {
     const name = kind[0].toUpperCase() + kind.slice(1);
-    atLeast(profile.beeCounts[kind].gifted, need, `${need} gifted ${name}`);
+    giftedAtLeast(profile.beeCounts[kind], need, name);
   }
   return { missing: [...new Set(missing)], unknown: [...new Set(unknown)] };
 }
