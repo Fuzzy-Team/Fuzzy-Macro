@@ -356,7 +356,7 @@ def failedVirtualDisplay(monkeypatch, app):
 
 @pytest.mark.parametrize("title, refuse, text", [
     ("Missing Permission", missingPermission, "Terminal does not have the Accessibility permission"),
-    ("Roblox Runs As Administrator", robloxAsAdmin, "Close Roblox and start the macro again"),
+    ("Roblox Runs As Administrator", robloxAsAdmin, "Roblox is running as administrator"),
     ("Virtual Display Error", failedVirtualDisplay, "Fuzzy Display stopped responding"),
 ], ids=["missing permission", "roblox as administrator", "virtual display"])
 def test_a_refused_start_is_sent_to_discord_instead_of_waiting_at_the_mac(runPlan, monkeypatch, tmp_path, title, refuse, text):
@@ -434,7 +434,7 @@ def replies(interaction):
 
 @pytest.mark.parametrize("title, refuse, text", [
     ("Missing Permission", missingPermission, "Terminal does not have the Accessibility permission"),
-    ("Roblox Runs As Administrator", robloxAsAdmin, "Close Roblox and start the macro again"),
+    ("Roblox Runs As Administrator", robloxAsAdmin, "Roblox is running as administrator"),
     ("Virtual Display Error", failedVirtualDisplay, "Fuzzy Display stopped responding"),
 ], ids=["missing permission", "roblox as administrator", "virtual display"])
 def test_a_start_from_discord_that_is_refused_is_answered_and_the_macro_stays_stopped(runPlan, monkeypatch, tmp_path, title, refuse, text):
