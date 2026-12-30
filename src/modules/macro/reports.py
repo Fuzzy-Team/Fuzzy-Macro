@@ -9,7 +9,7 @@ import modules.logging.log as logModule
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.logging import app_log, terminal
-from modules.controls.sleep import is_stopped, pause_aware_time as time
+from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time
 from modules.screen.imageSearch import captureRegionBGR, locateMaskedImage
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.macro.events import BUFF_BAND_HEIGHT
@@ -282,16 +282,27 @@ class ReportMixin:
                         if progress:
                             app_log.tell("Progress", progress, "purple")
 
-            # Item monitor: loot toast detection
+            # Item monitor: loot toast detection. The sticker ping reads the same pop-ups, so it runs for either setting
+            counting = self.setdat.get("item_monitor", True)
+            pinging = self.setdat.get("ping_sticker_pickup", False)
             if (
-                self.setdat.get("item_monitor", True)
+                (counting or pinging)
                 and self.status.value != "rejoining"
                 and currSec != getattr(self, "prevItemMonitorSec", -1)
             ):
                 self.prevItemMonitorSec = currSec
+
+                def atCapture():
+                    # A pick-up while paused is the player's own, and there is no point reading what can't be sent
+                    ping = (pinging and getattr(self, "isGathering", False) and not is_paused() and not is_stopped()
+                            and self.logger.can_send("Sticker Picked Up", "ping_sticker_pickup"))
+                    return counting, self.location if ping else None
+
                 try:
-                    self.itemMonitor.detect_once()
-                    self.hourlyReport.itemMonitorSnapshot = self.itemMonitor.get_snapshot()
+                    self.itemMonitor.detect_once(atCapture)
+                    if counting:
+                        self.hourlyReport.itemMonitorSnapshot = self.itemMonitor.get_snapshot()
+                    self.sendStickerPings()
                 except Exception:
                     pass
 
@@ -375,7 +386,7 @@ class ReportMixin:
                                 self.buffDetector.getBuffQuantityFromDetectedRect(screen, res, buff=j)
                             )
 
-                for j in [key for key in selectedUptimeRows if key in TILE_FILL_COLORS]:
+                for j in [key for key in selectedUptimeRows if key in TILE_FILL_COLORS and key not in TILE_UPTIME_BUFFS]:
                     if BUFF_RENDER_CONFIG[j][0] == "binary":
                         if self.buffDetector.findFillTile(screen, j):
                             sampleValues[j] = 1
@@ -456,6 +467,18 @@ class ReportMixin:
         except Exception:
             self.logger.webhook("Hourly Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors",
                                 appLog=("Hourly report", f"It could not be made. The macro keeps running. The reason is in {app_log.detailsPlace()}."))
+
+    def sendStickerPings(self):
+        for name, amount, field in self.itemMonitor.take_stickers():
+            count = f" (x{amount})" if amount > 1 else ""
+            desc = f"{name}{count} while gathering in {str(field).title()}"
+            # One failure must not lose the other stickers. A failed screenshot still sends the text.
+            for screenshot in ("screen", None):
+                try:
+                    self.logger.webhook("Sticker Picked Up", desc, "purple", screenshot, ping_category="ping_sticker_pickup")
+                    break
+                except Exception:
+                    terminal.warn(f"Sticker ping failed for {name}:\n{traceback.format_exc()}")
 
     def hourlyReportBackground(self):
         while True:

@@ -212,17 +212,25 @@ class HasteCompensationRevamped():
         #the x in front of the number is lower
         return self._countFromDigits(self._findDigits(white, (20, 27), 22, 60), self.countBitmaps, 8)
 
-    def readStackCount(self, screen, tileLeft):
+    def readStackCount(self, screen, tileLeft, unmarked=None):
         """A buff's stack count from the digits on its tile, or None when they don't settle it.
-        screen is the buff bar, and counts go up to 13."""
+        screen is the buff bar, and counts go up to 13. unmarked is returned for a tile with no number on it."""
         if self.robloxWindow.isRetina:
             tile = np.asarray(screen, dtype=np.int16)[:, tileLeft:tileLeft + 76, :3]
             white = (np.abs(tile - 243).max(axis=2) <= 1).astype(np.uint8)
-            digits, masks, oneWidth = self._findDigits(white, (20, 27), 22, 60), self.countBitmaps, 8
+            digits, masks, oneWidth, minArea = self._findDigits(white, (20, 27), 22, 60), self.countBitmaps, 8, 60
         else:
             tile = np.asarray(screen)[25:42, tileLeft:tileLeft + 38, :3]
             white = (tile.min(axis=2) >= 190).astype(np.uint8)
-            digits, masks, oneWidth = self._findDigits(white, (11, 13), 10, 20), self.digitMasks, 4
+            digits, masks, oneWidth, minArea = self._findDigits(white, (11, 13), 10, 20), self.digitMasks, 4, 20
+        # A far looser white than the digits are read with, so a number dimmed or blurred past reading
+        # isn't taken for a tile without one.
+        if not digits and unmarked is not None:
+            scale = 2 if self.robloxWindow.isRetina else 1
+            bottom = np.asarray(screen)[25 * scale:42 * scale, tileLeft:tileLeft + 38 * scale, :3].astype(np.int16)
+            low = bottom.min(axis=2)
+            if ((low >= 150) & (bottom.max(axis=2) - low <= 50)).sum() < minArea:
+                return unmarked
         if len(digits) == 1:
             count = self._countFromDigits(digits, masks, oneWidth)
             # a digit that looks most like a 0 is the end of an x10 whose 1 was missed, not the next closest digit
@@ -318,6 +326,15 @@ class HasteCompensationRevamped():
         above = np.median(tile[21 * scale:25 * scale, 3 * scale:13 * scale])
         return bool(head <= 60 and above - head >= 25)
 
+    def isShadedWhite(self, screen, x, y):
+        """Whether the white below (x, y) shades off steadily, as a white wall or sign does.
+        An icon's white is one shade down to its bottom edge or its figure, however little of it is left."""
+        scale = int(self.robloxWindow.multi)
+        column = np.asarray(screen.crop((x, y, x + 10, 42 * scale)), dtype=np.int16)[:, :, :3]
+        # a few rows can differ by a level without being a wall, so it has to go on for a while
+        return (len(column) >= 8 * scale and np.abs(np.diff(column, axis=0)).max() <= 2
+                and np.abs(column[-1] - column[0]).max() >= 5)
+
     #similar to natro's implementation for haste detection
     def getHaste(self):
         screen = self.screenshotBuff()
@@ -336,7 +353,8 @@ class HasteCompensationRevamped():
             x = res[0]
             #can't find melody, so its haste
             if not (bitmap_matcher.find_bitmap_cython(screen, self.melodyBitmap, x=x+2, w=16*self.robloxWindow.multi, variance=2)
-                    or self.isFadedMelody(screen, x)):
+                    or self.isFadedMelody(screen, x)
+                    or self.isShadedWhite(screen, x, res[1] + 4 * scale)):
                 icons.append(res[0])
             #skip this buff, whether it is melody or haste
             x+= 40*self.robloxWindow.multi

@@ -1141,6 +1141,7 @@ function dropdownClicked(event) {
   const target = event.target;
   const selectArea = target.closest?.(".select-area");
   const dropdownOption = target.closest?.(".custom-select .option");
+  if (target.matches?.(".dropdown-search")) return; //it only shows while the menu is open
   if (selectArea) {
     const parent = selectArea.parentElement;
     const optionsEle = parent.children[1].children[0];
@@ -1165,6 +1166,12 @@ function dropdownClicked(event) {
             ? x.classList.add("selected")
             : x.classList.remove("selected");
         });
+      }
+      const search = selectArea.querySelector(".dropdown-search");
+      if (search) {
+        search.value = "";
+        filterDropdown(search);
+        search.focus();
       }
       //check if its going below the screen and render the menu above
       parent.style.transform = "none";
@@ -1256,19 +1263,39 @@ function closeAllDropdowns(ele) {
     if (ele === x) return;
     x.style.display = "none";
     const selectArea = x.parentElement.previousElementSibling;
+    const search = selectArea.querySelector(".dropdown-search");
+    if (search && search === document.activeElement) selectArea.focus(); //the search box is about to be hidden
     selectArea.setAttribute("aria-expanded", "false");
-    selectArea.removeAttribute("aria-activedescendant");
+    (search || selectArea).removeAttribute("aria-activedescendant");
   });
+}
+
+//show the options that have every typed word in their name. The highlighted one, which Enter picks,
+//starts with the typed text if any does: "gold egg" is not Gifted Gold Egg
+function filterDropdown(search) {
+  const selectArea = search.closest(".select-area");
+  const menu = selectArea.nextElementSibling.firstElementChild;
+  const letters = (text) => text.toLowerCase().replace(/[^a-z0-9 ]/g, " ");
+  const words = letters(search.value).split(" ").filter(Boolean);
+  const options = Array.from(menu.children);
+  const name = (option) => letters(option.textContent).replaceAll(" ", "");
+  options.forEach((x) => {
+    x.style.display = words.every((word) => name(x).includes(word)) ? "" : "none";
+  });
+  const shown = options.filter((x) => x.style.display !== "none");
+  menu.classList.toggle("no-matches", !shown.length);
+  search.removeAttribute("aria-activedescendant");
+  highlightDropdownOption(selectArea, options, words.length ? shown.find((x) => name(x).startsWith(words.join(""))) || shown[0] : null);
 }
 
 function highlightDropdownOption(selectArea, options, option) {
   options.forEach((x) => x.classList.toggle("hovered", x === option));
   if (!option) return;
-  options.forEach((x, i) => {
+  Array.from(option.parentElement.children).forEach((x, i) => {
     x.id = `${selectArea.parentElement.id}-option-${i}`;
     x.setAttribute("aria-selected", x.classList.contains("selected"));
   });
-  selectArea.setAttribute("aria-activedescendant", option.id);
+  (selectArea.querySelector(".dropdown-search") || selectArea).setAttribute("aria-activedescendant", option.id);
   option.scrollIntoView({ block: "nearest" });
 }
 
@@ -1280,6 +1307,7 @@ function dropdownKeydown(event) {
   const open = dropdownOpen === menu;
   const visibleOptions = () => Array.from(menu.querySelectorAll(".option")).filter((x) => x.style.display !== "none");
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  if (event.key === " " && event.target.matches(".dropdown-search")) return;
 
   if (event.key === "Tab" || event.key === "Escape") {
     if (!open) return;
@@ -1331,6 +1359,9 @@ function dropdownHoverLeave(event) {
   }
 }
 document.addEventListener("click", dropdownClicked);
+document.addEventListener("input", (event) => {
+  if (event.target.matches?.(".dropdown-search")) filterDropdown(event.target);
+});
 document.addEventListener("keydown", dropdownKeydown);
 document.addEventListener("keydown", choiceKeydown);
 document.addEventListener("focusin", nameDropdown);

@@ -150,6 +150,7 @@ def runApp(macroTarget):
     macroProc = None
     nightHopRun = False
     sessionWatch = session_end.SessionWatch()
+    setdat = {}  # onExit reads it, and the app can close before the main loop loads the settings
     macroProcStartedAt = 0.0
     nextRestartAt = 0.0
     crashRestartCount = 0
@@ -197,6 +198,8 @@ def runApp(macroTarget):
     playerListQueue = manager.Queue()  # channels waiting for a /players picture
     streamControlQueue = manager.Queue()
     gui.remoteStreamControl = streamControlQueue
+    gui.remoteSkipTask = skipTask  # Fuzzy Remote skips and resets tasks and harvests planters the way the Discord bot does
+    gui.remotePlanterCommands = planterCommandQueue
     gui.remoteProtocol = 2  # Launcher reads these for Fuzzy Remote: task, field and stream-link rotation
     standbyCommandQueue = manager.Queue()
     standbyState = manager.Namespace()
@@ -208,6 +211,9 @@ def runApp(macroTarget):
     remoteState.at = 0.0
     remoteState.waitingTool = False
     remoteState.signInPending = False
+    remoteState.toolRunning = False
+    remoteState.startedAt = 0.0
+    remoteState.taskStart = ("", 0)  # one value, so a new task never shows with the time of the last
     pin_requests = manager.StreamPin()
     start_keyboard_listener_fn = watch_for_hotkeys(run)
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
@@ -582,6 +588,8 @@ def runApp(macroTarget):
             return 0.0
         return max(0.0, hours)
 
+    cloudflaredDialogs = []  # threads showing that it is missing
+
     def startStreamIfNeeded(settings):
         # Retry a failed URL file write before an already-active video skips the start.
         stream.retryStreamURLSync()
@@ -653,7 +661,13 @@ def runApp(macroTarget):
             Thread(target=waitForStreamURL, args=(launch,), daemon=True).start()
             return True
 
-        showMessageBox(text='Cloudflared is required for streaming but is not installed. Installation instructions: ' + docsUrl('discord-setup/stream-setup'), title='Cloudflared not installed')
+        # Not waited for: a /start or /stream enable from Discord held up /stop until someone clicked OK at the computer.
+        title, text = "Cloudflared not installed", "Cloudflared is required for streaming but is not installed. Installation instructions: " + docsUrl('discord-setup/stream-setup')
+        logger.webhook(title, text, "red", route_category="system")
+        # The dialog stays over the game until someone clicks OK, so it is only for those who don't get the message
+        # in Discord, and only one is open at a time.
+        if not logger.can_send(title, "system") and not any(dialog.is_alive() for dialog in cloudflaredDialogs):
+            cloudflaredDialogs.append(showMessageBoxLater(title, text))
         return False
 
     def retireUnpublishedReport(launch):
@@ -667,6 +681,7 @@ def runApp(macroTarget):
 
     def processStreamControlCommands(settings):
         stream.expireReport()
+        stream.configure(settings)
         while not streamControlQueue.empty():
             try:
                 command = streamControlQueue.get_nowait()
@@ -777,6 +792,8 @@ def runApp(macroTarget):
             # was using, just as the normal stop path does.
             displaySession.close()
             nextRestartAt = 0.0
+            # A tool finishes its step first, and with Roblox gone its clicks would land in whatever is behind it.
+            gui.waitForToolsToStop()
             try:
                 appManager.closeApp("Roblox")
             except RuntimeError as exc:
@@ -810,7 +827,9 @@ def runApp(macroTarget):
     def showMessageBoxLater(title, text):
         """Show a native dialog without holding the app loop, so a refused start can be retried
         while the message is still on screen."""
-        Thread(target=messageBox.msgBox, args=(title, text), daemon=True).start()
+        dialog = Thread(target=messageBox.msgBox, args=(title, text), daemon=True)
+        dialog.start()
+        return dialog
 
     # The launcher sets this when it restarts the macro after a crash or starts it on a schedule, so the
     # macro starts the way /start does instead of waiting for someone to press Start.
@@ -818,6 +837,8 @@ def runApp(macroTarget):
         run.value = 1
     claimedToolStarts = False  # set while a start pass holds the tools' input
     signInPendingShared = False  # the last sign-in wait copied into remoteState for /status
+    toolRunningShared = False  # the same for a tool, which /players must not press Esc under
+    taskShared = None  # the task whose start time /status shows
 
     while True:
         if claimedToolStarts:
@@ -834,6 +855,14 @@ def runApp(macroTarget):
         if pending != signInPendingShared:
             signInPendingShared = pending
             remoteState.signInPending = pending
+        toolRunning = bool(gui.isAnyToolRunning())
+        if toolRunning != toolRunningShared:
+            toolRunningShared = toolRunning
+            remoteState.toolRunning = toolRunning
+        task = status.value
+        if task not in ("paused", taskShared):  # the task goes on after a pause
+            taskShared = task
+            remoteState.taskStart = (task, current_time)
         processStandbyCommands()
         standby_active = standbyState.active
 
@@ -1160,7 +1189,7 @@ def runApp(macroTarget):
                     start_details.append("Alt Field: Waiting for Host")
             start_details.append(f'Display: {screenInfo["display_type"]}, {screenInfo["screen_width"]}x{screenInfo["screen_height"]}')
             logger.webhook("Macro Started", "\n".join(start_details), "purple", route_category="macro_status")
-            autoStopStartTime = time.time()
+            autoStopStartTime = remoteState.startedAt = time.time()
             autoStopHours = parseAutoStopHours(setdat)
             autoStopDeadline = autoStopStartTime + (autoStopHours * 3600) if autoStopHours > 0 else None
             # the last run's pop-up pause must not outlast it

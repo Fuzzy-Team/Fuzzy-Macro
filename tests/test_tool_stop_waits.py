@@ -228,7 +228,7 @@ class Done(BaseException):
 
 
 @pytest.fixture
-def appLoop(monkeypatch, tmp_path):
+def appLoop(monkeypatch, tmp_path, trackAppProcesses):
     """The real app loop next to a macro process that records its own start."""
     pytest.importorskip("eel")
     pytest.importorskip("pyautogui")
@@ -280,6 +280,7 @@ def appLoop(monkeypatch, tmp_path):
     monkeypatch.setenv("FUZZY_AUTOSTART", "1")
     plan = tmp_path / "plan.json"
     monkeypatch.setenv(PLAN, str(plan))
+    trackAppProcesses(app, gui)
 
     def runUntil(finished, target=fakeMacro):
         plan.write_text("[]")
@@ -662,8 +663,8 @@ def test_next_start_after_an_interrupted_hop(tools, appLoop, monkeypatch, kind, 
         assert result["ok"]
         requests.append(mode)
 
-    def wait(service):
-        if proxy.waitForToolsToStop.call_count > 1:
+    def wait(service=None):
+        if service is None or proxy.waitForToolsToStop.call_count > 1:
             return True
         if outcome == "stop":
             gui.run.value = 0  # /stop does not call gui.stop()
@@ -754,7 +755,7 @@ def test_shutdown_during_claim_leaves_the_tool_its_claim(tools, appLoop, monkeyp
         else:
             assert "Tool Still Running" not in appLoop.runUntil(tick).titles
         assert not appLoop.started.exists()
-        proxy.waitForToolsToStop.assert_not_called()
+        assert all(not call.kwargs for call in proxy.waitForToolsToStop.call_args_list), "the start waited for the tools"
         proxy.releaseToolStarts.assert_not_called()
         assert not gui.claimToolStarts(timeout=0)
     finally:
@@ -959,10 +960,11 @@ def test_a_standby_command_queued_during_the_wait_cancels_the_start(appLoop, mon
     gui, asked, seen = appLoop.gui, [], {}
 
     def wait(service=None):
+        if service is None:
+            return True  # the standby's own wait
         queue, state = standbyLocals()
         queue.put({"action": "enable"})  # /standby enable arrives while the tools stop
-        if service is not None:
-            asked.append(service())
+        asked.append(service())
         seen["active"] = bool(state.active)
         return False  # a tool that never stops
 
@@ -990,6 +992,8 @@ def test_a_standby_command_that_arrives_with_the_last_poll_cancels_the_start(app
     gui, seen = appLoop.gui, {}
 
     def wait(service=None):
+        if service is None:
+            return True  # the standby's own wait
         queue, state = standbyLocals()
         queue.put({"action": "enable"})
         seen["activeAfterWait"] = bool(state.active)
@@ -1251,9 +1255,11 @@ def test_a_stop_while_discord_is_asked_keeps_the_bee_and_ends_the_wait_at_once(r
     {"discord_delivery_mode": "webhook", "webhook_link": "https://discord.com/api/webhooks/1/main"},
     {**BEE_SETTINGS, "discord_command_style": "prefix"},
     {**BEE_SETTINGS, "route_default": ""},
-], ids=["webhook", "prefix-bot", "no-channel"])
-def test_without_bot_buttons_the_local_dialog_asks_as_before(rollingBee, settings):
+    {**BEE_SETTINGS, "discord_bot_token": " "},
+], ids=["webhook", "prefix-bot", "no-channel", "no-token"])
+def test_without_bot_buttons_the_local_dialog_asks_as_before(rollingBee, monkeypatch, settings):
     bee = rollingBee
+    monkeypatch.setattr(bee.runner, "command", Shared())
     bee.deliver(settings)
     assert bee.start(1)["ok"]
     waitUntil(lambda: not bee.gui.isAnyToolRunning())
@@ -1447,6 +1453,25 @@ def signInMacro(status, logQueue, updateGUI, run, skipTask, presence, discordMes
               signInPending, playerListQueue)
 
 
+def test_the_bot_is_told_while_a_tool_runs(appLoop, monkeypatch):
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    running, seen = [True], []
+    appLoop.gui.isAnyToolRunning.side_effect = lambda: running[0]
+
+    def finished(run, macroStarted):
+        frame_ = sys._getframe()
+        while "remoteState" not in frame_.f_locals:
+            frame_ = frame_.f_back
+        shared = frame_.f_locals["remoteState"].toolRunning
+        if not seen or seen[-1] != shared:
+            seen.append(shared)
+        if shared:
+            running[0] = False
+        return seen == [False, True, False]
+
+    appLoop.runUntil(finished)
+
+
 def test_a_pending_sign_in_is_shared_with_the_discord_bot(appLoop):
     """The sign-in wait is the macro process's; /status shows it while the macro runs."""
     seen = {}
@@ -1459,12 +1484,33 @@ def test_a_pending_sign_in_is_shared_with_the_discord_bot(appLoop):
     assert seen["signInPending"] is True
 
 
+def test_when_the_task_and_the_session_began_is_shared_with_the_discord_bot(appLoop, monkeypatch):
+    """Rich Presence shows "paused" as the task, which does not start the task again."""
+    from modules import app
+    import modules.misc.settingsManager as settingsManager
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {"blender_enable": False, "blender_slots": 0, "discord_rich_presence": True})
+    monkeypatch.setattr(app, "RichPresenceManager", lambda *_args, **_kwargs: SimpleNamespace(start=lambda: None, set_enabled=lambda _on: None))
+    seen = []
+
+    def finished(run, macroStarted):
+        times = remoteState().startedAt, remoteState().taskStart[1]
+        if seen or macroStarted and times[1] > times[0] > 0 and run.value == 2:
+            seen.append(times)
+            run.value = 6 if 10 < len(seen) < 20 else 2
+        return len(seen) == 40
+
+    appLoop.runUntil(finished)
+    assert len(set(seen[5:])) == 1  # the task sets its name just after it starts
+
+
 def test_a_standby_during_a_start_records_stopped(appLoop, monkeypatch):
     """/standby while the macro starts ends it on the stopped state like a refused start does."""
     monkeypatch.delenv("FUZZY_AUTOSTART")
     gui, seen, started = appLoop.gui, {}, []
 
     def wait(service=None):
+        if service is None:
+            return True  # the standby's own wait
         standbyLocals()[0].put({"action": "enable"})  # /standby arrives while the tools stop
         return False  # a tool that never stops
 
@@ -1483,3 +1529,29 @@ def test_a_standby_during_a_start_records_stopped(appLoop, monkeypatch):
     answered = appLoop.runUntil(finished)
     assert "Tool Still Running" not in answered.titles
     assert seen["reason"] == "Stopped"
+
+
+@pytest.mark.parametrize("starting", [False, True])
+def test_standby_closes_roblox_only_after_a_tool_has_finished_its_step(tools, appLoop, monkeypatch, starting):
+    """Its remaining scrolls and clicks would go to the window behind Roblox. `starting`: a start is waiting for the tool too."""
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, closed, asked = tools.gui, [], []
+    callTheRealGui(gui, appLoop.gui)
+    monkeypatch.setattr(gui, "setRunState", lambda state: None)
+    appManager = sys.modules["modules.misc.appManager"]
+    appManager.closeApp.side_effect = lambda name: closed.append((time.monotonic(), gui.isAnyToolRunning()))
+    startScanningAutoGiftedBasicBee(tools)
+
+    def finished(run, macroStarted):
+        if not asked and run.value == 3:
+            asked.append(True)
+            if starting:
+                run.value = 1
+            standbyLocals()[0].put({"action": "enable"})
+            return False
+        return bool(closed) and not gui.isAnyToolRunning()
+
+    result = appLoop.runUntil(finished)
+    assert "Macro Standby Enabled" in result.titles and result.run == 3
+    assert [running for _, running in closed] == [False], "Roblox was closed under a working tool"
+    assert tools.input.after(closed[0][0]) == []

@@ -11,6 +11,7 @@ import json
 import time as real_time
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 import modules.macro.core as core
@@ -76,6 +77,7 @@ class Fight(MacroCore):
         self.died = False
         self.bossStatus = None
         self.popup = None
+        self.otherMobDefeated = False
         self.popupChecks = 0
         self.setdat = {
             "king_beetle_amulet": "keep",
@@ -127,6 +129,9 @@ class Fight(MacroCore):
             return True
         return False
 
+    def defeatNamesOtherMob(self, mob, screen):
+        return self.otherMobDefeated
+
     def keepOldCheck(self):
         self.popupChecks += 1
         return self.popup
@@ -154,7 +159,7 @@ def fight(monkeypatch, tmp_path):
     instance = Fight(Screen())
     clock = FakeTime()
     instance.clock = clock
-    clock.settle = lambda: instance.bossStatus is not None or instance.died or not instance.screen.pending
+    clock.settle = lambda: instance.bossStatus is not None or instance.died or not instance.screen.pending or instance.otherMobDefeated
     monkeypatch.setattr(mobs, "time", clock)
     monkeypatch.setattr(core, "time", clock)
     monkeypatch.setattr(mobs, "sleep", clock.sleep)
@@ -256,6 +261,35 @@ def test_a_kill_starts_the_cooldown(fight, mob, label, runner):
     assert messages(fight)[-1] == f"Defeated: {label}"
     assert not getattr(fight, "bossRetryState", {})
     assert fight.hasRespawned(mob, BOSS_COOLDOWNS[mob], applyMobRespawnBonus=True) is False
+
+
+@pytest.mark.parametrize("mob, label, runner", BOSSES[:2])
+def test_another_mob_beaten_on_the_way_does_not_end_the_fight(fight, mob, label, runner):
+    fight.screen = Screen(defeated=True)
+    fight.otherMobDefeated = True
+
+    runner(fight)
+
+    assert mob not in saved(fight)
+    assert ("bosses", 1) not in fight.stats
+    assert messages(fight)[-1] == f"Time Limit: {label}"
+
+
+@pytest.mark.parametrize("text, other", [
+    ("Defeated Rhino Beetle!", True),
+    ("Defeated King Beetle!", False),
+    # two lines close enough to be read together
+    ("Defeated Rhino Beetle! Defeated King Beetle!", False),
+])
+def test_a_defeat_message_is_matched_to_its_boss(monkeypatch, text, other):
+    owner = mobs.MobMixin()
+    owner.adjustImage = lambda *args: np.zeros((18, 60, 3), np.uint8)
+    owner.convertCyrillic = lambda value: value
+    # the message is found until its line has been blanked
+    owner.blueTextImageSearch = lambda name, screen: (1, (0, 40)) if screen[40].any() else None
+    monkeypatch.setattr(mobs.ocr, "ocrRead", lambda *args, **kwargs: [[None, (text, 1.0)]])
+
+    assert owner.defeatNamesOtherMob("kingbeetle", np.full((100, 200, 3), 255, np.uint8)) is other
 
 
 def test_a_defeat_read_together_with_a_death_survives_the_retry_it_forces(fight):

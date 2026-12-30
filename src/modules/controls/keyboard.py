@@ -19,6 +19,10 @@ if sys.platform == "win32":
     import pydirectinput as keys
     from modules.misc.appManager import robloxWindowGone
     keys.PAUSE = pag.PAUSE
+    #On a Mac every key event costs a 0.01 second wait in pyautogui, and each sleep runs a few milliseconds over. The
+    #paths are timed there, so without this the glider opens too early after the cannon. Before Python 3.11, sleeps on
+    #Windows round up to the next multiple of about 0.016 seconds, which makes up for most of it on most paths.
+    KEY_CATCH_UP = 0.015 if sys.version_info >= (3, 11) else 0
     #pydirectinput's codes for Page Up and Page Down aren't real scan codes, so Roblox never saw them
     _PAGE_KEYS = {"pageup": (0x21, 0x49), "pagedown": (0x22, 0x51)} #virtual key, scan code
     def _pageKeys(send, up):
@@ -28,8 +32,11 @@ if sys.platform == "win32":
             if not up and robloxWindowGone():
                 return False
             if key not in _PAGE_KEYS:
-                return send(key, *args, **kwargs)
+                sent = send(key, *args, **kwargs)
+                time.sleep(KEY_CATCH_UP)
+                return sent
             ctypes.windll.user32.keybd_event(*_PAGE_KEYS[key], 0x1 | (0x2 if up else 0), 0) #extended key, key up
+            time.sleep(KEY_CATCH_UP)
             if kwargs.get("_pause", True):
                 time.sleep(keys.PAUSE)
             return True
@@ -338,6 +345,8 @@ class keyboard:
         #for some reason, the function key is sometimes held down, causing it to open the dock or enable dictation
         if sys.platform == "darwin":
             keyboard.keyUp('fn', False)
+        elif sys.platform == "win32":
+            time.sleep(KEY_CATCH_UP) #a Mac spends this on releasing fn
         with _heldLock:
             if k in _held:
                 _held.remove(k) #this thread's from now on

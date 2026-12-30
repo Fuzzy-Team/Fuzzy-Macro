@@ -1,4 +1,5 @@
 import eel
+from functools import lru_cache
 from modules.gather_session import PATTERN_FIELDS, unused_pattern_settings
 from modules.misc.settings_defaults import PATTERN_SCRIPTS
 import gevent
@@ -14,7 +15,7 @@ import modules.misc.planter_clock as planterClock
 import modules.macro.planter_plan as planterPlan
 import modules.server_list as serverList
 from modules.misc.docs import docsUrl
-from modules.macro.game_data import MAIN_GAME_PLACE_ID, stickerNames
+from modules.macro.game_data import MAIN_GAME_PLACE_ID, MOB_LOOT_IGNORED_TOKENS, MOB_LOOT_TOKEN_PRIORITY, stickerNames
 import os
 import modules.misc.update as updateModule
 import modules.misc.diagnostics as diagnostics
@@ -32,6 +33,7 @@ import time
 import threading
 from bottle import abort, hook, request, route, static_file
 from modules.submacros.alarms import AlarmClock
+from modules.submacros import boostTracker
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 import modules.controls.keyboard as keyboardModule
@@ -45,7 +47,7 @@ from modules.submacros import tadAltSync
 
 # eel parses every matching file for eel.expose() at launch. Only these scripts expose
 # functions to Python, so list them here when another script starts calling eel.expose().
-eel.init('webapp', allowed_extensions=['script.js', 'home.js', 'mini.js'])
+eel.init('webapp', allowed_extensions=['script.js', 'home.js', 'mini.js', 'boost.js'])
 
 # eel writes each message to the page from whichever greenlet or thread sent it. When the page is
 # busy and Chrome stops reading (the large settings replies at startup), two writes interleave on
@@ -172,6 +174,8 @@ def _discord_can_ask(title, desc):
         settings = settingsManager.loadAllSettings()
     except Exception:
         settings = {}
+    if not str(settings.get("discord_bot_token") or "").strip():
+        return False  # no bot runs without a token, so nothing would post the question
     style = settings.get("discord_command_style")
     try:
         from modules.discord_bot import legacyCommands
@@ -892,9 +896,23 @@ def getQuestObjectiveTypes():
 
 
 @eel.expose
+def getBeesmasQuestTasks():
+    from modules.quest_planning import beesmas_quest_tasks
+    settings = settingsManager.loadAllSettings()
+    return beesmas_quest_tasks(settings, settingsManager.loadFields())
+
+
+@eel.expose
 def getQuestGatherDefaults(objective, settings):
     from modules.quest_planning import quest_gather_defaults
     return quest_gather_defaults(objective, settings, settingsManager.loadFields())
+
+
+@lru_cache(maxsize=512)
+def _unusedPatternSettings(path, modified, size):
+    """unused_pattern_settings of a file, read again only once the file has changed: reading every pattern is slow."""
+    with open(path, encoding="utf-8") as pattern_file:
+        return unused_pattern_settings(pattern_file.read())
 
 
 @eel.expose
@@ -921,8 +939,9 @@ def getPatterns():
             unused = []
             if ext.lower() == ".py":
                 try:
-                    with open(os.path.join(patterns_dir, x), encoding="utf-8") as pattern_file:
-                        unused = unused_pattern_settings(pattern_file.read())
+                    path = os.path.join(patterns_dir, x)
+                    info = os.stat(path)
+                    unused = _unusedPatternSettings(path, info.st_mtime_ns, info.st_size)
                 except (OSError, ValueError):
                     pass
             patterns.append(
@@ -1460,6 +1479,11 @@ def getTokenHiveColors():
     return {"tokens": hive_colors.TOKEN_HIVES, "duped": hive_colors.DUPED_HIVES}
 
 @eel.expose
+def getMobLootDefaults(mob):
+    """The tokens a mob's loot collects by default, in order, and the ones it never does."""
+    return {"preferred": MOB_LOOT_TOKEN_PRIORITY[mob], "never": MOB_LOOT_IGNORED_TOKENS.split(",")}
+
+@eel.expose
 def loadFuzzyAITokenRanking(field_name, color="all"):
     return settingsManager.loadFuzzyAITokenRanking(field_name, color)
 
@@ -1715,6 +1739,60 @@ _alarm_clock = AlarmClock()
 def saveAlarmList(profile, alarms):
     """Save the alarms only if they were read from the profile that is active now."""
     return settingsManager.saveProfileSettingIfCurrent(profile, "alarms", alarms)
+
+# The Boost Tracker only reads the screen, so like the alarms it runs beside the macro and is not
+# part of isAnyToolRunning or stopAllTools.
+_boost_tracker = boostTracker.BoostTracker()
+# a hotkey starts the macro from its own thread, which can happen while the window is being opened
+_boost_window_lock = threading.RLock()
+
+@eel.expose
+def startBoostTracker():
+    result = _boost_tracker.start()
+    # opening a window takes the keyboard from Roblox, so the macro keeps it while it runs
+    if getRunState() == 3:
+        opened = openBoostWindow()
+        if not opened["ok"]:
+            return {"ok": False, "message": opened["message"]}
+    return result
+
+@eel.expose
+def stopBoostTracker():
+    return _boost_tracker.stop()
+
+@eel.expose
+def getBoostTracker():
+    return dict(_boost_tracker.status(), macroRunning=getRunState() != 3,
+                onTop=bool(settingsManager.loadAllSettings().get("boost_tracker_on_top", True)),
+                canPin=mini_window.can_pin_tracker())
+
+@eel.expose
+def getBoostTrackerIcons():
+    return boostTracker.iconData()
+
+def _pinBoostWindow():
+    """Keep the tracker window on top if asked, except while the macro runs: it reads the screen under it."""
+    with _boost_window_lock:
+        on_top = settingsManager.loadAllSettings().get("boost_tracker_on_top", True)
+        mini_window.set_tracker_on_top(bool(on_top) and getRunState() == 3)
+
+@eel.expose
+def openBoostWindow():
+    with _boost_window_lock:
+        if getRunState() != 3:
+            return {"ok": False, "message": "Stop the macro to open the window, then start it again."}
+        if not _app_window.get("port_url"):
+            return {"ok": False, "message": "The app isn't ready yet."}
+        on_top = bool(settingsManager.loadAllSettings().get("boost_tracker_on_top", True))
+        if not mini_window.open_tracker(f"{_app_window['port_url']}/boost.html", on_top, _app_window.get("browser"),
+                                        appBrowser.command, _isPageOpen("boost.html")):
+            return {"ok": False, "message": "The window couldn't be opened."}
+    return {"ok": True}
+
+@eel.expose
+def setBoostWindowOnTop(on_top):
+    settingsManager.saveGeneralSetting("boost_tracker_on_top", bool(on_top))
+    _pinBoostWindow()
 
 @eel.expose
 def startAlarm(alarm_id):
@@ -2006,7 +2084,12 @@ _run_state = 3
 
 def setRunState(state):
     global _run_state, _night_hop_active, _server_hop_active
+    changed = state != _run_state
     _run_state = state
+    if changed:
+        with _boost_window_lock:  # waits for a window that is being opened, then unpins it too
+            if mini_window.tracker_opened():
+                _pinBoostWindow()
     if state == 3:
         # Every run ends here, and Discord can start the next one without asking for a hop.
         _night_hop_active = _server_hop_active = False

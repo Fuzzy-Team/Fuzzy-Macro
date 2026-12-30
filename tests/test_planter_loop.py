@@ -384,8 +384,9 @@ def test_planter_timers_cleared_during_a_trip_stay_cleared(monkeypatch, tmp_path
     assert onDisk[0] == [("paper" if trip == "place" else ""), *others]
 
 
-def _run_brown_bear_row(monkeypatch, tmp_path, action, mode, settings, title="brown bear's stockings", **methods):
-    """Three passes with one unfinished Beesmas row as the only quest work."""
+def _run_brown_bear_row(monkeypatch, tmp_path, action, mode, settings, title="brown bear's stockings", passes=3,
+                        **methods):
+    """A few passes with one unfinished Beesmas row as the only quest work."""
     settings = {**settingsManager.getDefaultProfileSettings(), "fields_enabled": [False], "bees": 50,
                 "brown_bear_quest": True, "macro_mode": mode, **settings}
     rows = make_quest_objectives("brown bear", title, [action], ["incomplete"], [5])
@@ -400,7 +401,7 @@ def _run_brown_bear_row(monkeypatch, tmp_path, action, mode, settings, title="br
         self.buffDetector = SimpleNamespace(nectars=list(planter_plan.nectarNames), screenshotBuffArea=lambda: None,
                                             getNectar=lambda *_args: 0.0, getNectars=lambda: [0.0] * 5)
 
-    _run_passes(monkeypatch, tmp_path, settings, 3, {}, **{
+    _run_passes(monkeypatch, tmp_path, settings, passes, {}, **{
         "start": start, "findQuest": findQuest, "getNewQuest": lambda self, *_args: [action],
         "captureQuestScreenshots": lambda self, **_kwargs: [], "pendingQuestRows": lambda self, name: [action],
         "questItemIsShort": lambda self, row: row in self.questItemShort, "questItemsLeft": lambda self, row: 5,

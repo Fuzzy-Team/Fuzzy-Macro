@@ -4,10 +4,10 @@ import modules.misc.settingsManager as settingsManager
 from modules.misc import hotbar_limit
 from modules.controls.sleep import INTERRUPT_STICKER_SPROUT, is_stopped, pause_aware_time as time
 from modules.macro.game_data import (
-    SPROUT_BASE_TOKEN_PRIORITY,
-    SPROUT_FIELD_TOKEN_PRIORITY,
+    LOOT_ALL_TOKENS,
     SPROUT_RARITIES,
     SPROUT_REPLANT_FALLBACK_SECONDS,
+    sprout_token_priority,
     startLocationDimensions,
     STICKER_SPROUT_COLLECTION_WINDOW_SECONDS,
     STICKER_SPROUT_INTERVAL_SECONDS,
@@ -156,13 +156,15 @@ class SproutMixin:
     def sproutReplantFallbackSeconds(self, rarity):
         return SPROUT_REPLANT_FALLBACK_SECONDS.get(rarity or "", 120)
 
-    def buildSproutTokenPriority(self, field):
-        configuredPriority = str(self.setdat.get("sprouts_preferred_tokens", "") or "").strip()
-        if configuredPriority:
-            return configuredPriority
-        normalizedField = str(field or "").replace("_", " ").strip().lower()
-        priority = [*SPROUT_FIELD_TOKEN_PRIORITY.get(normalizedField, []), *SPROUT_BASE_TOKEN_PRIORITY]
-        return ",".join(dict.fromkeys(priority))
+    def sproutLootTokens(self, field):
+        """The (preferred, ignored) token lists for a sprout's loot: the saved ones, or the field's default order."""
+        preferred = str(self.setdat.get("sprouts_preferred_tokens", "") or "").strip()
+        ignored = str(self.setdat.get("sprouts_ignored_tokens", "") or "").strip()
+        if not preferred:
+            default = sprout_token_priority(field)
+            preferred = ",".join(default)
+            ignored = ignored or ",".join(name for name in LOOT_ALL_TOKENS if name not in default)
+        return preferred, ignored
 
     def _sproutBeanLimit(self):
         return _clampedInt(self.setdat, "sprouts_max_beans", 500, 1, 500)
@@ -229,6 +231,7 @@ class SproutMixin:
         slot = _clampedInt(self.setdat, "sprouts_magic_bean_slot", 1, 1, 7)
         sproutPatternWidth = _clampedInt(self.setdat, "sprouts_pattern_width", 5, 1, 10)
 
+        preferredTokens, ignoredTokens = self.sproutLootTokens(field)
         sproutOverride = {
             "shape": "fuzzy_ai_gather",
             "shift_lock": False,
@@ -244,8 +247,8 @@ class SproutMixin:
             "plant_sprout": True,
             "sprout_magic_bean_slot": slot,
             "sprout_max_beans_per_gather": gatherLimit,
-            "fuzzy_ai_preferred_tokens": self.buildSproutTokenPriority(field),
-            "fuzzy_ai_ignored_tokens": str(self.setdat.get("sprouts_ignored_tokens", "") or ""),
+            "fuzzy_ai_preferred_tokens": preferredTokens,
+            "fuzzy_ai_ignored_tokens": ignoredTokens,
         }
         nextSessionBean = self.sproutBeansUsed + 1
         sessionLimit = self._sproutBeanLimit()

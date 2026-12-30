@@ -540,13 +540,13 @@ def test_field_bounds():
 
 
 def test_targets_on_the_edge_of_the_field_are_followed():
-    from modules.macro.game_data import fieldFlowers, startLocationDimensions
+    from modules.macro.game_data import fieldFlowerSizes, startLocationDimensions
     # where a tester's recording in Rose showed them, started a third of the way to the upper left
-    b = RedBrain(RED_ORDER, leash=5, field=agc.field_bounds(fieldFlowers["rose"], [2.03, -3.38], 2))
+    b = RedBrain(RED_ORDER, leash=5, field=agc.field_bounds(fieldFlowerSizes["rose"], [2.03, -3.38], 2))
     b.observe([(FAR, 11.9, 11.3)], 0)
     assert b.choose((7, 7), 0)[:2] == ("target", "far")
     # no start position is past the last flowers
-    for field, (length, width) in fieldFlowers.items():
+    for field, (length, width) in fieldFlowerSizes.items():
         up, right = (value * 18 / 4000 for value in startLocationDimensions[field])
         left, bottom, edge_right, edge_top = agc.field_bounds((length, width), (0, 0), 0)
         assert 1 < edge_top - up < 9 and 1 < edge_right - right < 9, field

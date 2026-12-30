@@ -29,7 +29,7 @@ def game(monkeypatch):
         return True
 
     monkeypatch.setattr(appManager, "isAppOpen", lambda app: True)
-    monkeypatch.setattr(player_list, "_focusRoblox", lambda: True)
+    monkeypatch.setattr(player_list, "focusRoblox", lambda: True)
     monkeypatch.setattr(player_list, "_inFront", lambda: True)
     monkeypatch.setattr(player_list, "_windowVisible", lambda: True)
     monkeypatch.setattr(player_list, "_pressEsc", press)
@@ -77,7 +77,7 @@ def test_the_list_is_put_back_when_the_second_capture_fails(game, monkeypatch):
 @pytest.mark.parametrize("isOpen, focused", [(False, True), (True, False)])
 def test_no_key_is_pressed_without_roblox_in_front(game, monkeypatch, isOpen, focused):
     monkeypatch.setattr(appManager, "isAppOpen", lambda app: isOpen)
-    monkeypatch.setattr(player_list, "_focusRoblox", lambda: focused)
+    monkeypatch.setattr(player_list, "focusRoblox", lambda: focused)
     message, images = player_list.capturePlayerList()
     assert images == [] and message and game["presses"] == 0
 
@@ -195,7 +195,7 @@ def test_a_resume_while_roblox_is_being_focused_stops_the_first_press(monkeypatc
             paused[0] = False
         return True
 
-    monkeypatch.setattr(player_list, "_focusRoblox", focus)
+    monkeypatch.setattr(player_list, "focusRoblox", focus)
     message, images = player_list.capturePlayerList(lambda: paused[0])
     assert images == [] and "again" in message and sent == []
 
@@ -277,13 +277,13 @@ def players_command(monkeypatch):
     bots = []
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
 
-    def reply(state, during=None):
+    def reply(state, during=None, remote=None):
         run, requests = SimpleNamespace(value=state), queue.Queue()
         # during: the state the macro moves to while the command is checking for Roblox
         if during is not None:
             monkeypatch.setattr(appManager, "isAppOpen", lambda app: setattr(run, "value", during) or True)
         discordBot.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None,
-                              player_list_queue=requests)
+                              player_list_queue=requests, remote_state=remote)
         response, followup = AsyncMock(), AsyncMock()
         asyncio.run(bots[-1].tree.get_command("players").callback(SimpleNamespace(response=response, followup=followup, channel_id=11)))
         sent = [(call.args[0], len(call.kwargs.get("files", []))) for call in
@@ -318,3 +318,19 @@ def test_a_closed_roblox_gets_a_clear_answer_and_nothing_is_queued(game, players
 def test_the_state_is_read_again_after_waiting(game, players_command, before, during, queued, text):
     sent, requests = players_command(before, during)
     assert requests == queued and text in sent[0][0]
+
+
+def test_the_menu_is_not_opened_while_a_tool_is_running(game, players_command):
+    sent, queued = players_command(3, None, SimpleNamespace(toolRunning=True))
+    assert "tool is running" in sent[0][0] and sent[0][1] == 0 and queued == []
+    assert game["presses"] == 0
+
+
+def test_a_tool_started_just_before_the_key_stops_it(game, players_command, monkeypatch):
+    remote = SimpleNamespace(toolRunning=False)
+    monkeypatch.setattr(player_list, "focusRoblox", lambda: setattr(remote, "toolRunning", True) or True)
+    sent, _ = players_command(3, None, remote)
+    assert "again" in sent[0][0] and sent[0][1] == 0 and game["presses"] == 0
+    remote.toolRunning = False
+    monkeypatch.setattr(player_list, "focusRoblox", lambda: True)
+    assert players_command(3, None, remote)[0] == [("Macro is stopped. Player list", 1)]

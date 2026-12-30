@@ -1,5 +1,6 @@
 import json
 import datetime
+import threading
 import time
 from types import SimpleNamespace
 
@@ -334,6 +335,27 @@ def test_days_left_outside_the_cooldown_save_nothing(tmp_path, monkeypatch, days
     with pytest.raises(ValueError):
         planter_bonus_loot.setDropCooldowns({"petal_swirl": 5, "petal_caustic": days})
     assert not any(row["left"] for row in planter_bonus_loot.dropCooldowns())
+
+
+def test_a_harvest_and_an_edit_at_the_same_time_are_both_kept(tmp_path, monkeypatch):
+    loot = planter_bonus_loot
+    monkeypatch.setattr(settingsManager, "getUserDataDir", lambda: str(tmp_path))
+    save, harvests = loot.saveState, []
+
+    def saveDuringHarvest(state):
+        """A planter is harvested after the edit read the file and before it saves."""
+        if not harvests:
+            harvests.append(threading.Thread(target=loot.trackHarvest, args=("candy", "stump", True)))
+            harvests[0].start()
+            harvests[0].join(0.5)
+        save(state)
+
+    monkeypatch.setattr(loot, "saveState", saveDuringHarvest)
+    loot.setDropCooldowns({"petal_caustic": 12.5})
+    harvests[0].join(10)
+    state = loot.loadState()
+    assert state["petal_caustic"] > time.time()
+    assert state["candy_glue_counter"] == 1
 
 
 def test_nectar_read_looks_again_for_a_missed_icon(monkeypatch):

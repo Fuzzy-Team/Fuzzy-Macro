@@ -67,6 +67,15 @@ def test_no_report_without_a_session(app):
     assert "webhooks sent" in app.events  # the report of a Stop just before may still be on its way
 
 
+def test_closing_before_the_settings_load_has_settings_to_read():
+    tree = ast.parse(APP.read_text(encoding="utf-8"))
+    runApp = next(node for node in tree.body if getattr(node, "name", "") == "runApp")
+    assigned = [node.lineno for node in runApp.body if isinstance(node, ast.Assign)
+                and any(getattr(target, "id", "") == "setdat" for target in node.targets)]
+    registered = next(node.lineno for node in runApp.body if ast.unparse(node) == "_exitHandlers.append(onExit)")
+    assert assigned and assigned[0] < registered
+
+
 def brokenQueue():
     raise EOFError
 
@@ -154,7 +163,7 @@ def test_standby_dismisses_the_helper():
     scope = dict(
         standbyCommandQueue=commands, startStandbyKeepAwake=lambda: True, time=time, logger=quiet,
         standbyState=SimpleNamespace(active=False, deadline=0.0), run=SimpleNamespace(value=2), status=SimpleNamespace(value=""),
-        gui=SimpleNamespace(stopAllTools=lambda: None, setRunState=lambda state: None),
+        gui=SimpleNamespace(stopAllTools=lambda: None, waitForToolsToStop=lambda: True, setRunState=lambda state: None),
         displaySession=SimpleNamespace(close=lambda: None), appManager=SimpleNamespace(closeApp=lambda name: None),
         stopApp=lambda: events.append("macro stopped"), noteStopped=lambda reason: None,
         sessionWatch=SimpleNamespace(end=lambda: events.append("helper dismissed")))

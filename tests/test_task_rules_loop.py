@@ -1,6 +1,7 @@
 """Task rules in the real task queue, against a stubbed macro."""
 from contextlib import nullcontext
 from copy import deepcopy
+from queue import Queue
 from types import SimpleNamespace
 
 import pytest
@@ -31,7 +32,7 @@ def _settings(order, rules=None, **extra):
     }
 
 
-def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, saved=None):
+def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, saved=None, requests=None):
     """Run the loop for a number of passes and return (tasks run, idle sleeps, webhooks)."""
     count = [0]
 
@@ -91,7 +92,7 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
 
     monkeypatch.setattr(fake, "start", start)
     try:
-        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+        macro_loop._run_macro(status, None, update_gui, run, skip_task, planterCommandQueue=requests)
     except _StopAfterPasses:
         pass  # the stub raised it to stop the loop once the passes under test have run
     return [call for call in calls if call[0] != "reset"], sleeps, webhooks
@@ -135,6 +136,25 @@ def test_limits_count_runs_across_passes(monkeypatch, tmp_path):
     assert calls.count(ROSE) == 1
     assert calls.count(CLOCK) == 2
     assert calls.count(HONEY) == 3
+
+
+@pytest.mark.parametrize("order", [["collect_honey_dispenser", "collect_wealth_clock"], ["collect_honey_dispenser", "kill_rhino_beetle"]])
+def test_a_request_counts_for_no_rule_and_the_task_it_cut_off_still_does(monkeypatch, tmp_path, order):
+    """It arrives before the second task begins. A bug goes on with its other fields; a collect waits for its next turn."""
+    requests, saved, killed, cut = Queue(), {}, [], order[1]
+
+    def saves(name):
+        if name == "honey_dispenser":
+            requests.put({"action": "task", "task": "collect_treat_dispenser"})
+        return True
+
+    calls, _, _ = _run(monkeypatch, tmp_path, _settings(order, {task: {"per_hour": 5} for task in order}, rhino_beetle=True), saved=saved, requests=requests,
+                       hooks={"collect_saves": saves, "mobs": {"clover": ["rhino_beetle"], "blue flower": ["rhino_beetle"]},
+                              "killMob": lambda *_args: killed.append(True)},
+                       stubs={"hasMobRespawned": lambda *_args, **_kwargs: not killed})
+    assert calls[:2] == [HONEY, ("collect", "treat_dispenser")]
+    assert "collect_treat_dispenser" not in saved and len(saved["collect_honey_dispenser"]) == 1
+    assert len(killed) == (cut in saved) == cut.startswith("kill_")
 
 
 def test_before_gather_runs_ahead_of_the_gather(monkeypatch, tmp_path):
@@ -779,3 +799,20 @@ def test_separate_gather_slots_obey_field_rules(monkeypatch, tmp_path):
                          fields=["rose", "rose"], fields_enabled=[True, True])
     calls, _, _ = _run(monkeypatch, tmp_path, settings)
     assert calls == [CLOCK]
+
+
+@pytest.mark.parametrize("mode", ["normal", "bug"])
+def test_the_ant_challenge_waits_while_out_of_passes(monkeypatch, tmp_path, mode):
+    """With no pass and the free dispenser off, every pass walked there again for nothing."""
+    trips, backoff = [], {}
+
+    def antChallenge(self):
+        trips.append(1)
+        backoff["ant_challenge"] = macro_loop.time.time()
+
+    settings = {**_settings(["ant_challenge"], {}), "macro_mode": mode, "ant_challenge": True}
+    _run(monkeypatch, tmp_path, settings, passes=3, stubs={"antChallenge": antChallenge, "questCollectBackoff": backoff})
+    assert trips == [1]
+    backoff["ant_challenge"] -= 30 * 60
+    _run(monkeypatch, tmp_path, settings, stubs={"antChallenge": antChallenge, "questCollectBackoff": backoff})
+    assert trips == [1, 1]

@@ -33,3 +33,23 @@ def test_included_patterns():
 def test_every_name_is_one_a_pattern_can_read():
     names = set().union(*PATTERN_SETTING_NAMES.values()) - {"invert_lr", "invert_fb"}
     assert names <= set(field_pattern_variables({}))
+
+
+def test_the_pattern_list_reads_only_changed_files(monkeypatch, tmp_path):
+    """The list is loaded on every Gather card click, and reading every pattern each time slowed that down."""
+    import gui
+
+    (tmp_path / "mine.py").write_text("walk('w', size)", encoding="utf-8")
+    (tmp_path / "broken.py").write_bytes(b"\xff")
+    monkeypatch.setattr(gui.settingsManager, "getPatternsDir", lambda: str(tmp_path))
+    read = []
+    monkeypatch.setattr(gui, "unused_pattern_settings", lambda code: read.append(code) or unused_pattern_settings(code))
+
+    def unused():
+        return {pattern["name"]: pattern["unused_settings"] for pattern in gui.getPatterns()}
+
+    first = unused()
+    assert first == {"mine": [x for x in ALL if x != "size"], "broken": []}
+    assert unused() == first and len(read) == 1
+    (tmp_path / "mine.py").write_text("walk('w', size * width)", encoding="utf-8")
+    assert unused()["mine"] == [x for x in ALL if x not in ("size", "width")]

@@ -17,7 +17,7 @@ Requirements:
 - sprinkler_detection_standard.mlmodelc or sprinkler_detection_standard.onnx
 - bubble_detection.mlmodelc or bubble_detection.onnx, only for the bubbles
 
-- Version 3.0
+- Version 3.1
 """
 
 import heapq
@@ -42,7 +42,9 @@ TILES_BEFORE_RECALIBRATION = 40.0    # the tracked position drifts with every ti
 SPRINKLER_ARRIVAL_THRESHOLD = ai.number("sprinkler_arrival_threshold", 0.8)
 SPRINKLER_RESCAN_ATTEMPTS = ai.whole_number("sprinkler_rescan_attempts", 3)
 SPRINKLER_RESCAN_DELAY = ai.number("sprinkler_rescan_delay", 0.3)
-SPROUT_IDLE_SQUARE = ai.flag("sprout_idle_square")
+NO_SPRINKLER = ai.setting("sprinkler_spots") == []  # the Hive Hub blocks sprinklers
+ai.drift_compensation = ai.drift_compensation and not NO_SPRINKLER
+SPROUT_IDLE_SQUARE = ai.flag("sprout_idle_square") and not NO_SPRINKLER
 UNDER_BALLOONS = ai.flag("gather_under_balloons")
 # Pop bubbles until Bubble Bloat is this high. 0 never does, nor does a sprout gather, which stays at the sprinkler
 BUBBLE_BLOAT = ai.number("bubble_bloat", 0) if UNDER_BALLOONS and not SPROUT_IDLE_SQUARE else 0
@@ -335,7 +337,21 @@ def _execute_active_sweep(runtime):
     current_x = runtime["current_x"]
     current_y = runtime["current_y"]
     current_dist = math.hypot(current_x, current_y)
-    if current_dist > metrics["soft_leash"]:
+    if NO_SPRINKLER:
+        # Nothing to stay near, so walk between the middle and the corners of a square, a tile at a time to turn off
+        # for a token. After a token further out, go through the middle first.
+        if current_dist > metrics["soft_leash"]:
+            sweep_index |= 1
+        reach = 0 if sweep_index % 2 else metrics["soft_leash"] * 0.7
+        side_x, side_y = ((1, 1), (-1, 1), (-1, -1), (1, -1))[sweep_index // 2 % 4]
+        corner_x, corner_y = side_x * reach, side_y * reach
+        runtime["sweep_index"] = sweep_index + 1
+        tx, ty = corner_x - current_x, corner_y - current_y
+        distance = math.hypot(tx, ty)
+        if distance > 1:
+            tx, ty = tx / distance, ty / distance
+            runtime["sweep_index"] = sweep_index  # not at this corner yet
+    elif current_dist > metrics["soft_leash"]:
         scale = min(step / max(current_dist, 0.001), 1.0)
         tx = -current_x * scale
         ty = -current_y * scale
@@ -504,6 +520,8 @@ def _walk_back_to_sprinkler(runtime):
 
 
 def _recalibrate(runtime):
+    if NO_SPRINKLER:
+        return False
     ai.log(
         f"recalibrating from pos=({runtime['current_x']:.2f},{runtime['current_y']:.2f}) moves={runtime['movement_count']}",
         min_interval=1.0,
