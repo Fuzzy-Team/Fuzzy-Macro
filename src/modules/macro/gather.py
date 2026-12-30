@@ -812,8 +812,9 @@ class GatherMixin:
 
                 if stopWhen and stopWhen():
                     keepGathering = False
-                    self.logger.webhook("Cooldown gathering finished", "A task is ready or settings changed. Returning to the task queue.",
-                                        "light blue", route_category="gathering")
+                    title, text = getattr(stopWhen, "endMessage", (
+                        "Cooldown gathering finished", "A task is ready or settings changed. Returning to the task queue."))
+                    self.logger.webhook(title, text, "light blue", route_category="gathering")
                     break
 
                 if is_field_alt(self.setdat):

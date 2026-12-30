@@ -515,6 +515,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 return f"feed_{str(args[0]).replace(' ', '_')}"
             taskKeys = {
                 "antChallenge": "ant_challenge",
+                "roboBearChallenge": "robo_bear_challenge",
                 "coconutCrab": "kill_coconut_crab",
                 "kingBeetle": "kill_king_beetle",
                 "tunnelBear": "kill_tunnel_bear",
@@ -1218,7 +1219,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             for task in tasks:
                 if mode != "quest" and taskHeld(task):
                     continue
-                if task.startswith("kill_"):
+                if task == "robo_bear_challenge" and mode == "normal":
+                    if macro.setdat.get(task, False) and macro.roboBearChallengeDue():
+                        return True
+                elif task.startswith("kill_"):
                     mob = task[5:]
                     if not macro.setdat.get(mob, False):
                         continue
@@ -1302,7 +1306,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 held = [taskId for taskId in get_task_list_order(macro.setdat) if ruleBlocked(taskId) and (
                     (taskId.startswith("gather_") and gather_entries(macro.setdat, macro.fieldSettings, taskId[7:].replace("_", " ")))
                     or (taskId.startswith("badge_") and macro.setdat.get(setting_key(badge_id_from_task(taskId))))
-                    or (taskId == "ant_challenge" and macro.setdat.get("ant_challenge")))]
+                    or (taskId in ("ant_challenge", "robo_bear_challenge") and macro.setdat.get(taskId)))]
 
             def nextTaskReady():
                 return any(not taskHeld(taskId) for taskId in held) or cooldownTaskReady()
@@ -2699,6 +2703,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if taskId == "ant_challenge":
                 if macro.setdat["ant_challenge"]:
                     runTask(macro.antChallenge, resetAfter=False)
+                    executedTasks.add(taskId)
+                    return True
+                return False
+
+            if taskId == "robo_bear_challenge":
+                if macro.setdat.get("robo_bear_challenge", False) and macro.roboBearChallengeDue():
+                    runTask(macro.roboBearChallenge, resetAfter=False)
                     executedTasks.add(taskId)
                     return True
                 return False

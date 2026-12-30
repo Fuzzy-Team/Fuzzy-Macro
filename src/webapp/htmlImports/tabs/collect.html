@@ -201,6 +201,30 @@
       buildStandardContainer(parentCollectActivities, "Ant Challenge 🎯", "", [
         settingCheckbox("ant_challenge", "Enable Task", "Complete ant challenges. The macro will keep the ant amulet"),
       ]);
+
+      buildStandardContainer(parentCollectActivities, "Robo Bear Challenge 🤖 (Beta)", "Uses one Robo Pass per challenge and keeps your Cog Amulet. Nothing else interrupts a challenge once it starts", [
+        settingCheckbox("robo_bear_challenge", "Enable Task", "Play Robo Bear's Challenge when you have a Robo Pass. A free pass is collected first if one is ready"),
+        settingDropdown("rbc_target_round", "Target Round", "Quit and take the rewards after finishing this round", [1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        settingTextbox("rbc_runs", "Challenges in a Row", "How many challenges to play before moving on to other tasks", "int", 2),
+        settingDropdown("rbc_hive_color", "Hive Color", "Decides which quests, bees and upgrades are picked", ["Red", "Blue", "White"]),
+        settingDropdown("rbc_field_red", "Red Pollen Field", "Where to gather for red pollen quests", ["Rose", "Strawberry", "Mushroom", "Pepper"]),
+        settingDropdown("rbc_field_blue", "Blue Pollen Field", "Where to gather for blue pollen quests", ["Pine Tree", "Bamboo", "Blue Flower", "Stump"]),
+        settingDropdown("rbc_field_white", "White Pollen Field", "Where to gather for white pollen quests", ["Pumpkin", "Pineapple", "Spider", "Sunflower", "Dandelion", "Coconut"]),
+        settingCheckbox("rbc_clear_mobs", "Clear Mobs First", "Kill the mobs that are out in the three fields above before starting"),
+        settingCheckbox("rbc_sync_alts", "Alts Follow the Quest Field", "Send your Alt Sync alts to the field of each quest, and back to their own field afterwards"),
+      ]);
+
+      buildStandardContainer(parentCollectActivities, "Robo Bear Challenge: Cogs and Passes", "", [
+        settingTextbox("rbc_bee_priority", "Bee Priority", "Bees to pick first, separated by commas. Leave empty to use the order for your hive color", "string"),
+        settingTextbox("rbc_upgrade_priority", "Upgrade Priority", "Upgrades to buy, separated by commas and best first. Others are never bought. Leave empty to use the order for your hive color", "string"),
+        settingCheckbox("rbc_lock_upgrades", "Lock Upgrades", "Lock the best upgrade you can't afford yet, so it is still there next round"),
+        settingTextbox("rbc_keep_cogs", "Cogs to Keep", "Never spend below this many Cogs on upgrades and rerolls. Save some here to buy drives", "int", 4),
+        settingDropdown("rbc_drive", "Drive", "The drive to buy and use", ["None", "Red", "White", "Blue"]),
+        settingCheckbox("rbc_buy_drives", "Buy Drives", "Spend the Cogs left at the end on this drive, at 50 Cogs each. Each one also costs honey, more the more you have bought"),
+        settingDropdown("rbc_use_drives", "Use a Drive", "Digital Bee is only strengthened by a drive while it is active", ["Never", "Last Round", "With Digital Bee"]),
+        settingTextbox("rbc_digital_rerolls", "Digital Bee Rerolls", "Most bee rerolls to spend on finding Digital Bee, when drives are used with it", "int", 2),
+        settingTextbox("rbc_buy_passes", "Robo Passes to Buy", "Passes to buy a day once the free ones run out, at 50 tickets each. 0 never spends tickets", "int", 2),
+      ]);
     </script>
   </div>
 

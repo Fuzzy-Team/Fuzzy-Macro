@@ -92,6 +92,7 @@ const killEmojis = {
     spider: "",
     mantis: "",
     ant_challenge: "🎯",
+    robo_bear_challenge: "🤖",
     coconut_crab: "",
     king_beetle: "",
     tunnel_bear: "",

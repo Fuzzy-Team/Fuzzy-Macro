@@ -1318,6 +1318,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         ("blender", "Blender"),
         ("planters", "Planters"),
         ("ant_challenge", "Ant Challenge"),
+        ("robo_bear_challenge", "Robo Bear Challenge"),
         ("stinger_hunt", "Stinger Hunt"),
         ("mondo_buff", "Mondo Buff"),
         ("auto_field_boost", "Auto Field Boost"),
@@ -1395,6 +1396,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             return bool(settings.get("planters_mode", 0))
         if task_id == "ant_challenge":
             return bool(settings.get("ant_challenge", False))
+        if task_id == "robo_bear_challenge":
+            return bool(settings.get("robo_bear_challenge", False))
         if task_id == "stinger_hunt":
             return bool(settings.get("stinger_hunt", False))
         if task_id == "mondo_buff":
@@ -1447,6 +1450,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             return "planters_mode", 0
         if task_id == "ant_challenge":
             return "ant_challenge", enabled
+        if task_id == "robo_bear_challenge":
+            return "robo_bear_challenge", enabled
         if task_id == "stinger_hunt":
             return "stinger_hunt", enabled
         if task_id == "mondo_buff":
@@ -1837,6 +1842,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             "blender": "Blender",
             "planters": "Planters",
             "ant_challenge": "Ant Challenge",
+            "robo_bear_challenge": "Robo Bear Challenge",
             "stinger_hunt": "Stinger Hunt",
             "mondo_buff": "Mondo Buff",
             "auto_field_boost": "Auto Field Boost",

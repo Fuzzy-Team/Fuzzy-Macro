@@ -66,7 +66,7 @@ collectData = {
 }
 
 #collects and quest givers whose path starts by going to a field: walked from the ramp when that field is
-fieldTripFields = {"blue_booster": "blue flower", "red_booster": "rose", "wind_shrine": "pepper", "bucko bee": "blue flower"}
+fieldTripFields = {"blue_booster": "blue flower", "red_booster": "rose", "wind_shrine": "pepper", "bucko bee": "blue flower", "robo bear": "rose"}
 
 #these collects are added seperately as they need to be handled seperately instead of being iterated through by the main loop
 fieldBoosterData = {

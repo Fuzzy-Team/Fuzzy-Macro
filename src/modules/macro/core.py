@@ -62,6 +62,7 @@ from modules.macro.quests import QuestMixin
 from modules.macro.quest_objectives import QuestObjectiveMixin
 from modules.macro.badges import BadgeMixin
 from modules.macro.afb import AFBMixin
+from modules.macro.rbc import RoboBearMixin
 
 
 DEFAULT_MOVESPEED = DEFAULT_GENERAL_SETTINGS["movespeed"]
@@ -102,6 +103,7 @@ class macro(
     QuestObjectiveMixin,
     BadgeMixin,
     AFBMixin,
+    RoboBearMixin,
 ):
     def __init__(self, status, logQueue, updateGUI, run=None, skipTask=None, presence=None, discordMessageQueue=None, skipServer=None):
         self.status = status

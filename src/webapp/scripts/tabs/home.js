@@ -715,6 +715,15 @@ async function renderTasksOnce(setdat) {
       };
     }
 
+    if (taskId === "robo_bear_challenge") {
+      if (!setdat.robo_bear_challenge) return { enabled: false };
+      return {
+        enabled: true,
+        title: "Collect",
+        desc: `${killEmojis.robo_bear_challenge || ""} Robo Bear Challenge`,
+      };
+    }
+
     // Field boosters (blue_booster, red_booster, mountain_booster)
     if (
       taskId === "collect_blue_booster" ||

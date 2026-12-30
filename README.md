@@ -86,6 +86,7 @@ Follow our [installation guide](https://www.fuzzymacro.com/docs/getting-started/
 - **Sticker Printer**: Automated sticker printing with egg selection
 - **Blender**: Item crafting automation (extracts, wax, items)
 - **Ant Challenge**: Automated ant challenge completion
+- **Robo Bear Challenge** (Beta): Plays rounds up to a target of 9, picking quests, bees and upgrades
 - **Memory Match**: Support for all memory match variants
 - **Cannon**: Automated cannon usage from hive (Canon access required to use Macro)
 

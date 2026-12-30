@@ -45,6 +45,7 @@ const TASK_ICONS = {
   "collect_ant_pass_dispenser": "ant_pass_dispenser",
   "collect_buy_ant_pass": "ant_pass",
   "ant_challenge": "ant_challenge",
+  "robo_bear_challenge": "robo_pass_dispenser",
   "collect_robo_pass_dispenser": "robo_pass_dispenser",
   "collect_glue_dispenser": "glue_dispenser",
   "collect_wreath": "festive_wreath",
