@@ -1,9 +1,12 @@
 import cv2
+import re
 import numpy as np
 from difflib import SequenceMatcher
+from PIL import Image
 import modules.controls.mouse as mouse
 import modules.screen.ocr as ocr
-from modules.controls.sleep import is_stopped, pause_aware_time as time
+from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time
+from modules.logging import terminal
 from modules.macro.game_data import allPlanters, cyrillicToLatin
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, locateImageOnScreen, locateTransparentImage, locateTransparentImageOnScreen
@@ -12,11 +15,14 @@ from modules.submacros.backpack import bpc
 
 
 class ScreenMixin:
-    def readBlueText(self):
+    def readBlueText(self, includePopups=False):
         try:
-            text = ocr.readBlueText().lower()
+            text = ocr.readBlueText(self.robloxWindow, includePopups).lower()
         except Exception:
             text = ""
+        if includePopups:
+            # blueSproutMessageInfo() reuses the last read, and a popup can name a player with "sprout" in their name.
+            return text
         self._lastBlueText = (time.monotonic(), getattr(self, "serverGeneration", 0), text)
         return text
 
@@ -46,12 +52,7 @@ class ScreenMixin:
         return False
 
     def convertCyrillic(self, original):
-        out = ""
-        for x in original:
-            if x in cyrillicToLatin:
-                x = cyrillicToLatin[x]
-            out += x
-        return out 
+        return "".join(cyrillicToLatin.get(x, x) for x in original)
 
     def getTextBesideE(self):
         img = mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw//2-200), self.robloxWindow.my+self.robloxWindow.yOffset+34, 400, 140)
@@ -61,7 +62,7 @@ class ScreenMixin:
     def isBesideE(self, includeList = [], excludeList = [], log=False):
         text = self.getTextBesideE()
 
-        if log: print(f"output text: {text}")
+        if log: terminal.debug(f"output text: {text}")
         for i in excludeList:
             if i in text: return False
         for i in includeList:
@@ -93,9 +94,6 @@ class ScreenMixin:
                 best = (aligned, (start, start + len(needle)))
         return best[1] if best else None
 
-    def _containsNearWord(self, haystack, needle):
-        return self._findNearWord(haystack, needle) is not None
-
     def _ambiguousWithAnotherPlanter(self, candidate, target):
         '''True when a one-typo candidate is also a one-typo match for a different planter name,
         e.g. "tickerplanter" is one character from both "ticket" and "sticker".'''
@@ -116,8 +114,8 @@ class ScreenMixin:
         if not compactPrompt:
             return False
         if not compactPlanter:
-            return (self._containsNearWord(compactPrompt, "harvest")
-                    and self._containsNearWord(compactPrompt, "planter"))
+            return (self._findNearWord(compactPrompt, "harvest") is not None
+                    and self._findNearWord(compactPrompt, "planter") is not None)
         target = compactPlanter if "planter" in compactPlanter else f"{compactPlanter}planter"
         harvest = self._findNearWord(compactPrompt, "harvest")
         if not harvest:
@@ -150,23 +148,16 @@ class ScreenMixin:
 
     def isMakeHoneyPrompt(self, log=False):
         text = self.getTextBesideE()
-        if log: print(f"output text: {text}")
+        if log: terminal.debug(f"output text: {text}")
         return ("make" in text and "honey" in text) or self.isBesideEImage("makehoney")
 
-    def _clickYesByColor(self, detectOnly=False, clickOnce=False, screen=None):
+    def _clickYesByColor(self, screen, detectOnly=False, clickOnce=False, handIn=False):
         """
         Fallback for Yes/No dialogs: click the green Yes button by color.
         Yes is always the left green button; No is red on the right.
         """
         x = self.robloxWindow.mx + self.robloxWindow.mw // 2 - 270
         y = self.robloxWindow.my + self.robloxWindow.mh // 2 - 60
-        w, h = 580, 265
-        if screen is None:
-            screen = mssScreenshotNP(x, y, w, h)
-        if screen is None:
-            return False
-        if screen.ndim == 3 and screen.shape[2] == 4:
-            screen = cv2.cvtColor(screen, cv2.COLOR_BGRA2BGR)
         hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
         # BSS Yes button greens (covers both bright and darker confirmation shades)
         mask = cv2.inRange(hsv, (35, 60, 35), (95, 255, 255))
@@ -194,9 +185,13 @@ class ScreenMixin:
             return False
         if detectOnly:
             return True
-        return self._clickYesAt(x + (bx + bw // 2) // self.robloxWindow.multi, y + (by + bh // 2) // self.robloxWindow.multi, clickOnce)
+        return self._clickYesAt(x + (bx + bw // 2) // self.robloxWindow.multi, y + (by + bh // 2) // self.robloxWindow.multi, clickOnce, handIn=handIn)
 
-    def _clickYesAt(self, x, y, clickOnce=False, nudge=(2, 2)):
+    def _clickYesAt(self, x, y, clickOnce=False, nudge=(2, 2), handIn=False):
+        # handIn: the player allows it and the quest visit itself is answering its own box
+        # None, not False: the button is there and was left alone, which callers must not read as "no box"
+        if not handIn and self._isQuestHandInBox():
+            return None
         # Standalone commands have no run to stop, so only honor stop during a macro run
         if self.run is not None and is_stopped():
             return False
@@ -206,6 +201,9 @@ class ScreenMixin:
             return False
         mouse.moveBy(*nudge)
         time.sleep(0.1)
+        # A timer can click Yes while a quest visit is under way on another thread
+        if not handIn and getattr(self, "talkingToQuestGiver", False):
+            return None
         if self.run is not None and is_stopped():
             return False
         for _ in range(1 if clickOnce else 2):
@@ -217,6 +215,7 @@ class ScreenMixin:
     #click the yes popup
     #if detect is set to true, the macro will check if the yes button is there
     #if detectOnly is set to true, the macro will not click
+    #returns None when Yes is showing but was not pressed, since it might hand in the player's items
     def clickYes(self, detect = False, detectOnly = False, clickOnce=False):
         yesImg = self.adjustImage("./images/menu", "yes")
         x = self.robloxWindow.mx+self.robloxWindow.mw//2-270
@@ -243,16 +242,83 @@ class ScreenMixin:
         # Nudge into the Yes button body (template is only the "Y") without reaching No
         return self._clickYesAt(bestX+x, bestY+y, clickOnce, nudge=(15, 5))
 
-    def clickNo(self):
-        """Click the red No of a Yes/No box, which never spends anything. False when no No is on screen."""
+    def _readYesBox(self):
+        """The text of a Yes/No box in lower case, or "" when it can't be read."""
+        # Tall enough for the question above the buttons, and narrow enough to leave out the quest log beside it
+        # One missed read must not look like a missing box, which can switch a collectible off
+        for _ in range(3):
+            try:
+                shot = mssScreenshotNP(self.robloxWindow.mx + self.robloxWindow.mw // 2 - 200,
+                                       self.robloxWindow.my + self.robloxWindow.mh // 2 - 180, 400, 385)
+                image = Image.fromarray(cv2.cvtColor(shot, cv2.COLOR_BGRA2RGB))
+                text = " ".join(line[1][0] for line in ocr.ocrRead(image)).lower().strip()
+            except InterruptRequested:
+                raise
+            except Exception:
+                text = ""
+            if text:
+                return text
+            time.sleep(0.3)
+        return ""
+
+    def _isQuestHandInBox(self):
+        """Whether Yes would hand the player's stickers or items to a quest giver. True when it can't be told."""
+        if getattr(self, "talkingToQuestGiver", False):
+            return True
+        text = self._readYesBox()
+        # Single words, so line order does not matter. A box that reads as nothing is not safe either.
+        # Any part of "<bear> will take these ... to complete the quest" is enough, as a read can miss lines
+        if not text or any(word in text for word in ("quest", "complete", "will take", "take these")):
+            return True
+        # A bear's name alone counts too, except in Sticker Stack's "Add <name> Sticker?", as some names have Bear in them
+        return "bear" in text and not ("add " in text and any(word in text for word in ("sticker", "skin", "voucher")))
+
+    def acceptHandIn(self, questGiver):
+        """Press Yes on this giver's own "will take these ... to complete the quest" box, and nothing else."""
+        # A giver's ordinary dialogue says "quest" too, and only a Yes/No box has a No
+        if not self._noButton():
+            return False
+        multi = self.robloxWindow.multi
+        name = questGiver.replace(" ", "")
+        for _ in range(3):
+            # The question is read from the same frame the button is taken from
+            shot = mssScreenshotNP(self.robloxWindow.mx + self.robloxWindow.mw // 2 - 270,
+                                   self.robloxWindow.my + self.robloxWindow.mh // 2 - 180, 580, 385)
+            frame = cv2.cvtColor(shot, cv2.COLOR_BGRA2BGR)
+            try:
+                image = Image.fromarray(cv2.cvtColor(frame[:, 70 * multi:470 * multi], cv2.COLOR_BGR2RGB))
+                lines = sorted(ocr.ocrRead(image), key=lambda line: (line[0][0][1], line[0][0][0]))
+                text = re.sub("[^a-z]", "", "".join(line[1][0] for line in lines).lower())
+            except InterruptRequested:
+                raise
+            except Exception:
+                text = ""
+            if f"{name}willtake" in text and "tocompletethequest" in text:
+                if not self._clickYesByColor(frame[120 * multi:], clickOnce=True, handIn=True):
+                    return False
+                time.sleep(0.7)
+                # Only the colour says that was Yes, so a box still up means it wasn't
+                return not self._noButton()
+            time.sleep(0.3)
+        return False
+
+    def _noButton(self):
+        """Screen position of the red No of a Yes/No box, or None when no box is showing."""
         noImg = self.adjustImage("./images/menu", "no")
         x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
         y = int(self.robloxWindow.my + self.robloxWindow.mh*0.35)
-        res = locateImageOnScreen(noImg, x, y, 650, max(1, int(self.robloxWindow.mh*0.45)), 0.8)
+        res = locateImageOnScreen(noImg, x, y, 650, max(1, int(self.robloxWindow.mh*0.45)), 0.8, prescreen=True)
         if not res:
-            return False
+            return None
         x2, y2 = [j//self.robloxWindow.multi for j in res[1]]
-        mouse.moveTo(x+x2, y+y2)
+        return x+x2, y+y2
+
+    def clickNo(self):
+        """Click the red No of a Yes/No box, which never spends anything. False when no No is on screen."""
+        position = self._noButton()
+        if not position:
+            return False
+        mouse.moveTo(*position)
         time.sleep(0.08)
         mouse.moveBy(1,1)
         time.sleep(0.1)
@@ -286,7 +352,7 @@ class ScreenMixin:
         noImg = self.adjustImage("./images/menu", "keep") #yes/no popup
         x = self.robloxWindow.mx + self.robloxWindow.mw/2-300
         y = self.robloxWindow.my
-        res = locateImageOnScreen(noImg, x, y, 650, self.robloxWindow.mh, 0.8)
+        res = locateImageOnScreen(noImg, x, y, 650, self.robloxWindow.mh, 0.8, prescreen=True)
         if res:
             ix, iy = [j//self.robloxWindow.multi for j in res[1]]
             return x+ix+5, y+iy+5

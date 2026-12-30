@@ -1,36 +1,35 @@
 import time
 import copy
 import statistics
+from modules.logging import terminal
 from modules.reports.hourly import HourlyReport, enabledFieldPatterns, loadReportPlanterData, saveReportCanvas, sideBuffDetectors
 from modules.reports.drawer import HourlyReportDrawer
-from modules.reports.buffs import BuffDetector
+from modules.reports.buffs import (BuffDetector, DEFAULT_HOURLY_BUFFS, DEFAULT_UPTIME_BUFFS,
+                                   normalizeHourlyBuffSelection, normalizeUptimeBuffSelection)
 from modules.reports.theme import resolveReportTheme
 
 # These never expire, so a "0" from the screen is a missed icon. For any other buff it can also mean the buff ended.
-PERMANENT_BUFFS = ("tabby_love", "polar_power")
+PERMANENT_BUFFS = ("tabby_love", "polar_power", "science_enhancement")
+
+# Readings in a row, one a minute, that must agree before a lower honey level counts as spent honey
+SPENT_HONEY_READS = 5
+# A purchase can also leave what a misread that lost its first digits would (105B to 5B), so that takes a longer run
+SHORT_SPENT_HONEY_READS = 15
 
 
 class FinalReportDrawer(HourlyReportDrawer):
     """Drawer for final session reports, inherits from HourlyReportDrawer"""
 
-    def __init__(self, time_format=24, theme="brown", cardLayout=True):
-        super().__init__(time_format=time_format, theme=theme, cardLayout=cardLayout)
-
     def drawFinalReport(self, hourlyReportStats, sessionStats, honeyPerSec, sessionHoney, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData, uptimeBuffsValues, buffGatherIntervals, configuredUptimeBuffs=None, configuredHourlyBuffs=None, enabled_fields=None, field_patterns=None):
         """Draw comprehensive final report with session statistics and trends"""
-        from modules.reports.buffs import DEFAULT_UPTIME_BUFFS, DEFAULT_HOURLY_BUFFS
-        uptimeBuff_list = configuredUptimeBuffs if configuredUptimeBuffs is not None else DEFAULT_UPTIME_BUFFS
-        hourlyBuff_list = configuredHourlyBuffs if configuredHourlyBuffs is not None else DEFAULT_HOURLY_BUFFS
-
-        self.sidebarX = self.canvasW - self.sidebarWidth + self.sidebarPadding
         sessionTime = sessionStats.get("total_session_time", 0)
 
         return self._drawStatMonitorReport(
             "Session Report", hourlyReportStats, sessionTime, honeyPerSec, sessionHoney,
             sessionStats.get("total_honey", sessionHoney), onlyValidHourlyHoney,
             buffQuantity, nectarQuantity, planterData, uptimeBuffsValues,
-            buffGatherIntervals, configuredUptimeBuffs=uptimeBuff_list,
-            configuredHourlyBuffs=hourlyBuff_list, sessionStats=sessionStats,
+            buffGatherIntervals, configuredUptimeBuffs=configuredUptimeBuffs,
+            configuredHourlyBuffs=configuredHourlyBuffs, sessionStats=sessionStats,
         )
 
 
@@ -39,7 +38,6 @@ class FinalReport:
     
     def __init__(self, hourlyReport: HourlyReport = None):
         self.hourlyReport = hourlyReport if hourlyReport else HourlyReport()
-        self.drawer = FinalReportDrawer()
         self.lastEmbedFields = None
         self.lastItemReportPath = None
         self.lastItemEmbedFields = None
@@ -54,10 +52,50 @@ class FinalReport:
         return snapshot.get("item_timeline") or {}, False
 
     @staticmethod
+    def _lostLastDigits(value, level):
+        """Whether value is level with digits missing from its end (228.4T read as 22.8T)."""
+        missing = len(str(int(level))) - len(str(int(value)))
+        return missing > 0 and abs(value * 10 ** missing - level) <= level * 0.01
+
+    @staticmethod
+    def _isShortRead(value, level):
+        """Whether value is level with digits missing from its start (228.4T read as 8.4T) or its end."""
+        digits, levelDigits = len(str(int(value))), len(str(int(level)))
+        if digits >= levelDigits:
+            return False
+        margin = level * 0.01
+        return FinalReport._lostLastDigits(value, level) or any(
+            min((value - level) % 10 ** kept, (level - value) % 10 ** kept) <= min(margin, 10 ** kept * 0.05)
+            for kept in range(digits, levelDigits))
+
+    @staticmethod
+    def _isSpentHoney(following, level, deltaCap):
+        """Whether the drop from level to following[0] is honey that was spent. A misread jumps back up within a few
+        readings. following holds the successful readings from the drop on."""
+        value = following[0]
+        if FinalReport._isShortRead(value, level):
+            run = following[:SHORT_SPENT_HONEY_READS]
+            if FinalReport._lostLastDigits(value, level) or len(run) < SHORT_SPENT_HONEY_READS or max(run) > (level + value) / 2:
+                return False
+        reads = following[:SPENT_HONEY_READS]
+        if len(reads) < SPENT_HONEY_READS:
+            return False
+        limit = (level - value) / 2
+        if deltaCap is not None:
+            limit = min(limit, deltaCap)
+        return all(0 <= after - before <= limit for before, after in zip(reads, reads[1:]))
+
+    @staticmethod
     def _normalizeCumulativeHoneySeries(values, baseline=None):
         """Return a stable cumulative honey series while preserving sample count."""
+        return FinalReport._normalizeHoney(values, baseline)[0]
+
+    @staticmethod
+    def _normalizeHoney(values, baseline=None):
+        """The stable cumulative series and the honey spent during it. The series carries on through spending, so
+        its last value minus the spent honey is the honey held now."""
         if not values:
-            return [0]
+            return [0], 0
 
         numericValues = []
         for value in values:
@@ -66,20 +104,24 @@ class FinalReport:
             except (TypeError, ValueError):
                 numericValues.append(0.0)
 
-        # Honey only goes up, so the first readings cannot sit above the middle of the hour. A bad
-        # first read would otherwise become the floor, flatten every real reading after it and
-        # report 0 honey earned. Treat those leading readings as failed reads.
+        # Without spending honey only goes up, so one or two first readings above the middle of the hour
+        # are bad. They would otherwise become the floor, flatten every real reading after them and
+        # report 0 honey earned. Treat them as failed reads. A longer run is the level before honey was spent.
         positives = [value for value in numericValues if value > 0]
         if len(positives) >= 3:
             median = statistics.median(positives)
+            leading = []
             for i, value in enumerate(numericValues):
                 if value <= 0:
                     continue
                 if value <= median:
                     break
-                numericValues[i] = 0.0
-            if baseline is not None and float(baseline or 0.0) > median:
-                baseline = None
+                leading.append(i)
+            if len(leading) < 3:
+                for i in leading:
+                    numericValues[i] = 0.0
+                if baseline is not None and float(baseline or 0.0) > median:
+                    baseline = None
 
             # A read that lost its leading digits sits far below the level the hour opens at. It
             # would become the floor for the hour and report the missing honey as earned, so treat
@@ -137,37 +179,59 @@ class FinalReport:
             deltaCap = max(1.0, medianDelta * 8.0, medianDelta + mad * 10.0, p95Trimmed * 1.5)
 
         stabilized = [numericValues[0]]
-        valueCount = len(numericValues)
-        for i, value in enumerate(numericValues[1:], start=1):
+        spent = 0
+        shortDrops = []  # (honey that undoes the drop, amount) for drops to fewer digits, which can still be misreads
+        # Look ahead by slicing these: searching the rest of the session at every reading grows with its square
+        positiveReads = [value for value in numericValues if value > 0]
+        nextIndex = 1 if numericValues[0] > 0 else 0  # where the reading after the current one is in positiveReads
+        for value in numericValues[1:]:
             prev = stabilized[-1]
 
             if value <= 0:
                 stabilized.append(prev)
                 continue
+            nextIndex += 1
 
+            # Honey that lost digits for many readings looked spent until a reading put it all back. The next readings
+            # must not drop back, or it is a misread. The newest one has none, so it has to carry on from the series.
+            nextReads = positiveReads[nextIndex:nextIndex + 2]
+            while shortDrops:
+                lowest, amount = shortDrops[-1]
+                if value < lowest or value + spent - prev < amount * 0.9 or any(read < value - amount / 2 for read in nextReads):
+                    break
+                if not nextReads and deltaCap is not None and not 0 <= value + spent - amount - prev <= deltaCap:
+                    break
+                spent -= shortDrops.pop()[1]
+            value += spent
             if value < prev:
+                held = prev - spent
+                following = positiveReads[nextIndex - 1:nextIndex - 1 + SHORT_SPENT_HONEY_READS]
+                if FinalReport._isSpentHoney(following, held, deltaCap):
+                    # Losing first digits always takes more than half of the number, give or take what the series missed
+                    if value - spent < held * 0.6 and len(str(int(value - spent))) < len(str(int(held))):
+                        # A purchase during a long misread leaves less than before it once the digits are back
+                        lowest = held * 0.9 if FinalReport._isShortRead(value - spent, held) else held
+                        shortDrops.append((lowest, prev - value))
+                    spent += prev - value
                 stabilized.append(prev)
                 continue
 
             delta = value - prev
             if deltaCap is not None and delta > deltaCap:
-                nextValue = None
-                for lookAhead in range(i + 1, valueCount):
-                    candidate = numericValues[lookAhead]
-                    if candidate > 0:
-                        nextValue = candidate
-                        break
+                nextValues = [read + spent for read in nextReads]
 
-                # Ignore obvious OCR spikes that immediately collapse back to the normal range.
-                if nextValue is not None and nextValue < value - deltaCap:
+                # Ignore OCR spikes that collapse back to the normal range within two readings.
+                if any(nextValue < value - deltaCap for nextValue in nextValues):
                     stabilized.append(prev)
                     continue
 
-                value = prev + deltaCap
+                # Later readings that stay up confirm a large conversion. The newest reading has none yet.
+                if not nextValues:
+                    value = prev + deltaCap
 
             stabilized.append(value)
 
-        return stabilized
+        return stabilized, spent
 
     @staticmethod
     def _buildHoneyPerSec(cumulativeHoney):
@@ -208,14 +272,18 @@ class FinalReport:
             "misc_time": miscTime,
         }
 
-    def _deriveSessionTime(self, sourceStats, normalizedHoneyPerMin, originalHoneySampleCount=None, stop_time=None):
-        """Use stop_time - start_time when available (live stop); fall back to sample count for historical reports."""
+    def _deriveSessionTime(self, sourceStats, normalizedHoneyPerMin, stop_time=None):
+        """Use the explicit stop or saved checkpoint, then fall back to estimating."""
         startTime = self.hourlyReport.hourlyReportStats.get("start_time", 0)
         if startTime and stop_time:
             return max(0, stop_time - startTime)
 
+        savedAt = getattr(self.hourlyReport, "snapshotSavedAt", 0)
+        if startTime and savedAt > startTime:
+            return savedAt - startTime
+
         sampleCount = max(
-            originalHoneySampleCount if originalHoneySampleCount is not None else len(normalizedHoneyPerMin or []),
+            len(normalizedHoneyPerMin or []),
             len(sourceStats.get("backpack_per_min", []) or []),
         )
         if sampleCount > 1:
@@ -226,12 +294,12 @@ class FinalReport:
 
         return 0
 
-    def generateFinalReport(self, setdat, stop_time=None):
+    def generateFinalReport(self, setdat, stop_time=None, readScreen=True):
         """Generate a comprehensive final report covering the entire macro session"""
         try:
             self.hourlyReport.loadHourlyReportData()
         except Exception as e:
-            print(f"Error loading hourly report data: {e}")
+            terminal.warn(f"Error loading hourly report data: {e}")
             # Try to create a minimal report if data load fails
             try:
                 self.hourlyReport.hourlyReportStats = {
@@ -276,7 +344,6 @@ class FinalReport:
         
         raw_uptime = setdat.get("hourly_report_uptime_buffs", "") if isinstance(setdat, dict) else ""
         raw_hourly = setdat.get("hourly_report_hourly_buffs", "") if isinstance(setdat, dict) else ""
-        from modules.reports.buffs import DEFAULT_UPTIME_BUFFS, DEFAULT_HOURLY_BUFFS, normalizeHourlyBuffSelection, normalizeUptimeBuffSelection
         uptime_buffs = normalizeUptimeBuffSelection(raw_uptime, DEFAULT_UPTIME_BUFFS)
         hourly_buffs = normalizeHourlyBuffSelection(raw_hourly, DEFAULT_HOURLY_BUFFS)
         sideBuffDetectorMap = sideBuffDetectors(hourly_buffs)
@@ -289,29 +356,26 @@ class FinalReport:
         # or misses the icon of a permanent buff.
         # Nectar is intentionally left on the latest saved hourly-report snapshot:
         # one missed icon match at report time should not turn the sidebar to 0%.
-        try:
-            detector = getattr(self.hourlyReport, "buffDetector", None)
-            if not detector:
-                try:
-                    from modules.screen.robloxWindow import RobloxWindowBounds
-                    robloxWindow = RobloxWindowBounds()
-                    robloxWindow.setRobloxWindowBounds()
-                    detector = BuffDetector(robloxWindow)
-                except Exception as de:
-                    print(f"Could not create BuffDetector for screen read: {de}")
-            if detector:
-                try:
-                    liveBuffs = dict(zip(sideBuffDetectorMap, detector.getBuffsWithImage(sideBuffDetectorMap)))
-                    savedBuffs = dict(zip(self.hourlyReport.latestBuffKeys, self.hourlyReport.latestBuffQuantity))
-                    for key in PERMANENT_BUFFS:
-                        if liveBuffs.get(key) == "0":
-                            liveBuffs[key] = savedBuffs.get(key, "0")
-                    self.hourlyReport.latestBuffQuantity = list(liveBuffs.values())
-                    self.hourlyReport.latestBuffKeys = list(liveBuffs)
-                except Exception as se:
-                    print(f"Could not read buffs from screen: {se}")
-        except Exception as e:
-            print(f"Error refreshing final report buff snapshot: {e}")
+        detector = getattr(self.hourlyReport, "buffDetector", None)
+        if not detector and readScreen:
+            try:
+                from modules.screen.robloxWindow import RobloxWindowBounds
+                robloxWindow = RobloxWindowBounds()
+                robloxWindow.setRobloxWindowBounds()
+                detector = BuffDetector(robloxWindow)
+            except Exception as de:
+                terminal.warn(f"Could not create BuffDetector for screen read: {de}")
+        if detector:
+            try:
+                liveBuffs = dict(zip(sideBuffDetectorMap, detector.getBuffsWithImage(sideBuffDetectorMap)))
+                savedBuffs = dict(zip(self.hourlyReport.latestBuffKeys, self.hourlyReport.latestBuffQuantity))
+                for key in PERMANENT_BUFFS:
+                    if liveBuffs.get(key) == "0":
+                        liveBuffs[key] = savedBuffs.get(key, "0")
+                self.hourlyReport.latestBuffQuantity = list(liveBuffs.values())
+                self.hourlyReport.latestBuffKeys = list(liveBuffs)
+            except Exception as se:
+                terminal.warn(f"Could not read buffs from screen: {se}")
 
         # The saved values are positional, so keep the saved detector keys with them and
         # remap into the current display order before drawing.
@@ -337,11 +401,11 @@ class FinalReport:
         rawHoneyPerMin = sourceStats.get("honey_per_min", [])
         if not rawHoneyPerMin:
             rawHoneyPerMin = [0]
-        originalHoneySampleCount = len(rawHoneyPerMin)
 
         startHoney = self.hourlyReport.hourlyReportStats.get("start_honey", 0)
-        normalizedHoneyPerMin = self._normalizeCumulativeHoneySeries(rawHoneyPerMin, baseline=startHoney)
+        normalizedHoneyPerMin, spentHoney = self._normalizeHoney(rawHoneyPerMin, baseline=startHoney)
         sourceStats["honey_per_min"] = normalizedHoneyPerMin
+        sourceStats["current_honey"] = normalizedHoneyPerMin[-1] - spentHoney
 
         honeyPerSec = self._buildHoneyPerSec(normalizedHoneyPerMin)
         
@@ -349,11 +413,10 @@ class FinalReport:
         onlyValidHourlyHoney = [x for x in normalizedHoneyPerMin if x > 0] or normalizedHoneyPerMin.copy()
         
         sessionHoney = 0
-        sessionTime = 0
         if onlyValidHourlyHoney and startHoney:
             sessionHoney = max(0, onlyValidHourlyHoney[-1] - startHoney)
         
-        sessionTime = self._deriveSessionTime(sourceStats, normalizedHoneyPerMin, originalHoneySampleCount, stop_time)
+        sessionTime = self._deriveSessionTime(sourceStats, normalizedHoneyPerMin, stop_time)
         
         avgHoneyPerHour = max(0, (sessionHoney / (sessionTime / 3600)) if sessionTime > 0 else 0)
         
@@ -409,16 +472,14 @@ class FinalReport:
 
         enabled_fields, field_patterns = enabledFieldPatterns(setdat)
 
-        if self.drawer is not None:
-            self.drawer.releaseCanvas()
-        self.drawer = FinalReportDrawer(
+        drawer = FinalReportDrawer(
             setdat.get("hourly_report_time_format", 24) if isinstance(setdat, dict) else 24, theme=theme,
             cardLayout=setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True)
-        # Only a saved stop time makes the session length exact; otherwise it is estimated from samples.
-        self.drawer.sessionEndKnown = bool(stop_time)
+        # A checkpoint measures elapsed time without confirming when play stopped.
+        drawer.sessionEndKnown = bool(stop_time)
 
         try:
-            canvas = self.drawer.drawFinalReport(
+            canvas = drawer.drawFinalReport(
                 hourlyReportStats, sessionStats, honeyPerSec,
                 sessionHoney, onlyValidHourlyHoney,
                 buffQuantity, nectarQuantity, planterData,
@@ -432,8 +493,8 @@ class FinalReport:
                 saveReportCanvas(canvas, "finalReport.png")
             finally:
                 canvas = None
-                self.drawer.releaseCanvas()
-            print("Final report saved successfully to finalReport.png")
+                drawer.releaseCanvas()
+            terminal.info("Final report saved successfully to finalReport.png")
 
             if send_embed_text:
                 self.lastEmbedFields = self.hourlyReport.generateEmbedFields(
@@ -457,7 +518,6 @@ class FinalReport:
                     session_timeline, timeline_is_session = self._session_item_timeline(snapshot)
                     item_snapshot = {
                         "collected_items": dict(session_items),
-                        "session_collected_items": dict(session_items),
                         "item_timeline": session_timeline,
                         "timeline_is_session": timeline_is_session,
                         "session_duration": sessionTime,
@@ -470,8 +530,6 @@ class FinalReport:
                     self.lastItemEmbedFields = fields
 
             return sessionStats
-        except Exception as e:
-            print(f"Error drawing final report: {e}")
-            import traceback
-            traceback.print_exc()
+        except Exception:
+            terminal.exception("Could not draw the final report")
             return None

@@ -12,6 +12,7 @@ import time
 
 import psutil
 
+from modules.logging import terminal
 from modules.screen import capture_timing
 
 DURATIONS_MINUTES = (2, 5, 10)
@@ -19,13 +20,7 @@ SAMPLE_SECONDS = 2.0
 MAX_PROCESS_LABELS = 20
 BROWSER_NAMES = ("google chrome", "chrome", "chromium", "msedge", "microsoft edge", "brave", "vivaldi", "opera", "ardia", "arc helper")
 BROWSER_LABEL = "window (browser)"
-BACKEND_NAMES = {
-    "screenshot": "screenshot",
-    "screen stream": "screen stream",
-    "screencapture": "screencapture",
-    "no-banner": "banner-free",
-    "pillow": "pillow",
-}
+BACKEND_NAMES = {"no-banner": "banner-free"}
 
 _labels = {}  # pid -> what the app started it as
 _labelCreated = {}  # pid -> that process's create time, so a reused pid gets a fresh label
@@ -210,7 +205,7 @@ class _Recorder:
                     pass  # only the copy kept in case of a crash; the next sample writes it again
         except Exception as error:
             self.reason = f"error ({type(error).__name__})"
-            print(f"Performance diagnostics stopped: {error!r}")
+            terminal.warn(f"Performance diagnostics stopped: {error!r}")
         finally:
             self.finish()
 
@@ -258,7 +253,7 @@ def _finishResult(result, reason):
     try:
         capture_timing.writeJson(resultPath(), result)
     except OSError as error:
-        print(f"Could not save the diagnostics result: {error}")
+        terminal.warn(f"Could not save the diagnostics result: {error}")
         return
     shutil.rmtree(parts, ignore_errors=True)
 

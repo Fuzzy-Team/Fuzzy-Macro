@@ -178,10 +178,7 @@ def detour(target, obstacle, radius):
     left = reach * math.cos(theta + alpha), reach * math.sin(theta + alpha)
     right = reach * math.cos(theta - alpha), reach * math.sin(theta - alpha)
 
-    def gap(a, b):
-        return abs((a - b + math.pi) % (2 * math.pi) - math.pi)
-
-    return left if gap(aim, theta + alpha) < gap(aim, theta - alpha) else right
+    return left if abs(wrap(aim - (theta + alpha))) < abs(wrap(aim - (theta - alpha))) else right
 
 
 class SenseStopped(Exception):
@@ -194,7 +191,8 @@ def round_half_up(value):
 
 
 class SensePattern:
-    """Everything the three patterns share. Subclasses supply targets_missing()."""
+    """Everything the three patterns share. Subclasses supply CORNER_SCALE and
+    search_lost_sprinkler(), or their own targets_missing()."""
 
     LOOPED_PARTS = 64   # source: LoopedPart() is called 64 times after its functions
     LOST_SPRINKLER_PASSES = 2   # laps of a lost-sprinkler search route before giving up
@@ -507,6 +505,15 @@ class SensePattern:
     def after_circle_search(self):
         """Runs between the first sprinkler search and acting on it (StrabrySense only)."""
 
+    def targets_missing(self):
+        if self.circle_line <= 0:
+            self.shake(40)
+            self.circle_line = 1
+        elif self.circle_line == 1:
+            self.circle_sprinkler_check(self.CORNER_SCALE, self.search_lost_sprinkler)
+        else:
+            self.circle_step()
+
     def circle_sprinkler_check(self, corner_scale, search_lost):
         """circle_line == 1: look for the sprinkler and stand on its corner. Two misses in a
         row call search_lost(), which returns where it found the sprinkler, or None once it
@@ -532,21 +539,13 @@ class SensePattern:
 
 
 class RoseSense(SensePattern):
+    CORNER_SCALE = 0.1
     LOOP = (   # one search lap, variation 4: keys before, tiles, keys after
         ("s+", 8, "s-"), ("d+", 8, "d-"), ("w+", 8, "w-"), ("d+", 8, "d-"),
         ("w+", 8, "w-"), ("d+", 8, "d-"), ("w+", 8, "w-"), ("d+", 8, "d-"),
         ("a+ s+ space+", 8, "a- s-"), ("a+ s+", 8, "a- s-"),
         ("a+", 4, "a-"), ("a+", 4, "space- a-"),
     )
-
-    def targets_missing(self):
-        if self.circle_line <= 0:
-            self.shake(40)
-            self.circle_line = 1
-        elif self.circle_line == 1:
-            self.circle_sprinkler_check(0.1, self.search_lost_sprinkler)
-        else:
-            self.circle_step()
 
     def search_lost_sprinkler(self):
         hit = self.sprinkler_ladder((
@@ -561,14 +560,7 @@ class RoseSense(SensePattern):
 
 
 class PepperSense(SensePattern):
-    def targets_missing(self):
-        if self.circle_line <= 0:
-            self.shake(40)
-            self.circle_line = 1
-        elif self.circle_line == 1:
-            self.circle_sprinkler_check(0.2, self.search_lost_sprinkler)
-        else:
-            self.circle_step()
+    CORNER_SCALE = 0.2
 
     def sweep(self):
         """Three legs across the field, looking for the sprinkler after each."""

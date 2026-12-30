@@ -72,14 +72,16 @@ def new_mss(**options):
     return session
 
 
-def get_mss(with_cursor=False):
-    """This thread's mss session, created on first use and closed when the thread exits.
+def grab_untimed(region):
+    """A grab with this thread's session that diagnostics leave out, for measuring captures."""
+    session = get_mss()
+    grab = type(session).grab
+    return getattr(grab, "__wrapped__", grab)(session, region)
 
-    with_cursor=True uses a separate session so cursorless grabs stay cursorless.
-    """
-    attr = "_sct_cursor" if with_cursor else "_sct"
-    owned = getattr(_local, attr, None)
+
+def get_mss():
+    """This thread's mss session, created on first use and closed when the thread exits."""
+    owned = getattr(_local, "_sct", None)
     if owned is None:
-        owned = _OwnedSession(new_mss(with_cursor=True) if with_cursor else new_mss())
-        setattr(_local, attr, owned)
+        owned = _local._sct = _OwnedSession(new_mss())
     return owned.session

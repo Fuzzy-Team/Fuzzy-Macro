@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 
+from modules.logging import terminal
 from modules.misc import settingsManager
 
 TICK_SECONDS = 0.25
@@ -42,10 +43,18 @@ class AlarmClock:
         self._runtime = {}
         # id -> (name, alert) for each alarm that has finished and not been silenced
         self._alerting = {}
+        self._profile = None  # the profile everything above belongs to
         self._tick_thread = None
         self._alert_thread = None
 
     def _config(self):
+        profile = settingsManager.getCurrentProfile()
+        with self._lock:
+            if profile != self._profile:
+                # A duplicated or imported profile has alarms with the same ids, so ids alone can't tell them apart.
+                self._profile = profile
+                self._runtime.clear()
+                self._alerting.clear()
         alarms = settingsManager.loadAllSettings().get("alarms")
         if not isinstance(alarms, list):
             return {}
@@ -178,7 +187,7 @@ class AlarmClock:
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except OSError as error:
-            print(f"Could not play the alarm {alert}: {error}")
+            terminal.warn(f"Could not play the alarm {alert}: {error}")
             time.sleep(1)
             return
         # Cut the alert short as soon as the alarm is silenced.

@@ -95,12 +95,26 @@ def convert(text):
     settings["walk_to_fields"] = word("MoveMethod") == "walk"
 
     notes = [name for key, name in MISSING.items() if on(key)]
+    if settings["mondo_buff"]:
+        mondo_action = word("MondoAction", "buff")
+        if mondo_action == "buff":
+            settings["mondo_buff_loot"] = False
+            settings["mondo_buff_wait"] = _number(natro.get("MondoSecs"), 120, 0, 999) / 60
+        elif mondo_action != "kill" or word("MondoLootDirection") == "ignore":
+            # Fuzzy's fight-until-defeat mode always loots.
+            settings["mondo_buff"] = settings["mondo_buff_loot"] = False
+            notes.append("Mondo Buff: Fuzzy has no equivalent for the selected action and loot settings; task left off")
     if on("StingerCheck") and on("StingerCloverCheck"):
         notes.append("Stinger Hunt in Clover")
     if on("ShrineCheck") and any(word(f"ShrineItem{number}") != "none" for number in (1, 2)):
         notes.append("Wind Shrine donations: choose the item in Fuzzy")
     if any(key.endswith("MatchIgnore") and value not in ("", "0") for key, value in natro.items()):
         notes.append("Memory Match items to ignore")
+    # Natro buys a pass when it needs one and has none, while Fuzzy keeps buying, so this isn't turned on for the user
+    if on("AntPassBuyCheck"):
+        notes.append("Buying Ant Passes with tickets: Buy Ant Pass in Fuzzy does this, but keeps buying until you have 10")
+    if word("PlanterMode", "0") != "0":
+        notes.append("Planters: set them up in Fuzzy")
     # Natro has its Blender on by default with nothing to craft, which Fuzzy warns about on every start
     if on("BlenderCheck") and any(word(f"BlenderItem{number}") != "none" for number in (1, 2, 3)):
         notes.append("Blender: choose its items in Fuzzy, then turn it on")

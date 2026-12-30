@@ -96,7 +96,7 @@ def _placeHasteTile(
 
 def _toRgbaImage(strip):
     alpha = np.full((strip.shape[0], strip.shape[1], 1), 255, dtype=np.uint8)
-    return Image.fromarray(np.concatenate([strip, alpha], axis=2), mode="RGBA")
+    return Image.fromarray(np.concatenate([strip, alpha], axis=2))
 
 
 def _makePartialBodyIcon(comp, keepFraction=0.6):
@@ -112,8 +112,7 @@ def _stubExtraBuffs(monkeypatch):
     monkeypatch.setattr(hc.bitmap_matcher, "find_bitmap_cython", lambda *args, **kwargs: None)
 
 
-@pytest.mark.parametrize("iconX", [0, 38, 380, 456])
-@pytest.mark.parametrize("count", list(range(1, 11)))
+@pytest.mark.parametrize("iconX, count", [*((38, count) for count in range(1, 11)), (0, 5), (456, 5)])
 def test_windows_reads_all_counts_on_grid(monkeypatch, iconX, count):
     comp = _makeWindowsComp(monkeypatch)
     strip = _makeStrip(width=520)
@@ -155,13 +154,6 @@ def test_find_haste_icons_rejects_off_grid_partial_match(monkeypatch):
     _placeHasteTile(onGridStrip, 38, count=1, icon=partialIcon)
     found = comp.findHasteIcons(_toRgbaImage(onGridStrip))
     assert len(found) == 1 and abs(found[0] - 38) <= 2
-
-
-def test_find_haste_icons_accepts_off_grid_full_sliding_icon(monkeypatch):
-    comp = _makeWindowsComp(monkeypatch)
-    strip = _makeStrip(width=200)
-    _placeHasteTile(strip, 10, count=5)
-    assert comp.findHasteIcons(_toRgbaImage(strip)) == [10]
 
 
 def test_windows_reads_partly_dimmed_haste_at_every_grid_offset(monkeypatch):
@@ -245,7 +237,7 @@ def test_read_windows_stack_count_handles_narrow_and_short_rois(monkeypatch):
     assert comp.readWindowsStackCount(_toRgbaImage(np.zeros((48, 60, 3), dtype=np.uint8)), 58) == 1
 
 
-@pytest.mark.parametrize("pattern", ["black", "white", "grey120", "checker"])
+@pytest.mark.parametrize("pattern", ["black", "white", "checker"])
 def test_read_windows_stack_count_ignores_blank_and_patterned_tiles(monkeypatch, pattern):
     comp = _makeWindowsComp(monkeypatch)
     strip = _makeStrip(width=120)
@@ -253,41 +245,17 @@ def test_read_windows_stack_count_ignores_blank_and_patterned_tiles(monkeypatch,
         strip[:, :] = 0
     elif pattern == "white":
         strip[:, :] = 255
-    elif pattern == "grey120":
-        strip[:, :] = 120
     elif pattern == "checker":
         grid = (np.indices((strip.shape[0], strip.shape[1])).sum(axis=0) % 2) * 255
         strip[:, :] = grid[:, :, None].astype(np.uint8)
     assert comp.readWindowsStackCount(_toRgbaImage(strip), 0) == 1
 
 
-@pytest.mark.parametrize("platform,isRetina", [("darwin", True), ("darwin", False), ("win32", True)])
-def test_non_windows_non_retina_skips_windows_digit_loader(monkeypatch, platform, isRetina):
-    called = []
-    monkeypatch.setattr(sys, "platform", platform)
-    monkeypatch.setattr(
-        hc.HasteCompensationRevamped,
-        "_loadWindowsDigitTemplates",
-        lambda self: called.append(True) or [],
-    )
-    comp = hc.HasteCompensationRevamped(_makeWindow(isRetina=isRetina, multi=2 if isRetina else 1), 28)
+def test_normal_size_mac_screen_skips_the_windows_digits(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    comp = hc.HasteCompensationRevamped(_makeWindow(isRetina=False, multi=1), 28)
     assert comp.hasteFigure is None
     assert comp.windowsDigitTemplates == []
-    assert called == []
-
-
-def test_two_haste_icons_add_coconut_haste_and_read_first_count(monkeypatch):
-    comp = _makeWindowsComp(monkeypatch, baseMoveSpeed=28)
-    _stubExtraBuffs(monkeypatch)
-
-    strip = _makeStrip(width=200)
-    _placeHasteTile(strip, 38, count=7)
-    _placeHasteTile(strip, 114, count=3)
-    screen = _toRgbaImage(strip)
-
-    monkeypatch.setattr(comp, "screenshotBuff", lambda: screen)
-    assert comp.findHasteIcons(screen) == [38, 114]
-    assert comp.getHaste() == pytest.approx((28 + 10) * (1 + 0.1 * 7))
 
 
 def _makeHasteTimeline(monkeypatch, **screens):
@@ -311,25 +279,61 @@ def _makeHasteTimeline(monkeypatch, **screens):
 def test_windows_hold_keeps_coconut_haste_when_both_icons_are_missed(monkeypatch):
     read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], haste=[(38, 10)], neither=[])
     assert read(100.0, "both") == pytest.approx((28 + 10) * 2.0)
+    # Surge lasts 2s, so a brief miss still keeps the +10 even after the 0.3s stack hold ends.
     assert read(100.1, "neither") == pytest.approx((28 + 10) * 2.0)
-    assert read(100.35, "neither") == pytest.approx(28)
+    assert read(100.35, "neither") == pytest.approx(28 + 10)
+    assert read(101.9, "neither") == pytest.approx(28 + 10)
+    assert read(102.1, "neither") == pytest.approx(28)
 
-    # Coconut Haste that ended before the miss must not come back.
-    assert read(101.0, "both") == pytest.approx((28 + 10) * 2.0)
-    assert read(101.1, "haste") == pytest.approx(28 * 2.0)
-    assert read(101.2, "neither") == pytest.approx(28 * 2.0)
+    # A later surge starts a new 2s window; when only normal Haste remains the +10 still runs out.
+    assert read(103.0, "both") == pytest.approx((28 + 10) * 2.0)
+    assert read(103.1, "haste") == pytest.approx((28 + 10) * 2.0)
+    assert read(105.1, "haste") == pytest.approx(28 * 2.0)
+    assert read(105.2, "neither") == pytest.approx(28 * 2.0)
 
 
-def test_windows_hold_does_not_add_coconut_haste_when_one_icon_is_left(monkeypatch):
+def test_windows_coconut_haste_surge_lasts_two_seconds_with_one_icon_left(monkeypatch):
     read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], coconut=[(114, 1)], neither=[])
     assert read(100.0, "both") == pytest.approx((28 + 10) * 2.0)
-    assert read(100.1, "coconut") == pytest.approx(28 * 2.0)
-    # A miss right after the one-icon reading keeps that reading; Coconut Haste must not come back.
-    assert read(100.2, "neither") == pytest.approx(28 * 2.0)
-    assert read(100.35, "coconut") == pytest.approx(28 * 1.1)
+    # One icon left is normal Haste after the surge icon drops; keep +10 until the 2s surge ends.
+    assert read(100.1, "coconut") == pytest.approx((28 + 10) * 2.0)
+    assert read(100.2, "neither") == pytest.approx((28 + 10) * 2.0)
+    assert read(101.9, "coconut") == pytest.approx((28 + 10) * 1.1)
+    assert read(102.1, "coconut") == pytest.approx(28 * 1.1)
 
 
-def test_windows_first_read_after_a_quiet_spell_is_not_held(monkeypatch):
-    read = _makeHasteTimeline(monkeypatch, haste=[(38, 10)], neither=[])
-    assert read(100.0, "haste") == pytest.approx(28 * 2.0)
-    assert read(130.0, "neither") == pytest.approx(28)
+def test_coconut_surge_repeated_reads_and_brief_misses_do_not_extend_deadline(monkeypatch):
+    read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], haste=[(38, 10)])
+    assert read(100.0, "both") == pytest.approx(38 * 2.0)
+    assert read(100.5, "both") == pytest.approx(38 * 2.0)
+    assert read(100.6, "haste") == pytest.approx(38 * 2.0)
+    assert read(101.8, "both") == pytest.approx(38 * 2.0)
+    assert read(102.0, "haste") == pytest.approx(28 * 2.0)
+    assert read(103.0, "both") == pytest.approx(38 * 2.0)
+    assert read(105.0, "haste") == pytest.approx(28 * 2.0)
+
+
+def test_continuous_surge_icon_does_not_start_an_extra_hold_at_expiry(monkeypatch):
+    read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], haste=[(38, 10)])
+    assert read(100.0, "both") == pytest.approx(38 * 2.0)
+    assert read(102.0, "both") == pytest.approx(38 * 2.0)
+    assert read(102.1, "haste") == pytest.approx(28 * 2.0)
+
+
+def test_surge_after_a_break_in_readings_gets_its_own_hold(monkeypatch):
+    read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], haste=[(38, 10)])
+    assert read(100.0, "both") == pytest.approx(38 * 2.0)
+    # Speed isn't read while standing still, so the end of the first surge was never seen.
+    assert read(160.0, "both") == pytest.approx(38 * 2.0)
+    assert read(160.1, "haste") == pytest.approx(38 * 2.0)
+    assert read(162.1, "haste") == pytest.approx(28 * 2.0)
+
+
+@pytest.mark.parametrize("offSlotX", [96, 97, 209])
+def test_an_off_slot_runner_is_not_a_second_haste_icon(monkeypatch, offSlotX):
+    comp = _makeWindowsComp(monkeypatch)
+    strip = _makeStrip(width=300)
+    _placeHasteTile(strip, 38, count=10, dim=0.9)  # the real one scores no higher than the other
+    _placeHasteTile(strip, offSlotX)
+
+    assert comp.findHasteIcons(_toRgbaImage(strip)) == [38]

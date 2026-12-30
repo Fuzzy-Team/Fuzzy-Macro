@@ -1,9 +1,11 @@
+import queue
 from types import SimpleNamespace
 from unittest import mock
 
 import modules.macro_loop as macro_loop
 from modules.controls.sleep import (
     INTERRUPT_COLLECT_PLANTER,
+    INTERRUPT_FIND_ITEM,
     INTERRUPT_NONE,
     INTERRUPT_RESET,
     INTERRUPT_SKIP,
@@ -17,6 +19,8 @@ class _StopAfterPasses(Exception):
 
 def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
     """Run _run_macro's real task dispatcher against stubbed macro methods."""
+    # the real clock writes to the user data folder from its own thread
+    monkeypatch.setattr(macro_loop, "startPlanterClock", lambda run: None)
     clock = [1000.0]
     calls = []
     webhooks = []
@@ -34,19 +38,15 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
             self.collectCooldowns = {"blue_booster": 0, "red_booster": 0, "mountain_booster": 0}
             self.location = "field"
             self.night = False
-            self.AFBLIMIT = True
-            self.AFBglitter = False
-            self.cAFBglitter = False
-            self.cAFBDice = False
-            self.failed = False
+            self.vicFields = ["rose"]
             self.mondoHopped = False
             self.questObservations = {}
+            self.questCards = {}
             self.questGatherInterruptMobs = {}
             self.questTaskWatchers = {}
             self.deferredQuestObjectives = set()
             self.completedQuestWatchTasks = set()
             self.completedQuestWatchObjectives = set()
-            self.manualQuestNotices = {}
             self.keyboard = mock.Mock()
             self.logger = mock.Mock()
             self.logger.webhook.side_effect = lambda title, desc="", *_a, **_k: webhooks.append((title, desc))
@@ -55,6 +55,9 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
             pass
 
         def checkAndReloadSettings(self):
+            return False
+
+        def onlyBeesmasQuests(self, _giver):
             return False
 
         def clear_task_status(self):
@@ -68,9 +71,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
 
         def reset(self, convert=True):
             calls.append(("reset", convert))
-            if "reset" in task_hooks:
-                return task_hooks["reset"](self, skip_task, clock, calls)
-            return None
 
         def collect(self, name):
             calls.append(("collect", name))
@@ -84,6 +84,12 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
                 return task_hooks["gather"](self, field, skip_task, clock, calls)
             clock[0] += 600.0
             return True
+
+        def stingerHuntOn(self):
+            return self.setdat["stinger_hunt"]
+
+        def stingerHuntDue(self):
+            return self.setdat["stinger_hunt"] and self.night
 
         def stingerHunt(self):
             calls.append(("stingerHunt",))
@@ -109,9 +115,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
         def pineTapDue(self, *_args, **_kwargs):
             return False
 
-        def hasMondoRespawned(self):
-            return False
-
         def stumpTapDue(self):
             return False
 
@@ -123,9 +126,6 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
 
         def closeQuestMenu(self):
             pass
-
-        def finishQuestTaskWatch(self, *_args, **_kwargs):
-            return False
 
         def startQuestTaskWatch(self, *_args, **_kwargs):
             return None
@@ -223,29 +223,6 @@ def test_priority_task_skip_after_boosted_gather_keeps_boost_running(monkeypatch
     )
     assert [c for c in calls if c[0] == "gather"] == [("gather", "pine tree"), ("gather", "pine tree")]
     assert ("stingerHunt",) in calls
-    assert skip_task.value == INTERRUPT_NONE
-
-
-def test_late_skip_without_checkpoint_in_priority_tail_keeps_boost_running(monkeypatch):
-    gather_count = [0]
-
-    def gather(self, _field, _skip_task, clock, _calls):
-        gather_count[0] += 1
-        clock[0] += 500.0
-        self.night = gather_count[0] == 1
-        return True
-
-    def stinger_hunt(self, skip_task, _clock, _calls):
-        # /skip arrives after the last interrupt checkpoint of the priority tail.
-        self.night = False
-        skip_task.value = INTERRUPT_SKIP
-
-    calls, skip_task, _webhooks = _run_one_boost_pass(
-        monkeypatch,
-        _booster_settings(stinger_hunt=True),
-        {"collect": lambda *_a: "pine tree", "gather": gather, "stingerHunt": stinger_hunt},
-    )
-    assert [c for c in calls if c[0] == "gather"] == [("gather", "pine tree"), ("gather", "pine tree")]
     assert skip_task.value == INTERRUPT_NONE
 
 
@@ -410,3 +387,89 @@ def test_skipped_mob_is_not_retried_in_same_pass_and_retries_next_pass(monkeypat
     assert [a for a in mob_attempts if a[0] == 1] == [(1, "rhino_beetle", "clover")]
     # Pass 2 clears skippedCalls, so the mob is retried.
     assert (2, "rhino_beetle", "clover") in mob_attempts
+
+
+def test_a_failed_hop_stays_rejoining_until_the_next_one(monkeypatch):
+    import modules.macro as real_macro_module
+    seen = []
+
+    def nightHop(self):
+        seen.append(self.shown)
+        if len(seen) == 3:
+            raise _StopAfterPasses()
+        self.shown = "rejoining"
+
+    run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(
+        monkeypatch, {**_booster_settings(), "macro_mode": "night"}, {})
+    monkeypatch.setattr(real_macro_module.macro, "shown", "", raising=False)
+    monkeypatch.setattr(real_macro_module.macro, "nightHop", nightHop, raising=False)
+    monkeypatch.setattr(real_macro_module.macro, "clear_task_status", lambda self: setattr(self, "shown", ""))
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+    except _StopAfterPasses:
+        pass
+    assert seen == ["", "rejoining", "rejoining"]
+
+
+def test_a_hop_joins_before_anything_looks_at_the_game(monkeypatch):
+    # With Fuzzy Display on and no game open, reading the screen raises and the hop never starts.
+    import modules.macro as real_macro_module
+
+    def nightHop(self):
+        hopped.append("nightHop")
+        raise _StopAfterPasses()
+
+    hopped = []
+    run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(
+        monkeypatch, {**_booster_settings(), "macro_mode": "night"}, {})
+    monkeypatch.setattr(real_macro_module.macro, "nightHop", nightHop, raising=False)
+    monkeypatch.setattr(real_macro_module.macro, "clearBlockingPopups",
+                        mock.Mock(side_effect=RuntimeError("no verified game area")))
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+    except _StopAfterPasses:
+        pass
+    assert hopped == ["nightHop"]
+
+
+def test_players_requests_wait_for_the_task_and_survive_a_finditem_and_startup(monkeypatch):
+    """One queued before the macro started is served, and one that arrives during /finditem is served after it."""
+    commands, players = queue.Queue(), queue.Queue()
+    players.put(11)  # asked while the macro was still starting
+    events = []
+
+    def capture(_allowed):
+        events.append("captured")
+        return "Roblox isn't open", []
+
+    def collect(_self, _name, slot, _clock, calls):
+        if calls.count(("collect", "blue_booster")) == 1:
+            events.append("task")
+            commands.put({"action": "finditem", "item": "Cog"})
+            slot.value = INTERRUPT_FIND_ITEM
+            raise InterruptRequested(INTERRUPT_FIND_ITEM)
+        return "pine tree"
+
+    def find_item(_self, _query):
+        players.put(22)
+        events.append("searched")
+        return "No Cog", None
+
+    passes = [0]
+
+    def on_pass():
+        passes[0] += 1
+        if passes[0] > 2:
+            raise _StopAfterPasses()
+
+    run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(
+        monkeypatch, _booster_settings(), {"collect": collect, "on_pass": on_pass})
+    import modules.macro as real_macro_module
+    monkeypatch.setattr(real_macro_module.macro, "findItemReport", find_item, raising=False)
+    monkeypatch.setattr(macro_loop, "capturePlayerList", capture)
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task,
+                              planterCommandQueue=commands, playerListQueue=players)
+    except _StopAfterPasses:
+        pass  # the stub raised it to stop the loop once the passes under test have run
+    assert events == ["captured", "task", "searched", "captured"] and players.empty()

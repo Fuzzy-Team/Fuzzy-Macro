@@ -1,228 +1,47 @@
-<div class="page">
-  <div id="collect-nav" class="sub-nav-bar">
-    <div id="collect-dispensers" class="collect-tab-item active">
-      Dispensers
-    </div>
-    <div id="collect-activities" class="collect-tab-item">
-      Activities
-    </div>
-    <div id="collect-seasonal" class="collect-tab-item">
-      Seasonal
-    </div>
-    <div id="collect-sprouts" class="collect-tab-item">
-      Sprouts
-    </div>
-    <div id="collect-blender" class="collect-tab-item">
-      Blender
-    </div>
-    <div id="collect-badges" class="collect-tab-item">
-      Badges
-    </div>
+<div class="split-page">
+  <div class="split-list">
+    <h2>Collect</h2>
+    <div class="split-cards"></div>
   </div>
 
-  <div id="collect-dispensers-tab" class="sub-tab-panel active">
     <script>
-      const parentCollectDispensers = document.getElementById("collect-dispensers-tab");
-      buildStandardContainer(parentCollectDispensers, "Regular ⏳", "", [
-        {
-          id: "wealth_clock",
-          title: "Wealth Clock",
-          desc: "Collect the wealth clock",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "honey_dispenser",
-          title: "Honey Dispenser",
-          desc: "Collect the honey dispenser near your hive",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "blueberry_dispenser",
-          title: "Blueberry Dispenser",
-          desc: "Collect the blueberry dispenser in the blue HQ",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "strawberry_dispenser",
-          title: "Strawberry Dispenser",
-          desc: "Collect the strawberry dispenser in the red HQ",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "coconut_dispenser",
-          title: "Coconut Dispenser",
-          desc: "Collect the Coconut Dispenser in the Coconut Cave <br> Note: Coconut Crab can respawn at any time, be certain it can be collected",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "royal_jelly_dispenser",
-          title: "(Free) Royal Jelly Dispenser",
-          desc: "Collect the free royal jelly dispenser in the star hall",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "ant_pass_dispenser",
-          title: "(Free) Ant Pass Dispenser",
-          desc: "Collect the free ant pass dispenser",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "buy_ant_pass",
-          title: "Buy Ant Pass",
-          desc: "Spend tickets at the ant pass dispenser (same inventory limit as free)",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "robo_pass_dispenser",
-          title: "(Free) Robo Pass Dispenser",
-          desc: "Collect the free Robo Pass dispenser",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "treat_dispenser",
-          title: "Treat Dispenser",
-          desc: "Collect the treat dispenser in front the pro shop",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "honeystorm",
-          title: "Honey Storm",
-          desc: "Summon a Honey Storm",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "honeystorm_collect_tokens",
-          title: "Collect Storm Tokens",
-          desc: "After summoning, gather the storm's Honey Tokens in Clover with AI Gathering",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+      buildSplitCards("collect", [
+        ["dispensers", "wealth_clock", "Dispensers"],
+        ["activities", "memory_match", "Activities"],
+        ["seasonal", "festive_wreath", "Seasonal"],
+        ["sprouts", "sprout", "Sprouts"],
+        ["blender", "blender", "Blender"],
+        ["badges", "honey", "Badges"],
       ]);
 
-      buildStandardContainer(parentCollectDispensers, "Glue Dispenser", "", [
-        {
-          id: "glue_dispenser",
-          title: "Glue Dispenser",
-          desc: "Collect the glue dispenser in gummy bear's lair",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "glue_dispenser_use_gumdrop_slot",
-          title: "Use Gumdrop Slot",
-          desc: "Use the gumdrop quickslot instead of searching the inventory when using gumdrops",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-      ]);
-    </script>
-  </div>
-
-  <div id="collect-activities-tab" class="sub-tab-panel">
-    <script>
-      const parentCollectActivities = document.getElementById("collect-activities-tab");
-      buildStandardContainer(parentCollectActivities, "Sticker Printer 🖨️", "", [
-        {
-          id: "sticker_printer",
-          title: "Enable Task",
-          desc: "Print stickers using the sticker printer at mountain top",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "sticker_printer_egg",
-          title: "Egg",
-          desc: "The type of egg to donate to the printer",
-          type: {
-            name: "dropdown",
-            data: ["Basic", "Silver", "Gold", "Diamond", "Mythic"],
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+      const parentCollectDispensers = splitPanel("collect-dispensers", { docs: "using-the-macro/collect" });
+      buildTaskTiles(parentCollectDispensers, "", "", [
+        settingSwitch("wealth_clock", "Wealth Clock", "Collect the Wealth Clock"),
+        settingSwitch("honey_dispenser", "Honey Dispenser", "Collect the honey dispenser near your hive"),
+        settingSwitch("blueberry_dispenser", "Blueberry Dispenser", "Collect the blueberry dispenser in the blue HQ"),
+        settingSwitch("strawberry_dispenser", "Strawberry Dispenser", "Collect the strawberry dispenser in the red HQ"),
+        settingSwitch("coconut_dispenser", "Coconut Dispenser", "Collect the coconut dispenser in the Coconut Cave. Coconut Crab can respawn at any time, so make sure you can get past it"),
+        settingSwitch("royal_jelly_dispenser", "(Free) Royal Jelly Dispenser", "Collect the free royal jelly dispenser in the star hall"),
+        settingSwitch("ant_pass_dispenser", "(Free) Ant Pass Dispenser", "Collect the free ant pass dispenser"),
+        settingSwitch("buy_ant_pass", "Buy Ant Pass", "Spend tickets at the ant pass dispenser (same inventory limit as free)"),
+        settingSwitch("robo_pass_dispenser", "(Free) Robo Pass Dispenser", "Collect the free Robo Pass dispenser"),
+        settingSwitch("treat_dispenser", "Treat Dispenser", "Collect the treat dispenser in front of the pro shop"),
       ]);
 
-      const memoryMatchRewards = window.memoryMatchRewards || [
-        "Magic Bean",
-        "Micro-Converter",
-        "Field Dice",
-        "Tickets",
-        "Oil",
-        "Enzymes",
-        "Glitter",
-        "Royal Jelly",
-        "Gumdrops",
-        "Jelly Beans",
-        "Sunflower Seeds",
-        "Pineapples",
-        "Moon Charms",
-        "Honeysuckles",
-        "Treats",
-        "Blueberries",
-        "Strawberries",
-        "Glue",
-        "Coconuts",
-        "Star Jelly",
-        "Cyan Decorative Border Sticker",
-        "Red Extract",
-        "Blue Extract",
-        "Tropical Drink",
-        "Cloud Vial",
-        "Stingers",
-        "Gold Egg",
-        "Sideways Spirit Bear Sticker",
-        "Diamond Egg",
-        "Star Treat",
-        "Gingerbread Bear",
-        "Soft Wax",
-        "Smooth Dice",
-        "Swirled Wax",
-        "Night Bell",
-        "Silver Egg",
-        "Super Smoothie",
-        "Mythic Egg",
-        "Festive Bean",
-      ];
+      buildTaskSection(parentCollectDispensers, "Honey Storm", settingSwitch("honeystorm", "Honey Storm", "Summon a Honey Storm"), [
+        settingSwitch("honeystorm_collect_tokens", "Collect Storm Tokens", "After summoning, gather the storm's Honey Tokens in Clover with AI Gathering"),
+      ]);
+
+      buildTaskSection(parentCollectDispensers, "Glue Dispenser", settingSwitch("glue_dispenser", "Glue Dispenser", "Collect the glue dispenser in gummy bear's lair"), [
+        withSubSettings(settingSwitch("glue_dispenser_use_gumdrop_slot", "Use Gumdrops From Hotbar", "Off uses the hotbar slot Gumdrops are in, or else the inventory"), true, [
+          sharedSlot("goo_slot", "glue_goo_slot", "Gumdrop Slot", "Hotbar slot of your gumdrops, shared with every other page", "", saveGeneralTriggerFunction),
+        ]),
+      ]);
+
+      const parentCollectActivities = splitPanel("collect-activities", { sections: [["Sticker Printer", "Printer"], "Memory Match", "Wind Shrine", ["Ant Challenge", "Challenge"]] });
+      buildTaskSection(parentCollectActivities, "Sticker Printer", settingSwitch("sticker_printer", "Enable Task", "Print stickers using the sticker printer at mountain top"), [
+        settingDropdown("sticker_printer_egg", "Egg", "The type of egg to donate to the printer", ["Basic", "Silver", "Gold", "Diamond", "Mythic"]),
+      ]);
 
       const memoryMatchRewardTypes = {
         "blueberries": ["normal", "mega", "extreme"],
@@ -267,8 +86,7 @@
         "swirled wax": ["winter"],
       };
 
-      const memoryMatchRewardOptions = memoryMatchRewards.map((reward) => {
-        if (!reward || typeof reward !== "object") return reward;
+      const memoryMatchRewardOptions = window.memoryMatchRewards.map((reward) => {
         return {
           ...reward,
           types: memoryMatchRewardTypes[reward.value] || [],
@@ -282,212 +100,91 @@
         ["winter", "Winter Memory Match"],
       ];
 
-      buildStandardContainer(parentCollectActivities, "Memory Match 💭", "", [
-        {
-          id: "memory_match",
-          title: "Memory Match",
-          desc: "Complete the memory match in front of pro shop",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "mega_memory_match",
-          title: "Mega Memory Match",
-          desc: "Complete the memory match inside the badge bearer guild",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "extreme_memory_match",
-          title: "Extreme Memory Match",
-          desc: "Complete the memory match near pepper field",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "winter_memory_match",
-          title: "Winter Memory Match",
-          desc: "Collect the memory match near honey bee",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+      const memoryMatchRewardLists = [
         {
           id: "memory_match_rewards",
           title: "High-Priority Rewards",
-          desc: "When any rewards are selected, known matching pairs for those rewards are claimed first. They only rank rewards that are not disabled. Tile badges show where each reward can appear: N = normal, M = mega, E = extreme, W = winter. Leave empty to solve normally.",
-          type: {
-            name: "multicheck",
-            data: memoryMatchRewardOptions,
-            triggerFunction: saveProfileTriggerFunction,
-          },
+          summary: "Claimed first when a pair is known",
+          desc: "When any rewards are selected, known matching pairs for those rewards are claimed first. They only rank rewards that are not disabled. The letters show where each reward can appear: N = normal, M = mega, E = extreme, W = winter. Leave empty to solve normally",
         },
         {
           id: "memory_match_disabled_rewards",
           title: "Disabled Rewards",
-          desc: "Known matching pairs for the selected rewards are never claimed on any board, even on the last chance. Rewards the macro cannot recognize on a tile can still be matched. Quests that need pairs follow this too.",
-          type: {
-            name: "multicheck",
-            data: memoryMatchRewardOptions,
-            triggerFunction: saveProfileTriggerFunction,
-          },
+          summary: "Never claimed on any board",
+          desc: "Known matching pairs for the selected rewards are never claimed on any board, even on the last chance. Rewards the macro cannot recognize on a tile can still be matched. Quests that need pairs follow this too",
         },
         ...memoryMatchBoards.map(([board, name]) => ({
           id: `memory_match_disabled_rewards_${board}`,
           title: `${name} Rewards`,
-          desc: `Rewards this board may claim. Click a tile to turn it off for this board only. Rewards disabled for all boards stay off here too.`,
-          type: {
-            name: "multicheck",
-            inverted: true,
-            data: memoryMatchRewardOptions.filter((reward) => reward.types && reward.types.includes(board)),
-            triggerFunction: saveProfileTriggerFunction,
-          },
+          summary: "Rewards this board may claim",
+          desc: "Rewards this board may claim. Click a reward to turn it off for this board only. Rewards disabled for all boards stay off here too",
+          board,
         })),
+      ];
+
+      buildTaskTiles(parentCollectActivities, "Memory Match", "", [
+        settingSwitch("memory_match", "Memory Match", "Complete the memory match in front of pro shop"),
+        settingSwitch("mega_memory_match", "Mega Memory Match", "Complete the memory match inside the badge bearer guild"),
+        settingSwitch("extreme_memory_match", "Extreme Memory Match", "Complete the memory match near pepper field"),
+        settingSwitch("winter_memory_match", "Winter Memory Match", "Complete the memory match near Honey Bee"),
+      ], memoryMatchRewardLists.map(({ id, title, summary }) => ({
+        id: `choose_${id}`,
+        title,
+        desc: summary,
+        type: { name: "button", text: "Choose", triggerFunction: `openRewardPicker('${id}', this)` },
+      })));
+
+      const windShrineItemsArray = toImgArray(windShrineIcons);
+      buildTaskSection(parentCollectActivities, "Wind Shrine", settingSwitch("wind_shrine", "Enable Task", "Donate an item to the Wind Shrine"), [
+        settingSearchDropdown("wind_shrine_item", "Offering", "Item to offer to the Wind Shrine", windShrineItemsArray),
+        settingTextbox("wind_shrine_quantity", "Quantity", "Quantity to offer", "int", 4),
       ]);
 
-      const windShrineItemsArray = toImgArray(blenderIcons);
-      buildStandardContainer(parentCollectActivities, "Wind Shrine", "", [
-        {
-          id: "wind_shrine",
-          title: "Enable Task",
-          desc: "Donate an item to the Wind Shrine",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "wind_shrine_item",
-          title: "Offering",
-          desc: "Item to offer to the Wind Shrine",
-          type: {
-            name: "dropdown",
-            data: windShrineItemsArray,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "wind_shrine_quantity",
-          title: "Quantity",
-          desc: "Quantity to offer",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 4,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+      buildTaskSection(parentCollectActivities, "Ant Challenge", settingSwitch("ant_challenge", "Enable Task", "Complete ant challenges. The macro will keep the ant amulet. Turn on (Free) Ant Pass Dispenser to keep going when your passes run out"), []);
+
+      parentCollectActivities.insertAdjacentHTML("beforeend", `
+        <div id="memory-match-reward-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="memory-match-reward-title" style="display: none">
+          <div class="modal-dialog reward-dialog poppins-regular">
+            <h3 id="memory-match-reward-title"></h3>
+            <p id="memory-match-reward-desc"></p>
+            <div class="reward-toolbar">
+              <input type="search" id="memory-match-reward-search" class="textbox poppins-regular" placeholder="Search rewards" aria-label="Search rewards" autocomplete="off" spellcheck="false">
+              <span id="memory-match-reward-count" class="profiles-count" role="status"></span>
+            </div>
+            ${memoryMatchRewardLists.map(({ id, board }) => buildInput(id, {
+              name: "multicheck",
+              variant: "rewards",
+              inverted: !!board,
+              data: board ? memoryMatchRewardOptions.filter((reward) => reward.types.includes(board)) : memoryMatchRewardOptions,
+              triggerFunction: saveProfileTriggerFunction,
+            })).join("")}
+            <p id="memory-match-reward-none" hidden>No rewards found</p>
+            <div class="modal-actions">
+              <button type="button" id="reset-memory-match-rewards" class="btn-cancel"></button>
+              <button type="button" id="close-memory-match-rewards" class="btn-confirm">Done</button>
+            </div>
+          </div>
+        </div>`);
+      // the cards are checkboxes, so Tab and Space reach them too
+      document.querySelectorAll("#memory-match-reward-modal .multi-check-option input").forEach((input) => {
+        input.removeAttribute("tabindex");
+        input.setAttribute("aria-label", input.nextElementSibling.title);
+      });
+
+      const parentCollectSeasonal = splitPanel("collect-seasonal", { sections: ["Beesmas", "Petals & Blooms"] });
+      buildTaskTiles(parentCollectSeasonal, "Beesmas", BEESMAS_STATUS, [
+        settingSwitch("stockings", "Stockings", "Collect the stockings near clover field"),
+        settingSwitch("feast", "Feast", "Collect the feast near polar bear"),
+        settingSwitch("gingerbread", "Gingerbread House", "Collect the gingerbread house"),
+        settingSwitch("samovar", "Samovar", "Collect the samovar outside dapper bear's shop"),
+        settingSwitch("snow_machine", "Snow Machine", "Collect the snow machine on top of blue HQ"),
+        settingSwitch("lid_art", "Lid Art", "Collect the lid art near Onett"),
+        settingSwitch("candles", "Candles", "Collect the candles next to the red HQ"),
+        settingSwitch("wreath", "Honey Wreath", "Collect the honey wreath near black bear"),
+        settingSwitch("gummy_beacon", "Gummy Beacon", "Collect the Gummy Beacon"),
       ]);
 
-      buildStandardContainer(parentCollectActivities, "Ant Challenge 🎯", "", [
-        {
-          id: "ant_challenge",
-          title: "Enable Task",
-          desc: "Complete ant challenges. The macro will keep the ant amulet",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-      ]);
-    </script>
-  </div>
-
-  <div id="collect-seasonal-tab" class="sub-tab-panel">
-    <script>
-      const parentCollectSeasonal = document.getElementById("collect-seasonal-tab");
-      buildStandardContainer(parentCollectSeasonal, "Beesmas 🎅🏻", "", [
-        {
-          id: "stockings",
-          title: "Stockings",
-          desc: "Collect the stockings near clover field",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "feast",
-          title: "Feast",
-          desc: "Collect the stockings near polar bear",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "gingerbread",
-          title: "Gingerbread House",
-          desc: "Collect the gingerbread house",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "samovar",
-          title: "Samovar",
-          desc: "Collect the samovar outside dapper bear's shop",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "snow_machine",
-          title: "Snow Machine",
-          desc: "Collect the snow machine on top of blue HQ",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "lid_art",
-          title: "Lid art",
-          desc: "Collect the lid art near onett",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "candles",
-          title: "Candles",
-          desc: "Collect the candles next to the red HQ",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "wreath",
-          title: "Honey Wreath",
-          desc: "Collect the honey wreath near black bear",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "gummy_beacon",
-          title: "Gummy Beacon",
-          desc: "Collect the Gummy Beacon",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-      ]);
-
-      buildStandardContainer(parentCollectSeasonal, "Petals & Blooms", "Reference guide for petals and blooms", []);
+      buildStandardContainer(parentCollectSeasonal, "Petals & Blooms", "Reference guide for petals and blooms.", []);
       const seasonalContainers = parentCollectSeasonal.querySelectorAll(".standard-container");
       const petalsContainer = seasonalContainers[seasonalContainers.length - 1];
       const petalsImageContainer = document.createElement("div");
@@ -503,12 +200,8 @@
                 />
             `;
       petalsContainer.appendChild(petalsImageContainer);
-    </script>
-  </div>
 
-  <div id="collect-sprouts-tab" class="sub-tab-panel">
-    <script>
-      const parentCollectSprouts = document.getElementById("collect-sprouts-tab");
+      const parentCollectSprouts = splitPanel("collect-sprouts", { sections: ["Sprouts", "Sticker Sprout", "Drop Guide"] });
       const sproutFields = [
         "sunflower",
         "dandelion",
@@ -529,153 +222,24 @@
         "pepper",
         "hive hub",
       ];
-      const sproutFieldOptions = sproutFields.map((field) => ({
-        label: field.split(" ").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" "),
-        value: field,
-      }));
+      const sproutFieldOptions = sproutFields.map((field) => ({ label: fieldLabel(field), value: field }));
 
-      buildStandardContainer(parentCollectSprouts, "Sprouts", "", [
-        {
-          id: "sprouts_enable",
-          title: "Enable Task",
-          desc: "Plant Magic Beans in the selected field and gather sprout drops with AI token targeting.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "sprouts_magic_bean_slot",
-          title: "Magic Bean Slot",
-          desc: "Hotbar slot containing Magic Beans.",
-          type: {
-            name: "dropdown",
-            data: slotArray,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "sprouts_max_beans",
-          title: "Max Per Session",
-          desc: "How many Magic Beans the macro may use this session.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 3,
-            length: 6,
-            triggerFunction: "saveSetting(this, 'profile')",
-          },
-        },
-        {
-          id: "sprouts_max_beans_per_gather",
-          title: "Max Per Gather",
-          desc: "How many Magic Beans the macro may use during one Sprouts gather before moving on.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 3,
-            length: 6,
-            triggerFunction: "saveSetting(this, 'profile')",
-          },
-        },
-        {
-          id: "sprouts_final_loot_seconds",
-          title: "Final Loot Time",
-          desc: "Seconds to keep collecting drops after the Magic Bean limit is reached.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 3,
-            length: 6,
-            triggerFunction: "saveSetting(this, 'profile')",
-          },
-        },
-        {
-          id: "sprouts_pattern_width",
-          title: "Pattern Width",
-          desc: "Width used by the AI gather pattern while collecting sprout drops.",
-          type: {
-            name: "dropdown",
-            data: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "sprouts_field",
-          title: "Field",
-          desc: "Field where the sprout should be planted.",
-          type: {
-            name: "dropdown",
-            data: sproutFieldOptions,
-            length: 13,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "moon_sprouts_enable",
-          title: "Moon Sprouts",
-          desc: "Only plant sprouts at night, to collect Moon Charms. Night is detected by the same grass check Stinger Hunt uses, and the macro waits until then.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "moon_sprouts_count",
-          title: "Moon Sprouts Amount",
-          desc: "How many Magic Beans to plant each time night is detected.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 3,
-            length: 6,
-            triggerFunction: "saveSetting(this, 'profile')",
-          },
-        },
-        {
-          id: "fireflies",
-          title: "Fireflies",
-          desc: "At night, fireflies land in Rose, Cactus, Pineapple, Spider, Strawberry or Bamboo and leave Moon Charms. With this on, a gather that starts at night in another field goes to the first of those fields in your gather list instead. Needs one of them in the list.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "configure-sprout-ai-tokens-button",
-          title: "Token Priority",
-          desc: "Choose which sprout drop tokens the AI should chase after the sprout pops, then sort them from highest to lowest priority.",
-          type: {
-            name: "button",
-            text: "Customize Tokens",
-            length: 10,
-            triggerFunction: "openSproutAITokenPopup()",
-          },
-        },
+      buildTaskSection(parentCollectSprouts, "Sprouts", settingSwitch("sprouts_enable", "Enable Task", "Plant Magic Beans in the chosen field and gather the drops with AI Gathering"), [
+        settingSlot("sprouts_magic_bean_slot", "Magic Bean Slot", "Hotbar slot of your Magic Beans"),
+        settingTextbox("sprouts_max_beans", "Max Per Session", "Most Magic Beans to use this session", "int", 3, saveProfileTriggerFunction, { length: 6 }),
+        settingTextbox("sprouts_max_beans_per_gather", "Max Per Gather", "Most Magic Beans to use in one Sprouts gather before moving on", "int", 3, saveProfileTriggerFunction, { length: 6 }),
+        settingTextbox("sprouts_final_loot_seconds", "Final Loot Time", "Seconds to keep collecting drops after the last bean", "int", 3, saveProfileTriggerFunction, { length: 6 }),
+        settingDropdown("sprouts_pattern_width", "Pattern Width", "Width of the AI gather pattern while collecting drops", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+        settingDropdown("sprouts_field", "Field", "Field to plant the sprout in", sproutFieldOptions, saveProfileTriggerFunction, 13),
+        withSubSettings(settingSwitch("moon_sprouts_enable", "Moon Sprouts", "Only plant sprouts at night, to collect Moon Charms. Night is detected by the same grass check Stinger Hunt uses, and the macro waits until then"), true, [
+          settingTextbox("moon_sprouts_count", "Beans Per Night", "Magic Beans to plant each time night is detected", "int", 3),
+        ]),
+        settingSwitch("fireflies", "Fireflies", "At night, fireflies land in Rose, Cactus, Pineapple, Spider, Strawberry or Bamboo and leave Moon Charms. With this on, a gather that starts at night in another field goes to the first of those fields in your gather list instead. Needs one of them in the list"),
+        settingButton("configure-sprout-ai-tokens-button", "Token Priority", "Choose which sprout drops the AI chases, and in what order", "Customize Tokens", "openSproutAITokenPopup()"),
       ]);
 
-      buildStandardContainer(parentCollectSprouts, "Sticker Sprout", "", [
-        {
-          id: "sticker_sprout_watch",
-          title: "Watch For Sticker Sprout",
-          desc: "Watch blue text for Sticker Sprout Hive Hub spawn messages, then travel to Hive Hub and collect drops.",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "sticker_sprout_gather_minutes",
-          title: "Gather Time",
-          desc: "Minutes to gather in Hive Hub after a Sticker Sprout spawn is detected.",
-          type: {
-            name: "textbox",
-            inputType: "int",
-            inputLimit: 2,
-            length: 6,
-            triggerFunction: "saveSetting(this, 'profile')",
-          },
-        },
+      buildTaskSection(parentCollectSprouts, "Sticker Sprout", settingSwitch("sticker_sprout_watch", "Watch For Sticker Sprout", "Watch for the message that a Sticker Sprout spawned in the Hive Hub, then go there and collect the drops"), [
+        settingTextbox("sticker_sprout_gather_minutes", "Gather Time", "Minutes to gather in the Hive Hub", "int", 2, saveProfileTriggerFunction, { length: 6 }),
       ]);
 
       parentCollectSprouts.insertAdjacentHTML(
@@ -730,37 +294,11 @@
       `;
       sproutGuideContainer.appendChild(sproutGuide);
 
-    </script>
-  </div>
-
-  <div id="collect-blender-tab" class="sub-tab-panel">
-    <script>
-      const parentCollectBlender = document.getElementById("collect-blender-tab");
-      buildStandardContainer(parentCollectBlender, "Blender", "", [
-        {
-          id: "blender_enable",
-          title: "Enable Task",
-          desc: "Craft and collect items from the blender",
-          type: {
-            name: "checkbox",
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "blender-reset",
-          title: "Reset Blender Timers",
-          desc: "Resets the macro's tracking data on blender items",
-          type: {
-            name: "button",
-            text: "Reset",
-            triggerFunction: "clearBlenderData(this)",
-          },
-        },
-        {
-          title: "Craft Queue",
-          desc: "Crafts each slot in order, then starts over at slot 1. Empty slots and slots with 0 repeats are skipped.",
-          type: { name: "separator" },
-        },
+      const parentCollectBlender = splitPanel("collect-blender", { docs: "using-the-macro/blender-craft-queue" });
+      addTaskSwitch(parentCollectBlender, settingSwitch("blender_enable", "Blender", "Craft and collect items from the blender"));
+      buildStandardContainer(parentCollectBlender, "Craft Queue", "Crafts each slot in order, then starts over at slot 1. Empty slots and slots with 0 repeats are skipped.", []);
+      buildStandardContainer(parentCollectBlender, "", "", [
+        settingButton("blender-reset", "Reset Blender Timers", "Clears what the macro remembers about blender items", "Reset", "clearBlenderData(this)"),
       ]);
 
       // one number box with - / + buttons and an on/off chip that overrides it
@@ -794,17 +332,14 @@
             <button type="button" class="blender-slot-remove" title="Remove this slot" onclick="removeBlenderSlot(this)">×</button>
           </div>`;
       }
-      document.getElementById("blender").parentElement.insertAdjacentHTML("beforeend", `
+      document.getElementById("craft-queue").parentElement.insertAdjacentHTML("beforeend", `
         <div class="blender-queue-box">
           <div class="blender-queue-head" aria-hidden="true"><span></span><span>Item</span><span>Amount</span><span>Repeat</span><span></span></div>
           <div class="blender-queue"></div>
           <button type="button" class="blender-add" onclick="addBlenderSlot()">+ Add Slot</button>
         </div>`);
-    </script>
-  </div>
-  <div id="collect-badges-tab" class="standard-container sub-tab-panel">
-    <script>
-      const parentCollectBadges = document.getElementById("collect-badges-tab");
+
+      const parentCollectBadges = splitPanel("collect-badges", { sections: ["Field Badges", "Special Badges", "Badge Gathering"] });
       const fieldBadgeOptions = [
         ["sunflower_badge", "Sunflower"],
         ["dandelion_badge", "Dandelion"],
@@ -826,92 +361,33 @@
         ["mountain_top_badge", "Mountain Top"],
       ];
 
-      buildStandardContainer(
+      buildTaskTiles(
         parentCollectBadges,
         "Field Badges",
-        "Gather in a field until its badge tier is complete, then claim it. Enabled badges run from Config → Task Priority. Quest, battle, ability, playtime and sticker badges can't be gathered for.",
-        fieldBadgeOptions.map(([id, name]) => ({
-          id,
-          title: `${name} Badge`,
-          desc: `Gather in ${name} for this badge`,
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        }))
+        "Gather in a field until its badge tier is complete, then claim it. Enabled badges run in their order on the Home page Tasks list. Quest, battle, ability, playtime and sticker badges can't be gathered for.",
+        fieldBadgeOptions.map(([id, name]) => settingSwitch(id, `${name} Badge`, `Gather in ${name} for this badge`)),
+        [],
+        "names-only"
       );
 
-      buildStandardContainer(parentCollectBadges, "Special Badges", "", [
-        {
-          id: "goo_badge",
-          title: "Goo Badge",
-          desc: "Gather in Pine Tree with goo on",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "honey_badge",
-          title: "Honey Badge",
-          desc: "Make honey in the field chosen by Hive Color",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "badge_honey_hive_color",
-          title: "Hive Color",
-          desc: "Blue and Mixed use Pine Tree, Red uses Pepper, White uses Pineapple",
-          type: {
-            name: "dropdown",
-            data: ["Blue", "Red", "White", "Mixed"],
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
+      buildTaskTiles(parentCollectBadges, "Special Badges", "", [
+        settingSwitch("goo_badge", "Goo Badge", "Gather in Pine Tree with goo on"),
+        settingSwitch("honey_badge", "Honey Badge", "Make honey in the field chosen by Hive Color"),
+      ], [
+        settingDropdown("badge_honey_hive_color", "Hive Color", "Blue and Mixed use Pine Tree, Red uses Pepper, White uses Pineapple", ["Blue", "Red", "White", "Mixed"]),
       ]);
 
       buildStandardContainer(parentCollectBadges, "Badge Gathering", "", [
-        {
-          id: "badge_gather_until",
-          title: "Gather Until",
-          desc: "Time: gather for the minutes below. Backpack: fill the backpack once. Badge Level: keep gathering, converting between backpacks, until the badge reaches its next tier.",
-          type: {
-            name: "dropdown",
-            data: [
-              { label: "Time", value: "time" },
-              { label: "Backpack", value: "backpack" },
-              { label: "Badge Level", value: "badge_level" },
-            ],
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "badge_gather_mins",
-          title: "Gather Until Mins",
-          desc: "Gather time when Gather Until is Time. Set to 0 to use the field time.",
-          type: {
-            name: "textbox",
-            inputType: "float",
-            inputLimit: 4,
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "badge_gather_return",
-          title: "Return To Hive",
-          desc: "Return behavior for badge gathers",
-          type: {
-            name: "dropdown",
-            data: ["No Override", "💀 Reset", "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"],
-            triggerFunction: saveProfileTriggerFunction,
-          },
-        },
-        {
-          id: "badge_use_ai_gather",
-          title: "Use AI Gathering",
-          desc: "Gather every badge field with Fuzzy AI Gather, so no pattern is needed per field",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: "badge_progress_watch",
-          title: "Keep Badge Menu Open",
-          desc: "Watch the badge menu while gathering, stop once the tier is ready, and show it in the live gather report",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
+        withSubSettings(settingDropdown("badge_gather_until", "Gather Until", "Backpack fills the backpack once. Badge Level keeps gathering, converting between backpacks, until the badge reaches its next tier", [
+          { label: "Time", value: "time" },
+          { label: "Backpack", value: "backpack" },
+          { label: "Badge Level", value: "badge_level" },
+        ]), "time", [
+          settingTextbox("badge_gather_mins", "Gather Time", "Minutes to gather for. 0 uses the field's time", "float", 4),
+        ]),
+        settingCards("badge_gather_return", "Return To Hive", "How to get back to the hive after a badge gather", returnOverrideCards),
+        settingSwitch("badge_use_ai_gather", "Use AI Gathering", "Gather every badge field with Fuzzy AI Gather, so no pattern is needed per field"),
+        settingSwitch("badge_progress_watch", "Keep Badge Menu Open", "Watch the badge menu while gathering, stop once the tier is ready, and show it in the live gather report"),
       ]);
     </script>
-  </div>
 </div>

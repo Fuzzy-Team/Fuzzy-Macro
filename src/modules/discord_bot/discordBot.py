@@ -14,9 +14,7 @@ import sys
 import os
 import re
 import asyncio
-import contextvars
 from concurrent.futures import ThreadPoolExecutor
-import functools
 import json
 import ast
 import math
@@ -24,15 +22,21 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
-from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM, InterruptRequested
+from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
+from modules.misc import hotbar_limit
 from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
 from modules.logging import webhook as logWebhook
-from modules.submacros.tadAltSync import record_alt_buff_state
-from modules.misc.cooldowns import get_cooldown_rows
+from modules.logging import app_log, terminal
+from modules.misc.planter_clock import planterTime
+from modules.macro.planter_plan import dueTimes
+from modules.submacros.tadAltSync import record_alt_buff_state, record_material_request
+from modules.misc.cooldowns import get_cooldown_rows, reset_cooldown
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import field_alt_update, is_field_alt
+from modules.gather_session import gather_entries, gather_task_id
+from modules.quest_planning import FIELDS
 
 # Global settings cache to avoid frequent file reads
 _settings_cache = {}
@@ -107,13 +111,6 @@ def _build_response_embed(content=None):
     return _apply_embed_footer(embed)
 
 
-def _pop_first_content_arg(args):
-    if not args:
-        return None
-    content = args.pop(0)
-    return content
-
-
 def _merge_content_into_embed(kwargs, content):
     if content is None:
         return
@@ -144,7 +141,7 @@ def _format_bot_response(args, kwargs, add_default_content=True):
     has_embed = kwargs.get("embed") is not None or bool(kwargs.get("embeds"))
     if not has_embed:
         if args:
-            kwargs["embed"] = _build_response_embed(_pop_first_content_arg(args))
+            kwargs["embed"] = _build_response_embed(args.pop(0))
         elif "content" in kwargs:
             content = kwargs.pop("content")
             kwargs["embed"] = _build_response_embed(content)
@@ -152,7 +149,7 @@ def _format_bot_response(args, kwargs, add_default_content=True):
             kwargs["embed"] = _build_response_embed()
     else:
         if args:
-            _merge_content_into_embed(kwargs, _pop_first_content_arg(args))
+            _merge_content_into_embed(kwargs, args.pop(0))
         if "content" in kwargs:
             _merge_content_into_embed(kwargs, kwargs.pop("content"))
 
@@ -346,7 +343,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
     "observation": {
         "label": "Observation",
         "setting": "discord_permission_observation_ids",
-        "commands": ["battery", "cooldowns", "logs", "nectar", "performance", "plantertimers", "screenshot", "status", "tasklist"],
+        "commands": ["battery", "cooldowns", "logs", "nectar", "performance", "plantertimers", "players", "screenshot", "status", "tasklist"],
     },
     "macro_control": {
         "label": "Macro Control",
@@ -356,14 +353,14 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
     "task_interrupts": {
         "label": "Task Interrupts",
         "setting": "discord_permission_task_interrupt_ids",
-        "commands": ["amulet", "collectplanter", "finditem", "planterreset", "reroll", "reset", "skip", "ssa", "usehotbar"],
+        "commands": ["amulet", "collectplanter", "cooldownreset", "finditem", "planterreset", "reroll", "reset", "skip", "ssa", "usehotbar"],
     },
     "configuration": {
         "label": "Configuration",
         "setting": "discord_permission_configuration_ids",
         "commands": [
             "collectible", "collectibles", "disablegoo", "enablegoo", "field", "fields",
-            "goostatus", "hiveslot", "macromode", "mob", "mobs", "planters", "quest",
+            "goostatus", "hiveslot", "macromode", "mob", "mobs", "movetask", "planters", "quest",
             "quests", "setmaxplanters", "setplantermode", "settings", "shiftlock", "swapfield",
         ],
     },
@@ -375,7 +372,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
     "profile_access": {
         "label": "Profile Access",
         "setting": "discord_permission_profile_access_ids",
-        "commands": ["privateserver", "swapprofile"],
+        "commands": ["backupserver", "privateserver", "swapprofile"],
     },
     "streaming": {
         "label": "Streaming",
@@ -385,7 +382,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
     "reports": {
         "label": "Reports",
         "setting": "discord_permission_reports_ids",
-        "commands": ["hourlyreport", "session", "interactivereport", "vicstats"],
+        "commands": ["hourlyreport", "session", "interactivereport"],
     },
 }
 
@@ -497,7 +494,7 @@ def _get_active_planter_targets(settings: Dict) -> List[Dict]:
                     "index": index,
                     "mode": mode,
                     "planter": planter_name,
-                    "field": planter_slot.get("field", "") if isinstance(planter_slot, dict) else "",
+                    "field": planter_slot.get("field", ""),
                 })
 
     return targets
@@ -506,32 +503,36 @@ def _get_active_planter_targets(settings: Dict) -> List[Dict]:
 def _get_active_planter_timers(settings: Dict) -> Tuple[int, List[Dict]]:
     mode = int(settings.get("planters_mode", 0) or 0)
     timers = []
-    current_time = time.time()
+    current_time = planterTime()
 
     if mode == 1:
         manual_data = _load_manual_planter_data()
         planters = manual_data.get("planters", [])
         fields = manual_data.get("fields", [])
         harvest_times = manual_data.get("harvestTimes", [])
+        due = dueTimes(settings, [(planter, harvest_times[index] if index < len(harvest_times) else 0, False)
+                                  for index, planter in enumerate(planters)])
 
         for index, planter in enumerate(planters):
             if not planter:
                 continue
-            harvest_time = harvest_times[index] if index < len(harvest_times) else 0
             timers.append({
                 "planter": planter,
                 "field": fields[index] if index < len(fields) else "",
-                "remaining": harvest_time - current_time,
+                "remaining": due[index] - current_time,
             })
     elif mode == 2:
         auto_data = _load_auto_planter_data()
-        for planter_slot in auto_data.get("planters", []):
-            if not isinstance(planter_slot, dict) or not planter_slot.get("planter"):
+        slots = [slot if isinstance(slot, dict) else {} for slot in auto_data.get("planters", [])]
+        due = dueTimes(settings, [(slot.get("planter"), slot.get("harvest_time", 0), slot.get("bonus"))
+                                  for slot in slots])
+        for index, planter_slot in enumerate(slots):
+            if not planter_slot.get("planter"):
                 continue
             timers.append({
                 "planter": planter_slot.get("planter", ""),
                 "field": planter_slot.get("field", ""),
-                "remaining": planter_slot.get("harvest_time", 0) - current_time,
+                "remaining": due[index] - current_time,
             })
 
     return mode, timers
@@ -587,8 +588,6 @@ def _reset_planter_timer_by_name(settings: Dict, planter_name: str) -> Tuple[boo
             return False, f"❌ Failed to reset planter timer: {error}"
         from modules.macro import planter_bonus_loot as planterBonusLoot
         planterBonusLoot.trackCollectedSlot(cleared_slot)
-    else:
-        return False, "❌ Unsupported planter mode."
 
     clear_settings_cache()
     mode_name = "manual" if mode == 1 else "auto"
@@ -597,15 +596,6 @@ def _reset_planter_timer_by_name(settings: Dict, planter_name: str) -> Tuple[boo
 def update_setting(setting_key, value):
     """Update a specific setting"""
     try:
-        # Convert string values to appropriate types
-        if isinstance(value, str):
-            if value.lower() in ['true', 'false']:
-                value = value.lower() == 'true'
-            elif value.isdigit():
-                value = int(value)
-            elif value.replace('.', '', 1).isdigit():
-                value = float(value)
-
         settingsManager.saveGeneralSetting(setting_key, value)
         clear_settings_cache()
         return True, f"✅ Successfully updated {setting_key} to {value}"
@@ -635,7 +625,7 @@ def _recent_log_chunks(entries, limit=5500):
     return chunks
 
 def _set_gather_slot_field(slot_index, field, current=None, allow_extend=False):
-    """Point a gather slot at another field. The slot takes that field's settings, not the old field's."""
+    """Point a gather slot at another field. The slot takes its settings for that field, not the old field's."""
     try:
         if current is None:
             settingsManager.ensureGatherEntry(slot_index)
@@ -768,10 +758,59 @@ def _build_logger_embed(data):
     return embed
 
 
-async def _to_thread(func, *args):
-    """Run a blocking function in a worker thread, like asyncio.to_thread, which Python 3.9 added."""
-    ctx = contextvars.copy_context()
-    return await asyncio.get_running_loop().run_in_executor(None, functools.partial(ctx.run, func, *args))
+# A stop alert's buttons are left up for an hour: after that the alert is old news, so they are taken off
+# instead of failing when pressed
+STOP_ALERT_BUTTON_SECONDS = 3600
+
+
+async def answer_unserved_player_requests(bot, requests, state):
+    """The macro only takes /players requests while it runs, so answer the ones a stop or pause left waiting."""
+    if state not in (3, 6) or requests is None or requests.empty():
+        return
+    from modules.submacros.player_list import takeRequests
+    from modules.screen import virtual_display
+    status = "stopped" if state == 3 else "paused"
+    # /players is refused on the virtual display until the macro runs
+    again = "once the macro is running" if virtual_display.active() else "to get it now"
+    for channel_id in takeRequests(requests):
+        try:
+            channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+            await channel.send(f"❌ The macro {status} before it could send the player list. Use the players command again {again}.")
+        except Exception as e:
+            terminal.warn(f"Could not answer a players request in channel {channel_id}: {e}")
+
+
+# A start waits up to 15 s for a tool to finish its step, so the reply follows it for longer.
+START_OUTCOME_SECONDS = 25.0
+START_OUTCOME_POLL = 0.5
+# Discord drops an embed whose field is longer than 1024 characters
+REASON_FIELD_LIMIT = 980
+
+
+def last_stop(remote_state, notBefore=0.0):
+    """(reason, time) the app recorded for its last stop or refused start, or ("", 0.0) when it
+    recorded none since `notBefore`. The app records the reason before it publishes the stopped
+    state, so a reason from before then belongs to an earlier stop."""
+    if remote_state is None:
+        return "", 0.0
+    reason = str(getattr(remote_state, "reason", "") or "")
+    at = float(getattr(remote_state, "at", 0.0) or 0.0)
+    if not reason or at < notBefore:
+        return "", 0.0
+    return reason, at
+
+
+def waiting_for(remote_state, run_value):
+    """What the macro is waiting for, or "" when it is waiting for nothing."""
+    if remote_state is None:
+        return ""
+    if run_value == 1:
+        if getattr(remote_state, "waitingTool", False):
+            return "A tool still finishing its current step"
+    elif run_value in (2, 4, 6):
+        if getattr(remote_state, "signInPending", False):
+            return "You to sign in to Roblox, so the rejoin can continue"
+    return ""
 
 
 # One worker, so a slow webhook doesn't hold up the bot's other messages and refused ones stay in order
@@ -784,7 +823,7 @@ _fallbackSlots = threading.BoundedSemaphore(_FALLBACK_LIMIT)
 def _queue_fallback(data):
     """Hand a refused message to the one fallback worker, unless too many are already waiting."""
     if not _fallbackSlots.acquire(blocking=False):
-        print("Warning: Discord fallback webhook queue is full. Dropping refused message.")
+        terminal.warn("Discord fallback webhook queue is full. Dropping refused message.")
         return False
     try:
         sent = _fallbackExecutor.submit(send_with_fallback_webhook, data)
@@ -792,7 +831,7 @@ def _queue_fallback(data):
         _fallbackSlots.release()
         return False
     sent.add_done_callback(lambda _: _fallbackSlots.release())
-    return True
+    return sent
 
 
 def send_with_fallback_webhook(data):
@@ -802,7 +841,7 @@ def send_with_fallback_webhook(data):
         if logWebhook.webhook(data["fallback_webhook"], data["title"], data["desc"], data["time"], data["color"],
                               imagePath if os.path.exists(imagePath or "") else None,
                               data["ping_user_id"], data["time_format"], data["fields"]):
-            print("Sent it through the webhook instead")
+            terminal.info("Sent it through the webhook instead")
     finally:
         if data.get("_temporaryImage"):
             try:
@@ -811,7 +850,7 @@ def send_with_fallback_webhook(data):
                 pass
 
 
-def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None):
+def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None, updateGUI=None, discord_message_queue=None, planter_command_queue=None, stream_control_queue=None, skipServer=None, standby_command_queue=None, standby_state=None, ssa_command=None, command_style="slash", refreshTasks=None, player_list_queue=None, remote_state=None, bee_command=None):
     # "fuzz!" commands replace "/" commands: always on discord.py 1.x, by choice on newer installs
     prefixMode = legacyCommands.uses_prefix(command_style)
     _patch_discord_response_footers(legacyCommands.InteractionResponse if prefixMode else None)
@@ -828,11 +867,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     else:
         bot = commands.Bot(command_prefix="fuzz!", intents=intents)
     
-    _pin_requests = pin_requests
-    _discord_message_queue = discord_message_queue
-    _planter_command_queue = planter_command_queue
-    _stream_control_queue = stream_control_queue
-
     def _parse_allowed_discord_ids(value):
         if value is None:
             return set()
@@ -857,11 +891,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 allowed_ids.add(item_text)
         return allowed_ids
 
-    def _permission_category_label(category_key):
-        return DISCORD_COMMAND_PERMISSION_CATEGORIES.get(category_key, {}).get("label", category_key)
-
     async def _send_permission_denied(interaction, category_key):
-        label = _permission_category_label(category_key)
+        label = DISCORD_COMMAND_PERMISSION_CATEGORIES.get(category_key, {}).get("label", category_key)
         message = f"❌ You do not have permission to use this command. Required category: **{label}**."
         if interaction.response.is_done():
             await interaction.followup.send(message, ephemeral=True)
@@ -891,7 +922,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def on_app_command_error(interaction, error):
         if isinstance(error, app_commands.CheckFailure):
             return
-        print(f"Discord command error: {error}")
+        terminal.warn(f"Discord command error: {error}")
         try:
             if interaction.response.is_done():
                 await interaction.followup.send(f"❌ Command failed: {str(error)}", ephemeral=True)
@@ -902,38 +933,26 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     @bot.event
     async def on_ready():
-        print("Bot is Ready!")
+        terminal.info("Discord bot is ready")
+        app_log.tell("Discord bot", "Connected.", "bright green", every=3600)
         try:
             synced = await bot.tree.sync()
-            print(f"Synced {len(synced)} commands")
-            # Avoid printing every command by default; enable detailed
-            # output by setting environment variable DISCORD_VERBOSE_SYNC=1
-            if os.getenv("DISCORD_VERBOSE_SYNC", "0") == "1":
-                for command in synced:
-                    print(f"  - {command.name}: {command.description}")
-        except Exception as e:
-            print(f"Error syncing commands: {e}")
-            import traceback
-            traceback.print_exc()
+            terminal.info(f"Synced {len(synced)} commands")
+        except Exception:
+            terminal.exception("Could not sync the slash commands")
         # Set bot presence/status (include macro version from version.txt)
         try:
-            version = "1.0"
-            try:
-                version = settingsManager.getMacroVersion()
-            except Exception:
-                # Fallback to default if reading version fails
-                pass
-            status_name = f"Fuzzy Macro v{version}!"
+            status_name = f"Fuzzy Macro v{settingsManager.getMacroVersion()}!"
             await bot.change_presence(activity=discord.Game(name=status_name))
         except Exception as e:
-            print(f"Failed to set Discord status: {e}")
+            terminal.warn(f"Failed to set Discord status: {e}")
         
         # on_ready runs again after a reconnect, so start only one consumer
         # for each shared queue.
-        if _pin_requests is not None and not getattr(bot, "_fuzzy_pin_task_started", False):
+        if pin_requests is not None and not getattr(bot, "_fuzzy_pin_task_started", False):
             bot._fuzzy_pin_task_started = True
             bot.loop.create_task(process_pin_requests())
-        if _discord_message_queue is not None and not getattr(bot, "_fuzzy_message_task_started", False):
+        if discord_message_queue is not None and not getattr(bot, "_fuzzy_message_task_started", False):
             bot._fuzzy_message_task_started = True
             bot.loop.create_task(process_discord_messages())
 
@@ -943,9 +962,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if not patternSync.enabled(settings):
             return
         try:
-            await _to_thread(patternSync.record, sync_message)
+            await asyncio.get_running_loop().run_in_executor(None, patternSync.record, sync_message)
         except OSError as error:
-            print(f"Could not save a pattern sync message: {error}")
+            terminal.warn(f"Could not save a pattern sync message: {error}")
             return
         if sync_message[0] == "arrived" and patternSync.is_coordinator(settings):
             await coordinate_pattern_sync(sync_message[2], True)
@@ -953,12 +972,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def coordinate_pattern_sync(field, arrival):
         settings = get_cached_settings()
         try:
-            go, check_in = await _to_thread(patternSync.coordinate, settings, field, arrival)
+            go, check_in = await asyncio.get_running_loop().run_in_executor(None, patternSync.coordinate, settings, field, arrival)
         except OSError as error:
-            print(f"Could not read the pattern sync wait: {error}")
+            terminal.warn(f"Could not read the pattern sync wait: {error}")
             return
         if go:
-            await _to_thread(patternSync.post, settings, patternSync.go_message(field))
+            await asyncio.get_running_loop().run_in_executor(None, patternSync.post, settings, patternSync.go_message(field))
         elif check_in is not None:
             # the go goes out at the timeout even if the other alts never arrive
             asyncio.get_running_loop().call_later(
@@ -971,7 +990,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         # Help is safe for normal users to request. The commands that mutate
         # macro state remain restricted to Discord webhook messages.
-        if action == "help" and not message.author.bot:
+        if action == "help" and (not message.author.bot or message.webhook_id is not None):
             embed = discord.Embed(
                 title="Alt Sync Commands",
                 description=TAD_ALT_SYNC_HELP_TEXT,
@@ -981,13 +1000,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             return
 
         if message.webhook_id is not None:
-            if action == "help":
-                embed = discord.Embed(
-                    title="Alt Sync Commands",
-                    description=TAD_ALT_SYNC_HELP_TEXT,
-                    color=0x0099ff,
-                )
-                await message.channel.send(embed=_apply_embed_footer(embed))
+            if message.content.strip().lower() == "?materials":
+                if run.value == 2:
+                    record_material_request(settingsManager.loadAllSettings(), message.webhook_id, message.created_at.timestamp())
                 return
             sync_message = patternSync.parse(message.content)
             if sync_message is not None:
@@ -1002,7 +1017,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 update = field_alt_update(message.content, settings, time.time())
                 if update is not None:
                     if update.get("main_boosted_field", "") and update["main_boosted_field"] not in settingsManager.loadFields():
-                        print(f"Ignored field alt message for an unknown field: {message.content}")
+                        terminal.warn(f"Ignored field alt message for an unknown field: {message.content}")
                         return
                     settingsManager.saveDictProfileSettings(update)
                     clear_settings_cache()
@@ -1024,11 +1039,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if action == "set_field_1":
                 valid_fields = settingsManager.loadFields()
                 if value not in valid_fields:
-                    print(f"Ignored Alt Sync field: {value}")
+                    terminal.warn(f"Ignored Alt Sync field: {value}")
                     return
                 settingsManager.ensureGatherEntry(2)
                 # the entry takes the new field's settings, not the ones it had for the old field
-                settingsManager.setGatherEntryField(0, value)
+                settingsManager.setGatherEntryField(0, value, restore=False)
                 settingsManager.saveProfileSetting("alt_mode_field", value)
                 settingsManager.saveProfileSetting("alt_mode_field_pending", True)
                 clear_settings_cache()
@@ -1044,8 +1059,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if field not in valid_fields or not gather_settings:
                     return
                 field_settings = dict(valid_fields[field])
-                field_settings.update(gather_settings)
-                field_settings["infinite_gather"] = True
+                # saveField brings back what the alt last used with this pattern, so the host's choices go in there too.
+                shape = gather_settings.get("shape", field_settings.get("shape"))
+                presets = field_settings.pop("pattern_presets", None) or {}
+                field_settings.update({**presets.get(shape, {}), **gather_settings, "infinite_gather": True})
+                field_settings["pattern_presets"] = {**presets, shape: dict(field_settings)}
                 settingsManager.saveField(field, field_settings)
                 return
 
@@ -1056,150 +1074,150 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         while True:
             try:
                 await asyncio.sleep(1)
-                while _discord_message_queue and not _discord_message_queue.empty():
+                await answer_unserved_player_requests(bot, player_list_queue, getattr(run, "value", None))
+                while discord_message_queue and not discord_message_queue.empty():
                     try:
-                        data = _discord_message_queue.get_nowait()
+                        data = discord_message_queue.get_nowait()
+                        fallback = None
                         try:
-                            await send_logger_message(data)
+                            fallback = await send_logger_message(data)
                         finally:
                             if data.get("_temporaryImage"):
                                 try:
                                     os.remove(data["_temporaryImage"])
                                 except OSError:
                                     pass  # the copy is already gone
+                            # a closing app waits for this
+                            if fallback:
+                                fallback.add_done_callback(lambda _: discord_message_queue.task_done())
+                            else:
+                                discord_message_queue.task_done()
                     except Exception as e:
-                        print(f"Error processing Discord logger message: {e}")
+                        terminal.warn(f"Error processing Discord logger message: {e}")
             except Exception as e:
-                print(f"Error in process_discord_messages loop: {e}")
+                terminal.warn(f"Error in process_discord_messages loop: {e}")
                 await asyncio.sleep(1)
 
     async def send_logger_message(data):
         channel_id = str(data.get("channel_id", "")).strip()
+        bee_prompt = data.get("_beePrompt")
         if not channel_id.isdigit():
-            print(f"Invalid Discord channel route: {channel_id}")
+            terminal.warn(f"Invalid Discord channel route: {channel_id}")
+            if bee_prompt is not None:
+                _set_bee_prompt_state(bee_prompt, "failed")
             return
         channel = None
         content = None
         if data.get("ping_user_id"):
             content = f"<@{data.get('ping_user_id')}>"
+        if bee_prompt is not None and prefixMode:
+            # Prefix mode has no buttons (see legacyCommands), so the question names the text commands that answer it.
+            detected = str(data.get("desc", "")).partition("\n")[0]
+            data = dict(data, desc=f"{detected}\nAnswer with `{legacyCommands.PREFIX}bee keep {bee_prompt}` to keep it and stop, "
+                                  f"or `{legacyCommands.PREFIX}bee reroll {bee_prompt}` to continue rerolling.")
         embed = _build_logger_embed(data)
         image_path = data.get("imagePath")
         file_obj = None
+        if bee_prompt is not None and bee_command is None:
+            # Nothing could pass an answer to the tool, so the tool keeps the bee instead.
+            _set_bee_prompt_state(bee_prompt, "failed")
+            return
+        bee_view = None
         try:
             channel = bot.get_channel(int(channel_id)) or await bot.fetch_channel(int(channel_id))
             if image_path and os.path.exists(image_path):
                 file_obj = discord.File(image_path, filename="screenshot.png")
             options = {}
+            # A stop alert gets Start again / Dismiss buttons (discord.py 1.x has none)
+            if data.get("_stopAlert") is not None and not prefixMode:
+                options["view"] = StopAlertView()
             # the SSA Roller's manual review message gets Approve/Deny buttons (discord.py 1.x has none)
             if data.get("title") == "SSA Roller Review" and not prefixMode:
                 options["view"] = SsaReviewView()
-            await channel.send(content=content, embed=embed, file=file_obj, **options)
+            elif bee_prompt is not None and not prefixMode:
+                bee_view = BeePromptView(bee_prompt)
+                options["view"] = bee_view
+            message = await channel.send(content=content, embed=embed, file=file_obj, **options)
         except Exception as e:
             what = " ".join(f"{data.get('title', '')} {data.get('desc', '')}".split())[:80]
-            print(f"Discord logger send error: {e} (channel #{getattr(channel, 'name', '?')} {channel_id}, message: {what})")
+            terminal.warn(f"Discord logger send error: {e} (channel #{getattr(channel, 'name', '?')} {channel_id}, message: {what})")
+            if isinstance(e, (discord.Forbidden, discord.NotFound)):
+                app_log.tell("Discord bot", f"It can't post in #{getattr(channel, 'name', None) or channel_id}. Check that the channel exists and that the bot may post there.", "orange", every=3600)
+            if bee_prompt is not None:
+                bee_prompt_messages.pop(str(bee_prompt), None)
+                bee_prompt_resolved.pop(str(bee_prompt), None)
+                _set_bee_prompt_state(bee_prompt, "failed")
             # Only a refusal is certain not to have posted; after a timeout this could send it twice.
-            if data.get("fallback_webhook") and isinstance(e, (discord.Forbidden, discord.NotFound)):
-                if _queue_fallback(dict(data)):
+            # A message with buttons is not copied to a webhook: the copy could not be answered.
+            if data.get("fallback_webhook") and bee_prompt is None and isinstance(e, (discord.Forbidden, discord.NotFound)):
+                fallback = _queue_fallback(dict(data))
+                if fallback:
                     data.pop("_temporaryImage", None)  # the fallback deletes the copy once it has sent it
-    
-    async def process_pin_requests():
-        """Process pin requests from the queue"""
-        while True:
-            try:
-                await asyncio.sleep(1)
-                
-                # Check if there are any pin requests
-                if _pin_requests and not _pin_requests.empty():
-                    try:
-                        request = _pin_requests.get_nowait()
-                        channel_id = request.get('channel_id')
-                        search_text = request.get('search_text', 'Stream URL')
-                        
-                        if channel_id:
-                            await pin_message_by_search(channel_id, search_text)
-                    except InterruptRequested:
-                        raise
-                    except Exception as e:
-                        print(f"Error processing pin request: {e}")
-            except InterruptRequested:
-                raise
-            except Exception as e:
-                print(f"Error in process_pin_requests loop: {e}")
-                await asyncio.sleep(1)
-    
-    async def pin_message_by_search(channel_id, search_text):
-        """Pin a message in the specified channel that contains the search text"""
-        try:
-            channel = bot.get_channel(int(channel_id))
-            if not channel:
-                channel = await bot.fetch_channel(int(channel_id))
-            
-            if channel:
-                # First, unpin any old stream URL messages
-                try:
-                    pinned_messages = await channel.pins()
-                    for pinned_msg in pinned_messages:
-                        should_unpin = False
-                        # Check embed titles/descriptions for stream indicator
-                        if pinned_msg.embeds:
-                            for embed in pinned_msg.embeds:
-                                title = getattr(embed, 'title', '') or ''
-                                desc = getattr(embed, 'description', '') or ''
-                                if ("Stream Started" in title) and ("http" in desc or "Stream URL" in desc):
-                                    should_unpin = True
-                                    break
-                                # Fallback: if description itself contains a Stream URL with http
-                                if "http" in desc and ("stream" in desc.lower() or "stream url" in desc.lower()):
-                                    should_unpin = True
-                                    break
-                        if not should_unpin and pinned_msg.content:
-                            content = pinned_msg.content or ''
-                            if "http" in content and ("stream" in content.lower() or "stream url" in content.lower()):
-                                should_unpin = True
+                    return fallback
+        else:
+            if isinstance(options.get("view"), StopAlertView):
+                options["view"].message = message
+            if "_streamGeneration" in data and pin_requests is not None:
+                pin_requests.confirm(data["_streamGeneration"], message.channel.id, message.id)
+            if bee_prompt is not None:
+                if prefixMode:
+                    bee_prompt_messages[str(bee_prompt)] = message  # a text command edits it, as a button press would
+                _set_bee_prompt_state(bee_prompt, "sent")
+                asyncio.get_running_loop().create_task(close_bee_prompt(message, bee_prompt, view=bee_view))
 
-                        if should_unpin:
-                            try:
-                                await pinned_msg.unpin()
-                                print(f"Unpinned old stream message: {pinned_msg.id}")
-                            except Exception as unpin_error:
-                                print(f"Error unpinning message {pinned_msg.id}: {unpin_error}")
-                except Exception as e:
-                    print(f"Error checking/unpinning old messages: {e}")
-                
-                # Now search for and pin the new message
-                messages = []
-                async for message in channel.history(limit=10):
-                    messages.append(message)
-                
-                # Search for message with the search text
-                for message in messages:
-                    found = False
-                    if message.embeds:
-                        for embed in message.embeds:
-                            title = getattr(embed, 'title', '') or ''
-                            desc = getattr(embed, 'description', '') or ''
-                            if search_text.lower() in title.lower() or search_text.lower() in desc.lower():
-                                found = True
-                                break
-                    if not found and message.content and search_text.lower() in message.content.lower():
-                        found = True
-                    
-                    if found:
-                        try:
-                            await message.pin()
-                            print(f"Successfully pinned stream message in channel {channel_id}")
-                            return
-                        except Exception as pin_error:
-                            print(f"Error pinning message {message.id}: {pin_error}")
-                            return
-                
-                print(f"Could not find message with '{search_text}' in channel {channel_id}")
-            else:
-                print(f"Could not access channel {channel_id}")
-        except Exception as e:
-            print(f"Error pinning message by search: {e}")
-            import traceback
-            traceback.print_exc()
+    async def process_pin_requests():
+        while True:
+            await asyncio.sleep(1)
+            try:
+                receipt = pin_requests.pending()
+                if receipt:
+                    await pin_stream_message(receipt)
+                    pin_requests.finish(receipt)
+            except Exception:
+                terminal.exception("Could not process the stream pin request")
+
+    def _isStreamLink(message):
+        return any((embed.title or "").endswith("] Stream Started") and
+                   (embed.description or "").startswith("Stream URL: https://") for embed in message.embeds)
+
+    async def pin_stream_message(receipt):
+        _, channel_id, message_id = receipt
+        try:
+            channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+            message = await channel.fetch_message(message_id)
+            if not _isStreamLink(message):
+                # A webhook that isn't Discord's can answer with any message's ID.
+                terminal.warn("The posted stream link was not found, so nothing was pinned")
+                return
+        except Exception:
+            terminal.exception("Could not find the stream message to pin")
+            return
+
+        # The old links no longer work. They go first because a channel at its pin limit refuses new pins.
+        try:
+            for old in await channel.pins():
+                # Leave other senders' links and newer announcements alone.
+                if old.id >= message_id or old.author.id != message.author.id:
+                    continue
+                if not _isStreamLink(old):
+                    continue
+                if pin_requests.pending() != receipt:
+                    return
+                try:
+                    await old.unpin()
+                except Exception:
+                    terminal.warn(f"Could not unpin old stream message {old.id}")
+        except Exception:
+            terminal.exception("Could not check previous stream pins")
+
+        try:
+            if pin_requests.pending() != receipt:
+                return
+            await message.pin()
+            if pin_requests.pending() != receipt:
+                await message.unpin()  # the stream stopped or restarted while Discord was pinning it
+        except Exception:
+            terminal.exception("Could not pin the stream message")
 
     def _parse_id_list(value: Optional[str]) -> List[int]:
         if not value:
@@ -1300,7 +1318,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         ("bug", "Bug Runs"),
         ("boost", "Boost"),
         ("resources", "Resources"),
-        ("vic", "Vic Hop"),
     ]
 
     SETTINGS_CATEGORIES = {
@@ -1323,6 +1340,15 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         ("auto_field_boost", "Auto Field Boost"),
     ]
 
+    # categories that are a list of on/off switches
+    TOGGLE_CATEGORIES = {
+        "quests": QUEST_SETTINGS,
+        "collectibles": COLLECTIBLE_SETTINGS,
+        "beesmas": BEESMAS_SETTINGS,
+        "mobs": MOB_SETTINGS,
+        "utility": UTILITY_TASK_SETTINGS,
+    }
+
     FIELD_SECTION_OPTIONS = [
         ("basic", "Basic"),
         ("pattern", "Pattern"),
@@ -1332,7 +1358,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     ]
 
     RETURN_OPTIONS = [
-        ("reset", "Reset"),
+        ("reset", "Reset (loses pollen)"),
         ("walk", "Walk"),
         ("rejoin", "Rejoin"),
         ("whirligig", "Whirligig"),
@@ -1456,6 +1482,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         return task_id, enabled
 
+    def _refresh_app():
+        """Make the app show a setting changed here."""
+        if updateGUI is not None:
+            updateGUI.value = 1
+
     async def _save_toggles(changes: Dict) -> bool:
         """Save all changed settings in one write, off the event loop."""
         if not changes:
@@ -1463,25 +1494,20 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         try:
             await asyncio.get_running_loop().run_in_executor(None, settingsManager.saveDictProfileSettings, changes)
             clear_settings_cache()
+            _refresh_app()
             return True
         except Exception:
             return False
 
+    def _is_category_item_on(category_key: str, key: str, settings: Dict) -> bool:
+        # utility lists task ids, the other categories list setting keys
+        if category_key == "utility":
+            return _is_task_toggle_enabled(key, settings)
+        return bool(settings.get(key, False))
+
     def _build_status_embed(category_key: str, settings: Dict, status_message: Optional[str] = None) -> discord.Embed:
         title = f"Settings: {SETTINGS_CATEGORIES.get(category_key, 'Settings')}"
         embed = discord.Embed(title=title, color=0x00ff00)
-
-        def _add_enabled_disabled(enabled_items: List[str], disabled_items: List[str]):
-            embed.add_field(
-                name="Enabled",
-                value="\n".join([f"• {item}" for item in enabled_items]) if enabled_items else "None",
-                inline=False,
-            )
-            embed.add_field(
-                name="Disabled",
-                value="\n".join([f"• {item}" for item in disabled_items]) if disabled_items else "None",
-                inline=False,
-            )
 
         if category_key == "fields":
             embed.add_field(name="Gather Slots", value="Use the Gather slot panel", inline=False)
@@ -1492,55 +1518,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             mode_name = dict(MACRO_MODE_OPTIONS).get(current_mode, current_mode)
             embed.add_field(name="Current", value=mode_name, inline=False)
 
-        elif category_key == "quests":
+        elif category_key in TOGGLE_CATEGORIES:
             enabled = []
             disabled = []
-            for key, label in QUEST_SETTINGS:
-                if settings.get(key, False):
-                    enabled.append(label)
-                else:
-                    disabled.append(label)
-            _add_enabled_disabled(enabled, disabled)
-
-        elif category_key == "collectibles":
-            enabled = []
-            disabled = []
-            for key, label in COLLECTIBLE_SETTINGS:
-                if settings.get(key, False):
-                    enabled.append(label)
-                else:
-                    disabled.append(label)
-            _add_enabled_disabled(enabled, disabled)
-
-        elif category_key == "beesmas":
-            enabled = []
-            disabled = []
-            for key, label in BEESMAS_SETTINGS:
-                if settings.get(key, False):
-                    enabled.append(label)
-                else:
-                    disabled.append(label)
-            _add_enabled_disabled(enabled, disabled)
-
-        elif category_key == "mobs":
-            enabled = []
-            disabled = []
-            for key, label in MOB_SETTINGS:
-                if settings.get(key, False):
-                    enabled.append(label)
-                else:
-                    disabled.append(label)
-            _add_enabled_disabled(enabled, disabled)
-
-        elif category_key == "utility":
-            enabled = []
-            disabled = []
-            for task_id, label in UTILITY_TASK_SETTINGS:
-                if _is_task_toggle_enabled(task_id, settings):
-                    enabled.append(label)
-                else:
-                    disabled.append(label)
-            _add_enabled_disabled(enabled, disabled)
+            for key, label in TOGGLE_CATEGORIES[category_key]:
+                (enabled if _is_category_item_on(category_key, key, settings) else disabled).append(f"• {label}")
+            embed.add_field(name="Enabled", value="\n".join(enabled) or "None", inline=False)
+            embed.add_field(name="Disabled", value="\n".join(disabled) or "None", inline=False)
 
         elif category_key == "hive_slot":
             if settings.get("always_rejoin", True):
@@ -1575,40 +1559,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             inline=False,
         )
 
-        quests_enabled = sum(1 for key, _ in QUEST_SETTINGS if settings.get(key, False))
-        embed.add_field(
-            name="Quests",
-            value=f"Enabled: {quests_enabled}/{len(QUEST_SETTINGS)}",
-            inline=False,
-        )
-
-        collectibles_enabled = sum(1 for key, _ in COLLECTIBLE_SETTINGS if settings.get(key, False))
-        embed.add_field(
-            name="Collectibles",
-            value=f"Enabled: {collectibles_enabled}/{len(COLLECTIBLE_SETTINGS)}",
-            inline=False,
-        )
-
-        beesmas_enabled = sum(1 for key, _ in BEESMAS_SETTINGS if settings.get(key, False))
-        embed.add_field(
-            name="Beesmas",
-            value=f"Enabled: {beesmas_enabled}/{len(BEESMAS_SETTINGS)}",
-            inline=False,
-        )
-
-        mobs_enabled = sum(1 for key, _ in MOB_SETTINGS if settings.get(key, False))
-        embed.add_field(
-            name="Mobs",
-            value=f"Enabled: {mobs_enabled}/{len(MOB_SETTINGS)}",
-            inline=False,
-        )
-
-        utility_enabled = sum(1 for task_id, _ in UTILITY_TASK_SETTINGS if _is_task_toggle_enabled(task_id, settings))
-        embed.add_field(
-            name="Utility",
-            value=f"Enabled: {utility_enabled}/{len(UTILITY_TASK_SETTINGS)}",
-            inline=False,
-        )
+        for category_key, items in TOGGLE_CATEGORIES.items():
+            enabled_count = sum(_is_category_item_on(category_key, key, settings) for key, _ in items)
+            embed.add_field(
+                name=SETTINGS_CATEGORIES[category_key],
+                value=f"Enabled: {enabled_count}/{len(items)}",
+                inline=False,
+            )
 
         embed.add_field(
             name="Hive Slot",
@@ -1674,10 +1631,30 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             # when a settings file can't be read, so no placeholder is left behind by a failed update.
             settingsManager.updateGatherEntrySetting(slot_index, field_name, setting_key, setting_value, extend=can_extend)
             clear_settings_cache()
+            _refresh_app()
             return True, f"Updated {setting_key} for Gather {slot_index + 1}."
         except Exception as e:
             clear_settings_cache()
             return False, f"Failed to update field setting: {str(e)}"
+
+    def _stale_slot_field_message(slot_index: int, field_name: str, slot_exists: bool) -> Optional[str]:
+        """A refusal message when the slot no longer holds the field its form was opened for, else None.
+
+        The bot's settings cache can be older than an edit made on the desktop, so the slot is read as it
+        is saved right now and the cache is dropped first so nothing later in the submit sees the old list.
+        An unsaved slot is shown as its sunflower placeholder and may still be created."""
+        clear_settings_cache()
+        try:
+            stored_fields = list(settingsManager.loadSettings().get("fields") or [])
+        except (OSError, ValueError, settingsManager.MacroProfileError):
+            return "Failed to load current field settings."
+        if slot_index < len(stored_fields):
+            if stored_fields[slot_index] == field_name:
+                return None
+            return f"Gather {slot_index + 1} is no longer {field_name.title()}. Please reopen the form."
+        if slot_exists or field_name != "sunflower":
+            return f"Gather {slot_index + 1} no longer exists. Please reopen the form."
+        return None
 
     def _parse_required_bool(value: str, field_label: str) -> Tuple[Optional[bool], Optional[str]]:
         normalized = str(value).strip().lower()
@@ -1768,7 +1745,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             slot_index=slot_index,
             section_key=section_key,
             requester_id=interaction.user.id,
-            status_message=status_message,
             dropdown_key=dropdown_key,
         )
         embed = _build_fields_slot_embed(slot_index, section_key, settings, status_message=status_message)
@@ -1814,7 +1790,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await _update_fields_message(interaction, slot_index=0, section_key="basic", status_message=status_message)
             return
         settings = get_cached_settings()
-        view = SettingsCategoryView(category_key, requester_id=interaction.user.id, status_message=status_message)
+        view = SettingsCategoryView(category_key, requester_id=interaction.user.id)
         embed = _build_status_embed(category_key, settings, status_message=status_message)
         await interaction.response.edit_message(embed=embed, view=view)
 
@@ -1833,7 +1809,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             return f"Feed Bee: {task_id.replace('feed_bee_', '').replace('_', ' ').title()}"
 
         special_names = {
-            "vic_hop": "Vic Hop",
             "blender": "Blender",
             "planters": "Planters",
             "ant_challenge": "Ant Challenge",
@@ -1848,8 +1823,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         if macro_mode == "alt":
             return False
-        if macro_mode == "vic":
-            return task_id == "vic_hop"
         if macro_mode == "field" and not task_id.startswith("gather_"):
             return False
         if macro_mode == "quest" and not task_id.startswith("quest_"):
@@ -1859,38 +1832,56 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if not settingsManager.modeRunsTask(macro_mode, task_id):
             return False
 
+        if task_id.startswith("gather_"):
+            # One priority task represents all slots for that field, unlike a slot toggle.
+            # Boost and Field mode pick their gathers from the same task list, so they need the same rule.
+            field_name = task_id[7:].replace("_", " ")
+            return any(
+                enabled and configured_field == field_name
+                for configured_field, enabled in zip(settings.get("fields", []), settings.get("fields_enabled", []))
+            )
+
         return _is_task_toggle_enabled(task_id, settings)
 
-    def _get_enabled_task_order(settings: Dict) -> List[str]:
+    def _get_enabled_task_order(settings: Dict) -> List[Tuple[str, str]]:
+        """The tasks in the order they run, each as its key in the saved order and its task ID.
+        A field with entries in more than one place is in it more than once, under different keys."""
         task_list_order = _get_task_list_order(settings)
-        enabled_tasks = [task_id for task_id in task_list_order if _is_task_enabled(task_id, settings)]
+        enabled_tasks = []
+        for key in task_list_order:
+            task_id = gather_task_id(key, settings)
+            # an entry with its own place in the order isn't part of its field's task
+            if task_id.startswith("gather_") and not gather_entries(settings, {}, queue_key=key, order=task_list_order):
+                continue
+            if _is_task_enabled(task_id, settings):
+                enabled_tasks.append((key, task_id))
 
         macro_mode = settings.get("macro_mode", "normal")
-
-        if macro_mode == "vic":
-            return ["vic_hop"]
 
         if macro_mode == "alt":
             alt_field = str(
                 settings.get("alt_mode_field")
                 or settings.get("tad_alt_default_field", "pine tree")
             ).replace(" ", "_")
-            return [f"gather_{alt_field}"]
+            return [(f"gather_{alt_field}", f"gather_{alt_field}")]
 
-        if macro_mode == "field" and not enabled_tasks:
+        if enabled_tasks:
+            return list(dict.fromkeys(enabled_tasks))
+
+        if macro_mode == "field":
             fields = settings.get("fields", [])
             fields_enabled = settings.get("fields_enabled", [])
             for i, field_name in enumerate(fields):
                 if i < len(fields_enabled) and fields_enabled[i]:
                     enabled_tasks.append(f"gather_{field_name.replace(' ', '_')}")
 
-        if macro_mode == "quest" and not enabled_tasks:
+        if macro_mode == "quest":
             for quest_key, _ in QUEST_SETTINGS:
                 if quest_key.endswith("_quest") and settings.get(quest_key, False):
                     quest_name = quest_key.replace("_quest", "")
                     enabled_tasks.append(f"quest_{quest_name}")
 
-        if macro_mode == "bug" and not enabled_tasks:
+        if macro_mode == "bug":
             for mob_key, _ in MOB_SETTINGS:
                 if settings.get(mob_key, False):
                     enabled_tasks.append(f"kill_{mob_key}")
@@ -1898,7 +1889,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 enabled_tasks.append("ant_challenge")
             if settings.get("stinger_hunt", False):
                 enabled_tasks.append("stinger_hunt")
-        return enabled_tasks
+        return [(task_id, task_id) for task_id in dict.fromkeys(enabled_tasks)]
 
     def _normalize_current_task_to_priority_task(current_task: str, settings: Dict, queue_order: List[str]) -> Optional[str]:
         if not current_task:
@@ -2004,8 +1995,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         async def callback(self, interaction: discord.Interaction):
             slot_index = int(self.values[0])
-            section_key = self.view.section_key if hasattr(self.view, "section_key") else "basic"
-            dropdown_key = self.view.dropdown_key if hasattr(self.view, "dropdown_key") else None
+            section_key = self.view.section_key
+            dropdown_key = self.view.dropdown_key
             await _update_fields_message(interaction, slot_index=slot_index, section_key=section_key, dropdown_key=dropdown_key)
 
     class FieldsSectionSelect(discord.ui.Select):
@@ -2023,7 +2014,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         async def callback(self, interaction: discord.Interaction):
             section_key = self.values[0]
-            slot_index = self.view.slot_index if hasattr(self.view, "slot_index") else 0
+            slot_index = self.view.slot_index
             dropdown_key = "shape" if section_key == "pattern" else None
             await _update_fields_message(interaction, slot_index=slot_index, section_key=section_key, dropdown_key=dropdown_key)
 
@@ -2053,7 +2044,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     current=self.current_field,
                     allow_extend=not self.slot_exists,
                 )
-            await _update_fields_message(interaction, slot_index=slot_index, section_key=self.view.section_key, status_message=message, dropdown_key=self.view.dropdown_key if hasattr(self.view, "dropdown_key") else None)
+                if success:
+                    _refresh_app()
+            await _update_fields_message(interaction, slot_index=slot_index, section_key=self.view.section_key, status_message=message, dropdown_key=self.view.dropdown_key)
 
     class FieldReturnSelect(discord.ui.Select):
         def __init__(self, current_return: str):
@@ -2065,8 +2058,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             super().__init__(placeholder="Return method", min_values=1, max_values=1, options=options)
 
         async def callback(self, interaction: discord.Interaction):
-            success, message = _save_slot_field_setting(self.view.slot_index, "return", self.values[0])
-            await _update_fields_message(interaction, slot_index=self.view.slot_index, section_key=self.view.section_key, status_message=(message if success else "Failed to update return method."), dropdown_key=self.view.dropdown_key if hasattr(self.view, "dropdown_key") else None)
+            success, message = _save_slot_field_setting(self.view.slot_index, "return", self.values[0], expected_field=self.view.field_name)
+            await _update_fields_message(interaction, slot_index=self.view.slot_index, section_key=self.view.section_key, status_message=(message if success else "Failed to update return method."), dropdown_key=self.view.dropdown_key)
 
     class FieldStartLocationSelect(discord.ui.Select):
         def __init__(self, current_location: str):
@@ -2078,8 +2071,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             super().__init__(placeholder="Start location", min_values=1, max_values=1, options=options)
 
         async def callback(self, interaction: discord.Interaction):
-            success, message = _save_slot_field_setting(self.view.slot_index, "start_location", self.values[0])
-            await _update_fields_message(interaction, slot_index=self.view.slot_index, section_key=self.view.section_key, status_message=(message if success else "Failed to update start location."), dropdown_key=self.view.dropdown_key if hasattr(self.view, "dropdown_key") else None)
+            success, message = _save_slot_field_setting(self.view.slot_index, "start_location", self.values[0], expected_field=self.view.field_name)
+            await _update_fields_message(interaction, slot_index=self.view.slot_index, section_key=self.view.section_key, status_message=(message if success else "Failed to update start location."), dropdown_key=self.view.dropdown_key)
 
     class FieldDistanceSelect(discord.ui.Select):
         def __init__(self, current_distance):
@@ -2091,8 +2084,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             super().__init__(placeholder="Start distance", min_values=1, max_values=1, options=options)
 
         async def callback(self, interaction: discord.Interaction):
-            success, message = _save_slot_field_setting(self.view.slot_index, "distance", int(self.values[0]))
-            await _update_fields_message(interaction, slot_index=self.view.slot_index, section_key=self.view.section_key, status_message=(message if success else "Failed to update start distance."), dropdown_key=self.view.dropdown_key if hasattr(self.view, "dropdown_key") else None)
+            success, message = _save_slot_field_setting(self.view.slot_index, "distance", int(self.values[0]), expected_field=self.view.field_name)
+            await _update_fields_message(interaction, slot_index=self.view.slot_index, section_key=self.view.section_key, status_message=(message if success else "Failed to update start distance."), dropdown_key=self.view.dropdown_key)
 
     class RefreshFieldsButton(discord.ui.Button):
         def __init__(self, slot_index: int, section_key: str):
@@ -2175,6 +2168,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     allow_extend=not self.slot_exists,
                 )
                 clear_settings_cache()
+                _refresh_app()
             except (OSError, ValueError, settingsManager.MacroProfileError):
                 clear_settings_cache()
                 save_failed = True
@@ -2204,10 +2198,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             )
 
     class PatternFlagsModal(discord.ui.Modal, title="Edit Pattern Flags"):
-        def __init__(self, slot_index: int, section_key: str, field_data: Dict, source_channel_id: Optional[int] = None, source_message_id: Optional[int] = None):
+        def __init__(self, slot_index: int, section_key: str, field_data: Dict, field_name: str, slot_exists: bool, source_channel_id: Optional[int] = None, source_message_id: Optional[int] = None):
             super().__init__()
             self.slot_index = slot_index
             self.section_key = section_key
+            self.field_name = field_name
+            self.slot_exists = slot_exists
             self.source_channel_id = source_channel_id
             self.source_message_id = source_message_id
             self.invert_lr_input = discord.ui.TextInput(label="Invert L/R (true/false)", default=str(bool(field_data.get("invert_lr", False))), required=True, max_length=8)
@@ -2223,15 +2219,16 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message("\n".join(validation_errors), ephemeral=True)
                 return
 
-            failures = []
-            success, _ = _save_slot_field_setting(self.slot_index, "invert_lr", bool(invert_lr_value))
-            if not success:
-                failures.append("invert_lr")
-            success, _ = _save_slot_field_setting(self.slot_index, "invert_fb", bool(invert_fb_value))
-            if not success:
-                failures.append("invert_fb")
+            stale_message = _stale_slot_field_message(self.slot_index, self.field_name, self.slot_exists)
+            if stale_message:
+                await interaction.response.send_message(stale_message, ephemeral=True)
+                return
 
-            status_message = "Updated pattern flags." if not failures else "Some pattern flags failed to update."
+            results = [
+                _save_slot_field_setting(self.slot_index, "invert_lr", bool(invert_lr_value), expected_field=self.field_name),
+                _save_slot_field_setting(self.slot_index, "invert_fb", bool(invert_fb_value), expected_field=self.field_name),
+            ]
+            status_message = "Updated pattern flags." if all(success for success, _ in results) else "Some pattern flags failed to update."
             await _update_fields_message(
                 interaction,
                 slot_index=self.slot_index,
@@ -2243,10 +2240,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             )
 
     class UntilFieldModal(discord.ui.Modal, title="Edit Gather Until Settings"):
-        def __init__(self, slot_index: int, section_key: str, field_data: Dict, source_channel_id: Optional[int] = None, source_message_id: Optional[int] = None):
+        def __init__(self, slot_index: int, section_key: str, field_data: Dict, field_name: str, slot_exists: bool, source_channel_id: Optional[int] = None, source_message_id: Optional[int] = None):
             super().__init__()
             self.slot_index = slot_index
             self.section_key = section_key
+            self.field_name = field_name
+            self.slot_exists = slot_exists
             self.source_channel_id = source_channel_id
             self.source_message_id = source_message_id
             self.mins_input = discord.ui.TextInput(label="Mins", default=str(field_data.get("mins", 8)), required=True, max_length=4)
@@ -2265,22 +2264,19 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message("\n".join(validation_errors), ephemeral=True)
                 return
 
-            failures = []
             # The GUI stores mins as a float; keep fractional values instead of truncating them.
             mins_setting = int(mins_value) if mins_value.is_integer() else mins_value
-            success, _ = _save_slot_field_setting(self.slot_index, "mins", mins_setting)
-            if not success:
-                failures.append("mins")
+            stale_message = _stale_slot_field_message(self.slot_index, self.field_name, self.slot_exists)
+            if stale_message:
+                await interaction.response.send_message(stale_message, ephemeral=True)
+                return
 
-            success, _ = _save_slot_field_setting(self.slot_index, "backpack", int(backpack_value))
-            if not success:
-                failures.append("backpack")
-
-            success, _ = _save_slot_field_setting(self.slot_index, "use_whirlwig_fallback", bool(whirl_fallback_value))
-            if not success:
-                failures.append("use_whirlwig_fallback")
-
-            status_message = "Updated gather-until settings." if not failures else "Some gather-until settings failed to update."
+            results = [
+                _save_slot_field_setting(self.slot_index, "mins", mins_setting, expected_field=self.field_name),
+                _save_slot_field_setting(self.slot_index, "backpack", int(backpack_value), expected_field=self.field_name),
+                _save_slot_field_setting(self.slot_index, "use_whirlwig_fallback", bool(whirl_fallback_value), expected_field=self.field_name),
+            ]
+            status_message = "Updated gather-until settings." if all(success for success, _ in results) else "Some gather-until settings failed to update."
             await _update_fields_message(
                 interaction,
                 slot_index=self.slot_index,
@@ -2291,10 +2287,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             )
 
     class GooFieldModal(discord.ui.Modal, title="Edit Goo Settings"):
-        def __init__(self, slot_index: int, section_key: str, field_data: Dict, source_channel_id: Optional[int] = None, source_message_id: Optional[int] = None):
+        def __init__(self, slot_index: int, section_key: str, field_data: Dict, field_name: str, slot_exists: bool, source_channel_id: Optional[int] = None, source_message_id: Optional[int] = None):
             super().__init__()
             self.slot_index = slot_index
             self.section_key = section_key
+            self.field_name = field_name
+            self.slot_exists = slot_exists
             self.source_channel_id = source_channel_id
             self.source_message_id = source_message_id
             self.goo_input = discord.ui.TextInput(label="Use Goo (true/false)", default=str(bool(field_data.get("goo", False))), required=True, max_length=8)
@@ -2311,14 +2309,16 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message("\n".join(validation_errors), ephemeral=True)
                 return
 
-            failures = []
-            success, _ = _save_slot_field_setting(self.slot_index, "goo", bool(goo_value))
-            if not success:
-                failures.append("goo")
-            success, _ = _save_slot_field_setting(self.slot_index, "goo_interval", int(interval_value))
-            if not success:
-                failures.append("goo_interval")
-            status_message = "Updated goo settings." if not failures else "Some goo settings failed to update."
+            stale_message = _stale_slot_field_message(self.slot_index, self.field_name, self.slot_exists)
+            if stale_message:
+                await interaction.response.send_message(stale_message, ephemeral=True)
+                return
+
+            results = [
+                _save_slot_field_setting(self.slot_index, "goo", bool(goo_value), expected_field=self.field_name),
+                _save_slot_field_setting(self.slot_index, "goo_interval", int(interval_value), expected_field=self.field_name),
+            ]
+            status_message = "Updated goo settings." if all(success for success, _ in results) else "Some goo settings failed to update."
             await _update_fields_message(
                 interaction,
                 slot_index=self.slot_index,
@@ -2390,7 +2390,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             save_key = "shape" if self.setting_key == "shape_more" else self.setting_key
             if save_key in {"width", "turn_times"}:
                 save_value = int(raw_value)
-            success, message = _save_slot_field_setting(self.view.slot_index, save_key, save_value)
+            success, message = _save_slot_field_setting(self.view.slot_index, save_key, save_value, expected_field=self.view.field_name)
             await _update_fields_message(
                 interaction,
                 slot_index=self.view.slot_index,
@@ -2425,80 +2425,42 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 )
             )
 
-    class EditPatternFormButton(discord.ui.Button):
-        def __init__(self, slot_index: int, section_key: str):
+    class EditFormButton(discord.ui.Button):
+        def __init__(self, label: str, modal_class, slot_index: int, section_key: str):
+            self.modal_class = modal_class
             self.slot_index = slot_index
             self.section_key = section_key
-            super().__init__(label="Edit Pattern Form", style=discord.ButtonStyle.primary)
+            super().__init__(label=label, style=discord.ButtonStyle.primary)
 
         async def callback(self, interaction: discord.Interaction):
             settings = get_cached_settings()
             fields, _ = _get_field_slots(settings)
             field_name = fields[self.slot_index]
             field_data = _load_slot_field_data(self.slot_index, field_name)
+            slot_exists = self.slot_index < len(settings.get("fields") or [])
             await interaction.response.send_modal(
-                PatternFlagsModal(
+                self.modal_class(
                     self.slot_index,
                     self.section_key,
                     field_data,
-                    source_channel_id=interaction.channel_id,
-                    source_message_id=(interaction.message.id if interaction.message else None),
-                )
-            )
-
-    class EditUntilFormButton(discord.ui.Button):
-        def __init__(self, slot_index: int, section_key: str):
-            self.slot_index = slot_index
-            self.section_key = section_key
-            super().__init__(label="Edit Until Form", style=discord.ButtonStyle.primary)
-
-        async def callback(self, interaction: discord.Interaction):
-            settings = get_cached_settings()
-            fields, _ = _get_field_slots(settings)
-            field_name = fields[self.slot_index]
-            field_data = _load_slot_field_data(self.slot_index, field_name)
-            await interaction.response.send_modal(
-                UntilFieldModal(
-                    self.slot_index,
-                    self.section_key,
-                    field_data,
-                    source_channel_id=interaction.channel_id,
-                    source_message_id=(interaction.message.id if interaction.message else None),
-                )
-            )
-
-    class EditGooFormButton(discord.ui.Button):
-        def __init__(self, slot_index: int, section_key: str):
-            self.slot_index = slot_index
-            self.section_key = section_key
-            super().__init__(label="Edit Goo Form", style=discord.ButtonStyle.primary)
-
-        async def callback(self, interaction: discord.Interaction):
-            settings = get_cached_settings()
-            fields, _ = _get_field_slots(settings)
-            field_name = fields[self.slot_index]
-            field_data = _load_slot_field_data(self.slot_index, field_name)
-            await interaction.response.send_modal(
-                GooFieldModal(
-                    self.slot_index,
-                    self.section_key,
-                    field_data,
+                    field_name,
+                    slot_exists,
                     source_channel_id=interaction.channel_id,
                     source_message_id=(interaction.message.id if interaction.message else None),
                 )
             )
 
     class FieldsPanelView(SettingsBaseView):
-        def __init__(self, slot_index: int, section_key: str, requester_id: Optional[int], status_message: Optional[str] = None, dropdown_key: Optional[str] = None):
+        def __init__(self, slot_index: int, section_key: str, requester_id: Optional[int], dropdown_key: Optional[str] = None):
             super().__init__(requester_id=requester_id)
             self.slot_index = slot_index
             self.section_key = section_key
-            self.status_message = status_message
             self.dropdown_key = dropdown_key
 
             settings = get_cached_settings()
             fields, _ = _get_field_slots(settings)
             field_name = fields[slot_index]
+            self.field_name = field_name  # what the panel shows; a save is refused if the slot has moved on
             field_data = _load_slot_field_data(slot_index, field_name)
 
             self.add_item(FieldsSlotSelect(current_slot=slot_index))
@@ -2511,12 +2473,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 current_pattern_key = dropdown_key or "shape"
                 self.add_item(PatternDropdownSettingSelect(current_key=current_pattern_key))
                 self.add_item(PatternDropdownValueSelect(setting_key=current_pattern_key, field_data=field_data))
-                self.add_item(EditPatternFormButton(slot_index=slot_index, section_key=section_key))
+                self.add_item(EditFormButton("Edit Pattern Form", PatternFlagsModal, slot_index, section_key))
             elif section_key == "until":
                 self.add_item(FieldReturnSelect(current_return=str(field_data.get("return", "walk"))))
-                self.add_item(EditUntilFormButton(slot_index=slot_index, section_key=section_key))
+                self.add_item(EditFormButton("Edit Until Form", UntilFieldModal, slot_index, section_key))
             elif section_key == "goo":
-                self.add_item(EditGooFormButton(slot_index=slot_index, section_key=section_key))
+                self.add_item(EditFormButton("Edit Goo Form", GooFieldModal, slot_index, section_key))
             elif section_key == "start":
                 self.add_item(FieldStartLocationSelect(current_location=str(field_data.get("start_location", "center"))))
                 self.add_item(FieldDistanceSelect(current_distance=field_data.get("distance", 1)))
@@ -2535,12 +2497,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         async def callback(self, interaction: discord.Interaction):
             mode = self.values[0]
             success, message = update_setting("macro_mode", mode)
-            if success:
-                try:
-                    import eel
-                    eel.updateMacroMode()
-                except Exception:
-                    pass
+            if success and updateGUI is not None:
+                updateGUI.value = 1
             status_message = message if success else "Failed to update macro mode."
             await _update_category_message(interaction, "macro_mode", status_message=status_message)
 
@@ -2564,8 +2522,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             changes = {key: key in selected for key, _ in self.setting_items if bool(settings.get(key, False)) != (key in selected)}
             ok = await _save_toggles(changes)
             status_message = "Updated settings." if ok else "Failed to update settings."
-            category_key = self.view.category_key if hasattr(self.view, "category_key") else "settings"
-            await _update_category_message(interaction, category_key, status_message=status_message)
+            await _update_category_message(interaction, self.view.category_key, status_message=status_message)
 
     class UtilityToggleSelect(discord.ui.Select):
         def __init__(self, settings: Dict):
@@ -2594,38 +2551,22 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             status_message = "Updated utility settings." if ok else "Failed to update utility settings."
             await _update_category_message(interaction, "utility", status_message=status_message)
 
-    class HiveSlotSelect(discord.ui.Select):
-        def __init__(self, settings: Dict):
-            current = settings.get("preferred_hive_slot", 1)
+    class HiveSelect(discord.ui.Select):
+        def __init__(self, settings: Dict, setting_key: str, placeholder: str, failure_message: str):
+            self.setting_key = setting_key
+            self.failure_message = failure_message
+            current = settings.get(setting_key, 1)
             options = []
             for slot in range(1, 7):
                 options.append(discord.SelectOption(label=str(slot), value=str(slot), default=(slot == current)))
-            super().__init__(placeholder="Select preferred hive slot", min_values=1, max_values=1, options=options)
+            super().__init__(placeholder=placeholder, min_values=1, max_values=1, options=options)
 
         async def callback(self, interaction: discord.Interaction):
             slot = int(self.values[0])
-            # hive_number is the slot the macro has claimed; this picks the one it should claim
-            success, message = update_setting("preferred_hive_slot", slot)
+            success, message = update_setting(self.setting_key, slot)
             if success and updateGUI is not None:
                 updateGUI.value = 1
-            status_message = message if success else "Failed to update hive slot."
-            await _update_category_message(interaction, "hive_slot", status_message=status_message)
-
-    class HiveNumberSelect(discord.ui.Select):
-        def __init__(self, settings: Dict):
-            current = settings.get("hive_number", 1)
-            options = []
-            for slot in range(1, 7):
-                options.append(discord.SelectOption(label=str(slot), value=str(slot), default=(slot == current)))
-            super().__init__(placeholder="Select the hive slot you own", min_values=1, max_values=1, options=options)
-
-        async def callback(self, interaction: discord.Interaction):
-            slot = int(self.values[0])
-            # With Always Rejoin off the macro never claims a hive, so this is the slot it walks from
-            success, message = update_setting("hive_number", slot)
-            if success and updateGUI is not None:
-                updateGUI.value = 1
-            status_message = message if success else "Failed to update the hive slot."
+            status_message = message if success else self.failure_message
             await _update_category_message(interaction, "hive_slot", status_message=status_message)
 
     class SettingsHomeView(SettingsBaseView):
@@ -2634,10 +2575,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             self.add_item(CategorySelect())
 
     class SettingsCategoryView(SettingsBaseView):
-        def __init__(self, category_key: str, requester_id: Optional[int], status_message: Optional[str] = None):
+        def __init__(self, category_key: str, requester_id: Optional[int]):
             super().__init__(requester_id=requester_id)
             self.category_key = category_key
-            self.status_message = status_message
             settings = get_cached_settings()
 
             if category_key == "fields":
@@ -2657,9 +2597,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             elif category_key == "hive_slot":
                 # With Always Rejoin off the macro never claims a hive at startup, so set the owned slot instead of a preferred one
                 if settings.get("always_rejoin", True):
-                    self.add_item(HiveSlotSelect(settings))
+                    # hive_number is the slot the macro has claimed; this picks the one it should claim
+                    self.add_item(HiveSelect(settings, "preferred_hive_slot", "Select preferred hive slot", "Failed to update hive slot."))
                 else:
-                    self.add_item(HiveNumberSelect(settings))
+                    # this is the slot the macro walks from
+                    self.add_item(HiveSelect(settings, "hive_number", "Select the hive slot you own", "Failed to update the hive slot."))
 
             self.add_item(RefreshButton(category_key))
             self.add_item(BackButton())
@@ -2687,19 +2629,150 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             imageBinary.seek(0)
             await interaction.followup.send(file = discord.File(fp=imageBinary, filename="screenshot.jpg"))
 
+    @bot.tree.command(name="players", description="Send a picture of the player list in your server")
+    @requires_discord_permission("observation")
+    async def players(interaction: discord.Interaction):
+        """Running macro: queue it, the macro posts it at a safe point. Stopped or paused: capture here."""
+        busy = "Macro is starting, stopping or reconnecting. Try again in a moment."
+        if run.value not in (2, 3, 6):
+            await interaction.response.send_message(busy)
+            return
+        await interaction.response.defer()
+        try:
+            from modules.misc import appManager
+            loop = asyncio.get_running_loop()
+            if not await loop.run_in_executor(None, appManager.isAppOpen, "roblox"):
+                await interaction.followup.send("❌ Roblox isn't open, so there is no player list to show.")
+                return
+            state = run.value  # it can change while the two calls above wait
+            if state not in (2, 3, 6):
+                await interaction.followup.send(busy)
+                return
+            if state == 2:
+                player_list_queue.put(interaction.channel_id)
+                await interaction.followup.send("The macro will post the player list here once it is between tasks or gather patterns. This can take a few minutes.")
+                return
+            status = "stopped" if state == 3 else "paused"
+            def toolRunning():
+                return bool(getattr(remote_state, "toolRunning", False))
+            if toolRunning():
+                await interaction.followup.send("❌ A tool is running, and opening Roblox's menu would send its clicks there. Try again once the tool has stopped.")
+                return
+            from modules.screen import virtual_display
+            # Only the macro process knows when its keys may go to the virtual display
+            if virtual_display.active():
+                await interaction.followup.send(f"❌ Macro is {status}. With the virtual display on, the player list can only be sent while the macro is running.")
+                return
+            from modules.submacros.player_list import capturePlayerList
+            message, images = await loop.run_in_executor(None, capturePlayerList, lambda: run.value == state and not toolRunning())
+            if not images:
+                await interaction.followup.send(f"❌ Macro was {status}. {message}")
+                return
+            files = []
+            for number, image in enumerate(images, 1):
+                imageBinary = io.BytesIO()
+                await loop.run_in_executor(None, lambda: image.convert("RGB").save(imageBinary, "JPEG", quality=90))
+                imageBinary.seek(0)
+                files.append(discord.File(fp=imageBinary, filename=f"players{number}.jpg"))
+            await interaction.followup.send(f"Macro is {status}. {message}", files=files)
+        except Exception as e:
+            await interaction.followup.send(f"❌ Error getting the player list: {str(e)}")
+
+    async def start_macro(interaction, reply):
+        """/start's work, which the Start again button under a stop alert does as well. `reply` sends its first answer."""
+        if run.value != 3:
+            await reply("Macro is not fully stopped yet")
+            return
+        if bee_command is not None and bee_command.value.startswith("stopping:"):
+            await reply(
+                "The macro did not start: Auto Gifted Basic Bee is still stopping. Try again in a moment."
+            )
+            return
+        prompt_id = open_bee_prompt_id()
+        if prompt_id is not None:
+            how = f"{legacyCommands.PREFIX}bee keep {prompt_id} or {legacyCommands.PREFIX}bee reroll {prompt_id}" if prefixMode else "Keep the bee or Reroll"
+            await reply(
+                f"The macro did not start: Auto Gifted Basic Bee is waiting for an answer in Discord ({how})."
+            )
+            return
+        requestedAt = time.time()
+        run.value = 1
+        await reply("Starting Macro")
+        # The app takes the request on its next pass and can still refuse it, so the reply
+        # follows the outcome rather than leaving "Starting Macro" as the last word.
+        deadline = time.monotonic() + START_OUTCOME_SECONDS
+        while True:
+            if run.value == 2:
+                outcome = "The macro is running."
+                break
+            if run.value == 3:
+                # Only a reason recorded since this request explains this refusal
+                outcome = "The macro did not start: " + (last_stop(remote_state, requestedAt)[0] or "Stopped")[:REASON_FIELD_LIMIT]
+                break
+            if time.monotonic() >= deadline:
+                outcome = f"The macro is still starting. Check what it is waiting for with {legacyCommands.PREFIX if prefixMode else '/'}status."
+                break
+            await asyncio.sleep(START_OUTCOME_POLL)
+        if prefixMode:
+            # A prefix command's reply is an ordinary message it cannot edit
+            await interaction.followup.send(outcome)
+        else:
+            await interaction.edit_original_response(embed=_build_response_embed(outcome))
+
+    class StopAlertButton(discord.ui.Button):
+        def __init__(self, action, label, style):
+            super().__init__(label=label, style=style)
+            self.action = action
+
+        async def callback(self, interaction: discord.Interaction):
+            if self.view.answered:
+                await interaction.response.send_message("The buttons under this alert were already used.", ephemeral=True)
+                return
+            if not _user_can_use_permission_category(interaction, "macro_control"):
+                await _send_permission_denied(interaction, "macro_control")
+                return
+            # before the first await, so a second press arriving meanwhile is refused above
+            self.view.answered = True
+            if self.action == "start":
+                await start_macro(interaction, lambda text: interaction.response.edit_message(content=text, view=None))
+            else:
+                await interaction.response.edit_message(view=None)
+
+    class StopAlertView(discord.ui.View):
+        def __init__(self):
+            super().__init__(timeout=STOP_ALERT_BUTTON_SECONDS)
+            self.answered = False
+            self.message = None  # the posted alert, set once it is sent
+            self.add_item(StopAlertButton("start", "Start again", discord.ButtonStyle.success))
+            self.add_item(StopAlertButton("dismiss", "Dismiss", discord.ButtonStyle.secondary))
+
+        async def on_timeout(self):
+            if self.message is None:
+                return
+            try:
+                await self.message.edit(view=None)
+            except discord.HTTPException as e:  # the alert was deleted, or Discord refused the edit
+                terminal.warn(f"Could not take the buttons off an old stop alert: {e}")
+
     @bot.tree.command(name = "start", description = "Start")
     @requires_discord_permission("macro_control")
     async def start(interaction: discord.Interaction):
-        if run.value != 3:
-            await interaction.response.send_message("Macro is not fully stopped yet")
-            return 
-        run.value = 1
-        await interaction.response.send_message("Starting Macro")
+        await start_macro(interaction, interaction.response.send_message)
 
     @bot.tree.command(name = "stop", description = "Stop the macro")
     @requires_discord_permission("macro_control")
     async def stop(interaction: discord.Interaction):
         if run.value == 3:
+            # A refused start leaves a requested hop for the next one, and it lives in the app process
+            # where every other Stop clears it. The app loop owns it, so ask it to do the same.
+            standby_command_queue.put({"action": "cancel_hops"})
+            # Marking the question itself stops only the bee tool, and no later answer is accepted.
+            prompt_id = open_bee_prompt_id()
+            if prompt_id is not None and bee_command.move(prompt_id, ("waiting", "sent"), "stopping"):
+                await interaction.response.send_message(
+                    "Macro is already stopped. Stopping Auto Gifted Basic Bee and keeping the bee."
+                )
+                return
             await interaction.response.send_message("Macro is already stopped")
             return
         run.value = 0
@@ -2709,10 +2782,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @app_commands.describe(duration="Optional: 30m, 2h, 1h 30m; omit to run until disabled")
     @requires_discord_permission("macro_control")
     async def standby(interaction: discord.Interaction, duration: Optional[str] = None):
-        if standby_command_queue is None or standby_state is None:
-            await interaction.response.send_message("Standby is unavailable in this version of the macro.", ephemeral=True)
-            return
-
         if bool(getattr(standby_state, "active", False)):
             standby_command_queue.put({"action": "disable"})
             await interaction.response.send_message("Disabling Macro Standby. The macro will remain stopped.")
@@ -2771,9 +2840,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @bot.tree.command(name="skipserver", description="Skip the private server currently being joined")
     @requires_discord_permission("macro_control")
     async def skip_server(interaction: discord.Interaction):
-        if skipServer is None:
-            await interaction.response.send_message("Server skipping is unavailable.", ephemeral=True)
-            return
         if skipServer.value != -1:
             await interaction.response.send_message("The macro is not currently attempting to join a private server.")
             return
@@ -2817,10 +2883,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def show_logs(interaction: discord.Interaction, count: int = 10):
         """Show recent actions from the macro log (limit by `count`)"""
         try:
-            if recentLogs is None:
-                await interaction.response.send_message("📝 No recent macro logs available.")
-                return
-
             embed = discord.Embed(title="📋 Recent Macro Actions", color=0x00ff00)
 
             # Validate and clamp requested count
@@ -2888,6 +2950,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         embed.add_field(name="Current Task", value=current_task.replace('_', ' ').title(), inline=True)
         if until:
             embed.add_field(name="Standby", value=until, inline=True)
+        reason, stoppedAt = last_stop(remote_state)
+        if reason:
+            # Discord shows <t:...:R> as "5 minutes ago" in the reader's time zone
+            embed.add_field(name="Last stop", value=f"{reason[:REASON_FIELD_LIMIT]}\n<t:{int(stoppedAt)}:R>", inline=False)
+        else:
+            embed.add_field(name="Last stop", value="Nothing recorded yet", inline=False)
+        embed.add_field(name="Waiting for", value=waiting_for(remote_state, run.value) or "Nothing", inline=False)
         
         await interaction.response.send_message(embed=embed)
 
@@ -2896,31 +2965,26 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def tasklist(interaction: discord.Interaction):
         try:
             settings = get_cached_settings()
-            queue_order = _get_task_list_order(settings)
-            enabled_tasks = _get_enabled_task_order(settings)
+            queue_order = [gather_task_id(key, settings) for key in _get_task_list_order(settings)]
+            enabled_tasks = [task_id for _, task_id in _get_enabled_task_order(settings)]
 
             current_task_raw = status.value if hasattr(status, 'value') and status.value else ""
             current_task_id = _normalize_current_task_to_priority_task(current_task_raw, settings, queue_order)
 
-            next_task_id = None
-            if enabled_tasks:
-                if current_task_id in enabled_tasks:
-                    current_index = enabled_tasks.index(current_task_id)
-                    next_task_id = enabled_tasks[(current_index + 1) % len(enabled_tasks)]
-                elif str(current_task_raw).strip().lower() in ("", "none"):
-                    # Phase statuses (travelling/converting/rejoining/waiting) have no next task.
-                    next_task_id = enabled_tasks[0]
+            upcoming = [] # where the next task is in the list
+            if current_task_id in enabled_tasks:
+                # The status doesn't say which of a field's entries is running, so if different
+                # tasks follow them, the next one isn't known.
+                following = [(i + 1) % len(enabled_tasks) for i, task_id in enumerate(enabled_tasks) if task_id == current_task_id]
+                if len({enabled_tasks[i] for i in following}) == 1:
+                    upcoming = following
+            elif enabled_tasks and str(current_task_raw).strip().lower() in ("", "none"):
+                # Phase statuses (travelling/converting/rejoining/waiting) have no next task.
+                upcoming = [0]
+            next_task_id = enabled_tasks[upcoming[0]] if upcoming else None
 
-            mode_label = {
-                "normal": "Normal",
-                "alt": "Alt",
-                "quest": "Quests",
-                "field": "Field",
-                "bug": "Bug Runs",
-                "boost": "Boost",
-                "resources": "Resources",
-                "vic": "Vic Hop",
-            }.get(settings.get("macro_mode", "normal"), settings.get("macro_mode", "normal"))
+            macro_mode = settings.get("macro_mode", "normal")
+            mode_label = dict(MACRO_MODE_OPTIONS).get(macro_mode, macro_mode)
 
             if not enabled_tasks:
                 embed = discord.Embed(
@@ -2935,13 +2999,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
             task_lines = []
             for i, task_id in enumerate(enabled_tasks, start=1):
-                marker = "•"
-                if task_id == current_task_id and task_id == next_task_id:
-                    marker = "🟢⏭️"
-                elif task_id == current_task_id:
-                    marker = "🟢"
-                elif task_id == next_task_id:
-                    marker = "⏭️"
+                marker = ("🟢" if task_id == current_task_id else "") + ("⏭️" if i - 1 in upcoming else "") or "•"
                 task_lines.append(f"{marker} {i}. {_format_task_name(task_id)}")
 
             embed = discord.Embed(
@@ -2952,14 +3010,56 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             embed.add_field(name="Macro Mode", value=mode_label, inline=True)
             embed.add_field(name="Enabled Tasks", value=str(len(enabled_tasks)), inline=True)
             embed.add_field(name="Current", value=_format_task_name(current_task_id) if current_task_id else (current_task_raw.replace('_', ' ').title() or "None"), inline=False)
-            embed.add_field(name="Next", value=_format_task_name(next_task_id) if next_task_id else "None", inline=False)
+            embed.add_field(name="Next", value=_format_task_name(next_task_id) if next_task_id else "Unknown" if current_task_id in enabled_tasks else "None", inline=False)
             embed.set_footer(text="Legend: 🟢 current task, ⏭️ next task")
 
             await interaction.response.send_message(embed=embed)
         except Exception as e:
             await interaction.response.send_message(f"❌ Error retrieving task list: {str(e)}")
 
-    @bot.tree.command(name="nectar", description="Show current nectar percentages (current + estimated)")
+    async def movable_task_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
+        """Auto-complete function for the tasks /tasklist shows"""
+        tasks = _get_enabled_task_order(get_cached_settings())
+        ids = [task_id for _, task_id in tasks]
+        # a field with entries in more than one place is told apart by its number in /tasklist
+        names = [(key, _format_task_name(task_id) + (f" (number {i})" if ids.count(task_id) > 1 else ""))
+                 for i, (key, task_id) in enumerate(tasks, start=1)]
+        return [app_commands.Choice(name=name, value=key) for key, name in names if current.lower() in name.lower()][:25]
+
+    @bot.tree.command(name="movetask", description="Move an enabled task to another place in the task list")
+    @requires_discord_permission("configuration")
+    @app_commands.describe(task="Task to move, such as kill_ladybug", position="Its new number in /tasklist")
+    @app_commands.autocomplete(task=movable_task_autocomplete)
+    async def move_task(interaction: discord.Interaction, task: str, position: int):
+        """Move an enabled task to another place in the task list"""
+        clear_settings_cache()
+        settings = get_cached_settings()
+        order = list(settings.get("task_priority_order", []) or [])
+        tasks = {key: task_id for key, task_id in _get_enabled_task_order(settings) if key in order}
+        shown = list(tasks)
+        wanted = task.strip().lower().replace(": ", "_").replace(" ", "_")
+        if wanted not in tasks:
+            # a field's name means its first entry when none is left under the field itself
+            wanted = next((key for key, task_id in tasks.items() if task_id == wanted), None)
+        if wanted is None:
+            await interaction.response.send_message("❌ That task is not in the task list. The tasklist command shows the enabled tasks.")
+            return
+        if not 1 <= position <= len(shown):
+            await interaction.response.send_message(f"❌ Position must be from 1 to {len(shown)}.")
+            return
+        # Tasks that are off keep their places: only the slots of the enabled ones are filled again.
+        slots = [i for i, key in enumerate(order) if key in tasks and key not in order[:i]]
+        shown.remove(wanted)
+        shown.insert(position - 1, wanted)
+        for slot, key in zip(slots, shown):
+            order[slot] = key
+        success, _ = update_setting("task_priority_order", order)
+        if success:
+            _refresh_app()
+        await interaction.response.send_message(
+            f"✅ Moved {_format_task_name(tasks[wanted])} to number {position}" if success else "❌ Could not save the task order.")
+
+    @bot.tree.command(name="nectar", description="Show current nectar percentages")
     @requires_discord_permission("observation")
     async def show_nectar(interaction: discord.Interaction):
         await interaction.response.defer()
@@ -2968,6 +3068,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         def read_nectar():
             from modules.screen.robloxWindow import RobloxWindowBounds
             from modules.reports.buffs import BuffDetector
+            from modules.macro.planter_plan import readNectar
             from modules.screen.screenshot import screenshotRobloxWindow
             from PIL import ImageDraw, ImageFont
             import modules.macro as macroModule
@@ -2978,13 +3079,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             except Exception:
                 pass  # the window may not be found; read with the default bounds
             bd = BuffDetector(robloxWindow)
-            nectar_names = getattr(macroModule, 'nectarNames', ["comforting","refreshing","satisfying","motivating","invigorating"])
-            values = {}
-            for n in nectar_names:
-                try:
-                    values[n] = round(float(bd.getNectar(n)), 1)
-                except Exception:
-                    values[n] = 0.0
+            nectar_names = macroModule.nectarNames
+            try:
+                levels = readNectar(bd)
+            except Exception:
+                levels = {}
+            values = {n: round(levels.get(n, 0.0), 1) for n in nectar_names}
 
             png = None
             try:
@@ -3004,9 +3104,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                         line_h = font.getsize("Tg")[1] + 4
                         box_w = max(font.getsize(l)[0] for l in lines) + padding*2
                     box_h = line_h * len(lines) + padding*2
-                    draw.rectangle([(10,10),(10+box_w,10+box_h)], fill=(0,0,0,180))
+                    left = img.width - box_w - 10  # the right side, clear of the buff bar
+                    draw.rectangle([(left,10),(left+box_w,10+box_h)], fill=(0,0,0,180))
                     for idx, l in enumerate(lines):
-                        draw.text((10+padding, 10+padding + idx*line_h), l, font=font, fill=(255,255,255))
+                        draw.text((left+padding, 10+padding + idx*line_h), l, font=font, fill=(255,255,255))
                 except Exception:
                     pass  # send the screenshot without the overlay
                 with io.BytesIO() as imageBinary:
@@ -3085,6 +3186,148 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             self.add_item(SsaReviewButton("approve", "Approve", discord.ButtonStyle.success))
             self.add_item(SsaReviewButton("deny", "Deny", discord.ButtonStyle.danger))
 
+    def _set_bee_prompt_state(prompt_id, state):
+        """Tell the Auto Gifted Basic Bee tool how its question stands, unless it has stopped waiting."""
+        if bee_command is not None:
+            bee_command.move(prompt_id, ("waiting", "sent"), state)
+
+    bee_prompt_messages = {}  # prefix mode: each posted question by number, as the shared value spells it
+    bee_prompt_resolved = {}  # both modes: accepted answer per prompt id until close_bee_prompt finishes
+
+    def answer_bee_prompt(prompt_id, action):
+        """Pass a Keep the bee / Reroll press to the Auto Gifted Basic Bee tool. Returns (accepted, reply text).
+        The tool polls bee_command, which it set to "waiting:<n>" or the bot set to "sent:<n>"."""
+        if bee_command is None or not bee_command.move(prompt_id, ("waiting", "sent"), action):
+            return False, "This question has already been answered or closed."
+        reply = "Kept the bee. The tool stops." if action == "keep" else "Rerolling."
+        bee_prompt_resolved[str(prompt_id)] = {"reply": reply, "edited": False, "edit_failed": False}
+        return True, reply
+
+    class BeePromptButton(discord.ui.Button):
+        def __init__(self, prompt_id, action, label, style):
+            super().__init__(label=label, style=style)
+            self.prompt_id = prompt_id
+            self.action = action
+
+        async def callback(self, interaction: discord.Interaction):
+            if not _user_can_use_permission_category(interaction, "task_interrupts"):
+                await _send_permission_denied(interaction, "task_interrupts")
+                return
+            accepted, reply = answer_bee_prompt(self.prompt_id, self.action)
+            if accepted:
+                key = str(self.prompt_id)
+                if self.view is not None:
+                    self.view.resolved_state = f"{self.action}:{self.prompt_id}"
+                try:
+                    await interaction.response.edit_message(content=reply, view=None)
+                except Exception as e:
+                    terminal.warn(f"Could not update the bee question in Discord: {e}")
+                    if self.view is not None:
+                        self.view.edit_failed = True
+                    entry = bee_prompt_resolved.get(key)
+                    if entry is not None:
+                        entry["edit_failed"] = True
+                    else:
+                        await show_bee_prompt_reply(getattr(interaction, "message", None), reply, attempts=2, retry_delay=0.25)
+                else:
+                    if self.view is not None:
+                        self.view.resolved_edited = True
+                    entry = bee_prompt_resolved.get(key)
+                    if entry is not None:
+                        entry["edited"] = True
+            else:
+                await interaction.response.send_message(reply, ephemeral=True)
+
+    class BeePromptView(discord.ui.View):
+        def __init__(self, prompt_id):
+            super().__init__(timeout=None)
+            self.prompt_id = prompt_id
+            self.resolved_state = None
+            self.resolved_edited = False
+            self.edit_failed = False
+            self.add_item(BeePromptButton(prompt_id, "keep", "Keep the bee", discord.ButtonStyle.success))
+            self.add_item(BeePromptButton(prompt_id, "reroll", "Reroll", discord.ButtonStyle.danger))
+
+    def open_bee_prompt_id():
+        """The number of the question the tool is waiting to have answered, or None."""
+        state = bee_command.value if bee_command is not None else ""
+        return state.split(":", 1)[1] if state.startswith(("waiting:", "sent:")) else None
+
+    async def show_bee_prompt_reply(message, text, attempts=1, retry_delay=0.5):
+        """Replace the question with the answer or the closing note. Prefix mode shows no buttons, and discord.py
+        1.x has no view argument for Message.edit, so only a message with buttons loses its view."""
+        if message is None:
+            return False
+        for attempt in range(attempts):
+            try:
+                if prefixMode:
+                    await message.edit(content=text)
+                else:
+                    await message.edit(content=text, view=None)
+                return True
+            except Exception as e:
+                terminal.warn(f"Could not update the bee question in Discord: {e}")
+                if attempt + 1 < attempts:
+                    await asyncio.sleep(retry_delay)
+        return False
+
+    async def answer_bee_prompt_by_text(action, prompt_id):
+        """Answer the question with this number the way its button would; returns what answer_bee_prompt returns."""
+        accepted, reply = answer_bee_prompt(prompt_id, action)
+        if accepted:
+            key = str(prompt_id)
+            message = bee_prompt_messages.pop(key, None)
+            if message is not None:
+                edited = await show_bee_prompt_reply(message, reply)
+                entry = bee_prompt_resolved.get(key)
+                if entry is not None:
+                    entry["edited" if edited else "edit_failed"] = True
+                elif not edited:
+                    await show_bee_prompt_reply(message, reply, attempts=2, retry_delay=0.25)
+        return accepted, reply
+
+    async def close_bee_prompt(message, prompt_id, view=None):
+        """Once the tool has stopped waiting for a question it did not answer, take the buttons off."""
+        while bee_command.value in (f"waiting:{prompt_id}", f"sent:{prompt_id}"):
+            await asyncio.sleep(0.5)
+        key = str(prompt_id)
+        pending = bee_prompt_messages.pop(key, None)  # a text answer takes its own question out first
+        resolved = bee_prompt_resolved.pop(key, None)
+        if resolved is None and view is not None and view.resolved_state is not None:
+            reply = "Kept the bee. The tool stops." if view.resolved_state.startswith("keep:") else "Rerolling."
+            resolved = {"reply": reply, "edited": view.resolved_edited, "edit_failed": view.edit_failed}
+        if resolved is not None:
+            if resolved["edited"]:
+                return
+            if resolved["edit_failed"]:
+                await show_bee_prompt_reply(message, resolved["reply"], attempts=2, retry_delay=0.25)
+                return
+            # Answered by text before the message existed (a button cannot be pressed before it is posted), so the
+            # question went out after the answer: put the answer on it, as the answer path would have.
+            await show_bee_prompt_reply(pending, resolved["reply"])
+            return
+        if bee_command.value in (f"keep:{prompt_id}", f"reroll:{prompt_id}"):
+            await show_bee_prompt_reply(pending, "Kept the bee. The tool stops." if bee_command.value.startswith("keep:") else "Rerolling.")
+            return
+        await show_bee_prompt_reply(message, "This question is closed. The bee was kept.")
+
+    if prefixMode:
+        # Prefix mode has no buttons, so the question is answered by text instead. Only prefix mode registers
+        # this command: slash mode has the buttons and gets no "/" command for it. The bee tool's reroll is
+        # not the "reroll" command, which rerolls Auto Field Boost.
+        @bot.tree.command(name="bee", description="Answer the Auto Gifted Basic Bee tool's question: keep the bee or reroll it")
+        @requires_discord_permission("task_interrupts")
+        @app_commands.describe(action="keep the bee and stop the tool, or continue rerolling",
+                               question="the number shown in the question")
+        @app_commands.choices(action=[
+            app_commands.Choice(name="keep", value="keep"),
+            app_commands.Choice(name="reroll", value="reroll"),
+        ])
+        async def bee(interaction: discord.Interaction, action: str, question: int):
+            accepted, reply = await answer_bee_prompt_by_text(action, question)
+            if not accepted:
+                await interaction.response.send_message(reply, ephemeral=True)
+
     @bot.tree.command(name = "ssa", description = "Control the SSA Roller tool")
     @requires_discord_permission("task_interrupts")
     @app_commands.describe(action = "go to start rolling, approve or deny a match in manual review, end to stop (like F3)")
@@ -3139,7 +3382,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @bot.tree.command(name = "performance", description = "Show CPU and RAM usage")
     @requires_discord_permission("observation")
     async def performance(interaction: discord.Interaction):
-        import asyncio
         await interaction.response.defer()
         cpu, used, total, percent, macro_cpu, macro_ram = await asyncio.get_running_loop().run_in_executor(None, _read_performance)
         gb = 1024 ** 3
@@ -3185,99 +3427,63 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     await interaction.followup.send("Stopping macro (Roblox will remain open).")
                 finally:
                     standby_command_queue.put({"action": "quit"})
-            else:
-                await interaction.followup.send("❌ Unknown action. Use: both, roblox, or macro")
         except Exception as e:
             await interaction.followup.send(f"❌ Error performing close action: {str(e)}")
 
-    def _set_macos_mute(muted: bool) -> None:
-        """Set macOS system audio mute state using AppleScript via osascript."""
+    async def _set_mute(interaction: discord.Interaction, muted: bool):
+        if sys.platform != "darwin":
+            await interaction.response.send_message("❌ This command only works on macOS.")
+            return
+        # Starting osascript takes about half a second, so keep it off the event loop
+        await interaction.response.defer()
         try:
-            if sys.platform != "darwin":
-                raise OSError("Not running on macOS")
-            state = "true" if muted else "false"
-            subprocess.check_call(["osascript", "-e", f'set volume output muted {state}' ])
-        except Exception:
-            raise
+            command = ["osascript", "-e", f"set volume output muted {'true' if muted else 'false'}"]
+            await asyncio.get_running_loop().run_in_executor(None, subprocess.check_call, command)
+            await interaction.followup.send("🔇 System audio muted." if muted else "🔊 System audio unmuted.")
+        except Exception as e:
+            await interaction.followup.send(f"❌ Failed to {'mute' if muted else 'unmute'} audio: {e}")
 
     @bot.tree.command(name = "mute", description = "Mute system audio (macOS only)")
     @requires_discord_permission("system_actions")
     async def mute_audio(interaction: discord.Interaction):
-        if sys.platform != "darwin":
-            await interaction.response.send_message("❌ This command only works on macOS.")
-            return
-        # Starting osascript takes about half a second, so keep it off the event loop
-        await interaction.response.defer()
-        try:
-            await asyncio.get_running_loop().run_in_executor(None, _set_macos_mute, True)
-            await interaction.followup.send("🔇 System audio muted.")
-        except Exception as e:
-            await interaction.followup.send(f"❌ Failed to mute audio: {e}")
+        await _set_mute(interaction, True)
 
     @bot.tree.command(name = "unmute", description = "Unmute system audio (macOS only)")
     @requires_discord_permission("system_actions")
     async def unmute_audio(interaction: discord.Interaction):
-        if sys.platform != "darwin":
-            await interaction.response.send_message("❌ This command only works on macOS.")
-            return
-        # Starting osascript takes about half a second, so keep it off the event loop
-        await interaction.response.defer()
-        try:
-            await asyncio.get_running_loop().run_in_executor(None, _set_macos_mute, False)
-            await interaction.followup.send("🔊 System audio unmuted.")
-        except Exception as e:
-            await interaction.followup.send(f"❌ Failed to unmute audio: {e}")
+        await _set_mute(interaction, False)
     
+    async def _set_field_goo(interaction: discord.Interaction, field: str, enabled: bool):
+        try:
+            fieldSettings = settingsManager.loadFields()
+            fieldKey = field.lower().strip()
+            if fieldKey not in fieldSettings:
+                await interaction.response.send_message(f"Field '{field}' not found. Available fields: {', '.join(fieldSettings.keys())}")
+                return
+
+            settingsManager.updateGatherEntries(fieldKey, {"goo": enabled})
+            _refresh_app()
+            state = "enabled" if enabled else "disabled"
+            await interaction.response.send_message(f"✅ Goo {state} for field: {fieldKey.title()}")
+        except Exception as e:
+            action = "enabling" if enabled else "disabling"
+            await interaction.response.send_message(f"❌ Error {action} goo: {str(e)}")
+
     @bot.tree.command(name = "disablegoo", description = "Disable goo for a specific field")
     @requires_discord_permission("configuration")
     async def disable_goo(interaction: discord.Interaction, field: str):
-        print("disablegoo command called")
-        try:
-            from modules.misc.settingsManager import loadFields, updateGatherEntries
-            
-            fieldSettings = loadFields()
-            fieldKey = field.lower().strip()
-            if fieldKey not in fieldSettings:
-                await interaction.response.send_message(f"Field '{field}' not found. Available fields: {', '.join(fieldSettings.keys())}")
-                return
-            
-            # the field's settings and every gather-list entry in it
-            updateGatherEntries(fieldKey, {"goo": False})
-            
-            await interaction.response.send_message(f"✅ Goo disabled for field: {fieldKey.title()}")
-            
-        except Exception as e:
-            await interaction.response.send_message(f"❌ Error disabling goo: {str(e)}")
-    
+        await _set_field_goo(interaction, field, False)
+
     @bot.tree.command(name = "enablegoo", description = "Enable goo for a specific field")
     @requires_discord_permission("configuration")
     async def enable_goo(interaction: discord.Interaction, field: str):
-        print("enablegoo command called")
-        try:
-            from modules.misc.settingsManager import loadFields, updateGatherEntries
-            
-            fieldSettings = loadFields()
-            fieldKey = field.lower().strip()
-            if fieldKey not in fieldSettings:
-                await interaction.response.send_message(f"Field '{field}' not found. Available fields: {', '.join(fieldSettings.keys())}")
-                return
-            
-            # the field's settings and every gather-list entry in it
-            updateGatherEntries(fieldKey, {"goo": True})
-            
-            await interaction.response.send_message(f"✅ Goo enabled for field: {fieldKey.title()}")
-            
-        except Exception as e:
-            await interaction.response.send_message(f"❌ Error enabling goo: {str(e)}")
+        await _set_field_goo(interaction, field, True)
     
     @bot.tree.command(name = "goostatus", description = "Check goo status for all fields")
     @requires_discord_permission("configuration")
     async def goo_status(interaction: discord.Interaction):
-        print("goostatus command called")
         try:
-            from modules.misc.settingsManager import loadFields
-
-            fieldSettings = loadFields()
+            fieldSettings = settingsManager.loadFields()
 
             statusMessage = "**Goo Status for All Fields:**\n"
             enabledFields = []
@@ -3392,11 +3598,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def interactive_report(interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True)
         try:
-            if _stream_control_queue is None:
-                await interaction.followup.send("❌ The interactive report is not available right now.")
-                return
             # the macro opens the server and tunnel; the link appears in the stream URL file
-            _stream_control_queue.put({"action": "report", "requested_at": time.time()})
+            stream_control_queue.put({"action": "report", "requested_at": time.time()})
             src_dir = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
             stream_url_file = os.path.join(src_dir, "stream_url.txt")
             url = ""
@@ -3449,15 +3652,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 return
 
             enabled = action == "enable"
-            if action not in ("enable", "disable"):
-                await interaction.response.send_message("❌ Unknown stream action. Use enable, disable, or status.")
-                return
-
             settingsManager.saveGeneralSetting("enable_stream", enabled)
             clear_settings_cache()
 
-            if _stream_control_queue is not None:
-                _stream_control_queue.put({"action": action, "requested_at": time.time()})
+            if stream_control_queue is not None:
+                stream_control_queue.put({"action": action, "requested_at": time.time()})
 
             if updateGUI is not None:
                 updateGUI.value = 1
@@ -3491,11 +3690,35 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
             success, message = update_setting("private_server_link", link)
             if success:
+                _refresh_app()
                 await interaction.response.send_message(f"✅ Private server link updated.\n🔗 {link}", ephemeral=True)
             else:
                 await interaction.response.send_message(message)
         except Exception as e:
             await interaction.response.send_message(f"❌ Error retrieving/updating private server link: {str(e)}")
+
+    @bot.tree.command(name="backupserver", description="Show, set or clear the backup private servers")
+    @requires_discord_permission("profile_access")
+    @app_commands.describe(slot="Which backup server to change", link='Private server link to save, or "none" to clear it')
+    @app_commands.choices(slot=[app_commands.Choice(name=f"Backup server {n}", value=n) for n in (1, 2, 3)])
+    async def backup_server(interaction: discord.Interaction, slot: Optional[int] = None, link: Optional[str] = None):
+        """Show the backup servers, or save `link` as one of them. Only the sender sees the replies, as they hold links."""
+        link = (link or "").strip()
+        if not link:
+            settings = get_cached_settings()
+            shown = [f"**Backup server {n}:** {str(settings.get(f'fallback_private_server_link_{n}') or '').strip() or 'Not set'}"
+                     for n in ([slot] if slot else (1, 2, 3))]
+            await interaction.response.send_message("\n".join(shown), ephemeral=True)
+            return
+        if slot is None:
+            await interaction.response.send_message("❌ Choose which backup server to change.", ephemeral=True)
+            return
+        clear = link.lower() == "none"
+        success, message = update_setting(f"fallback_private_server_link_{slot}", "" if clear else link)
+        if success:
+            _refresh_app()
+            message = f"✅ Backup server {slot} cleared." if clear else f"✅ Backup server {slot} updated.\n🔗 {link}"
+        await interaction.response.send_message(message, ephemeral=True)
 
     # === COMPREHENSIVE SETTINGS MANAGEMENT COMMANDS ===
 
@@ -3562,14 +3785,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     async def all_fields_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for all possible field names"""
-        all_possible_fields = [
-            "sunflower", "dandelion", "mushroom", "blue flower", "clover", "strawberry",
-            "spider", "bamboo", "pineapple", "stump", "cactus", "pumpkin", "pine tree",
-            "rose", "mountain top", "pepper", "coconut"
-        ]
         choices = []
 
-        for field in all_possible_fields:
+        for field in FIELDS:
             display_name = field.replace("_", " ").title()
             if current.lower() in field.lower() or current.lower() in display_name.lower():
                 choices.append(app_commands.Choice(name=display_name, value=field))
@@ -3578,51 +3796,27 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     async def quest_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for quest names"""
-        quests = ["polar_bear", "brown_bear", "honey_bee", "bucko_bee", "riley_bee", "black_bear",
-                  "panda_bear", "science_bear", "mother_bear", "onett", "spirit_bear"]
+        quests = [key[:-len("_quest")] for key, _ in QUEST_SETTINGS if key.endswith("_quest")]
+        return _name_autocomplete(quests, current)
+
+    def _name_autocomplete(names, current):
         choices = []
-
-        for quest in quests:
-            if current.lower() in quest.lower():
-                choices.append(app_commands.Choice(name=quest.replace("_", " ").title(), value=quest))
-
+        for name in names:
+            if current.lower() in name.lower():
+                choices.append(app_commands.Choice(name=name.replace("_", " ").title(), value=name))
         return choices[:25]
 
     async def collectible_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for collectible names"""
-        collectibles = [
-            "wealth_clock", "blueberry", "strawberry", "coconut", "royal_jelly", "ant_pass",
-            "buy_ant_pass", "treat", "glue", "honeystorm"
-        ]
-        choices = []
-
-        for collectible in collectibles:
-            display_name = collectible.replace("_", " ").title()
-            if current.lower() in collectible.lower():
-                choices.append(app_commands.Choice(name=display_name, value=collectible))
-
-        return choices[:25]
+        return _name_autocomplete(
+            ["wealth_clock", "blueberry", "strawberry", "coconut", "royal_jelly", "ant_pass",
+             "buy_ant_pass", "treat", "glue", "honeystorm"],
+            current,
+        )
 
     async def mob_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for mob names"""
-        mobs = ["ladybug", "rhinobeetle", "scorpion", "mantis", "spider", "werewolf", "coconut_crab", "king_beetle", "tunnel_bear", "stump_snail"]
-        choices = []
-
-        for mob in mobs:
-            display_name = mob.replace("_", " ").title()
-            if current.lower() in mob.lower():
-                choices.append(app_commands.Choice(name=display_name, value=mob))
-
-        return choices[:25]
-
-    async def planter_mode_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
-        """Auto-complete function for planter modes"""
-        modes = [
-            app_commands.Choice(name="Disabled", value="0"),
-            app_commands.Choice(name="Manual", value="1"),
-            app_commands.Choice(name="Auto", value="2")
-        ]
-        return modes
+        return _name_autocomplete([key for key, _ in MOB_SETTINGS], current)
 
     async def planter_reset_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete active planter timers that can be reset"""
@@ -3659,7 +3853,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             settings = get_cached_settings()
 
             field_list = settings.get("fields", [])
-            fields_enabled = settings.get("fields_enabled", [])
+            fields_enabled = list(settings.get("fields_enabled", []))
             normalized_fields = [f.lower().replace(" ", "_") for f in field_list]
 
             if field not in normalized_fields:
@@ -3672,14 +3866,17 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
             if field_index < len(fields_enabled):
                 fields_enabled[field_index] = enabled
-                update_setting("fields_enabled", fields_enabled)
+                if not update_setting("fields_enabled", fields_enabled)[0]:
+                    await interaction.response.send_message("❌ Could not save the field setting.")
+                    return
+                _refresh_app()
                 state = "Enabled" if enabled else "Disabled"
                 await interaction.response.send_message(f"✅ {state} field: {field_list[field_index].title()}")
             else:
                 await interaction.response.send_message("❌ Field index out of range")
 
-        except Exception as e:
-            await interaction.response.send_message(f"❌ Error updating field: {str(e)}")
+        except Exception:
+            await interaction.response.send_message("❌ Could not complete the field update.")
 
     @bot.tree.command(name="swapfield", description="Swap one field for another")
     @requires_discord_permission("configuration")
@@ -3720,6 +3917,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 if not success:
                     await interaction.response.send_message(message)
                     return
+                _refresh_app()
 
             await interaction.response.send_message(f"✅ Swapped field: **{original_field_name.title()}** → **{new_field.replace('_', ' ').title()}**")
 
@@ -3766,19 +3964,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @app_commands.autocomplete(quest=quest_autocomplete, enabled=boolean_autocomplete)
     async def set_quest(interaction: discord.Interaction, quest: str, enabled: str):
         """Enable or disable a specific quest"""
-        quest_mapping = {
-            "polar_bear": "polar_bear_quest",
-            "brown_bear": "brown_bear_quest",
-            "black_bear": "black_bear_quest",
-            "honey_bee": "honey_bee_quest",
-            "bucko_bee": "bucko_bee_quest",
-            "riley_bee": "riley_bee_quest",
-            "panda_bear": "panda_bear_quest",
-            "science_bear": "science_bear_quest",
-            "mother_bear": "mother_bear_quest",
-            "onett": "onett_quest",
-            "spirit_bear": "spirit_bear_quest"
-        }
+        quest_mapping = {key[:-len("_quest")]: key for key, _ in QUEST_SETTINGS if key.endswith("_quest")}
 
         quest_key = quest_mapping.get(quest.lower())
         if not quest_key:
@@ -3790,50 +3976,49 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await interaction.response.send_message(f"❌ {enabled_error}")
             return
         success, message = update_setting(quest_key, enabled_value)
+        if success:
+            _refresh_app()
         await interaction.response.send_message(message)
 
     # === COLLECTIBLES MANAGEMENT COMMANDS ===
+
+    async def _send_enabled_embed(interaction: discord.Interaction, title: str, labeled_settings, error_label: str):
+        try:
+            settings = get_cached_settings()
+            embed = discord.Embed(title=title, color=0x00ff00)
+            enabled = []
+            disabled = []
+            for label, key in labeled_settings:
+                (enabled if settings.get(key, False) else disabled).append(label)
+            if enabled:
+                embed.add_field(name="✅ **Enabled**", value="\n".join(enabled), inline=False)
+            if disabled:
+                embed.add_field(name="❌ **Disabled**", value="\n".join(disabled), inline=False)
+            await interaction.response.send_message(embed=embed)
+        except Exception as e:
+            await interaction.response.send_message(f"❌ Error retrieving {error_label}: {str(e)}")
 
     @bot.tree.command(name="collectibles", description="View collectibles configuration")
     @requires_discord_permission("configuration")
     async def view_collectibles(interaction: discord.Interaction):
         """View current collectibles configuration"""
-        try:
-            settings = get_cached_settings()
-
-            collectible_settings = {
-                "🕒 **Wealth Clock**": settings.get("wealth_clock", False),
-                "🫐 **Blueberry Dispenser**": settings.get("blueberry_dispenser", False),
-                "🍓 **Strawberry Dispenser**": settings.get("strawberry_dispenser", False),
-                "🥥 **Coconut Dispenser**": settings.get("coconut_dispenser", False),
-                "👑 **Royal Jelly Dispenser**": settings.get("royal_jelly_dispenser", False),
-                "🎫 **Ant Pass Dispenser**": settings.get("ant_pass_dispenser", False),
-                "🎟️ **Buy Ant Pass**": settings.get("buy_ant_pass", False),
-                "🍬 **Treat Dispenser**": settings.get("treat_dispenser", False),
-                "🧪 **Glue Dispenser**": settings.get("glue_dispenser", False),
-                "🟧 **Honey Storm**": settings.get("honeystorm", False)
-            }
-
-            embed = discord.Embed(title="🎁 Collectibles Configuration", color=0x00ff00)
-
-            enabled = []
-            disabled = []
-
-            for collectible, is_enabled in collectible_settings.items():
-                if is_enabled:
-                    enabled.append(collectible)
-                else:
-                    disabled.append(collectible)
-
-            if enabled:
-                embed.add_field(name="✅ **Enabled**", value="\n".join(enabled), inline=False)
-            if disabled:
-                embed.add_field(name="❌ **Disabled**", value="\n".join(disabled), inline=False)
-
-            await interaction.response.send_message(embed=embed)
-
-        except Exception as e:
-            await interaction.response.send_message(f"❌ Error retrieving collectible settings: {str(e)}")
+        await _send_enabled_embed(
+            interaction,
+            "🎁 Collectibles Configuration",
+            [
+                ("🕒 **Wealth Clock**", "wealth_clock"),
+                ("🫐 **Blueberry Dispenser**", "blueberry_dispenser"),
+                ("🍓 **Strawberry Dispenser**", "strawberry_dispenser"),
+                ("🥥 **Coconut Dispenser**", "coconut_dispenser"),
+                ("👑 **Royal Jelly Dispenser**", "royal_jelly_dispenser"),
+                ("🎫 **Ant Pass Dispenser**", "ant_pass_dispenser"),
+                ("🎟️ **Buy Ant Pass**", "buy_ant_pass"),
+                ("🍬 **Treat Dispenser**", "treat_dispenser"),
+                ("🧪 **Glue Dispenser**", "glue_dispenser"),
+                ("🟧 **Honey Storm**", "honeystorm"),
+            ],
+            "collectible settings",
+        )
 
     @bot.tree.command(name="collectible", description="Enable or disable a specific collectible")
     @requires_discord_permission("configuration")
@@ -3864,6 +4049,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await interaction.response.send_message(f"❌ {enabled_error}")
             return
         success, message = update_setting(collectible_key, enabled_value)
+        if success:
+            _refresh_app()
         await interaction.response.send_message(message)
 
     # === PLANTER MANAGEMENT COMMANDS ===
@@ -3891,9 +4078,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if run.value != 2:
             await interaction.response.send_message("Macro is not running")
             return
-        if _planter_command_queue is None:
-            await interaction.response.send_message("❌ Planter command queue is not available.")
-            return
 
         try:
             settings = get_cached_settings()
@@ -3906,7 +4090,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message(f"❌ {_format_planter_name(planter)} has no saved field to collect from.")
                 return
 
-            _planter_command_queue.put({
+            planter_command_queue.put({
                 "action": "collect",
                 "mode": target["mode"],
                 "index": target["index"],
@@ -3937,15 +4121,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if run.value not in (2, 3, 6):
             await interaction.response.send_message("Macro is starting, stopping or reconnecting. Try again in a moment.")
             return
-        if run.value == 2 and _planter_command_queue is None:
-            await interaction.response.send_message("❌ Command queue is not available.")
-            return
         name = next((n for n in FIND_ITEM_NAMES if _find_item_key(n) == _find_item_key(item)), None)
         if name is None:
             await interaction.response.send_message(f"❌ No item called \"{item}\". Pick one from the suggestions.")
             return
         if run.value == 2:
-            _planter_command_queue.put({"action": "finditem", "item": name})
+            planter_command_queue.put({"action": "finditem", "item": name})
             skipTask.value = INTERRUPT_FIND_ITEM
             await interaction.response.send_message(f"Searching the inventory for {name}. The macro will interrupt its current task.")
             return
@@ -3954,7 +4135,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         try:
             def _find_item():
                 from modules.macro.inventory import findItemWithoutMacro
-                return findItemWithoutMacro(name, _discord_message_queue)
+                return findItemWithoutMacro(name, discord_message_queue)
 
             message, image = await asyncio.get_running_loop().run_in_executor(None, _find_item)
             if image is None:
@@ -4019,48 +4200,47 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             await interaction.response.send_message(f"❌ Error retrieving cooldowns: {str(e)}")
 
+    async def cooldown_reset_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
+        """Auto-complete enabled items whose cooldown is still running"""
+        now = time.time()
+        waiting = [name for name, ready_at in get_cooldown_rows(get_cached_settings()) if ready_at > now]
+        return _name_autocomplete(waiting, current.strip().replace(" ", "_"))
+
+    @bot.tree.command(name="cooldownreset", description="Make the macro try a collectible or machine again now")
+    @requires_discord_permission("task_interrupts")
+    @app_commands.describe(item="Choose an enabled item that is on cooldown")
+    @app_commands.autocomplete(item=cooldown_reset_autocomplete)
+    async def cooldown_reset(interaction: discord.Interaction, item: str):
+        """Clear the macro's own timer for one item"""
+        try:
+            _, message = reset_cooldown(item, get_cached_settings())
+            await interaction.response.send_message(message)
+        except Exception as e:
+            await interaction.response.send_message(f"❌ Error resetting cooldown: {str(e)}")
+
     # === MOB RUN COMMANDS ===
 
     @bot.tree.command(name="mobs", description="View mob run configuration")
     @requires_discord_permission("configuration")
     async def view_mobs(interaction: discord.Interaction):
         """View current mob run configuration"""
-        try:
-            settings = get_cached_settings()
-
-            mob_settings = {
-                "🐞 **Ladybug**": settings.get("ladybug", False),
-                "🪲 **Rhinobeetle**": settings.get("rhinobeetle", False),
-                "🦂 **Scorpion**": settings.get("scorpion", False),
-                "🦗 **Mantis**": settings.get("mantis", False),
-                "🕷️ **Spider**": settings.get("spider", False),
-                "🐺 **Werewolf**": settings.get("werewolf", False),
-                "🦀 **Coconut Crab**": settings.get("coconut_crab", False),
-                "🪲 **King Beetle**": settings.get("king_beetle", False),
-                "🐻 **Tunnel Bear**": settings.get("tunnel_bear", False),
-                "🐌 **Stump Snail**": settings.get("stump_snail", False)
-            }
-
-            embed = discord.Embed(title="🐛 Mob Run Configuration", color=0x00ff00)
-
-            enabled = []
-            disabled = []
-
-            for mob, is_enabled in mob_settings.items():
-                if is_enabled:
-                    enabled.append(mob)
-                else:
-                    disabled.append(mob)
-
-            if enabled:
-                embed.add_field(name="✅ **Enabled**", value="\n".join(enabled), inline=False)
-            if disabled:
-                embed.add_field(name="❌ **Disabled**", value="\n".join(disabled), inline=False)
-
-            await interaction.response.send_message(embed=embed)
-
-        except Exception as e:
-            await interaction.response.send_message(f"❌ Error retrieving mob settings: {str(e)}")
+        await _send_enabled_embed(
+            interaction,
+            "🐛 Mob Run Configuration",
+            [
+                ("🐞 **Ladybug**", "ladybug"),
+                ("🪲 **Rhinobeetle**", "rhinobeetle"),
+                ("🦂 **Scorpion**", "scorpion"),
+                ("🦗 **Mantis**", "mantis"),
+                ("🕷️ **Spider**", "spider"),
+                ("🐺 **Werewolf**", "werewolf"),
+                ("🦀 **Coconut Crab**", "coconut_crab"),
+                ("🪲 **King Beetle**", "king_beetle"),
+                ("🐻 **Tunnel Bear**", "tunnel_bear"),
+                ("🐌 **Stump Snail**", "stump_snail"),
+            ],
+            "mob settings",
+        )
 
     @bot.tree.command(name="mob", description="Enable or disable a specific mob run")
     @requires_discord_permission("configuration")
@@ -4068,21 +4248,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @app_commands.autocomplete(mob=mob_autocomplete, enabled=boolean_autocomplete)
     async def set_mob(interaction: discord.Interaction, mob: str, enabled: str):
         """Enable or disable a specific mob run"""
-        mob_mapping = {
-            "ladybug": "ladybug",
-            "rhinobeetle": "rhinobeetle",
-            "scorpion": "scorpion",
-            "mantis": "mantis",
-            "spider": "spider",
-            "werewolf": "werewolf",
-            "coconut_crab": "coconut_crab",
-            "king_beetle": "king_beetle",
-            "tunnel_bear": "tunnel_bear",
-            "stump_snail": "stump_snail"
-        }
-
-        mob_key = mob_mapping.get(mob.lower().replace(" ", "_"))
-        if not mob_key:
+        mob_key = mob.lower().replace(" ", "_")
+        if mob_key not in dict(MOB_SETTINGS):
             await interaction.response.send_message("❌ Invalid mob name")
             return
 
@@ -4091,6 +4258,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             await interaction.response.send_message(f"❌ {enabled_error}")
             return
         success, message = update_setting(mob_key, enabled_value)
+        if success:
+            _refresh_app()
         await interaction.response.send_message(message)
     
     @bot.tree.command(name="hiveslot", description = "Change the preferred hive slot (1-6)")
@@ -4141,19 +4310,29 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 except Exception:
                     hotbarSlotTimings = [0] * 8
 
-                # Press the hotbar key twice (same behaviour as macro.backgroundOnce)
+                # Press the hotbar key twice (same behaviour as macro.backgroundOnce), or once with one use left today
+                settings = settingsManager.loadAllSettings()
+                pressed = False
                 for _ in range(2):
-                    keyboard.pagPress(str(slot))
+                    if not hotbar_limit.press(settings, slot, lambda: keyboard.pagPress(str(slot))):
+                        break
+                    pressed = True
                     time.sleep(0.4)
 
-                hotbarSlotTimings[slot] = time.time()
-                settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
+                if pressed:
+                    hotbarSlotTimings[slot] = time.time()
+                    settingsManager.saveUserLiteral("hotbar_timings.txt", hotbarSlotTimings)
+                if pressed:
+                    return None
+                return "is at its daily limit" if not hotbar_limit.available(settings, slot) else "could not be pressed"
 
             # the key presses sleep, so keep them off the event loop
             await interaction.response.defer()
-            await asyncio.get_running_loop().run_in_executor(None, use_slot)
-
-            await interaction.followup.send(f"✅ Activated hotbar slot {slot}")
+            problem = await asyncio.get_running_loop().run_in_executor(None, use_slot)
+            if problem:
+                await interaction.followup.send(f"❌ Hotbar slot {slot} {problem}")
+            else:
+                await interaction.followup.send(f"✅ Activated hotbar slot {slot}")
 
         except Exception as e:
             if interaction.response.is_done():
@@ -4190,33 +4369,19 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         app_commands.Choice(name="bug runs", value="bug"),
         app_commands.Choice(name="boost", value="boost"),
         app_commands.Choice(name="resources", value="resources"),
-        app_commands.Choice(name="vic hop", value="vic"),
     ])
     async def macro_mode(interaction: discord.Interaction, mode: str):
         """Set macro mode"""
         try:
             success, message = update_setting("macro_mode", mode)
+            if not success:
+                await interaction.response.send_message("❌ Could not save the macro mode.")
+                return
 
-            try:
-                import eel
-                eel.updateMacroMode()
-            except:
-                pass  # GUI not available, continue
-
-            mode_names = {
-                "normal": "Normal",
-                "alt": "Alt",
-                "quest": "Quest",
-                "field": "Field",
-                "bug": "Bug Runs",
-                "boost": "Boost",
-                "resources": "Resources",
-                "vic": "Vic Hop"
-            }
-
-            await interaction.response.send_message(f"🔄 Macro mode set to {mode_names[mode]}!\n{message}")
-        except Exception as e:
-            await interaction.response.send_message(f"❌ Error setting macro mode: {str(e)}")
+            _refresh_app()
+            await interaction.response.send_message(f"🔄 Macro mode set to {dict(MACRO_MODE_OPTIONS)[mode]}!\n{message}")
+        except Exception:
+            await interaction.response.send_message("❌ Could not complete the macro mode update.")
 
     @bot.tree.command(name="help", description="Show available commands")
     @requires_discord_permission("public_info")
@@ -4230,7 +4395,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Quest Management**", value="`/quests` - View quest configuration\n`/quest <quest> <true/false>` - Enable or disable a quest", inline=False)
 
-        embed.add_field(name="**Macro Mode**", value="`/macromode <normal/alt/quests/field/bug runs/boost/resources/vic hop>` - Set macro mode. Alt mode only gathers slot 1 and ignores the task list and automatic gather interrupts.", inline=False)
+        embed.add_field(name="**Macro Mode**", value="`/macromode <normal/alt/quests/field/bug runs/boost/resources>` - Set macro mode. Alt mode only gathers slot 1 and ignores the task list and automatic gather interrupts.", inline=False)
 
         embed.add_field(name="**Collectibles**", value="`/collectibles` - View collectibles\n`/collectible <item> <true/false>` - Enable or disable collectible", inline=False)
 
@@ -4238,9 +4403,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Mob Runs**", value="`/mobs` - View mob configuration\n`/mob <mob> <true/false>` - Enable or disable mob run", inline=False)
 
-        embed.add_field(name="**Profile Management**", value="`/swapprofile <name>` - Switch to a different profile (macro must be stopped)", inline=False)
+        embed.add_field(name="**Profile Management**", value="`/swapprofile <name>` - Switch to a different profile (macro must be stopped)\n`/backupserver [slot] [link]` - Show, set or clear the backup private servers", inline=False)
 
-        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/vicstats` - Show current Vic Hop statistics\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
+        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/movetask <task> <position>` - Move a task in the task list\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/cooldownreset <item>` - Make the macro try an item again now\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
         
         embed.add_field(name="**Advanced**", value="`/amulet <keep/replace>` - Choose amulet action\n`/close <both/roblox/macro>` - Close both, Roblox only, or macro only", inline=False)
 
@@ -4261,24 +4426,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         )
 
         if prefixMode:
+            embed.add_field(name="**Tools**", value=f"`{legacyCommands.PREFIX}bee <keep/reroll> <number>` - Answer the Auto Gifted Basic Bee tool's keep-or-reroll question", inline=False)
             for index, field in enumerate(embed.fields):
                 embed.set_field_at(index, name=field.name, value=field.value.replace("`/", f"`{legacyCommands.PREFIX}"), inline=field.inline)
         await interaction.response.send_message(embed=embed)
 
-
-    @bot.tree.command(name="vicstats", description="Show current Vic Hop session statistics")
-    @requires_discord_permission("reports")
-    async def vic_stats(interaction: discord.Interaction):
-        from modules.reports.vicious import METRICS, saved_stats
-        try:
-            current, last, total = saved_stats()
-            embed = discord.Embed(title="Vic Hop current session", color=discord.Color.purple())
-            for key, label in METRICS:
-                embed.add_field(name=label, value=str(current.get(key, 0)), inline=True)
-            embed.set_footer(text="Current session resets on the next macro Start.")
-            await interaction.response.send_message(embed=embed)
-        except Exception as exc:
-            await interaction.response.send_message(f"Could not read Vic Hop statistics: {exc}", ephemeral=True)
 
     @bot.tree.command(name = "hourlyreport", description = "Send the hourly report")
     @requires_discord_permission("reports")
@@ -4303,35 +4455,17 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 bd = BuffDetector(rw)
                 hr = HourlyReport(buffDetector=bd, time_format=setdat.get("hourly_report_time_format", 24))
 
-                # Try loading previously saved hourly data; if missing, initialize defaults
-                try:
-                    hr.loadHourlyReportData()
-                except Exception:
-                    hr.hourlyReportStats = {
-                        "honey_per_min": [],
-                        "backpack_per_min": [],
-                        "bugs": 0,
-                        "quests_completed": 0,
-                        "vicious_bees": 0,
-                        "gathering_time": 0,
-                        "converting_time": 0,
-                        "bug_run_time": 0,
-                        "misc_time": 0,
-                        "start_time": int(time.time()),
-                        "start_honey": 0,
-                    }
-                    hr.uptimeBuffsValues = {k: [0] * 600 for k in getattr(hr, "uptimeBuffsColors", {}).keys()}
-                    hr.buffGatherIntervals = [0] * 600
+                hr.loadHourlyReportData()
 
                 # Generate the image (saves to hourlyReport.png)
-                hr.generateHourlyReport(setdat)
+                # A stopped session ended when its stats were last saved, not now
+                hr.generateHourlyReport(setdat, endedAt=hr.snapshotSavedAt if run.value == 3 else None)
                 return hr
 
             hr = await asyncio.get_running_loop().run_in_executor(None, _generate)
             embed_fields = getattr(hr, "lastEmbedFields", None)
             if embed_fields:
-                from discord import Embed
-                embed = Embed(title="Hourly Report", color=0x9966FF)
+                embed = discord.Embed(title="Hourly Report", color=0x9966FF)
                 for f in embed_fields:
                     embed.add_field(name=f["name"], value=f["value"], inline=f.get("inline", False))
                 embed.set_image(url="attachment://hourlyReport.png")
@@ -4349,8 +4483,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     if snapshot and snapshot.get("collected_items"):
                         path, item_fields = await asyncio.get_running_loop().run_in_executor(None, _item_report, snapshot)
                         if path and os.path.exists(path):
-                            from discord import Embed
-                            embed = Embed(title="Item Monitor", color=0x9966FF)
+                            embed = discord.Embed(title="Item Monitor", color=0x9966FF)
                             if item_fields:
                                 for f in item_fields:
                                     embed.add_field(name=f["name"], value=f["value"], inline=f.get("inline", False))
@@ -4379,8 +4512,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             if sessionStats and os.path.exists("finalReport.png"):
                 embed_fields = getattr(finalReportObj, "lastEmbedFields", None)
                 if embed_fields:
-                    from discord import Embed
-                    embed = Embed(title="Session Report", color=0x9966FF)
+                    embed = discord.Embed(title="Session Report", color=0x9966FF)
                     for f in embed_fields:
                         embed.add_field(name=f["name"], value=f["value"], inline=f.get("inline", False))
                     embed.set_image(url="attachment://finalReport.png")
@@ -4391,8 +4523,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 # Separate Item Monitor report when enabled
                 item_path = getattr(finalReportObj, "lastItemReportPath", None)
                 if item_path and os.path.exists(item_path):
-                    from discord import Embed
-                    embed = Embed(title="Item Monitor", color=0x9966FF)
+                    embed = discord.Embed(title="Item Monitor", color=0x9966FF)
                     item_fields = getattr(finalReportObj, "lastItemEmbedFields", None)
                     if item_fields:
                         for f in item_fields:
@@ -4409,6 +4540,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     try:
         bot.run(token)
     except discord.errors.LoginFailure:
-        print("Incorrect Bot Token", "The discord bot token you entered is invalid.")
+        terminal.error("Discord bot could not start: the bot token you entered is invalid.")
+        app_log.tell("Discord bot", "It could not start because the bot token is wrong. Check it in Config.", "red", every=3600)
     except discord.errors.PrivilegedIntentsRequired:
-        print("Discord bot could not start: turn on Message Content Intent for the bot in the Discord Developer Portal.")
+        terminal.error("Discord bot could not start: turn on Message Content Intent for the bot in the Discord Developer Portal.")
+        app_log.tell("Discord bot", "It could not start. Turn on Message Content Intent for it in the Discord Developer Portal.", "red", every=3600)

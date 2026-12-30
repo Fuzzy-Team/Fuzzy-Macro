@@ -11,6 +11,23 @@ import zipfile
 import shutil
 import tempfile
 from modules.misc.messageBox import msgBox, msgBoxOkCancel
+try:
+    from modules.logging import terminal
+except ImportError:  # a version from before terminal.py is updating itself with this file
+    class terminal:
+        @staticmethod
+        def info(message, source=None):
+            print(f"[updater] {message}")
+
+        warn = error = info
+
+        @staticmethod
+        def progress(done, total, message, source=None, step=None):
+            print(f"\rUpdate progress {message}", end="", flush=True)
+
+        @staticmethod
+        def endProgress(source=None):
+            print()
 
 
 # These are shipped patterns whose implementation must stay in sync with the
@@ -95,18 +112,15 @@ def _release_zip_link(release):
             and link.startswith(RELEASE_DOWNLOAD_PREFIX)
         ):
             return link
-    print(f"[updater] {tag} has no built release zip; using the source archive")
+    terminal.info(f"{tag} has no built release zip; using the source archive", "updater")
     return f"https://github.com/Fuzzy-Team/Fuzzy-Macro/archive/refs/tags/{tag}.zip"
 
 
 def _report_update_progress(progress_callback, percent, message):
     percent = max(0, min(100, int(percent)))
-    bar_width = 24
-    filled = int(bar_width * percent / 100)
-    bar = "#" * filled + "-" * (bar_width - filled)
-    print(f"\rUpdate progress [{bar}] {percent:3d}% {message}", end="", flush=True)
+    terminal.progress(percent, 100, f"{percent:3d}% {message}", "updater", step=message)
     if percent >= 100 or "failed" in message.lower() or "aborted" in message.lower():
-        print()
+        terminal.endProgress("updater")
     if progress_callback is not None:
         try:
             progress_callback(percent, message)
@@ -217,19 +231,13 @@ def _build_installed_files_manifest(
     manifest = {}
     excluded_root = os.path.realpath(excluded_root) if excluded_root else None
     compiled_rule_sets = tuple(_compile_ignore_rules(rules) for rules in ignore_rule_sets)
-    normalized_protected = tuple(
-        protected.replace(os.sep, "/").strip("/") for protected in protected_folders
-    )
 
     def skipped(relative_path, is_directory=False):
-        return _is_protected_path(relative_path, normalized_protected) or any(
+        return _is_protected_path(relative_path, protected_folders) or any(
             _is_gitignored(relative_path, rules, is_directory) for rules in compiled_rule_sets
         )
 
-    def raise_walk_error(exc):
-        raise exc
-
-    for root, dirs, files in os.walk(root_path, followlinks=False, onerror=raise_walk_error):
+    for root, dirs, files in os.walk(root_path, followlinks=False, onerror=_raise_walk_error):
         rel_root = os.path.relpath(root, root_path)
         rel_root = "" if rel_root == "." else rel_root.replace(os.sep, "/")
         dirs[:] = [
@@ -356,9 +364,7 @@ def _read_ignore_rules(extracted, destination=None):
         response.raise_for_status()
         origin_lines = response.text.splitlines()
     except Exception as exc:
-        if destination is None:
-            raise
-        print(f"[updater] Could not download origin .gitignore ({exc}); using the installed one")
+        terminal.info(f"Could not download origin .gitignore ({exc}); using the installed one", "updater")
         origin_lines = _read_gitignore_lines(destination, "installed")
 
     def parse(lines):
@@ -428,8 +434,35 @@ def _load_ignore_rules(extracted, destination=None):
     try:
         return _read_ignore_rules(extracted, destination)
     except Exception as exc:
-        print(f"[updater] Skipping obsolete-file cleanup: could not read .gitignore rules: {exc}")
+        terminal.warn(f"Skipping obsolete-file cleanup: could not read .gitignore rules: {exc}", "updater")
         return None
+
+
+_PROFILE_EXPORT_READ_LIMIT = 1024 * 1024
+
+
+def _profile_export_status(path):
+    """Return whether this is a profile export, or None if classification ran out of budget."""
+    # The updater can be refreshed ahead of the installed settings code.
+    with open(path, "rb") as fh:
+        content = fh.read(_PROFILE_EXPORT_READ_LIMIT + 1)
+    if len(content) > _PROFILE_EXPORT_READ_LIMIT:
+        return None
+    try:
+        # Some editors add a byte order mark, and the profile import still accepts such a file.
+        data = json.loads(content.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    except (ValueError, RecursionError):
+        return None
+    return (
+        isinstance(data, dict)
+        and all(isinstance(data.get(key), str) and data[key] for key in ("profile_name", "export_date", "version"))
+        and all(isinstance(data.get(key), dict) for key in ("settings", "fields"))
+        # The first exporter used the literal version "1.0" and omitted generalsettings.
+        and (isinstance(data.get("generalsettings"), dict)
+             or (data["version"] == "1.0" and "generalsettings" not in data))
+    )
 
 
 def _remove_obsolete_files(
@@ -448,10 +481,10 @@ def _remove_obsolete_files(
         os.path.join(extracted, "src", "modules", "misc", "update.py"),
     )
     if not all(os.path.isfile(path) and not os.path.islink(path) for path in required):
-        print("[updater] Skipping obsolete-file cleanup: extracted release is incomplete")
+        terminal.warn("Skipping obsolete-file cleanup: extracted release is incomplete", "updater")
         return
     if os.path.lexists(os.path.join(destination, ".git")):
-        print("[updater] Skipping obsolete-file cleanup in a git checkout")
+        terminal.info("Skipping obsolete-file cleanup in a git checkout", "updater")
         return
 
     previously_installed = _read_installed_files_manifest(destination)
@@ -462,18 +495,24 @@ def _remove_obsolete_files(
             relative_path.split("/")[0] in USER_EXTENSIBLE_FOLDERS
             and previously_installed.get(relative_path) != old_manifest[relative_path]
         ):
-            print(f"[updater] Kept user file {relative_path}")
+            terminal.info(f"Kept user file {relative_path}", "updater")
             continue
         current_path = _safe_regular_file(destination, relative_path, protected_folders)
         if current_path is None:
             continue
         try:
+            if "/" not in relative_path and relative_path.lower().endswith(".json"):
+                profile_export = _profile_export_status(current_path)
+                if profile_export is not False:
+                    kind = "exported profile" if profile_export else "unclassified JSON"
+                    terminal.info(f"Kept {kind} {relative_path}", "updater")
+                    continue
             # A file may have changed since the pre-copy scan. Leave it alone.
             if _git_blob_sha(current_path) != old_manifest[relative_path]:
-                print(f"[updater] Kept file changed during update {relative_path}")
+                terminal.info(f"Kept file changed during update {relative_path}", "updater")
                 continue
             os.remove(current_path)
-            print(f"[updater] Removed obsolete file {relative_path}")
+            terminal.info(f"Removed obsolete file {relative_path}", "updater")
             _remove_empty_directories(current_path, destination, protected_folders)
             _report_update_progress(
                 progress_callback,
@@ -481,7 +520,7 @@ def _remove_obsolete_files(
                 f"Removed obsolete file {index} of {len(stale)}",
             )
         except OSError as exc:
-            print(f"[updater] Could not remove obsolete file {relative_path}: {exc}")
+            terminal.warn(f"Could not remove obsolete file {relative_path}: {exc}", "updater")
 
 
 def _write_json_atomically(path, value):
@@ -498,7 +537,7 @@ def _write_json_atomically(path, value):
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
         except OSError as exc:
-            print(f"[updater] Could not remove temporary file {tmp_path}: {exc}")
+            terminal.warn(f"Could not remove temporary file {tmp_path}: {exc}", "updater")
 
 
 def _read_installed_files_manifest(destination):
@@ -510,7 +549,7 @@ def _read_installed_files_manifest(destination):
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
-        print(f"[updater] Ignoring unreadable installed-files manifest: {exc}")
+        terminal.warn(f"Ignoring unreadable installed-files manifest: {exc}", "updater")
         return {}
     return manifest if isinstance(manifest, dict) else {}
 
@@ -532,11 +571,11 @@ def _finish_file_update(
             ignore_rule_sets, progress_callback,
         )
     except Exception as exc:
-        print(f"[updater] Obsolete-file cleanup failed; continuing update: {exc}")
+        terminal.warn(f"Obsolete-file cleanup failed; continuing update: {exc}", "updater")
     try:
         _write_installed_files_manifest(destination, new_manifest)
     except Exception as exc:
-        print(f"[updater] Could not write installed-files manifest: {exc}")
+        terminal.warn(f"Could not write installed-files manifest: {exc}", "updater")
 
 
 def _apply_update_files(
@@ -588,7 +627,6 @@ def _refresh_updater(destination, progress_callback=None):
 
     target_update = os.path.join(destination, "src", "modules", "misc", "update.py")
     compile(response.text, target_update, "exec")
-    os.makedirs(os.path.dirname(target_update), exist_ok=True)
     tmp_path = target_update + ".tmp"
     try:
         with open(tmp_path, "w", encoding="utf-8") as fh:
@@ -615,12 +653,10 @@ def _run_refreshed_updater(destination, entry_point, *args, **kwargs):
     try:
         _refresh_updater(destination, kwargs.get("progress_callback"))
     except Exception as exc:
-        print(f"[updater] Could not refresh updater; continuing with current version: {exc}")
+        terminal.warn(f"Could not refresh updater; continuing with current version: {exc}", "updater")
         return None
 
     current_module = sys.modules.get(__name__)
-    if current_module is None:
-        return None
 
     try:
         _UPDATER_HANDOFF_ACTIVE = True
@@ -641,12 +677,12 @@ def _run_refreshed_updater(destination, entry_point, *args, **kwargs):
         original_refresh = refreshed_module._refresh_updater
         refreshed_module._refresh_updater = lambda *unused_args, **unused_kwargs: None
         try:
-            print("[updater] Running refreshed updater")
+            terminal.info("Running refreshed updater", "updater")
             return True, getattr(refreshed_module, entry_point)(*args, **kwargs)
         finally:
             refreshed_module._refresh_updater = original_refresh
     except Exception as exc:
-        print(f"[updater] Could not reload refreshed updater; continuing with current version: {exc}")
+        terminal.warn(f"Could not reload refreshed updater; continuing with current version: {exc}", "updater")
         return None
     finally:
         _UPDATER_HANDOFF_ACTIVE = False
@@ -686,8 +722,16 @@ def _merge_overwrite(src, dst, protected_files, old_manifest, new_manifest):
             if _git_blob_sha(dest_file) == shipped_hash:
                 continue
         to_copy.append((src_file, dest_file))
+    # The version goes last: an update that stops partway must still be offered again.
+    to_copy.sort(key=lambda pair: os.path.basename(pair[1]) == "version.txt")
     for src_file, dest_file in to_copy:
         os.makedirs(os.path.dirname(dest_file), exist_ok=True)
+        if dest_file.endswith(".command"):
+            # The shell that started the macro is still reading this file, so swap it instead of writing into it.
+            shutil.copy2(src_file, dest_file + ".new")
+            os.chmod(dest_file + ".new", 0o755)  # unzipping dropped this, and an update that stops here must still open
+            os.replace(dest_file + ".new", dest_file)
+            continue
         shutil.copy2(src_file, dest_file)
 
 
@@ -705,12 +749,11 @@ def _resolve_update_pattern_source(extracted):
 def _clean_new_duplicates(dst_patterns):
     """Resolve `.newN` files left by a pattern merge: drop the copy when the base
     file exists, otherwise rename it to the base name."""
-    import re as _re
     if not os.path.exists(dst_patterns):
         return
     for root, dirs, files in os.walk(dst_patterns):
         for f in files:
-            m = _re.match(r"^(?P<base>.+?)\.new\d+(?P<ext>\..+)?$", f)
+            m = re.match(r"^(?P<base>.+?)\.new\d+(?P<ext>\..+)?$", f)
             if not m:
                 continue
             src_new = os.path.join(root, f)
@@ -731,7 +774,6 @@ def _merge_patterns(src_patterns, dst_patterns, overwrite_exceptions=None):
     - New pattern files are added.
     - Existing user patterns are left alone (manual edits preserved).
     - Files in overwrite_exceptions are always replaced (built-in AI patterns).
-    - Conflicting updates are written as name.newN.ext as a non-destructive fallback.
     """
     if not src_patterns or not os.path.isdir(src_patterns):
         return
@@ -759,20 +801,6 @@ def _merge_patterns(src_patterns, dst_patterns, overwrite_exceptions=None):
                     shutil.copy2(src_file, dest_file)
                 except Exception:
                     pass
-            else:
-                # create a non-destructive alternative name
-                base, ext = os.path.splitext(f)
-                suffix = 1
-                while True:
-                    new_name = f"{base}.new{suffix}{ext}"
-                    new_path = os.path.join(dest_root, new_name)
-                    if not os.path.exists(new_path):
-                        try:
-                            shutil.copy2(src_file, new_path)
-                        except Exception:
-                            pass
-                        break
-                    suffix += 1
 
 
 # Create a zip backup of `destination`, excluding protected folders/files.
@@ -809,6 +837,7 @@ def _raise_walk_error(error):
 _PRECOMPRESSED_EXTENSIONS = frozenset({
     ".7z", ".bz2", ".gif", ".gz", ".jpeg", ".jpg", ".mov", ".mp4",
     ".png", ".webm", ".webp", ".whl", ".xz", ".zip",
+    ".bin", ".onnx", ".pt",  # AI model weights, which barely shrink
 })
 
 
@@ -858,12 +887,9 @@ def _mark_backup_pending(destination):
 
 
 # Public helper: delete backup if pending (call from macro run)
-def delete_backup_if_pending(destination=None):
-    import sys
+def delete_backup_if_pending():
     # Try both root and /src for marker and backup
     paths_to_check = []
-    if destination is not None:
-        paths_to_check.append(destination)
     cwd = os.getcwd()
     # Windows starts the macro from <root>\src, where a "/src" suffix never matches,
     # so drop a trailing "src" component by name on every platform.
@@ -901,14 +927,100 @@ def delete_backup_if_pending(destination=None):
                     if os.path.exists(marker):
                         os.remove(marker)
                     if os.path.exists(backup):
-                        if os.path.isdir(backup):
-                            shutil.rmtree(backup)
-                        else:
-                            os.remove(backup)
+                        os.remove(backup)
                 break
         except Exception as e:
-            print(f"[delete_backup_if_pending] Error: {e}", file=sys.stderr)
+            terminal.warn(f"Could not check for an old backup: {e}", "updater")
 
+
+
+# Preserve user data and profiles. Protect the patterns folder during the
+# generic overwrite, then merge pattern files with explicit rules so built-in
+# patterns can be updated safely.
+_UPDATE_PROTECTED_FOLDERS = [
+    os.path.join("src", "data", "user"),
+    os.path.join("src", "data", "models"),
+    os.path.join("settings", "profiles"),
+    os.path.join("settings", "patterns"),
+]
+_UPDATE_PROTECTED_FILES = [".git"]
+_GITHUB_HEADERS = {
+    "Cache-Control": "no-cache, no-store, must-revalidate",
+    "Pragma": "no-cache",
+    "Expires": "0",
+    "Accept": "application/vnd.github.v3+json",
+}
+
+
+def _read_local_version(destination):
+    local_version = "0.0.0"
+    local_version_path = os.path.join(destination, "src", "webapp", "version.txt")
+    try:
+        if os.path.exists(local_version_path):
+            with open(local_version_path, "r") as fh:
+                local_version = fh.read().strip()
+    except Exception:
+        local_version = "0.0.0"
+    return local_version
+
+
+def _apply_downloaded_update(destination, extracted, temp_dir, progress_callback, after_apply=None):
+    try:
+        try:
+            _report_update_progress(progress_callback, 78, "Applying update files")
+            _apply_update_files(
+                extracted, destination, _UPDATE_PROTECTED_FOLDERS, _UPDATE_PROTECTED_FILES, progress_callback
+            )
+        except Exception:
+            _report_update_progress(progress_callback, 100, "Update failed: could not apply files")
+            msgBox("Update failed", "Error while applying update files.")
+            return False
+
+        try:
+            _report_update_progress(progress_callback, 84, "Checking AI models")
+            _check_ai_models()
+        except Exception as e:
+            terminal.warn(f"Could not check or download AI models: {e}", "updater")
+
+        # Merge patterns from shipped defaults into the user's patterns folder.
+        # settings/patterns is protected above so user edits survive the generic
+        # overwrite; defaults/patterns is updated normally and is the catalog of
+        # official patterns to add (without replacing existing user copies).
+        try:
+            _report_update_progress(progress_callback, 86, "Merging patterns")
+            src_patterns = _resolve_update_pattern_source(extracted)
+            dst_patterns = os.path.join(destination, "settings", "patterns")
+            _merge_patterns(src_patterns, dst_patterns, PATTERN_OVERWRITE_EXCEPTIONS)
+        except Exception:
+            # non-fatal: don't interrupt whole update for pattern merge issues
+            pass
+
+        try:
+            _clean_new_duplicates(dst_patterns)
+        except Exception:
+            # Leftover .newN files are optional cleanup after the update already applied.
+            pass
+
+        run_macroPath = os.path.join(destination, "run_macro.command")
+        if os.path.exists(run_macroPath):
+            try:
+                st = os.stat(run_macroPath)
+                os.chmod(run_macroPath, st.st_mode | stat.S_IEXEC)
+            except Exception:
+                # Best-effort: a failed chmod should not fail an otherwise complete update.
+                pass
+
+        if after_apply:
+            after_apply()
+
+        _report_update_progress(progress_callback, 96, "Finishing update")
+        _run_install_script(destination)
+
+        _report_update_progress(progress_callback, 100, "Update complete")
+        msgBox("Update success", "Update complete. You can now relaunch the macro")
+        return True
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def _run_install_script(destination):
@@ -936,25 +1048,10 @@ def _run_install_script(destination):
 def update(t="main", update_channel="stable", progress_callback=None):
     """Install the latest release from the selected update channel."""
     _report_update_progress(progress_callback, 0, "Starting update")
-    # Don't show the blocking "Updating..." dialog while merely checking
-    # for updates. Show it only after we've determined that a newer
-    # remote version exists (see below) so the user only confirms when
-    # an actual update will be applied.
-    # Important: preserve user data and profiles. Protect the patterns folder
-    # during the generic overwrite, then handle pattern files with explicit
-    # merge rules below so specific built-in patterns can be updated safely.
-    protected_folders = [
-        os.path.join("src", "data", "user"),
-        os.path.join("src", "data", "models"),
-        os.path.join("settings", "profiles"),
-        os.path.join("settings", "patterns"),
-    ]
-    protected_files = [".git"]
-    pattern_overwrite_exceptions = PATTERN_OVERWRITE_EXCEPTIONS
     try:
         destination = _installation_root()
     except OSError as exc:
-        print(f"[updater] Refusing update: {exc}")
+        terminal.error(f"Refusing update: {exc}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: invalid installation folder")
         return False
 
@@ -969,31 +1066,12 @@ def update(t="main", update_channel="stable", progress_callback=None):
         return refreshed_result[1]
 
     backup_path = os.path.join(destination, "backup_macro.zip")
+    local_version = _read_local_version(destination)
 
-    # read local version
-    local_version = "0.0.0"
-    local_version_path = os.path.join(destination, "src", "webapp", "version.txt")
-    if not os.path.exists(local_version_path):
-        local_version_path = os.path.join(destination, "version.txt")
-    try:
-        if os.path.exists(local_version_path):
-            with open(local_version_path, "r") as fh:
-                local_version = fh.read().strip()
-    except Exception:
-        local_version = "0.0.0"
-
-    # Discover remote version using GitHub releases API with channel filtering
-    headers = {
-        "Cache-Control": "no-cache, no-store, must-revalidate",
-        "Pragma": "no-cache",
-        "Expires": "0",
-        "Accept": "application/vnd.github.v3+json",
-    }
-    
     release = None
     try:
         _report_update_progress(progress_callback, 25, "Checking latest version")
-        r = requests.get(GITHUB_RELEASES_API, timeout=10, headers=headers)
+        r = requests.get(GITHUB_RELEASES_API, timeout=10, headers=_GITHUB_HEADERS)
         r.raise_for_status()
         release = _select_release(r.json(), update_channel)
     except Exception:
@@ -1023,10 +1101,10 @@ def update(t="main", update_channel="stable", progress_callback=None):
     # that an update will be applied.
     try:
         _report_update_progress(progress_callback, 30, "Creating backup")
-        _create_backup(destination, backup_path, [], protected_files)
+        _create_backup(destination, backup_path, [], _UPDATE_PROTECTED_FILES)
         _mark_backup_pending(destination)
     except Exception as exc:
-        print(f"[updater] Backup failed: {exc}")
+        terminal.error(f"Backup failed: {exc}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: could not create backup")
         msgBox("Update failed", "Could not create a backup. Update aborted.")
         return False
@@ -1044,66 +1122,15 @@ def update(t="main", update_channel="stable", progress_callback=None):
     finally:
         _close_zip(zipf)
 
-    try:
-        # merge files, overwriting existing, but skip protected folders
-        try:
-            _report_update_progress(progress_callback, 78, "Applying update files")
-            _apply_update_files(
-                extracted, destination, protected_folders, protected_files, progress_callback
-            )
-        except Exception:
-            _report_update_progress(progress_callback, 100, "Update failed: could not apply files")
-            msgBox("Update failed", "Error while applying update files.")
-            return False
-
-        try:
-            _report_update_progress(progress_callback, 84, "Checking AI models")
-            _check_ai_models()
-        except Exception as e:
-            print(f"[models] Could not check/download AI models: {e}")
-
-        # Merge patterns from shipped defaults into the user's patterns folder.
-        # settings/patterns is protected above so user edits survive the generic
-        # overwrite; defaults/patterns is updated normally and is the catalog of
-        # official patterns to add (without replacing existing user copies).
-        try:
-            _report_update_progress(progress_callback, 86, "Merging patterns")
-            src_patterns = _resolve_update_pattern_source(extracted)
-            dst_patterns = os.path.join(destination, "settings", "patterns")
-            _merge_patterns(src_patterns, dst_patterns, pattern_overwrite_exceptions)
-        except Exception:
-            # non-fatal: don't interrupt whole update for pattern merge issues
-            pass
-
-        try:
-            _clean_new_duplicates(dst_patterns)
-        except Exception:
-            pass
-
-        # ensure run_macro.command is executable if present
-        run_macroPath = os.path.join(destination, "run_macro.command")
-        if os.path.exists(run_macroPath):
-            try:
-                st = os.stat(run_macroPath)
-                os.chmod(run_macroPath, st.st_mode | stat.S_IEXEC)
-            except Exception:
-                pass
-        # Remove any leftover commit marker since this was a normal update
+    def _clear_commit_marker():
         try:
             webapp_commit = os.path.join(destination, "src", "webapp", "updated_commit.txt")
             if os.path.exists(webapp_commit):
                 os.remove(webapp_commit)
         except Exception:
             pass
-        # Attempt to run install dependencies script (non-blocking). Fail silently.
-        _report_update_progress(progress_callback, 96, "Finishing update")
-        _run_install_script(destination)
 
-        _report_update_progress(progress_callback, 100, "Update complete")
-        msgBox("Update success", "Update complete. You can now relaunch the macro")
-        return True
-    finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+    return _apply_downloaded_update(destination, extracted, temp_dir, progress_callback, _clear_commit_marker)
 
 
 def update_from_commit(commit_hash, progress_callback=None):
@@ -1112,18 +1139,10 @@ def update_from_commit(commit_hash, progress_callback=None):
     "latest" installs the current tip of main.
     """
     _report_update_progress(progress_callback, 0, f"Starting update to {commit_hash}")
-    protected_folders = [
-        os.path.join("src", "data", "user"),
-        os.path.join("src", "data", "models"),
-        os.path.join("settings", "profiles"),
-        os.path.join("settings", "patterns"),
-    ]
-    protected_files = [".git"]
-    pattern_overwrite_exceptions = PATTERN_OVERWRITE_EXCEPTIONS
     try:
         destination = _installation_root()
     except OSError as exc:
-        print(f"[updater] Refusing update: {exc}")
+        terminal.error(f"Refusing update: {exc}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: invalid installation folder")
         return False
 
@@ -1146,10 +1165,10 @@ def update_from_commit(commit_hash, progress_callback=None):
 
     try:
         _report_update_progress(progress_callback, 15, "Creating backup")
-        _create_backup(destination, backup_path, [], protected_files)
+        _create_backup(destination, backup_path, [], _UPDATE_PROTECTED_FILES)
         _mark_backup_pending(destination)
     except Exception as exc:
-        print(f"[updater] Backup failed: {exc}")
+        terminal.error(f"Backup failed: {exc}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: could not create backup")
         msgBox("Update failed", "Could not create a backup. Update aborted.")
         return False
@@ -1169,47 +1188,7 @@ def update_from_commit(commit_hash, progress_callback=None):
     finally:
         _close_zip(zipf)
 
-    try:
-        try:
-            _report_update_progress(progress_callback, 78, "Applying update files")
-            _apply_update_files(
-                extracted, destination, protected_folders, protected_files, progress_callback
-            )
-        except Exception:
-            _report_update_progress(progress_callback, 100, "Update failed: could not apply files")
-            msgBox("Update failed", "Error while applying update files.")
-            return False
-
-        try:
-            _report_update_progress(progress_callback, 84, "Checking AI models")
-            _check_ai_models()
-        except Exception as e:
-            print(f"[models] Could not check/download AI models: {e}")
-
-        # merge patterns similar to update()
-        try:
-            _report_update_progress(progress_callback, 86, "Merging patterns")
-            src_patterns = _resolve_update_pattern_source(extracted)
-            dst_patterns = os.path.join(destination, "settings", "patterns")
-            _merge_patterns(src_patterns, dst_patterns, pattern_overwrite_exceptions)
-        except Exception:
-            pass
-
-        try:
-            _clean_new_duplicates(dst_patterns)
-        except Exception:
-            pass
-
-        # ensure run_macro.command is executable if present
-        run_macroPath = os.path.join(destination, "run_macro.command")
-        if os.path.exists(run_macroPath):
-            try:
-                st = os.stat(run_macroPath)
-                os.chmod(run_macroPath, st.st_mode | stat.S_IEXEC)
-            except Exception:
-                pass
-
-        # Write a marker file in webapp so the UI can show the commit hash next to version
+    def _write_commit_marker():
         try:
             webapp_commit = os.path.join(destination, "src", "webapp", "updated_commit.txt")
             with open(webapp_commit, "w") as fh:
@@ -1217,15 +1196,8 @@ def update_from_commit(commit_hash, progress_callback=None):
                 fh.write((zip_comment.decode("ascii", "ignore").strip() or commit_hash)[:7])
         except Exception:
             pass
-        # Attempt to run install dependencies script (non-blocking). Fail silently.
-        _report_update_progress(progress_callback, 96, "Finishing update")
-        _run_install_script(destination)
 
-        _report_update_progress(progress_callback, 100, "Update complete")
-        msgBox("Update success", "Update complete. You can now relaunch the macro")
-        return True
-    finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+    return _apply_downloaded_update(destination, extracted, temp_dir, progress_callback, _write_commit_marker)
 
 
 def check_for_updates_silent(update_channel="stable"):
@@ -1241,27 +1213,8 @@ def check_for_updates_silent(update_channel="stable"):
     """
     try:
         destination = _installation_root()
-        
-        # Read local version
-        local_version = "0.0.0"
-        local_version_path = os.path.join(destination, "src", "webapp", "version.txt")
-        if not os.path.exists(local_version_path):
-            local_version_path = os.path.join(destination, "version.txt")
-        try:
-            if os.path.exists(local_version_path):
-                with open(local_version_path, "r") as fh:
-                    local_version = fh.read().strip()
-        except Exception:
-            local_version = "0.0.0"
-        
-        headers = {
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-            "Pragma": "no-cache",
-            "Expires": "0",
-            "Accept": "application/vnd.github.v3+json",
-        }
-        
-        r = requests.get(GITHUB_RELEASES_API, timeout=10, headers=headers)
+        local_version = _read_local_version(destination)
+        r = requests.get(GITHUB_RELEASES_API, timeout=10, headers=_GITHUB_HEADERS)
         r.raise_for_status()
         release = _select_release(r.json(), update_channel)
         if not release:
@@ -1276,5 +1229,5 @@ def check_for_updates_silent(update_channel="stable"):
             'latest_version': remote_version
         }
     except Exception as e:
-        print(f"Error checking for updates: {e}")
+        terminal.warn(f"Could not check for updates: {e}", "updater")
         return None

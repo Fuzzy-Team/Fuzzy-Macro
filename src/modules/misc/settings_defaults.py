@@ -1,6 +1,6 @@
 """Hardcoded default settings used to seed missing runtime/profile files."""
 
-import copy
+from modules.misc import hive_colors
 from modules.quest_planning import OBJECTIVE_SETTING_CHOICES, gather_objective_types, load_quest_catalog
 
 # the most blender_item_N slots a profile can hold (one per recipe); blender_slots is how many are in use
@@ -10,6 +10,9 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'fields': ['pine tree', 'sunflower', 'dandelion', 'pine tree', 'sunflower'],
  # each gather-list entry's own field settings, by index. Filled from the field settings when an entry is added
  'fields_settings': [],
+ # the settings each entry had in the other fields it was set to, by index and then field name.
+ # {} marks a field whose settings were edited and are still in fields_settings
+ 'fields_remembered': [],
  'wealth_clock': False,
  'honey_dispenser': False,
  'blueberry_dispenser': False,
@@ -30,14 +33,20 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'honey_bee_quest_gather_interrupt': False,
  'bucko_bee_quest_gather_interrupt': False,
  'riley_bee_quest_gather_interrupt': False,
+ 'quest_beesmas': True,
+ 'quest_only_beesmas': False,
+ 'quest_beesmas_off_tasks': [],
+ 'quest_goo': True,
+ 'quest_feed_bees': True,
  'quest_use_jelly_beans': False,
  'quest_use_magic_beans': False,
  'quest_use_field_dice': False,
  'quest_use_cloud_vials': False,
  'quest_use_extracts': False,
  'quest_donate_wind_shrine': False,
+ 'quest_give_items': False,
  'quest_play_memory_match': False,
- 'quest_hunt_vicious': False,
+ 'quest_stinger_hunt': True,
  'quest_blender_item': 'none',
  'panda_bear_quest_gather_interrupt': False,
  'science_bear_quest_gather_interrupt': False,
@@ -79,17 +88,30 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'ladybug_fields': ['strawberry', 'mushroom', 'clover'],
  'rhinobeetle_fields': ['clover', 'blue flower', 'bamboo', 'pineapple'],
  'mantis_fields': ['pineapple', 'pine tree'],
+ 'bug_run_ai_loot': True,
  'ladybug_loot': True,
+ 'ladybug_loot_preferred_tokens': '',
+ 'ladybug_loot_ignored_tokens': '',
  'ladybug_min_kill_interval': 0,
  'rhinobeetle_loot': True,
+ 'rhinobeetle_loot_preferred_tokens': '',
+ 'rhinobeetle_loot_ignored_tokens': '',
  'rhinobeetle_min_kill_interval': 0,
  'scorpion_loot': True,
+ 'scorpion_loot_preferred_tokens': '',
+ 'scorpion_loot_ignored_tokens': '',
  'scorpion_min_kill_interval': 0,
  'mantis_loot': True,
+ 'mantis_loot_preferred_tokens': '',
+ 'mantis_loot_ignored_tokens': '',
  'mantis_min_kill_interval': 0,
  'spider_loot': True,
+ 'spider_loot_preferred_tokens': '',
+ 'spider_loot_ignored_tokens': '',
  'spider_min_kill_interval': 0,
  'werewolf_loot': True,
+ 'werewolf_loot_preferred_tokens': '',
+ 'werewolf_loot_ignored_tokens': '',
  'werewolf_min_kill_interval': 0,
  'stinger_spider': True,
  'stinger_cactus': True,
@@ -99,6 +121,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'mob_target_sense': False,
  'coconut_crab': False,
  'king_beetle': False,
+ 'king_beetle_amulet': 'keep',
  'tunnel_bear': False,
  'planters_mode': 0,
  'manual_planters_collect_every': 1,
@@ -106,68 +129,24 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'manual_planters_check': False,
  'planters_collect_loot': True,
  'planters_fast_paths': False,
+ 'planter_timers_hold': False,
+ 'planter_slot1_rule': 'always',
+ 'planter_slot1_schedule': 'default',
+ 'planter_slot1_hours': 4,
+ 'planter_slot1_times': '',
+ 'planter_slot2_rule': 'always',
+ 'planter_slot2_schedule': 'default',
+ 'planter_slot2_hours': 4,
+ 'planter_slot2_times': '',
+ 'planter_slot3_rule': 'always',
+ 'planter_slot3_schedule': 'default',
+ 'planter_slot3_hours': 4,
+ 'planter_slot3_times': '',
+ 'planter_rule_nectar': 70,
+ 'planter_schedule_restart': True,
+ 'planter_drop_order': [],
  'planter_monthly_waxes': False,
  'planter_bonus_loot': False,
- 'cycle1_1_planter': 'none',
- 'cycle1_2_planter': 'none',
- 'cycle1_3_planter': 'none',
- 'cycle1_1_field': 'none',
- 'cycle1_2_field': 'none',
- 'cycle1_3_field': 'none',
- 'cycle1_1_gather': False,
- 'cycle1_2_gather': False,
- 'cycle1_3_gather': False,
- 'cycle1_1_glitter': False,
- 'cycle1_2_glitter': False,
- 'cycle1_3_glitter': False,
- 'cycle2_1_planter': 'none',
- 'cycle2_2_planter': 'none',
- 'cycle2_3_planter': 'none',
- 'cycle2_3_field': 'none',
- 'cycle2_2_field': 'none',
- 'cycle2_1_field': 'none',
- 'cycle2_1_gather': False,
- 'cycle2_2_gather': False,
- 'cycle2_3_gather': False,
- 'cycle2_1_glitter': False,
- 'cycle2_2_glitter': False,
- 'cycle2_3_glitter': False,
- 'cycle3_1_planter': 'none',
- 'cycle3_2_planter': 'none',
- 'cycle3_3_planter': 'none',
- 'cycle3_1_field': 'none',
- 'cycle3_2_field': 'none',
- 'cycle3_3_field': 'none',
- 'cycle3_1_gather': False,
- 'cycle3_2_gather': False,
- 'cycle3_3_gather': False,
- 'cycle3_1_glitter': False,
- 'cycle3_2_glitter': False,
- 'cycle3_3_glitter': False,
- 'cycle4_1_planter': 'none',
- 'cycle4_2_planter': 'none',
- 'cycle4_3_planter': 'none',
- 'cycle4_1_field': 'none',
- 'cycle4_2_field': 'none',
- 'cycle4_3_field': 'none',
- 'cycle4_1_gather': False,
- 'cycle4_2_gather': False,
- 'cycle4_3_gather': False,
- 'cycle4_1_glitter': False,
- 'cycle4_2_glitter': False,
- 'cycle4_3_glitter': False,
- 'cycle5_1_planter': 'none',
- 'cycle5_2_planter': 'none',
- 'cycle5_3_planter': 'none',
- 'cycle5_1_field': 'none',
- 'cycle5_2_field': 'none',
- 'cycle5_3_field': 'none',
- 'cycle5_1_gather': False,
- 'cycle5_2_gather': False,
- 'cycle5_3_gather': False,
- 'cycle5_1_glitter': False,
- 'cycle5_2_glitter': False,
- 'cycle5_3_glitter': False,
  'memory_match': False,
  'mega_memory_match': False,
  'extreme_memory_match': False,
@@ -188,26 +167,6 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'blender_quantity_max_1': False,
  'blender_repeat_1': 0,
  'blender_repeat_inf_1': False,
- 'blender_item_2': 'none',
- 'blender_quantity_2': 1,
- 'blender_quantity_max_2': False,
- 'blender_repeat_2': 1,
- 'blender_repeat_inf_2': False,
- 'blender_item_3': 'none',
- 'blender_quantity_3': 1,
- 'blender_quantity_max_3': False,
- 'blender_repeat_3': 1,
- 'blender_repeat_inf_3': False,
- 'blender_item_4': 'none',
- 'blender_quantity_4': 1,
- 'blender_quantity_max_4': False,
- 'blender_repeat_4': 1,
- 'blender_repeat_inf_4': False,
- 'blender_item_5': 'none',
- 'blender_quantity_5': 1,
- 'blender_quantity_max_5': False,
- 'blender_repeat_5': 1,
- 'blender_repeat_inf_5': False,
  'blue_booster': False,
  'red_booster': False,
  'mountain_booster': False,
@@ -226,6 +185,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'pine_tap_duration_mult': 1.0,
  'tad_alt_sync_enabled': False,
  'tad_alt_1_enabled': False,
+ 'alt_material_webhook_id': '',
  'tad_alt_1_webhook': '',
  'tad_alt_2_enabled': False,
  'tad_alt_2_webhook': '',
@@ -284,97 +244,6 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
                         'x2 bee gather voucher', 'x2 convert speed voucher', 'cyan decorative border',
                         'sideways spirit bear'],
  'sticker_stack_interrupt_gathering': False,
- 'hotbar1_use_when': 'never',
- 'hotbar1_use_every_value': 30,
- 'hotbar1_use_every_format': 'secs',
- 'hotbar1_item': 'none',
- 'hotbar1_field': 'pine tree',
- 'hotbar1_buff_conditions': [],
- 'hotbar1_activity_timers': {},
- 'hotbar1_from_inventory': False,
- 'hotbar2_use_when': 'never',
- 'hotbar2_use_every_value': 30,
- 'hotbar2_use_every_format': 'secs',
- 'hotbar2_item': 'none',
- 'hotbar2_field': 'pine tree',
- 'hotbar2_buff_conditions': [],
- 'hotbar2_activity_timers': {},
- 'hotbar2_from_inventory': False,
- 'hotbar3_use_when': 'never',
- 'hotbar3_use_every_value': 30,
- 'hotbar3_use_every_format': 'secs',
- 'hotbar3_item': 'none',
- 'hotbar3_field': 'pine tree',
- 'hotbar3_buff_conditions': [],
- 'hotbar3_activity_timers': {},
- 'hotbar3_from_inventory': False,
- 'hotbar4_use_when': 'never',
- 'hotbar4_use_every_value': 30,
- 'hotbar4_use_every_format': 'secs',
- 'hotbar4_item': 'none',
- 'hotbar4_field': 'pine tree',
- 'hotbar4_buff_conditions': [],
- 'hotbar4_activity_timers': {},
- 'hotbar4_from_inventory': False,
- 'hotbar5_use_when': 'never',
- 'hotbar5_use_every_value': 30,
- 'hotbar5_use_every_format': 'secs',
- 'hotbar5_item': 'none',
- 'hotbar5_field': 'pine tree',
- 'hotbar5_buff_conditions': [],
- 'hotbar5_activity_timers': {},
- 'hotbar5_from_inventory': False,
- 'hotbar6_use_when': 'never',
- 'hotbar6_use_every_value': 30,
- 'hotbar6_use_every_format': 'secs',
- 'hotbar6_item': 'none',
- 'hotbar6_field': 'pine tree',
- 'hotbar6_buff_conditions': [],
- 'hotbar6_activity_timers': {},
- 'hotbar6_from_inventory': False,
- 'hotbar7_use_when': 'never',
- 'hotbar7_use_every_value': 30,
- 'hotbar7_use_every_format': 'secs',
- 'hotbar7_item': 'none',
- 'hotbar7_field': 'pine tree',
- 'hotbar7_buff_conditions': [],
- 'hotbar7_activity_timers': {},
- 'hotbar7_from_inventory': False,
- 'hotbar_buff_tool_slot1_enabled': False,
- 'hotbar_buff_tool_slot1_use_every_value': 30,
- 'hotbar_buff_tool_slot1_use_every_format': 'secs',
- 'hotbar_buff_tool_slot1_delay': 0,
- 'hotbar_buff_tool_slot1_buff_conditions': [],
- 'hotbar_buff_tool_slot2_enabled': False,
- 'hotbar_buff_tool_slot2_use_every_value': 30,
- 'hotbar_buff_tool_slot2_use_every_format': 'secs',
- 'hotbar_buff_tool_slot2_delay': 0,
- 'hotbar_buff_tool_slot2_buff_conditions': [],
- 'hotbar_buff_tool_slot3_enabled': False,
- 'hotbar_buff_tool_slot3_use_every_value': 30,
- 'hotbar_buff_tool_slot3_use_every_format': 'secs',
- 'hotbar_buff_tool_slot3_delay': 0,
- 'hotbar_buff_tool_slot3_buff_conditions': [],
- 'hotbar_buff_tool_slot4_enabled': False,
- 'hotbar_buff_tool_slot4_use_every_value': 30,
- 'hotbar_buff_tool_slot4_use_every_format': 'secs',
- 'hotbar_buff_tool_slot4_delay': 0,
- 'hotbar_buff_tool_slot4_buff_conditions': [],
- 'hotbar_buff_tool_slot5_enabled': False,
- 'hotbar_buff_tool_slot5_use_every_value': 30,
- 'hotbar_buff_tool_slot5_use_every_format': 'secs',
- 'hotbar_buff_tool_slot5_delay': 0,
- 'hotbar_buff_tool_slot5_buff_conditions': [],
- 'hotbar_buff_tool_slot6_enabled': False,
- 'hotbar_buff_tool_slot6_use_every_value': 30,
- 'hotbar_buff_tool_slot6_use_every_format': 'secs',
- 'hotbar_buff_tool_slot6_delay': 0,
- 'hotbar_buff_tool_slot6_buff_conditions': [],
- 'hotbar_buff_tool_slot7_enabled': False,
- 'hotbar_buff_tool_slot7_use_every_value': 30,
- 'hotbar_buff_tool_slot7_use_every_format': 'secs',
- 'hotbar_buff_tool_slot7_delay': 0,
- 'hotbar_buff_tool_slot7_buff_conditions': [],
  'alarms': [],
  'autoclicker_interval_ms': 100,
  'autoclicker_start_delay_seconds': 3,
@@ -383,7 +252,6 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'auto_gifted_basic_bee_pause_legendary': False,
  'auto_gifted_basic_bee_pause_mythic': True,
  'ssa_roller_settings': {},
- 'mutation_rolling_settings': {'mutations': [], 'rolls': 100, 'neon': False, 'neon_limit': 1},
  'convert_balloon_every': 30,
  'convert_balloon_min_blessing': 0,
  'convert_balloon_always_after': 50,
@@ -415,31 +283,9 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'moon_sprouts_count': 5,
  'fireflies': False,
  'ai_token_hive_color': 'all',
- 'sprouts_preferred_tokens': 'Festive Blessing Token,Beesmas Cheer Token,Treat,Sunflower Seed,Pineapple,Strawberry,Blueberry,Jelly '
-                             'Bean,Snowflake,Coconut,Honey Token,Token Link',
- 'sprouts_ignored_tokens': 'Activated Target,Baby Love,Beamstorm,Black Bear Morph,Bloom,Blue Bomb Sync,Blue '
-                           'Boost,Bomb,Brown Bear Morph,ComboCoconut,Duped Baby Love,Duped Beamstorm,Duped Beesmas '
-                           'Cheer Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                           'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped Festive '
-                           'Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped Focus,Duped Fuzz '
-                           'Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop Barrage,Duped Haste,Duped Honey '
-                           'Mark Token,Duped Honey Token,Duped Impale,Duped Inferno Token,Duped Inflate Balloons,Duped '
-                           'Inspire Token,Duped Jelly Bean,Duped Map Corruption,Duped Mark Surge Token,Duped '
-                           'Melody,Duped Mind Hack,Duped Mother Bear Morph,Duped Panda Bear Morph,Duped '
-                           'Pineapple,Duped Polar Bear Morph,Duped Pollen Haze,Duped Pollen Mark Token,Duped '
-                           'Pulse,Duped Puppy Love,Duped Rage Token,Duped Rain Cloud,Duped Red Bomb Sync,Duped Red '
-                           'Boost,Duped Science Bear Morph,Duped Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped '
-                           'Strawberry,Duped Summon Frog Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby '
-                           'Love,Duped Target Practice Token,Duped Token Link,Duped Tornado,Duped Treat,Duped '
-                           'Triangulate Token,Duped White Boost,Falling Star,Festive Gift Token,Festive Mark '
-                           'Station,Festive Mark Token,Fetch,Flame Fuel,Focus,Fully Collected Target,Fuzz Bombs '
-                           'Token,Glitch Token,Glob,Gumdrop Barrage,Haste,Honey Mark Station,Honey Mark '
-                           'Token,Impale,Inferno Token,Inflate Balloons,Inspire Token,Map Corruption,Mark Surge '
-                           'Token,Melody,Mind Hack,Mother Bear Morph,Panda Bear Morph,Pollen Haze,Pollen Mark '
-                           'Station,Pollen Mark Token,Precise Mark Station,Precise Mark Target,Pulse,Puppy Love,Rage '
-                           'Token,Rain Cloud,Red Bomb Sync,Red Boost,Science Bear Morph,Scratch,Smiley,Snowglobe '
-                           'Shake,Summon Frog Token,Surprise Party,Tabby Love,Target Practice Token,TennisBall,'
-                           'Polar Bear Morph,Tornado,Triangulate Token,Unactivated Target,White Boost',
+ # empty lists mean the default loot order for the field
+ 'sprouts_preferred_tokens': '',
+ 'sprouts_ignored_tokens': '',
  'sticker_sprout_watch': False,
  'sticker_sprout_gather_minutes': 8,
  'bucko_bee_quest': False,
@@ -500,12 +346,12 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'auto_degradation_weight': 1.0,
  'auto_upkeep_nectars': 5,
  'auto_preset': 'blue',
- 'auto_priority_0_nectar': 'comforting',
- 'auto_priority_1_nectar': 'motivating',
+ 'auto_priority_0_nectar': 'motivating',
+ 'auto_priority_1_nectar': 'comforting',
  'auto_priority_2_nectar': 'satisfying',
  'auto_priority_3_nectar': 'refreshing',
  'auto_priority_4_nectar': 'invigorating',
- 'auto_priority_0_min': 70,
+ 'auto_priority_0_min': 80,
  'auto_priority_1_min': 80,
  'auto_priority_2_min': 80,
  'auto_priority_3_min': 80,
@@ -661,246 +507,11 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'convert_timeout_behavior': 'move on',
  'petal_quest_gather_mins': 0,
  'petal_quest_gather_return': 'no override',
- 'auto_planter_paper_field_sunflower': True,
- 'auto_planter_paper_field_dandelion': True,
- 'auto_planter_paper_field_mushroom': True,
- 'auto_planter_paper_field_blue_flower': True,
- 'auto_planter_paper_field_clover': True,
- 'auto_planter_paper_field_strawberry': True,
- 'auto_planter_paper_field_spider': True,
- 'auto_planter_paper_field_bamboo': True,
- 'auto_planter_paper_field_pineapple': True,
- 'auto_planter_paper_field_stump': True,
- 'auto_planter_paper_field_cactus': True,
- 'auto_planter_paper_field_pumpkin': True,
- 'auto_planter_paper_field_pine_tree': True,
- 'auto_planter_paper_field_rose': True,
- 'auto_planter_paper_field_mountain_top': True,
- 'auto_planter_paper_field_pepper': True,
- 'auto_planter_paper_field_coconut': True,
- 'auto_planter_ticket_field_sunflower': True,
- 'auto_planter_ticket_field_dandelion': True,
- 'auto_planter_ticket_field_mushroom': True,
- 'auto_planter_ticket_field_blue_flower': True,
- 'auto_planter_ticket_field_clover': True,
- 'auto_planter_ticket_field_strawberry': True,
- 'auto_planter_ticket_field_spider': True,
- 'auto_planter_ticket_field_bamboo': True,
- 'auto_planter_ticket_field_pineapple': True,
- 'auto_planter_ticket_field_stump': True,
- 'auto_planter_ticket_field_cactus': True,
- 'auto_planter_ticket_field_pumpkin': True,
- 'auto_planter_ticket_field_pine_tree': True,
- 'auto_planter_ticket_field_rose': True,
- 'auto_planter_ticket_field_mountain_top': True,
- 'auto_planter_ticket_field_pepper': True,
- 'auto_planter_ticket_field_coconut': True,
- 'auto_planter_festive_field_sunflower': True,
- 'auto_planter_festive_field_dandelion': True,
- 'auto_planter_festive_field_mushroom': True,
- 'auto_planter_festive_field_blue_flower': True,
- 'auto_planter_festive_field_clover': True,
- 'auto_planter_festive_field_strawberry': True,
- 'auto_planter_festive_field_spider': True,
- 'auto_planter_festive_field_bamboo': True,
- 'auto_planter_festive_field_pineapple': True,
- 'auto_planter_festive_field_stump': True,
- 'auto_planter_festive_field_cactus': True,
- 'auto_planter_festive_field_pumpkin': True,
- 'auto_planter_festive_field_pine_tree': True,
- 'auto_planter_festive_field_rose': True,
- 'auto_planter_festive_field_mountain_top': True,
- 'auto_planter_festive_field_pepper': True,
- 'auto_planter_festive_field_coconut': True,
- 'auto_planter_sticker_field_sunflower': True,
- 'auto_planter_sticker_field_dandelion': True,
- 'auto_planter_sticker_field_mushroom': True,
- 'auto_planter_sticker_field_blue_flower': True,
- 'auto_planter_sticker_field_clover': True,
- 'auto_planter_sticker_field_strawberry': True,
- 'auto_planter_sticker_field_spider': True,
- 'auto_planter_sticker_field_bamboo': True,
- 'auto_planter_sticker_field_pineapple': True,
- 'auto_planter_sticker_field_stump': True,
- 'auto_planter_sticker_field_cactus': True,
- 'auto_planter_sticker_field_pumpkin': True,
- 'auto_planter_sticker_field_pine_tree': True,
- 'auto_planter_sticker_field_rose': True,
- 'auto_planter_sticker_field_mountain_top': True,
- 'auto_planter_sticker_field_pepper': True,
- 'auto_planter_sticker_field_coconut': True,
- 'auto_planter_plastic_field_sunflower': True,
- 'auto_planter_plastic_field_dandelion': True,
- 'auto_planter_plastic_field_mushroom': True,
- 'auto_planter_plastic_field_blue_flower': True,
- 'auto_planter_plastic_field_clover': True,
- 'auto_planter_plastic_field_strawberry': True,
- 'auto_planter_plastic_field_spider': True,
- 'auto_planter_plastic_field_bamboo': True,
- 'auto_planter_plastic_field_pineapple': True,
- 'auto_planter_plastic_field_stump': True,
- 'auto_planter_plastic_field_cactus': True,
- 'auto_planter_plastic_field_pumpkin': True,
- 'auto_planter_plastic_field_pine_tree': True,
- 'auto_planter_plastic_field_rose': True,
- 'auto_planter_plastic_field_mountain_top': True,
- 'auto_planter_plastic_field_pepper': True,
- 'auto_planter_plastic_field_coconut': True,
- 'auto_planter_candy_field_sunflower': True,
- 'auto_planter_candy_field_dandelion': True,
- 'auto_planter_candy_field_mushroom': True,
- 'auto_planter_candy_field_blue_flower': True,
- 'auto_planter_candy_field_clover': True,
- 'auto_planter_candy_field_strawberry': True,
- 'auto_planter_candy_field_spider': True,
- 'auto_planter_candy_field_bamboo': True,
- 'auto_planter_candy_field_pineapple': True,
- 'auto_planter_candy_field_stump': True,
- 'auto_planter_candy_field_cactus': True,
- 'auto_planter_candy_field_pumpkin': True,
- 'auto_planter_candy_field_pine_tree': True,
- 'auto_planter_candy_field_rose': True,
- 'auto_planter_candy_field_mountain_top': True,
- 'auto_planter_candy_field_pepper': True,
- 'auto_planter_candy_field_coconut': True,
- 'auto_planter_red_clay_field_sunflower': True,
- 'auto_planter_red_clay_field_dandelion': True,
- 'auto_planter_red_clay_field_mushroom': True,
- 'auto_planter_red_clay_field_blue_flower': True,
- 'auto_planter_red_clay_field_clover': True,
- 'auto_planter_red_clay_field_strawberry': True,
- 'auto_planter_red_clay_field_spider': True,
- 'auto_planter_red_clay_field_bamboo': True,
- 'auto_planter_red_clay_field_pineapple': True,
- 'auto_planter_red_clay_field_stump': True,
- 'auto_planter_red_clay_field_cactus': True,
- 'auto_planter_red_clay_field_pumpkin': True,
- 'auto_planter_red_clay_field_pine_tree': True,
- 'auto_planter_red_clay_field_rose': True,
- 'auto_planter_red_clay_field_mountain_top': True,
- 'auto_planter_red_clay_field_pepper': True,
- 'auto_planter_red_clay_field_coconut': True,
- 'auto_planter_blue_clay_field_sunflower': True,
- 'auto_planter_blue_clay_field_dandelion': True,
- 'auto_planter_blue_clay_field_mushroom': True,
- 'auto_planter_blue_clay_field_blue_flower': True,
- 'auto_planter_blue_clay_field_clover': True,
- 'auto_planter_blue_clay_field_strawberry': True,
- 'auto_planter_blue_clay_field_spider': True,
- 'auto_planter_blue_clay_field_bamboo': True,
- 'auto_planter_blue_clay_field_pineapple': True,
- 'auto_planter_blue_clay_field_stump': True,
- 'auto_planter_blue_clay_field_cactus': True,
- 'auto_planter_blue_clay_field_pumpkin': True,
- 'auto_planter_blue_clay_field_pine_tree': True,
- 'auto_planter_blue_clay_field_rose': True,
- 'auto_planter_blue_clay_field_mountain_top': True,
- 'auto_planter_blue_clay_field_pepper': True,
- 'auto_planter_blue_clay_field_coconut': True,
- 'auto_planter_tacky_field_sunflower': True,
- 'auto_planter_tacky_field_dandelion': True,
- 'auto_planter_tacky_field_mushroom': True,
- 'auto_planter_tacky_field_blue_flower': True,
- 'auto_planter_tacky_field_clover': True,
- 'auto_planter_tacky_field_strawberry': True,
- 'auto_planter_tacky_field_spider': True,
- 'auto_planter_tacky_field_bamboo': True,
- 'auto_planter_tacky_field_pineapple': True,
- 'auto_planter_tacky_field_stump': True,
- 'auto_planter_tacky_field_cactus': True,
- 'auto_planter_tacky_field_pumpkin': True,
- 'auto_planter_tacky_field_pine_tree': True,
- 'auto_planter_tacky_field_rose': True,
- 'auto_planter_tacky_field_mountain_top': True,
- 'auto_planter_tacky_field_pepper': True,
- 'auto_planter_tacky_field_coconut': True,
- 'auto_planter_pesticide_field_sunflower': True,
- 'auto_planter_pesticide_field_dandelion': True,
- 'auto_planter_pesticide_field_mushroom': True,
- 'auto_planter_pesticide_field_blue_flower': True,
- 'auto_planter_pesticide_field_clover': True,
- 'auto_planter_pesticide_field_strawberry': True,
- 'auto_planter_pesticide_field_spider': True,
- 'auto_planter_pesticide_field_bamboo': True,
- 'auto_planter_pesticide_field_pineapple': True,
- 'auto_planter_pesticide_field_stump': True,
- 'auto_planter_pesticide_field_cactus': True,
- 'auto_planter_pesticide_field_pumpkin': True,
- 'auto_planter_pesticide_field_pine_tree': True,
- 'auto_planter_pesticide_field_rose': True,
- 'auto_planter_pesticide_field_mountain_top': True,
- 'auto_planter_pesticide_field_pepper': True,
- 'auto_planter_pesticide_field_coconut': True,
- 'auto_planter_heat-treated_field_sunflower': True,
- 'auto_planter_heat-treated_field_dandelion': True,
- 'auto_planter_heat-treated_field_mushroom': True,
- 'auto_planter_heat-treated_field_blue_flower': True,
- 'auto_planter_heat-treated_field_clover': True,
- 'auto_planter_heat-treated_field_strawberry': True,
- 'auto_planter_heat-treated_field_spider': True,
- 'auto_planter_heat-treated_field_bamboo': True,
- 'auto_planter_heat-treated_field_pineapple': True,
- 'auto_planter_heat-treated_field_stump': True,
- 'auto_planter_heat-treated_field_cactus': True,
- 'auto_planter_heat-treated_field_pumpkin': True,
- 'auto_planter_heat-treated_field_pine_tree': True,
- 'auto_planter_heat-treated_field_rose': True,
- 'auto_planter_heat-treated_field_mountain_top': True,
- 'auto_planter_heat-treated_field_pepper': True,
- 'auto_planter_heat-treated_field_coconut': True,
- 'auto_planter_hydroponic_field_sunflower': True,
- 'auto_planter_hydroponic_field_dandelion': True,
- 'auto_planter_hydroponic_field_mushroom': True,
- 'auto_planter_hydroponic_field_blue_flower': True,
- 'auto_planter_hydroponic_field_clover': True,
- 'auto_planter_hydroponic_field_strawberry': True,
- 'auto_planter_hydroponic_field_spider': True,
- 'auto_planter_hydroponic_field_bamboo': True,
- 'auto_planter_hydroponic_field_pineapple': True,
- 'auto_planter_hydroponic_field_stump': True,
- 'auto_planter_hydroponic_field_cactus': True,
- 'auto_planter_hydroponic_field_pumpkin': True,
- 'auto_planter_hydroponic_field_pine_tree': True,
- 'auto_planter_hydroponic_field_rose': True,
- 'auto_planter_hydroponic_field_mountain_top': True,
- 'auto_planter_hydroponic_field_pepper': True,
- 'auto_planter_hydroponic_field_coconut': True,
- 'auto_planter_petal_field_sunflower': True,
- 'auto_planter_petal_field_dandelion': True,
- 'auto_planter_petal_field_mushroom': True,
- 'auto_planter_petal_field_blue_flower': True,
- 'auto_planter_petal_field_clover': True,
- 'auto_planter_petal_field_strawberry': True,
- 'auto_planter_petal_field_spider': True,
- 'auto_planter_petal_field_bamboo': True,
- 'auto_planter_petal_field_pineapple': True,
- 'auto_planter_petal_field_stump': True,
- 'auto_planter_petal_field_cactus': True,
- 'auto_planter_petal_field_pumpkin': True,
- 'auto_planter_petal_field_pine_tree': True,
- 'auto_planter_petal_field_rose': True,
- 'auto_planter_petal_field_mountain_top': True,
- 'auto_planter_petal_field_pepper': True,
- 'auto_planter_petal_field_coconut': True,
- 'auto_planter_planter_of_plenty_field_sunflower': True,
- 'auto_planter_planter_of_plenty_field_dandelion': True,
- 'auto_planter_planter_of_plenty_field_mushroom': True,
- 'auto_planter_planter_of_plenty_field_blue_flower': True,
- 'auto_planter_planter_of_plenty_field_clover': True,
- 'auto_planter_planter_of_plenty_field_strawberry': True,
- 'auto_planter_planter_of_plenty_field_spider': True,
- 'auto_planter_planter_of_plenty_field_bamboo': True,
- 'auto_planter_planter_of_plenty_field_pineapple': True,
- 'auto_planter_planter_of_plenty_field_stump': True,
- 'auto_planter_planter_of_plenty_field_cactus': True,
- 'auto_planter_planter_of_plenty_field_pumpkin': True,
- 'auto_planter_planter_of_plenty_field_pine_tree': True,
- 'auto_planter_planter_of_plenty_field_rose': True,
- 'auto_planter_planter_of_plenty_field_mountain_top': True,
- 'auto_planter_planter_of_plenty_field_pepper': True,
- 'auto_planter_planter_of_plenty_field_coconut': True}
+}
 
 DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
+ 'inference_backend': 'auto',
+ 'max_model_fps': 30,
  'ai_detection_overlay': False,
  'virtual_display_resolution': '1920x1080',
  'beesmas_override': False,
@@ -908,22 +519,29 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'hive_exclude_slot': [],
  'hidden_patterns': [],
  'show_disabled_patterns': False,
+ 'compare_patterns': False,
+ 'compare_patterns_mode': 'record',
+ 'compare_patterns_candidates': [],
  'preferred_hive_slot': 1,
  'hive_claim_method': 'detect',
  'disable_tool_at_hive': False,
  'sprinkler_slot': 1,
  'movespeed': 29,
  'sprinkler_type': 'saturator',
- 'spread_sprinklers': True,
- 'sprinkler_spacing': 0,
+ 'buff_sound': 'off',
+ 'buff_sound_gummyball': '8x',
+ 'buff_sound_tone': 'chime',
+ 'buff_sound_volume': 50,
  'use_sprinkler_model_for_drift_compensation': True,
  'blooms_ai_model': 'Standard',
  'convert_wait': 5,
+ 'convert_exact_honey': False,
  'private_server_link': '',
  'hive_hub_private_server': False,
  'fallback_private_server_link_1': '',
  'fallback_private_server_link_2': '',
  'fallback_private_server_link_3': '',
+ 'roblox_version': 'auto',
  'always_rejoin': True,
  'rejoin_schedule_type': 'hours',
  'rejoin_at_time': '00:00',
@@ -932,6 +550,10 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'inactive_honey_reset': True,
  'inactive_honey_timeout': 30,
  'full_bag_timeout': 0,
+ 'full_bag_wait': 0,
+ 'blocked_walk_check': False,
+ 'pause_when_unfocused': False,
+ 'pause_when_unfocused_limit': 10,
  'cannon_hive_resync_attempts': 0,
  'webhook_link': '',
  'discord_channel_id': '',
@@ -987,12 +609,6 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'ping_critical_errors': False,
  'ping_disconnects': False,
  'ping_character_deaths': False,
- 'ping_vicious_bee': False,
- 'ping_mondo_buff': False,
- 'ping_ant_challenge': False,
- 'ping_sticker_events': False,
- 'ping_mob_events': False,
- 'ping_conversion_events': False,
  'ping_emergency_balloon': False,
  'emergency_balloon_mins': 60,
  'ping_hourly_reports': False,
@@ -1001,22 +617,18 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'ping_windy_bee': False,
  'ping_gummyball': False,
  'ping_night': False,
- 'ping_macro_status': False,
- 'ping_gathering': False,
- 'ping_live_gather_report': False,
- 'ping_final_reports': False,
- 'ping_planters': False,
- 'ping_collectibles': False,
- 'ping_quests': False,
- 'ping_badges': False,
- 'ping_boosts': False,
- 'ping_crafting': False,
- 'ping_stream': False,
+ 'ping_sticker_pickup': False,
  'stream_resolution': 0.75,
+ 'stream_fps': 15,
+ 'stream_max_width': 1280,
+ 'stream_quality': 60,
  'enable_stream': False,
  'pin_stream_url': True,
+ 'stream_ai_detections': False,
  'only_send_hourly_report': False,
  'hourly_report_time_format': 24,
+ 'report_history_sessions': 10,
+ 'report_history_hours': 24,
  'hourly_report_uptime_buffs': ['boost',
                                 'haste',
                                 'focus',
@@ -1034,10 +646,10 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'start_keybind': 'F1',
  'stop_keybind': 'F3',
  'pause_keybind': 'F2',
+ 'alt_material_keybind': '',
  'hotbar_buff_start_keybind': 'F4',
  'autoclicker_keybind': '',
  'auto_gifted_basic_bee_start_keybind': '',
- 'mutation_rolling_start_keybind': '',
  'macro_mode': 'normal',
  'server_hop_keep_hopping': False,
  'server_hop_limit': 10,
@@ -1046,9 +658,6 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'server_finder_bees': 0,
  'server_finder_level': 0,
  'server_finder_gear': {},
- 'vic_hop_per_night': 0,
- 'vic_hop_minutes_per_server': 10,
- 'vic_hop_loss_backoff_secs': 60,
  'ignore_petal_quests': False,
  # values below match the fallbacks the macro already used for these settings
  'max_cannon_attempts': 3,
@@ -1057,6 +666,8 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'top_nav': False,
  # the mini window stays above other windows
  'mini_window_on_top': False,
+ # the Boost Tracker window stays above Roblox, except while the macro runs
+ 'boost_tracker_on_top': True,
  # starting the macro opens the mini window and minimizes the main one
  'hide_on_run': False,
  # 'default' keeps the bundled font; otherwise the name of an installed font family
@@ -1077,1106 +688,154 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'hourly_report_embed_text': True,
  'hourly_report_card_layout': True}
 
+
+_auto_planter_keys = [key for key in DEFAULT_PROFILE_SETTINGS if key.startswith("auto_planter_")]
+_auto_field_keys = [key for key in DEFAULT_PROFILE_SETTINGS if key.startswith("auto_field_") and key != "auto_field_boost"]
+for _planter_key in _auto_planter_keys:
+    for _field_key in _auto_field_keys:
+        DEFAULT_PROFILE_SETTINGS[f"{_planter_key}_field_{_field_key[len('auto_field_'):]}"] = True
+
 for _objective in gather_objective_types(load_quest_catalog()):
     for _key, _value in {"field": "auto", "pattern": "auto", "mins": 0,
                          "backpack": "auto", "return": "no override",
                          **dict.fromkeys(OBJECTIVE_SETTING_CHOICES, "auto")}.items():
         DEFAULT_PROFILE_SETTINGS[f"quest_objective_{_objective['value']}_{_key}"] = _value
 
-for _slot in range(6, BLENDER_ITEM_SLOTS + 1):
+for _cycle in range(1, 6):
+    for _slot in range(1, 4):
+        DEFAULT_PROFILE_SETTINGS.update({
+            f"cycle{_cycle}_{_slot}_planter": "none",
+            f"cycle{_cycle}_{_slot}_field": "none",
+            f"cycle{_cycle}_{_slot}_gather": False,
+            f"cycle{_cycle}_{_slot}_glitter": False,
+        })
+
+for _slot in range(1, 8):
+    DEFAULT_PROFILE_SETTINGS.update({
+        f"hotbar{_slot}_use_when": "never",
+        f"hotbar{_slot}_use_every_value": 30,
+        f"hotbar{_slot}_use_every_format": "secs",
+        f"hotbar{_slot}_item": "none",
+        f"hotbar{_slot}_field": "pine tree",
+        f"hotbar{_slot}_buff_conditions": [],
+        f"hotbar{_slot}_activity_timers": {},
+        f"hotbar{_slot}_from_inventory": False,
+        f"hotbar{_slot}_daily_limit": 0,
+        f"hotbar_buff_tool_slot{_slot}_item": "none",
+        f"hotbar_buff_tool_slot{_slot}_enabled": False,
+        f"hotbar_buff_tool_slot{_slot}_use_every_value": 30,
+        f"hotbar_buff_tool_slot{_slot}_use_every_format": "secs",
+        f"hotbar_buff_tool_slot{_slot}_delay": 0,
+        f"hotbar_buff_tool_slot{_slot}_presses": 2,
+        f"hotbar_buff_tool_slot{_slot}_gap_ms": 400,
+        f"hotbar_buff_tool_slot{_slot}_buff_conditions": [],
+    })
+
+for _slot in range(2, BLENDER_ITEM_SLOTS + 1):
     DEFAULT_PROFILE_SETTINGS.update({f"blender_item_{_slot}": "none", f"blender_quantity_{_slot}": 1,
                                      f"blender_quantity_max_{_slot}": False, f"blender_repeat_{_slot}": 1,
                                      f"blender_repeat_inf_{_slot}": False})
 
 
-DEFAULT_FIELDS = {'sunflower': {'shift_lock': False,
-               'field_drift_compensation': False,
-               'shape': 'cornerxe_lol',
-               'size': 'm',
-               'width': 4,
-               'invert_lr': True,
-               'invert_fb': False,
-               'turn': 'none',
-               'turn_times': 2,
-               'mins': 8,
-               'backpack': 95,
-               'return': 'walk',
-               'start_location': 'upper left',
-               'distance': 4,
-               'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                       'field_drift_compensation': True,
-                                                       'shape': 'fuzzy_ai_gather',
-                                                       'size': 'm',
-                                                       'width': 5,
-                                                       'invert_lr': False,
-                                                       'invert_fb': False,
-                                                       'turn': 'none',
-                                                       'turn_times': 2,
-                                                       'mins': 8,
-                                                       'backpack': 95,
-                                                       'return': 'walk',
-                                                       'start_location': 'center',
-                                                       'distance': 1},
-                                   'blooms_ai': {'shift_lock': False,
-                                                 'field_drift_compensation': True,
-                                                 'shape': 'blooms_ai',
-                                                 'size': 'm',
-                                                 'width': 5,
-                                                 'invert_lr': False,
-                                                 'invert_fb': False,
-                                                 'turn': 'none',
-                                                 'turn_times': 2,
-                                                 'mins': 8,
-                                                 'backpack': 95,
-                                                 'return': 'walk',
-                                                 'start_location': 'center',
-                                                 'distance': 1}}},
- 'dandelion': {'shift_lock': False,
-               'field_drift_compensation': False,
-               'shape': 'e_lol',
-               'size': 'm',
-               'width': 2,
-               'invert_lr': False,
-               'invert_fb': False,
-               'turn': 'none',
-               'turn_times': 1,
-               'mins': 8,
-               'backpack': 100,
-               'return': 'walk',
-               'start_location': 'upper right',
-               'distance': 9,
-               'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                       'field_drift_compensation': True,
-                                                       'shape': 'fuzzy_ai_gather',
-                                                       'size': 'm',
-                                                       'width': 5,
-                                                       'invert_lr': False,
-                                                       'invert_fb': False,
-                                                       'turn': 'none',
-                                                       'turn_times': 1,
-                                                       'mins': 8,
-                                                       'backpack': 100,
-                                                       'return': 'walk',
-                                                       'start_location': 'center',
-                                                       'distance': 1},
-                                   'blooms_ai': {'shift_lock': False,
-                                                 'field_drift_compensation': True,
-                                                 'shape': 'blooms_ai',
-                                                 'size': 'm',
-                                                 'width': 5,
-                                                 'invert_lr': False,
-                                                 'invert_fb': False,
-                                                 'turn': 'none',
-                                                 'turn_times': 1,
-                                                 'mins': 8,
-                                                 'backpack': 100,
-                                                 'return': 'walk',
-                                                 'start_location': 'center',
-                                                 'distance': 1}}},
- 'mushroom': {'shift_lock': False,
-              'field_drift_compensation': False,
-              'shape': 'cornerxe_lol',
-              'size': 'm',
-              'width': 4,
-              'invert_lr': False,
-              'invert_fb': False,
-              'turn': 'none',
-              'turn_times': 4,
-              'mins': 8,
-              'backpack': 95,
-              'return': 'walk',
-              'start_location': 'upper right',
-              'distance': 6,
-              'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                      'field_drift_compensation': True,
-                                                      'shape': 'fuzzy_ai_gather',
-                                                      'size': 'm',
-                                                      'width': 5,
-                                                      'invert_lr': False,
-                                                      'invert_fb': False,
-                                                      'turn': 'none',
-                                                      'turn_times': 4,
-                                                      'mins': 8,
-                                                      'backpack': 95,
-                                                      'return': 'walk',
-                                                      'start_location': 'center',
-                                                      'distance': 1},
-                                  'blooms_ai': {'shift_lock': False,
-                                                'field_drift_compensation': True,
-                                                'shape': 'blooms_ai',
-                                                'size': 'm',
-                                                'width': 5,
-                                                'invert_lr': False,
-                                                'invert_fb': False,
-                                                'turn': 'none',
-                                                'turn_times': 4,
-                                                'mins': 8,
-                                                'backpack': 95,
-                                                'return': 'walk',
-                                                'start_location': 'center',
-                                                'distance': 1}}},
- 'blue flower': {'shift_lock': False,
-                 'field_drift_compensation': False,
-                 'shape': 'e_lol',
-                 'size': 'm',
-                 'width': 3,
-                 'invert_lr': False,
-                 'invert_fb': False,
-                 'turn': 'none',
-                 'turn_times': 2,
-                 'mins': 8,
-                 'backpack': 95,
-                 'return': 'walk',
-                 'start_location': 'center',
-                 'distance': 1,
-                 'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                         'field_drift_compensation': True,
-                                                         'shape': 'fuzzy_ai_gather',
-                                                         'size': 'm',
-                                                         'width': 5,
-                                                         'invert_lr': False,
-                                                         'invert_fb': False,
-                                                         'turn': 'none',
-                                                         'turn_times': 2,
-                                                         'mins': 8,
-                                                         'backpack': 95,
-                                                         'return': 'walk',
-                                                         'start_location': 'center',
-                                                         'distance': 1},
-                                     'blooms_ai': {'shift_lock': False,
-                                                   'field_drift_compensation': True,
-                                                   'shape': 'blooms_ai',
-                                                   'size': 'm',
-                                                   'width': 5,
-                                                   'invert_lr': False,
-                                                   'invert_fb': False,
-                                                   'turn': 'none',
-                                                   'turn_times': 2,
-                                                   'mins': 8,
-                                                   'backpack': 95,
-                                                   'return': 'walk',
-                                                   'start_location': 'center',
-                                                   'distance': 1}}},
- 'clover': {'shift_lock': False,
-            'field_drift_compensation': False,
-            'shape': 'diamonds',
-            'size': 's',
-            'width': 3,
-            'invert_lr': False,
-            'invert_fb': False,
-            'turn': 'left',
-            'turn_times': 1,
-            'mins': 8,
-            'backpack': 95,
-            'return': 'walk',
-            'start_location': 'lower right',
-            'distance': 4,
-            'goo': False,
-            'goo_interval': 3,
-            'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                    'field_drift_compensation': True,
-                                                    'shape': 'fuzzy_ai_gather',
-                                                    'size': 'm',
-                                                    'width': 5,
-                                                    'invert_lr': False,
-                                                    'invert_fb': False,
-                                                    'turn': 'none',
-                                                    'turn_times': 1,
-                                                    'mins': 8,
-                                                    'backpack': 95,
-                                                    'return': 'walk',
-                                                    'start_location': 'center',
-                                                    'distance': 1,
-                                                    'goo': False,
-                                                    'goo_interval': 3},
-                                'blooms_ai': {'shift_lock': False,
-                                              'field_drift_compensation': True,
-                                              'shape': 'blooms_ai',
-                                              'size': 'm',
-                                              'width': 5,
-                                              'invert_lr': False,
-                                              'invert_fb': False,
-                                              'turn': 'none',
-                                              'turn_times': 1,
-                                              'mins': 8,
-                                              'backpack': 95,
-                                              'return': 'walk',
-                                              'start_location': 'center',
-                                              'distance': 1,
-                                              'goo': False,
-                                              'goo_interval': 3}}},
- 'strawberry': {'shift_lock': False,
-                'field_drift_compensation': False,
-                'shape': 'cornerxe_lol',
-                'size': 'm',
-                'width': '4',
-                'invert_lr': True,
-                'invert_fb': False,
-                'turn': 'right',
-                'turn_times': '2',
-                'mins': '1',
-                'backpack': '95',
-                'return': 'walk',
-                'start_location': 'upper right',
-                'distance': '7',
-                'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                        'field_drift_compensation': True,
-                                                        'shape': 'fuzzy_ai_gather',
-                                                        'size': 'm',
-                                                        'width': 5,
-                                                        'invert_lr': False,
-                                                        'invert_fb': False,
-                                                        'turn': 'none',
-                                                        'turn_times': '2',
-                                                        'mins': '1',
-                                                        'backpack': '95',
-                                                        'return': 'walk',
-                                                        'start_location': 'center',
-                                                        'distance': 1},
-                                    'blooms_ai': {'shift_lock': False,
-                                                  'field_drift_compensation': True,
-                                                  'shape': 'blooms_ai',
-                                                  'size': 'm',
-                                                  'width': 5,
-                                                  'invert_lr': False,
-                                                  'invert_fb': False,
-                                                  'turn': 'none',
-                                                  'turn_times': '2',
-                                                  'mins': '1',
-                                                  'backpack': '95',
-                                                  'return': 'walk',
-                                                  'start_location': 'center',
-                                                  'distance': 1}}},
- 'spider': {'shift_lock': False,
-            'field_drift_compensation': False,
-            'shape': 'lines',
-            'size': 'm',
-            'width': 5,
-            'invert_lr': False,
-            'invert_fb': False,
-            'turn': 'none',
-            'turn_times': 1,
-            'mins': 8,
-            'backpack': 95,
-            'return': 'walk',
-            'start_location': 'center',
-            'distance': 7,
-            'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                    'field_drift_compensation': True,
-                                                    'shape': 'fuzzy_ai_gather',
-                                                    'size': 'm',
-                                                    'width': 5,
-                                                    'invert_lr': False,
-                                                    'invert_fb': False,
-                                                    'turn': 'none',
-                                                    'turn_times': 1,
-                                                    'mins': 8,
-                                                    'backpack': 95,
-                                                    'return': 'walk',
-                                                    'start_location': 'center',
-                                                    'distance': 1},
-                                'blooms_ai': {'shift_lock': False,
-                                              'field_drift_compensation': True,
-                                              'shape': 'blooms_ai',
-                                              'size': 'm',
-                                              'width': 5,
-                                              'invert_lr': False,
-                                              'invert_fb': False,
-                                              'turn': 'none',
-                                              'turn_times': 1,
-                                              'mins': 8,
-                                              'backpack': 95,
-                                              'return': 'walk',
-                                              'start_location': 'center',
-                                              'distance': 1}}},
- 'bamboo': {'shift_lock': False,
-            'field_drift_compensation': False,
-            'shape': 'cornerxe_lol',
-            'size': 'm',
-            'width': 4,
-            'invert_lr': False,
-            'invert_fb': False,
-            'turn': 'left',
-            'turn_times': 2,
-            'mins': 8,
-            'backpack': 95,
-            'return': 'walk',
-            'start_location': 'upper left',
-            'distance': 7,
-            'goo': False,
-            'goo_interval': 3,
-            'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                    'field_drift_compensation': True,
-                                                    'shape': 'fuzzy_ai_gather',
-                                                    'size': 'm',
-                                                    'width': 5,
-                                                    'invert_lr': False,
-                                                    'invert_fb': False,
-                                                    'turn': 'none',
-                                                    'turn_times': 2,
-                                                    'mins': 8,
-                                                    'backpack': 95,
-                                                    'return': 'walk',
-                                                    'start_location': 'center',
-                                                    'distance': 1,
-                                                    'goo': False,
-                                                    'goo_interval': 3},
-                                'blooms_ai': {'shift_lock': False,
-                                              'field_drift_compensation': True,
-                                              'shape': 'blooms_ai',
-                                              'size': 'm',
-                                              'width': 5,
-                                              'invert_lr': False,
-                                              'invert_fb': False,
-                                              'turn': 'none',
-                                              'turn_times': 2,
-                                              'mins': 8,
-                                              'backpack': 95,
-                                              'return': 'walk',
-                                              'start_location': 'center',
-                                              'distance': 1,
-                                              'goo': False,
-                                              'goo_interval': 3}}},
- 'pineapple': {'shift_lock': False,
-               'field_drift_compensation': False,
-               'shape': 'cornerxe_lol',
-               'size': 'm',
-               'width': 4,
-               'invert_lr': True,
-               'invert_fb': False,
-               'turn': 'left',
-               'turn_times': 1,
-               'mins': 8,
-               'backpack': 95,
-               'return': 'walk',
-               'start_location': 'upper left',
-               'distance': 7,
-               'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                       'field_drift_compensation': True,
-                                                       'shape': 'fuzzy_ai_gather',
-                                                       'size': 'm',
-                                                       'width': 5,
-                                                       'invert_lr': False,
-                                                       'invert_fb': False,
-                                                       'turn': 'none',
-                                                       'turn_times': 1,
-                                                       'mins': 8,
-                                                       'backpack': 95,
-                                                       'return': 'walk',
-                                                       'start_location': 'center',
-                                                       'distance': 1},
-                                   'blooms_ai': {'shift_lock': False,
-                                                 'field_drift_compensation': True,
-                                                 'shape': 'blooms_ai',
-                                                 'size': 'm',
-                                                 'width': 5,
-                                                 'invert_lr': False,
-                                                 'invert_fb': False,
-                                                 'turn': 'none',
-                                                 'turn_times': 1,
-                                                 'mins': 8,
-                                                 'backpack': 95,
-                                                 'return': 'walk',
-                                                 'start_location': 'center',
-                                                 'distance': 1}}},
- 'stump': {'shift_lock': False,
-           'field_drift_compensation': False,
-           'shape': 'squares',
-           'size': 's',
-           'width': 2,
-           'invert_lr': False,
-           'invert_fb': False,
-           'turn': 'right',
-           'turn_times': 2,
-           'mins': 8,
-           'backpack': 95,
-           'return': 'walk',
-           'start_location': 'lower right',
-           'distance': 3,
-           'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                   'field_drift_compensation': True,
-                                                   'shape': 'fuzzy_ai_gather',
-                                                   'size': 'm',
-                                                   'width': 5,
-                                                   'invert_lr': False,
-                                                   'invert_fb': False,
-                                                   'turn': 'none',
-                                                   'turn_times': 2,
-                                                   'mins': 8,
-                                                   'backpack': 95,
-                                                   'return': 'walk',
-                                                   'start_location': 'center',
-                                                   'distance': 1},
-                               'blooms_ai': {'shift_lock': False,
-                                             'field_drift_compensation': True,
-                                             'shape': 'blooms_ai',
-                                             'size': 'm',
-                                             'width': 5,
-                                             'invert_lr': False,
-                                             'invert_fb': False,
-                                             'turn': 'none',
-                                             'turn_times': 2,
-                                             'mins': 8,
-                                             'backpack': 95,
-                                             'return': 'walk',
-                                             'start_location': 'center',
-                                             'distance': 1}}},
- 'cactus': {'shift_lock': False,
-            'field_drift_compensation': False,
-            'shape': 'e_lol',
-            'size': 's',
-            'width': 3,
-            'invert_lr': False,
-            'invert_fb': False,
-            'turn': 'none',
-            'turn_times': 1,
-            'mins': 8,
-            'backpack': 95,
-            'return': 'walk',
-            'start_location': 'center',
-            'distance': 1,
-            'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                    'field_drift_compensation': True,
-                                                    'shape': 'fuzzy_ai_gather',
-                                                    'size': 'm',
-                                                    'width': 5,
-                                                    'invert_lr': False,
-                                                    'invert_fb': False,
-                                                    'turn': 'none',
-                                                    'turn_times': 1,
-                                                    'mins': 8,
-                                                    'backpack': 95,
-                                                    'return': 'walk',
-                                                    'start_location': 'center',
-                                                    'distance': 1},
-                                'blooms_ai': {'shift_lock': False,
-                                              'field_drift_compensation': True,
-                                              'shape': 'blooms_ai',
-                                              'size': 'm',
-                                              'width': 5,
-                                              'invert_lr': False,
-                                              'invert_fb': False,
-                                              'turn': 'none',
-                                              'turn_times': 1,
-                                              'mins': 8,
-                                              'backpack': 95,
-                                              'return': 'walk',
-                                              'start_location': 'center',
-                                              'distance': 1}}},
- 'pumpkin': {'shift_lock': False,
-             'field_drift_compensation': False,
-             'shape': 'cornerxe_lol',
-             'size': 's',
-             'width': 3,
-             'invert_lr': False,
-             'invert_fb': False,
-             'turn': 'none',
-             'turn_times': 1,
-             'mins': 8,
-             'backpack': 95,
-             'return': 'walk',
-             'start_location': 'upper right',
-             'distance': 7,
-             'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                     'field_drift_compensation': True,
-                                                     'shape': 'fuzzy_ai_gather',
-                                                     'size': 'm',
-                                                     'width': 5,
-                                                     'invert_lr': False,
-                                                     'invert_fb': False,
-                                                     'turn': 'none',
-                                                     'turn_times': 1,
-                                                     'mins': 8,
-                                                     'backpack': 95,
-                                                     'return': 'walk',
-                                                     'start_location': 'center',
-                                                     'distance': 1},
-                                 'blooms_ai': {'shift_lock': False,
-                                               'field_drift_compensation': True,
-                                               'shape': 'blooms_ai',
-                                               'size': 'm',
-                                               'width': 5,
-                                               'invert_lr': False,
-                                               'invert_fb': False,
-                                               'turn': 'none',
-                                               'turn_times': 1,
-                                               'mins': 8,
-                                               'backpack': 95,
-                                               'return': 'walk',
-                                               'start_location': 'center',
-                                               'distance': 1}}},
- 'pine tree': {'shift_lock': True,
-               'field_drift_compensation': False,
-               'shape': 'skillet',
-               'size': 'm',
-               'width': 1,
-               'invert_lr': False,
-               'invert_fb': False,
-               'turn': 'left',
-               'turn_times': 4,
-               'mins': 10,
-               'backpack': 95,
-               'return': 'walk',
-               'start_location': 'upper left',
-               'distance': 8,
-               'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                       'field_drift_compensation': True,
-                                                       'shape': 'fuzzy_ai_gather',
-                                                       'size': 'm',
-                                                       'width': 5,
-                                                       'invert_lr': False,
-                                                       'invert_fb': False,
-                                                       'turn': 'none',
-                                                       'turn_times': 4,
-                                                       'mins': 10,
-                                                       'backpack': 95,
-                                                       'return': 'walk',
-                                                       'start_location': 'center',
-                                                       'distance': 1},
-                                   'blooms_ai': {'shift_lock': False,
-                                                 'field_drift_compensation': True,
-                                                 'shape': 'blooms_ai',
-                                                 'size': 'm',
-                                                 'width': 5,
-                                                 'invert_lr': False,
-                                                 'invert_fb': False,
-                                                 'turn': 'none',
-                                                 'turn_times': 4,
-                                                 'mins': 10,
-                                                 'backpack': 95,
-                                                 'return': 'walk',
-                                                 'start_location': 'center',
-                                                 'distance': 1}}},
- 'rose': {'shift_lock': False,
-          'field_drift_compensation': False,
-          'shape': 'supercat',
-          'size': 'm',
-          'width': 1,
-          'invert_lr': False,
-          'invert_fb': False,
-          'turn': 'right',
-          'turn_times': 3,
-          'mins': 8,
-          'backpack': 95,
-          'return': 'walk',
-          'start_location': 'lower right',
-          'distance': 10,
-          'goo': False,
-          'goo_interval': 3,
-          'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                  'field_drift_compensation': True,
-                                                  'shape': 'fuzzy_ai_gather',
-                                                  'size': 'm',
-                                                  'width': 5,
-                                                  'invert_lr': False,
-                                                  'invert_fb': False,
-                                                  'turn': 'none',
-                                                  'turn_times': 3,
-                                                  'mins': 8,
-                                                  'backpack': 95,
-                                                  'return': 'walk',
-                                                  'start_location': 'center',
-                                                  'distance': 1,
-                                                  'goo': False,
-                                                  'goo_interval': 3},
-                              'blooms_ai': {'shift_lock': False,
-                                            'field_drift_compensation': True,
-                                            'shape': 'blooms_ai',
-                                            'size': 'm',
-                                            'width': 5,
-                                            'invert_lr': False,
-                                            'invert_fb': False,
-                                            'turn': 'none',
-                                            'turn_times': 3,
-                                            'mins': 8,
-                                            'backpack': 95,
-                                            'return': 'walk',
-                                            'start_location': 'center',
-                                            'distance': 1,
-                                            'goo': False,
-                                            'goo_interval': 3}}},
- 'pepper': {'shift_lock': False,
-            'field_drift_compensation': False,
-            'shape': 'e_lol',
-            'size': 'm',
-            'width': 2,
-            'invert_lr': False,
-            'invert_fb': False,
-            'turn': 'left',
-            'turn_times': 2,
-            'mins': 8,
-            'backpack': 100,
-            'return': 'walk',
-            'start_location': 'upper right',
-            'distance': 3,
-            'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                    'field_drift_compensation': True,
-                                                    'shape': 'fuzzy_ai_gather',
-                                                    'size': 'm',
-                                                    'width': 5,
-                                                    'invert_lr': False,
-                                                    'invert_fb': False,
-                                                    'turn': 'none',
-                                                    'turn_times': 2,
-                                                    'mins': 8,
-                                                    'backpack': 100,
-                                                    'return': 'walk',
-                                                    'start_location': 'center',
-                                                    'distance': 1},
-                                'blooms_ai': {'shift_lock': False,
-                                              'field_drift_compensation': True,
-                                              'shape': 'blooms_ai',
-                                              'size': 'm',
-                                              'width': 5,
-                                              'invert_lr': False,
-                                              'invert_fb': False,
-                                              'turn': 'none',
-                                              'turn_times': 2,
-                                              'mins': 8,
-                                              'backpack': 100,
-                                              'return': 'walk',
-                                              'start_location': 'center',
-                                              'distance': 1}}},
- 'coconut': {'shift_lock': False,
-             'field_drift_compensation': False,
-             'shape': 'lines',
-             'size': 'm',
-             'width': 3,
-             'invert_lr': True,
-             'invert_fb': True,
-             'turn': 'right',
-             'turn_times': 2,
-             'mins': 8,
-             'backpack': 100,
-             'return': 'walk',
-             'start_location': 'center',
-             'distance': 6,
-             'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                     'field_drift_compensation': True,
-                                                     'shape': 'fuzzy_ai_gather',
-                                                     'size': 'm',
-                                                     'width': 5,
-                                                     'invert_lr': False,
-                                                     'invert_fb': False,
-                                                     'turn': 'none',
-                                                     'turn_times': 4,
-                                                     'mins': 8,
-                                                     'backpack': 100,
-                                                     'return': 'walk',
-                                                     'start_location': 'center',
-                                                     'distance': 1},
-                                 'blooms_ai': {'shift_lock': False,
-                                               'field_drift_compensation': True,
-                                               'shape': 'blooms_ai',
-                                               'size': 'm',
-                                               'width': 5,
-                                               'invert_lr': False,
-                                               'invert_fb': False,
-                                               'turn': 'none',
-                                               'turn_times': 4,
-                                               'mins': 8,
-                                               'backpack': 100,
-                                               'return': 'walk',
-                                               'start_location': 'center',
-                                               'distance': 1}}},
- 'mountain top': {'shift_lock': False,
-                  'field_drift_compensation': False,
-                  'shape': 'diamonds',
-                  'size': 's',
-                  'width': 3,
-                  'invert_lr': False,
-                  'invert_fb': False,
-                  'turn': 'left',
-                  'turn_times': 1,
-                  'mins': 8,
-                  'backpack': 95,
-                  'return': 'walk',
-                  'use_whirlwig_fallback': False,
-                  'start_location': 'bottom',
-                  'distance': 4,
-                  'goo': False,
-                  'goo_interval': 3,
-                  'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                          'field_drift_compensation': True,
-                                                          'shape': 'fuzzy_ai_gather',
-                                                          'size': 'm',
-                                                          'width': 5,
-                                                          'invert_lr': False,
-                                                          'invert_fb': False,
-                                                          'turn': 'none',
-                                                          'turn_times': 1,
-                                                          'mins': 8,
-                                                          'backpack': 95,
-                                                          'return': 'walk',
-                                                          'use_whirlwig_fallback': False,
-                                                          'start_location': 'center',
-                                                          'distance': 1,
-                                                          'goo': False,
-                                                          'goo_interval': 3},
-                                      'blooms_ai': {'shift_lock': False,
-                                                    'field_drift_compensation': True,
-                                                    'shape': 'blooms_ai',
-                                                    'size': 'm',
-                                                    'width': 5,
-                                                    'invert_lr': False,
-                                                    'invert_fb': False,
-                                                    'turn': 'none',
-                                                    'turn_times': 1,
-                                                    'mins': 8,
-                                                    'backpack': 95,
-                                                    'return': 'walk',
-                                                    'use_whirlwig_fallback': False,
-                                                    'start_location': 'center',
-                                                    'distance': 1,
-                                                    'goo': False,
-                                                    'goo_interval': 3}}},
- 'hive hub': {'shift_lock': False,
-              'field_drift_compensation': False,
-              'shape': 'hive_hub',
-              'size': 'm',
-              'width': '4',
-              'invert_lr': True,
-              'invert_fb': False,
-              'turn': 'none',
-              'turn_times': '4',
-              'mins': '2',
-              'backpack': '95',
-              'return': 'rejoin',
-              'use_whirlwig_fallback': False,
-              'start_location': 'center',
-              'distance': '1',
-              'goo': False,
-              'goo_interval': '3',
-              'pattern_presets': {'fuzzy_ai_gather': {'shift_lock': False,
-                                                      'field_drift_compensation': True,
-                                                      'shape': 'fuzzy_ai_gather',
-                                                      'size': 'm',
-                                                      'width': 5,
-                                                      'invert_lr': False,
-                                                      'invert_fb': False,
-                                                      'turn': 'none',
-                                                      'turn_times': '4',
-                                                      'mins': '2',
-                                                      'backpack': '95',
-                                                      'return': 'rejoin',
-                                                      'use_whirlwig_fallback': False,
-                                                      'start_location': 'center',
-                                                      'distance': 1,
-                                                      'goo': False,
-                                                      'goo_interval': '3'},
-                                  'blooms_ai': {'shift_lock': False,
-                                                'field_drift_compensation': True,
-                                                'shape': 'blooms_ai',
-                                                'size': 'm',
-                                                'width': 5,
-                                                'invert_lr': False,
-                                                'invert_fb': False,
-                                                'turn': 'none',
-                                                'turn_times': '4',
-                                                'mins': '2',
-                                                'backpack': '95',
-                                                'return': 'rejoin',
-                                                'use_whirlwig_fallback': False,
-                                                'start_location': 'center',
-                                                'distance': 1,
-                                                'goo': False,
-                                                'goo_interval': '3'}}}}
 
-# Gather settings some fields don't list above, with the values the macro falls back to.
-for _field_defaults in DEFAULT_FIELDS.values():
-    _field_defaults.setdefault('infinite_gather', False)
-    _field_defaults.setdefault('use_whirlwig_fallback', False)
-    _field_defaults.setdefault('goo', False)
-    _field_defaults.setdefault('goo_interval', 3)
-    _field_defaults.setdefault('pine_dupe_detection', 'Pixel')
-    _field_defaults.setdefault('sprinkler_offset_x', 0)
-    _field_defaults.setdefault('sprinkler_offset_y', 0)
-    _field_defaults.setdefault('alignment', 0)
-    _field_defaults.setdefault('repetitions', 1)
-    _field_defaults.setdefault('camera_tilt', 0)
-    _field_defaults.setdefault('camera_zoom', 0)
-del _field_defaults
+def _ai_pattern_preset(shape, turn_times, mins, backpack, **extra):
+    preset = {
+        'shift_lock': False,
+        'field_drift_compensation': True,
+        'shape': shape,
+        'size': 'm',
+        'width': 5,
+        'invert_lr': False,
+        'invert_fb': False,
+        'turn': 'none',
+        'turn_times': turn_times,
+        'mins': mins,
+        'backpack': backpack,
+        'return': extra.pop('return_to', 'walk'),
+        'start_location': 'center',
+        'distance': 1,
+    }
+    preset.update(extra)
+    return preset
 
-DEFAULT_FUZZY_AI_TOKEN_RANKINGS = {'sunflower': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
-                                   'Station,Pollen Mark Token,Haste',
-               'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                                 'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                                 'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped '
-                                 'Festive Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped '
-                                 'Focus,Duped Fuzz Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop '
-                                 'Barrage,Duped Haste,Duped Honey Mark Token,Duped Honey Token,Duped Impale,Duped '
-                                 'Inferno Token,Duped Inflate Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map '
-                                 'Corruption,Duped Mark Surge Token,Duped Melody,Duped Mind Hack,Duped Mother Bear '
-                                 'Morph,Duped Panda Bear Morph,Duped Pineapple,Duped Polar Bear Morph,Duped Pollen '
-                                 'Haze,Duped Pollen Mark Token,Duped Pulse,Duped Puppy Love,Duped Rage Token,Duped '
-                                 'Rain Cloud,Duped Red Bomb Sync,Duped Red Boost,Duped Science Bear Morph,Duped '
-                                 'Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped Strawberry,Duped Summon Frog '
-                                 'Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby Love,Duped Target '
-                                 'Practice Token,Duped Token Link,Duped Tornado,Duped Treat,Duped Triangulate '
-                                 'Token,Duped White Boost'},
- 'dandelion': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
-                                   'Station,Pollen Mark Token,Haste',
-               'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                                 'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                                 'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped '
-                                 'Festive Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped '
-                                 'Focus,Duped Fuzz Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop '
-                                 'Barrage,Duped Haste,Duped Honey Mark Token,Duped Honey Token,Duped Impale,Duped '
-                                 'Inferno Token,Duped Inflate Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map '
-                                 'Corruption,Duped Mark Surge Token,Duped Melody,Duped Mind Hack,Duped Mother Bear '
-                                 'Morph,Duped Panda Bear Morph,Duped Pineapple,Duped Polar Bear Morph,Duped Pollen '
-                                 'Haze,Duped Pollen Mark Token,Duped Pulse,Duped Puppy Love,Duped Rage Token,Duped '
-                                 'Rain Cloud,Duped Red Bomb Sync,Duped Red Boost,Duped Science Bear Morph,Duped '
-                                 'Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped Strawberry,Duped Summon Frog '
-                                 'Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby Love,Duped Target '
-                                 'Practice Token,Duped Token Link,Duped Tornado,Duped Treat,Duped Triangulate '
-                                 'Token,Duped White Boost'},
- 'mushroom': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
-                                  'Station,Pollen Mark Token,Haste',
-              'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                                'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                                'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped '
-                                'Festive Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped '
-                                'Focus,Duped Fuzz Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop '
-                                'Barrage,Duped Haste,Duped Honey Mark Token,Duped Honey Token,Duped Impale,Duped '
-                                'Inferno Token,Duped Inflate Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map '
-                                'Corruption,Duped Mark Surge Token,Duped Melody,Duped Mind Hack,Duped Mother Bear '
-                                'Morph,Duped Panda Bear Morph,Duped Pineapple,Duped Polar Bear Morph,Duped Pollen '
-                                'Haze,Duped Pollen Mark Token,Duped Pulse,Duped Puppy Love,Duped Rage Token,Duped Rain '
-                                'Cloud,Duped Red Bomb Sync,Duped Red Boost,Duped Science Bear Morph,Duped '
-                                'Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped Strawberry,Duped Summon Frog '
-                                'Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby Love,Duped Target '
-                                'Practice Token,Duped Token Link,Duped Tornado,Duped Treat,Duped Triangulate '
-                                'Token,Duped White Boost'},
- 'blue flower': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen '
-                                     'Mark Station,Pollen Mark Token,Haste',
-                 'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                                   'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                                   'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped '
-                                   'Festive Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped '
-                                   'Focus,Duped Fuzz Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop '
-                                   'Barrage,Duped Haste,Duped Honey Mark Token,Duped Honey Token,Duped Impale,Duped '
-                                   'Inferno Token,Duped Inflate Balloons,Duped Inspire Token,Duped Jelly Bean,Duped '
-                                   'Map Corruption,Duped Mark Surge Token,Duped Melody,Duped Mind Hack,Duped Mother '
-                                   'Bear Morph,Duped Panda Bear Morph,Duped Pineapple,Duped Polar Bear Morph,Duped '
-                                   'Pollen Haze,Duped Pollen Mark Token,Duped Pulse,Duped Puppy Love,Duped Rage '
-                                   'Token,Duped Rain Cloud,Duped Red Bomb Sync,Duped Red Boost,Duped Science Bear '
-                                   'Morph,Duped Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped Strawberry,Duped '
-                                   'Summon Frog Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby Love,Duped '
-                                   'Target Practice Token,Duped Token Link,Duped Tornado,Duped Treat,Duped Triangulate '
-                                   'Token,Duped White Boost'},
- 'clover': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
-                                'Station,Pollen Mark Token,Haste',
-            'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                              'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                              'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped Festive '
-                              'Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped Focus,Duped Fuzz '
-                              'Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop Barrage,Duped Haste,Duped Honey '
-                              'Mark Token,Duped Honey Token,Duped Impale,Duped Inferno Token,Duped Inflate '
-                              'Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map Corruption,Duped Mark Surge '
-                              'Token,Duped Melody,Duped Mind Hack,Duped Mother Bear Morph,Duped Panda Bear Morph,Duped '
-                              'Pineapple,Duped Polar Bear Morph,Duped Pollen Haze,Duped Pollen Mark Token,Duped '
-                              'Pulse,Duped Puppy Love,Duped Rage Token,Duped Rain Cloud,Duped Red Bomb Sync,Duped Red '
-                              'Boost,Duped Science Bear Morph,Duped Scratch,Duped Snowflake,Duped Snowglobe '
-                              'Shake,Duped Strawberry,Duped Summon Frog Token,Duped Sunflower Seed,Duped Surprise '
-                              'Party,Duped Tabby Love,Duped Target Practice Token,Duped Token Link,Duped Tornado,Duped '
-                              'Treat,Duped Triangulate Token,Duped White Boost'},
- 'strawberry': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen '
-                                    'Mark Station,Pollen Mark Token,Haste',
-                'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                                  'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                                  'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped '
-                                  'Festive Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped '
-                                  'Focus,Duped Fuzz Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop '
-                                  'Barrage,Duped Haste,Duped Honey Mark Token,Duped Honey Token,Duped Impale,Duped '
-                                  'Inferno Token,Duped Inflate Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map '
-                                  'Corruption,Duped Mark Surge Token,Duped Melody,Duped Mind Hack,Duped Mother Bear '
-                                  'Morph,Duped Panda Bear Morph,Duped Pineapple,Duped Polar Bear Morph,Duped Pollen '
-                                  'Haze,Duped Pollen Mark Token,Duped Pulse,Duped Puppy Love,Duped Rage Token,Duped '
-                                  'Rain Cloud,Duped Red Bomb Sync,Duped Red Boost,Duped Science Bear Morph,Duped '
-                                  'Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped Strawberry,Duped Summon Frog '
-                                  'Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby Love,Duped Target '
-                                  'Practice Token,Duped Token Link,Duped Tornado,Duped Treat,Duped Triangulate '
-                                  'Token,Duped White Boost'},
- 'spider': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
-                                'Station,Pollen Mark Token,Haste',
-            'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                              'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                              'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped Festive '
-                              'Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped Focus,Duped Fuzz '
-                              'Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop Barrage,Duped Haste,Duped Honey '
-                              'Mark Token,Duped Honey Token,Duped Impale,Duped Inferno Token,Duped Inflate '
-                              'Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map Corruption,Duped Mark Surge '
-                              'Token,Duped Melody,Duped Mind Hack,Duped Mother Bear Morph,Duped Panda Bear Morph,Duped '
-                              'Pineapple,Duped Polar Bear Morph,Duped Pollen Haze,Duped Pollen Mark Token,Duped '
-                              'Pulse,Duped Puppy Love,Duped Rage Token,Duped Rain Cloud,Duped Red Bomb Sync,Duped Red '
-                              'Boost,Duped Science Bear Morph,Duped Scratch,Duped Snowflake,Duped Snowglobe '
-                              'Shake,Duped Strawberry,Duped Summon Frog Token,Duped Sunflower Seed,Duped Surprise '
-                              'Party,Duped Tabby Love,Duped Target Practice Token,Duped Token Link,Duped Tornado,Duped '
-                              'Treat,Duped Triangulate Token,Duped White Boost'},
- 'bamboo': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
-                                'Station,Pollen Mark Token,Haste',
-            'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                              'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                              'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped Festive '
-                              'Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped Focus,Duped Fuzz '
-                              'Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop Barrage,Duped Haste,Duped Honey '
-                              'Mark Token,Duped Honey Token,Duped Impale,Duped Inferno Token,Duped Inflate '
-                              'Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map Corruption,Duped Mark Surge '
-                              'Token,Duped Melody,Duped Mind Hack,Duped Mother Bear Morph,Duped Panda Bear Morph,Duped '
-                              'Pineapple,Duped Polar Bear Morph,Duped Pollen Haze,Duped Pollen Mark Token,Duped '
-                              'Pulse,Duped Puppy Love,Duped Rage Token,Duped Rain Cloud,Duped Red Bomb Sync,Duped Red '
-                              'Boost,Duped Science Bear Morph,Duped Scratch,Duped Snowflake,Duped Snowglobe '
-                              'Shake,Duped Strawberry,Duped Summon Frog Token,Duped Sunflower Seed,Duped Surprise '
-                              'Party,Duped Tabby Love,Duped Target Practice Token,Duped Token Link,Duped Tornado,Duped '
-                              'Treat,Duped Triangulate Token,Duped White Boost'},
- 'pineapple': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
-                                   'Station,Pollen Mark Token,Haste',
-               'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                                 'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                                 'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped '
-                                 'Festive Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped '
-                                 'Focus,Duped Fuzz Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop '
-                                 'Barrage,Duped Haste,Duped Honey Mark Token,Duped Honey Token,Duped Impale,Duped '
-                                 'Inferno Token,Duped Inflate Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map '
-                                 'Corruption,Duped Mark Surge Token,Duped Melody,Duped Mind Hack,Duped Mother Bear '
-                                 'Morph,Duped Panda Bear Morph,Duped Pineapple,Duped Polar Bear Morph,Duped Pollen '
-                                 'Haze,Duped Pollen Mark Token,Duped Pulse,Duped Puppy Love,Duped Rage Token,Duped '
-                                 'Rain Cloud,Duped Red Bomb Sync,Duped Red Boost,Duped Science Bear Morph,Duped '
-                                 'Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped Strawberry,Duped Summon Frog '
-                                 'Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby Love,Duped Target '
-                                 'Practice Token,Duped Token Link,Duped Tornado,Duped Treat,Duped Triangulate '
-                                 'Token,Duped White Boost'},
- 'stump': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
-                               'Station,Pollen Mark Token,Haste',
-           'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                             'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped Blueberry,Duped '
-                             'Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped Festive Gift Token,Duped '
-                             'Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped Focus,Duped Fuzz Bombs Token,Duped '
-                             'Glitch Token,Duped Glob,Duped Gumdrop Barrage,Duped Haste,Duped Honey Mark Token,Duped '
-                             'Honey Token,Duped Impale,Duped Inferno Token,Duped Inflate Balloons,Duped Inspire '
-                             'Token,Duped Jelly Bean,Duped Map Corruption,Duped Mark Surge Token,Duped Melody,Duped '
-                             'Mind Hack,Duped Mother Bear Morph,Duped Panda Bear Morph,Duped Pineapple,Duped Polar '
-                             'Bear Morph,Duped Pollen Haze,Duped Pollen Mark Token,Duped Pulse,Duped Puppy Love,Duped '
-                             'Rage Token,Duped Rain Cloud,Duped Red Bomb Sync,Duped Red Boost,Duped Science Bear '
-                             'Morph,Duped Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped Strawberry,Duped Summon '
-                             'Frog Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby Love,Duped Target '
-                             'Practice Token,Duped Token Link,Duped Tornado,Duped Treat,Duped Triangulate Token,Duped '
-                             'White Boost'},
- 'cactus': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
-                                'Station,Pollen Mark Token,Haste',
-            'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                              'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                              'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped Festive '
-                              'Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped Focus,Duped Fuzz '
-                              'Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop Barrage,Duped Haste,Duped Honey '
-                              'Mark Token,Duped Honey Token,Duped Impale,Duped Inferno Token,Duped Inflate '
-                              'Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map Corruption,Duped Mark Surge '
-                              'Token,Duped Melody,Duped Mind Hack,Duped Mother Bear Morph,Duped Panda Bear Morph,Duped '
-                              'Pineapple,Duped Polar Bear Morph,Duped Pollen Haze,Duped Pollen Mark Token,Duped '
-                              'Pulse,Duped Puppy Love,Duped Rage Token,Duped Rain Cloud,Duped Red Bomb Sync,Duped Red '
-                              'Boost,Duped Science Bear Morph,Duped Scratch,Duped Snowflake,Duped Snowglobe '
-                              'Shake,Duped Strawberry,Duped Summon Frog Token,Duped Sunflower Seed,Duped Surprise '
-                              'Party,Duped Tabby Love,Duped Target Practice Token,Duped Token Link,Duped Tornado,Duped '
-                              'Treat,Duped Triangulate Token,Duped White Boost'},
- 'pumpkin': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
-                                 'Station,Pollen Mark Token,Haste',
-             'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                               'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                               'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped Festive '
-                               'Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped Focus,Duped '
-                               'Fuzz Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop Barrage,Duped Haste,Duped '
-                               'Honey Mark Token,Duped Honey Token,Duped Impale,Duped Inferno Token,Duped Inflate '
-                               'Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map Corruption,Duped Mark Surge '
-                               'Token,Duped Melody,Duped Mind Hack,Duped Mother Bear Morph,Duped Panda Bear '
-                               'Morph,Duped Pineapple,Duped Polar Bear Morph,Duped Pollen Haze,Duped Pollen Mark '
-                               'Token,Duped Pulse,Duped Puppy Love,Duped Rage Token,Duped Rain Cloud,Duped Red Bomb '
-                               'Sync,Duped Red Boost,Duped Science Bear Morph,Duped Scratch,Duped Snowflake,Duped '
-                               'Snowglobe Shake,Duped Strawberry,Duped Summon Frog Token,Duped Sunflower Seed,Duped '
-                               'Surprise Party,Duped Tabby Love,Duped Target Practice Token,Duped Token Link,Duped '
-                               'Tornado,Duped Treat,Duped Triangulate Token,Duped White Boost'},
- 'pine tree': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
-                                   'Station,Pollen Mark Token,Haste',
-               'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                                 'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                                 'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped '
-                                 'Festive Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped '
-                                 'Focus,Duped Fuzz Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop '
-                                 'Barrage,Duped Haste,Duped Honey Mark Token,Duped Honey Token,Duped Impale,Duped '
-                                 'Inferno Token,Duped Inflate Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map '
-                                 'Corruption,Duped Mark Surge Token,Duped Melody,Duped Mind Hack,Duped Mother Bear '
-                                 'Morph,Duped Panda Bear Morph,Duped Pineapple,Duped Polar Bear Morph,Duped Pollen '
-                                 'Haze,Duped Pollen Mark Token,Duped Pulse,Duped Puppy Love,Duped Rage Token,Duped '
-                                 'Rain Cloud,Duped Red Bomb Sync,Duped Red Boost,Duped Science Bear Morph,Duped '
-                                 'Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped Strawberry,Duped Summon Frog '
-                                 'Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby Love,Duped Target '
-                                 'Practice Token,Duped Token Link,Duped Tornado,Duped Treat,Duped Triangulate '
-                                 'Token,Duped White Boost'},
- 'rose': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
-                              'Station,Pollen Mark Token,Haste',
-          'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                            'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped Blueberry,Duped '
-                            'Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped Festive Gift Token,Duped '
-                            'Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped Focus,Duped Fuzz Bombs Token,Duped '
-                            'Glitch Token,Duped Glob,Duped Gumdrop Barrage,Duped Haste,Duped Honey Mark Token,Duped '
-                            'Honey Token,Duped Impale,Duped Inferno Token,Duped Inflate Balloons,Duped Inspire '
-                            'Token,Duped Jelly Bean,Duped Map Corruption,Duped Mark Surge Token,Duped Melody,Duped '
-                            'Mind Hack,Duped Mother Bear Morph,Duped Panda Bear Morph,Duped Pineapple,Duped Polar Bear '
-                            'Morph,Duped Pollen Haze,Duped Pollen Mark Token,Duped Pulse,Duped Puppy Love,Duped Rage '
-                            'Token,Duped Rain Cloud,Duped Red Bomb Sync,Duped Red Boost,Duped Science Bear Morph,Duped '
-                            'Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped Strawberry,Duped Summon Frog '
-                            'Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby Love,Duped Target Practice '
-                            'Token,Duped Token Link,Duped Tornado,Duped Treat,Duped Triangulate Token,Duped White '
-                            'Boost'},
- 'pepper': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
-                                'Station,Pollen Mark Token,Haste',
-            'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                              'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                              'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped Festive '
-                              'Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped Focus,Duped Fuzz '
-                              'Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop Barrage,Duped Haste,Duped Honey '
-                              'Mark Token,Duped Honey Token,Duped Impale,Duped Inferno Token,Duped Inflate '
-                              'Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map Corruption,Duped Mark Surge '
-                              'Token,Duped Melody,Duped Mind Hack,Duped Mother Bear Morph,Duped Panda Bear Morph,Duped '
-                              'Pineapple,Duped Polar Bear Morph,Duped Pollen Haze,Duped Pollen Mark Token,Duped '
-                              'Pulse,Duped Puppy Love,Duped Rage Token,Duped Rain Cloud,Duped Red Bomb Sync,Duped Red '
-                              'Boost,Duped Science Bear Morph,Duped Scratch,Duped Snowflake,Duped Snowglobe '
-                              'Shake,Duped Strawberry,Duped Summon Frog Token,Duped Sunflower Seed,Duped Surprise '
-                              'Party,Duped Tabby Love,Duped Target Practice Token,Duped Token Link,Duped Tornado,Duped '
-                              'Treat,Duped Triangulate Token,Duped White Boost'},
- 'coconut': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
-                                 'Station,Pollen Mark Token,Haste',
-             'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                               'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                               'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped Festive '
-                               'Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped Focus,Duped '
-                               'Fuzz Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop Barrage,Duped Haste,Duped '
-                               'Honey Mark Token,Duped Honey Token,Duped Impale,Duped Inferno Token,Duped Inflate '
-                               'Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map Corruption,Duped Mark Surge '
-                               'Token,Duped Melody,Duped Mind Hack,Duped Mother Bear Morph,Duped Panda Bear '
-                               'Morph,Duped Pineapple,Duped Polar Bear Morph,Duped Pollen Haze,Duped Pollen Mark '
-                               'Token,Duped Pulse,Duped Puppy Love,Duped Rage Token,Duped Rain Cloud,Duped Red Bomb '
-                               'Sync,Duped Red Boost,Duped Science Bear Morph,Duped Scratch,Duped Snowflake,Duped '
-                               'Snowglobe Shake,Duped Strawberry,Duped Summon Frog Token,Duped Sunflower Seed,Duped '
-                               'Surprise Party,Duped Tabby Love,Duped Target Practice Token,Duped Token Link,Duped '
-                               'Tornado,Duped Treat,Duped Triangulate Token,Duped White Boost'},
- 'mountain top': {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen '
-                                      'Mark Station,Pollen Mark Token,Haste',
-                  'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer '
-                                    'Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                                    'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped '
-                                    'Festive Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped '
-                                    'Focus,Duped Fuzz Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop '
-                                    'Barrage,Duped Haste,Duped Honey Mark Token,Duped Honey Token,Duped Impale,Duped '
-                                    'Inferno Token,Duped Inflate Balloons,Duped Inspire Token,Duped Jelly Bean,Duped '
-                                    'Map Corruption,Duped Mark Surge Token,Duped Melody,Duped Mind Hack,Duped Mother '
-                                    'Bear Morph,Duped Panda Bear Morph,Duped Pineapple,Duped Polar Bear Morph,Duped '
-                                    'Pollen Haze,Duped Pollen Mark Token,Duped Pulse,Duped Puppy Love,Duped Rage '
-                                    'Token,Duped Rain Cloud,Duped Red Bomb Sync,Duped Red Boost,Duped Science Bear '
-                                    'Morph,Duped Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped Strawberry,Duped '
-                                    'Summon Frog Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby '
-                                    'Love,Duped Target Practice Token,Duped Token Link,Duped Tornado,Duped Treat,Duped '
-                                    'Triangulate Token,Duped White Boost'}}
+
+def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, mins, backpack,
+                   start_location, distance, return_to='walk', preset_turn_times=None,
+                   field_extra=None, preset_extra=None):
+    field = {
+        'shift_lock': False,
+        'field_drift_compensation': False,
+        'shape': shape,
+        'size': size,
+        'width': width,
+        'invert_lr': invert_lr,
+        'invert_fb': invert_fb,
+        'turn': turn,
+        'turn_times': turn_times,
+        'mins': mins,
+        'backpack': backpack,
+        'return': return_to,
+        'start_location': start_location,
+        'distance': distance,
+    }
+    if field_extra:
+        field.update(field_extra)
+    preset_turn_times = turn_times if preset_turn_times is None else preset_turn_times
+    extra = dict(preset_extra or {})
+    if return_to != 'walk':
+        extra.setdefault('return_to', return_to)
+    field['pattern_presets'] = {
+        'fuzzy_ai_gather': _ai_pattern_preset('fuzzy_ai_gather', preset_turn_times, mins, backpack, **extra),
+        'blooms_ai': _ai_pattern_preset('blooms_ai', preset_turn_times, mins, 100, **extra),
+    }
+    for key, value in (
+        ('infinite_gather', False),
+        ('use_whirlwig_fallback', False),
+        ('goo', False),
+        ('goo_interval', 3),
+        ('pine_dupe_detection', 'Pixel'),
+        ('sprinkler_offset_x', 0),
+        ('sprinkler_offset_y', 0),
+        ('spread_sprinklers', True),
+        ('sprinkler_spacing', 0),
+        ('alignment', 0),
+        ('repetitions', 1),
+        ('camera_tilt', 0),
+        ('camera_zoom', 0),
+    ):
+        field.setdefault(key, value)
+    return field
+
+
+_GOO = {'goo': False, 'goo_interval': 3}
+_HIVE_GOO = {'goo': False, 'goo_interval': '3', 'use_whirlwig_fallback': False}
+
+DEFAULT_FIELDS = {
+    'sunflower': _field_default('cornerxe_lol', 'm', 4, True, False, 'none', 2, 8, 95, 'upper left', 4),
+    'dandelion': _field_default('e_lol', 'm', 2, False, False, 'none', 1, 8, 100, 'upper right', 9),
+    'mushroom': _field_default('cornerxe_lol', 'm', 4, False, False, 'none', 4, 8, 95, 'upper right', 6),
+    'blue flower': _field_default('e_lol', 'm', 3, False, False, 'none', 2, 8, 95, 'center', 1),
+    'clover': _field_default('diamonds', 's', 3, False, False, 'left', 1, 8, 95, 'lower right', 4,
+                             field_extra=_GOO, preset_extra=_GOO),
+    'strawberry': _field_default('cornerxe_lol', 'm', '4', True, False, 'right', '2', '1', '95', 'upper right', '7'),
+    'spider': _field_default('lines', 'm', 5, False, False, 'none', 1, 8, 95, 'center', 7),
+    'bamboo': _field_default('cornerxe_lol', 'm', 4, False, False, 'left', 2, 8, 95, 'upper left', 7,
+                             field_extra=_GOO, preset_extra=_GOO),
+    'pineapple': _field_default('cornerxe_lol', 'm', 4, True, False, 'left', 1, 8, 95, 'upper left', 7),
+    'stump': _field_default('squares', 's', 2, False, False, 'right', 2, 8, 95, 'lower right', 3),
+    'cactus': _field_default('e_lol', 's', 3, False, False, 'none', 1, 8, 95, 'center', 1),
+    'pumpkin': _field_default('cornerxe_lol', 's', 3, False, False, 'none', 1, 8, 95, 'upper right', 7),
+    'pine tree': _field_default('skillet', 'm', 1, False, False, 'left', 4, 10, 95, 'upper left', 8,
+                               field_extra={'shift_lock': True}),
+    'rose': _field_default('supercat', 'm', 1, False, False, 'right', 3, 8, 95, 'lower right', 10,
+                           field_extra=_GOO, preset_extra=_GOO),
+    'pepper': _field_default('e_lol', 'm', 2, False, False, 'left', 2, 8, 100, 'upper right', 3),
+    'coconut': _field_default('lines', 'm', 3, True, True, 'right', 2, 8, 100, 'center', 6, preset_turn_times=4),
+    'mountain top': _field_default('diamonds', 's', 3, False, False, 'left', 1, 8, 95, 'bottom', 4,
+                                   preset_extra={'use_whirlwig_fallback': False, 'goo': False, 'goo_interval': 3}),
+    'hive hub': _field_default('hive_hub', 'm', '4', True, False, 'none', '4', '2', '95', 'center', '1',
+                               return_to='rejoin', field_extra=_HIVE_GOO, preset_extra=_HIVE_GOO),
+}
 
 DEFAULT_TIMINGS = {'wealth_clock': 0,
  'blueberry_dispenser': 0,
@@ -2246,30 +905,16 @@ DEFAULT_CURRENT_PROFILE = 'default'
 
 DEFAULT_HOURLY_REPORT_HISTORY = []
 
-DEFAULT_HOURLY_REPORT_MAIN = {'bugs': 0,
- 'quests_completed': 0,
- 'vicious_bees': 0,
- 'gathering_time': 0,
- 'converting_time': 0,
- 'bug_run_time': 0,
- 'misc_time': 0}
-
-DEFAULT_HOURLY_REPORT_BG = {'start_honey': 0, 'start_time': 0, 'honey_per_min': [], 'backpack_per_min': []}
-
 DEFAULT_FUZZY_AI_TOKEN_RANKING = {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
                      'Station,Pollen Mark Token,Haste',
- 'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer Token,Duped Black '
-                   'Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped Blueberry,Duped Bomb,Duped Brown Bear '
-                   'Morph,Duped Festive Blessing Token,Duped Festive Gift Token,Duped Festive Mark Token,Duped '
-                   'Fetch,Duped Flame Fuel,Duped Focus,Duped Fuzz Bombs Token,Duped Glitch Token,Duped Glob,Duped '
-                   'Gumdrop Barrage,Duped Haste,Duped Honey Mark Token,Duped Honey Token,Duped Impale,Duped Inferno '
-                   'Token,Duped Inflate Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map Corruption,Duped Mark '
-                   'Surge Token,Duped Melody,Duped Mind Hack,Duped Mother Bear Morph,Duped Panda Bear Morph,Duped '
-                   'Pineapple,Duped Polar Bear Morph,Duped Pollen Haze,Duped Pollen Mark Token,Duped Pulse,Duped Puppy '
-                   'Love,Duped Rage Token,Duped Rain Cloud,Duped Red Bomb Sync,Duped Red Boost,Duped Science Bear '
-                   'Morph,Duped Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped Strawberry,Duped Summon Frog '
-                   'Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby Love,Duped Target Practice Token,Duped '
-                   'Token Link,Duped Tornado,Duped Treat,Duped Triangulate Token,Duped White Boost'}
+ 'ignored_tokens': ','.join(['Honey Token', 'Blueberry', 'Bloom']
+                            + [f'Duped {name}' for name in hive_colors.DUPEABLE_TOKENS])}
+
+
+DEFAULT_FUZZY_AI_TOKEN_RANKINGS = {
+    field: dict(DEFAULT_FUZZY_AI_TOKEN_RANKING)
+    for field in ('sunflower', 'dandelion', 'mushroom', 'blue flower', 'clover', 'strawberry', 'spider', 'bamboo', 'pineapple', 'stump', 'cactus', 'pumpkin', 'pine tree', 'rose', 'pepper', 'coconut', 'mountain top')
+}
 
 
 FUZZY_AI_RUNTIME_DEFAULTS = {
@@ -2283,7 +928,6 @@ FUZZY_AI_RUNTIME_DEFAULTS = {
     "fuzzy_ai_max_sprinkler_distance": 10.0,
     "fuzzy_ai_sprinkler_rescan_attempts": 3,
     "fuzzy_ai_sprinkler_rescan_delay": 0.3,
-    "fuzzy_ai_target_sprinkler_label": "",
     "fuzzy_ai_capture_backend": "auto",
     "fuzzy_ai_debug_mode": None,
     "fuzzy_ai_record_video": None,
@@ -2301,29 +945,26 @@ DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
     "invert_fb": False,
     "turn": "none",
 }
-DEFAULT_FUZZY_AI_GATHER_PATTERN_PRESET = {
-    **DEFAULT_AI_PATTERN_GATHER_SETTINGS,
-    "shape": "fuzzy_ai_gather",
-}
-DEFAULT_BLOOMS_AI_PATTERN_PRESET = {
-    **DEFAULT_AI_PATTERN_GATHER_SETTINGS,
-    "shape": "blooms_ai",
-}
 FIELD_PATTERN_PRESETS_KEY = "pattern_presets"
-FUZZY_AI_GATHER_PATTERN = "fuzzy_ai_gather"
-BLOOMS_AI_PATTERN = "blooms_ai"
 DEFAULT_AI_PATTERN_PRESETS = {
-    FUZZY_AI_GATHER_PATTERN: DEFAULT_FUZZY_AI_GATHER_PATTERN_PRESET,
-    BLOOMS_AI_PATTERN: DEFAULT_BLOOMS_AI_PATTERN_PRESET,
+    shape: {**DEFAULT_AI_PATTERN_GATHER_SETTINGS, "shape": shape}
+    for shape in ("fuzzy_ai_gather", "blooms_ai")
 }
 
 
-def deepcopy_default(value):
-    return copy.deepcopy(value)
+def hotbar_slot_for(settings, item):
+    """The hotbar slot (1-7) the user set this item in on the Hotbar tab, or 0 if there is none.
+    The sprinkler's slot never counts, because gathering places the sprinkler from it."""
+    for slot in range(1, 8):
+        if str(settings.get("sprinkler_slot", 1)) == str(slot):
+            continue
+        if settings.get(f"hotbar{slot}_item") == str(item).lower() and not settings.get(f"hotbar{slot}_from_inventory"):
+            return slot
+    return 0
 
 
 def glitter_slot(settings, key="glitter_slot"):
-    """Glitter's hotbar slot (1-7), or 0 to find Glitter in the inventory."""
+    """Glitter's hotbar slot (1-7), or 0 for the hotbar slot Glitter is set in, else the inventory."""
     try:
         slot = int(settings.get(key, 1))
     except (TypeError, ValueError):

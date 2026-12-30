@@ -6,7 +6,7 @@ const GUI_THEMES = [
   { id: "brown", value: "Brown", label: "Fuzzy Theme" },
   { id: "cream", value: "Cream", label: "Gifted Fuzzy Theme" },
   { id: "red", value: "Red", label: "Precise Theme" },
-  { id: "blue", value: "blue", label: "Bouyant Theme" },
+  { id: "blue", value: "blue", label: "Buoyant Theme" },
   { id: "commander", value: "Commander", label: "Commander Theme", aliases: ["comander"] },
   { id: "purple", value: "Purple", label: "Mythic Theme" },
   { id: "basic-black", value: "Basic Black", label: "Basic Bee Theme" },
@@ -100,9 +100,8 @@ function customThemeTokens(colors) {
     "--text-main": c.gui_color_text,
     "--text-dim": toHex(mixHex(c.gui_color_text, c.gui_color_background, 0.35)),
     "--border": toHex(mixHex(c.gui_color_section, c.gui_color_text, 0.15)),
-    "--active-text": c.gui_color_accent_text,
     // The sidebar icons are white, so they turn black on a light background.
-    "--icon-filter": luminance(c.gui_color_background) > 0.4 ? "invert(1)" : "none",
+    "--icon-filter": luminance(c.gui_color_section) > 0.4 ? "invert(1)" : "none",
   };
 }
 
@@ -145,7 +144,22 @@ function applyFontScale(value) {
   const percent = Number(value);
   const scale = percent >= 80 && percent <= 150 ? percent / 100 : 1;
   document.documentElement.style.setProperty("--font-scale", scale);
+  markNarrow();
 }
+
+// Media queries ignore the text size, so the top bar goes by the window's width in rem.
+function markNarrow() {
+  const root = document.documentElement;
+  const width = innerWidth / parseFloat(getComputedStyle(root).fontSize);
+  root.classList.toggle("snug", width < 80);
+  root.classList.toggle("narrow", width < 75);
+  root.classList.toggle("icon-tabs", width < 62);
+  root.classList.toggle("very-narrow", width < 56);
+  root.classList.toggle("tiny", width < 47);
+  if (window.fitSidebar) fitSidebar(); // not in the mini window
+}
+addEventListener("resize", markNarrow);
+addEventListener("load", markNarrow);
 
 function applyFont(value) {
   if (value) localStorage.setItem("gui_font", value);

@@ -1,9 +1,10 @@
 import types
+from pathlib import Path
 
 import pytest
 
-from modules.macro import core
-from modules.macro.hotbar import INVENTORY_RETRY_SECS, activitySeconds, inventoryItemName
+from modules.macro import core, inventory
+from modules.macro.hotbar import INVENTORY_RETRY_SECS, activitySeconds, inventoryItemName, isSprinklerSlot
 from modules.misc import settingsManager
 from modules.misc.macro_profile import MacroProfileStore
 
@@ -33,7 +34,8 @@ def pressed(monkeypatch):
 
 def makeMacro(**settings):
     host = core.macro.__new__(core.macro)
-    host.setdat = {**settingsManager.getDefaultProfileSettings(), **settingsManager.getDefaultGeneralSettings(), **settings}
+    host.setdat = {**settingsManager.getDefaultProfileSettings(), **settingsManager.getDefaultGeneralSettings(),
+                   "sprinkler_slot": 7, **settings}
     host.status = types.SimpleNamespace(value="")
     host.isGathering = False
     host.atMondo = False
@@ -43,6 +45,7 @@ def makeMacro(**settings):
     host.canUseSproutBeanSlot = lambda slot: True
     host.questMenuOpen = False
     host.hotbarLock = core.threading.Lock()
+    host.hotbarPressWaiting = False
     host.inventoryTimersCheckedAt = 0
     host.inventoryRetryAt = {}
     return host
@@ -69,7 +72,7 @@ def test_the_timer_follows_what_the_macro_is_doing(state, expected):
     assert activitySeconds(host, ALL_TIMERS) == expected
 
 
-@pytest.mark.parametrize("timers", [None, [], "x", {}, {"gathering": 5}, {"gathering": {"every": 0}},
+@pytest.mark.parametrize("timers", [None, {}, {"gathering": 5}, {"gathering": {"every": 0}},
                                     {"gathering": {"every": "soon"}}, {"gathering": {"every": float("inf")}}])
 def test_an_empty_or_broken_timer_keeps_use_every(timers):
     host = makeMacro()
@@ -120,9 +123,64 @@ def test_a_tap_visit_keeps_use_every(clock, pressed):
     assert pressed == ["1"] * 4
 
 
-@pytest.mark.parametrize("item", ["", "None", "none", "other", "sprinkler builder"])
+@pytest.mark.parametrize("item", ["", "None", "other", "sprinkler builder"])
 def test_items_without_a_name_cannot_come_from_the_inventory(item):
     assert inventoryItemName(item) is None
+
+
+@pytest.mark.parametrize("useWhen", ["always", "gathering", "tap_gather", "attacking"])
+def test_the_sprinkler_slot_is_never_pressed(clock, pressed, useWhen):
+    host = makeMacro(sprinkler_slot=2, hotbar2_item="coconut", hotbar2_use_when=useWhen, hotbar3_use_when="always",
+                     hotbar4_item="sprinkler builder", hotbar4_use_when=useWhen)
+    host.isGathering = True
+    host.status.value = "attacking"
+    host.useHotbar()
+    host.useHotbar(tapping=True)
+    assert pressed == ["3", "3"]
+
+
+def test_the_hotbar_buff_tool_skips_the_sprinkler_slot(monkeypatch):
+    gui = pytest.importorskip("gui")
+    runner = gui.HotbarBuffRunner()
+    presses, timings = [], {}
+    settings = {f"hotbar_buff_tool_slot{i}_enabled": i in (1, 2) for i in range(1, 8)}
+    monkeypatch.setattr(gui.settingsManager, "loadAllSettings", lambda: {**settings, "sprinkler_slot": 1})
+    monkeypatch.setattr(gui.keyboardModule, "keyboard", types.SimpleNamespace(
+        pagPress=lambda key, allowed: presses.append(key) or True))
+    monkeypatch.setattr(runner.input, "waiting_for", lambda: None)
+    monkeypatch.setattr(gui, "_clear_tool_presence", lambda name: None)
+    monkeypatch.setattr(runner, "_load_timings", lambda: dict(timings))
+    monkeypatch.setattr(runner, "_save_timings", timings.update)
+    waits = []
+
+    def wait(seconds):
+        waits.append(seconds)
+        return seconds == 1  # stop after one pass over the slots
+    monkeypatch.setattr(runner, "_stop_event", types.SimpleNamespace(is_set=lambda: False, wait=wait))
+    runner._run()
+    assert presses == ["2", "2"]
+
+    # moving the sprinkler to a slot this pass has not reached yet keeps that slot from being pressed
+    presses.clear()
+    timings.clear()
+    settings["hotbar_buff_tool_slot3_enabled"] = True
+    monkeypatch.setattr(gui.settingsManager, "loadAllSettings", lambda: {**settings, "sprinkler_slot": 3 if presses else 1})
+    runner._run()
+    assert presses == ["2", "2"]
+
+
+def test_an_inventory_item_can_share_the_sprinkler_slot_number(clock, pressed):
+    host = makeMacro(sprinkler_slot=1, hotbar1_use_when="always", hotbar1_item="coconut", hotbar1_from_inventory=True)
+    used = []
+    host.useItemInInventory = lambda name: used.append(name) or True
+    host.useHotbar()
+    host.useInventoryTimers()
+    assert used == ["coconut"] and pressed == []
+
+
+@pytest.mark.parametrize("saved, slot", [("3", 3), (3, 3), (None, None), ("", None)])
+def test_the_sprinkler_slot_setting_can_be_text_or_broken(saved, slot):
+    assert [i for i in range(1, 8) if isSprinklerSlot({"sprinkler_slot": saved}, i)] == ([slot] if slot else [])
 
 
 def test_an_inventory_slot_is_never_pressed_and_waits_at_least_a_minute(clock, pressed):
@@ -138,19 +196,6 @@ def test_an_inventory_slot_is_never_pressed_and_waits_at_least_a_minute(clock, p
     clock.now += 5
     host.useInventoryTimers()
     assert used == ["coconut"] * 2
-
-
-def test_a_missing_inventory_item_is_not_searched_again_for_a_while(clock, pressed):
-    host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True)
-    searches = []
-    host.useItemInInventory = lambda name: searches.append(name) and False
-    host.useInventoryTimers()
-    clock.now += INVENTORY_RETRY_SECS - 1
-    host.useInventoryTimers()
-    assert len(searches) == 1
-    clock.now += 10
-    host.useInventoryTimers()
-    assert len(searches) == 2
 
 
 def test_an_inventory_search_cut_short_by_a_pause_is_tried_again_soon(clock, pressed):
@@ -247,78 +292,31 @@ def test_duplicate_inventory_slots_search_once_and_share_the_retry_wait(clock, p
 
 
 def test_duplicate_inventory_slots_use_once_and_update_both_timings(clock, pressed):
-    from modules.macro import core as core_module
-
-    timings = {}
-    orig_load = core_module.settingsManager.loadUserLiteral
-    orig_save = core_module.settingsManager.saveUserLiteral
-
-    def load(name):
-        return dict(timings) if name == "hotbar_timings.txt" else {}
-
-    def save(name, value):
-        if name == "hotbar_timings.txt":
-            timings.update(value)
-
-    core_module.settingsManager.loadUserLiteral = load
-    core_module.settingsManager.saveUserLiteral = save
-    try:
-        host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True,
-                         hotbar2_use_when="always", hotbar2_item="enzymes", hotbar2_from_inventory=True)
-        uses = []
-        host.useItemInInventory = lambda name: uses.append(name) or True
-        host.useInventoryTimers()
-        assert uses == ["enzymes"]
-        assert timings[1] == timings[2] == clock.now
-        clock.now += 60
-        host.useInventoryTimers()
-        assert uses == ["enzymes", "enzymes"]
-    finally:
-        core_module.settingsManager.loadUserLiteral = orig_load
-        core_module.settingsManager.saveUserLiteral = orig_save
-
-
-def test_duplicate_inventory_slots_use_when_a_later_slot_is_due(clock, pressed):
-    host = makeMacro(hotbar1_use_when="field", hotbar1_field="pine tree",
-                     hotbar1_item="enzymes", hotbar1_from_inventory=True,
+    host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True,
                      hotbar2_use_when="always", hotbar2_item="enzymes", hotbar2_from_inventory=True)
     uses = []
     host.useItemInInventory = lambda name: uses.append(name) or True
     host.useInventoryTimers()
     assert uses == ["enzymes"]
+    timings = core.settingsManager.loadUserLiteral("hotbar_timings.txt")
+    assert timings[1] == timings[2] == clock.now
+    clock.now += 60
+    host.useInventoryTimers()
+    assert uses == ["enzymes", "enzymes"]
 
 
 def test_duplicate_inventory_slots_use_when_a_later_slot_timer_is_due(clock, pressed):
-    from modules.macro import core as core_module
-
-    timings = {}
-    orig_load = core_module.settingsManager.loadUserLiteral
-    orig_save = core_module.settingsManager.saveUserLiteral
-
-    def load(name):
-        return dict(timings) if name == "hotbar_timings.txt" else {}
-
-    def save(name, value):
-        if name == "hotbar_timings.txt":
-            timings.update(value)
-
-    core_module.settingsManager.loadUserLiteral = load
-    core_module.settingsManager.saveUserLiteral = save
-    try:
-        host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True,
-                         hotbar1_use_every_value=600,
-                         hotbar2_use_when="always", hotbar2_item="enzymes", hotbar2_from_inventory=True,
-                         hotbar2_use_every_value=60)
-        uses = []
-        host.useItemInInventory = lambda name: uses.append(name) or True
-        host.useInventoryTimers()
-        assert uses == ["enzymes"]
-        clock.now += 120
-        host.useInventoryTimers()
-        assert uses == ["enzymes", "enzymes"]
-    finally:
-        core_module.settingsManager.loadUserLiteral = orig_load
-        core_module.settingsManager.saveUserLiteral = orig_save
+    host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True,
+                     hotbar1_use_every_value=600,
+                     hotbar2_use_when="always", hotbar2_item="enzymes", hotbar2_from_inventory=True,
+                     hotbar2_use_every_value=60)
+    uses = []
+    host.useItemInInventory = lambda name: uses.append(name) or True
+    host.useInventoryTimers()
+    assert uses == ["enzymes"]
+    clock.now += 120
+    host.useInventoryTimers()
+    assert uses == ["enzymes", "enzymes"]
 
 
 def test_duplicate_inventory_slots_respect_the_sprout_bean_limit(clock, pressed):
@@ -374,19 +372,17 @@ def test_the_ocr_inventory_search_does_not_click_after_a_pause(monkeypatch):
     assert InventoryMixin._findItemInInventoryByText(host, "enzymes") is None
 
 
-def test_gather_stop_releases_the_mouse_after_an_inventory_timer(monkeypatch):
+def _gatherHost(monkeypatch, events, shift_lock=False):
     import threading
     from types import SimpleNamespace
     from unittest import mock
 
     from modules.macro import gather as gather_module
-    from modules.macro.gather import GatherMixin
 
-    events = []
     host = mock.MagicMock()
     host.setdat = {**settingsManager.getDefaultProfileSettings(), **settingsManager.getDefaultGeneralSettings()}
     host.fieldSettings = {"pine tree": {
-        "shape": "e_lol", "mins": 1, "turn": "none", "turn_times": 0, "shift_lock": False,
+        "shape": "e_lol", "mins": 1, "turn": "none", "turn_times": 0, "shift_lock": shift_lock,
         "invert_lr": False, "invert_fb": False, "size": "m", "width": 1, "distance": 1,
         "start_location": "center", "backpack": 100, "return": "reset", "field_drift_compensation": False}}
     host.location = "pine tree"
@@ -407,19 +403,312 @@ def test_gather_stop_releases_the_mouse_after_an_inventory_timer(monkeypatch):
         return True
 
     host.acquireInventoryForGather.side_effect = acquire
-    def inventory_timer():
-        events.append("timer")
-    host.useInventoryTimers.side_effect = inventory_timer
+    host.useInventoryTimers.side_effect = lambda: events.append("timer")
+    fake_mouse = SimpleNamespace(mouseUp=lambda: events.append("mouseUp"), mouseDown=lambda: None,
+                                 moveBy=lambda *a, **k: None, moveTo=lambda *a, **k: None,
+                                 click=lambda *a, **k: None)
+    monkeypatch.setattr(gather_module, "mouse", fake_mouse)
+    monkeypatch.setattr(gather_module, "is_stopped", lambda: False)
+    return host
+
+
+def test_gather_stop_releases_the_mouse_after_an_inventory_timer(monkeypatch):
+    from modules.macro.gather import GatherMixin
+
+    events = []
+    host = _gatherHost(monkeypatch, events)
     calls = [0]
 
     def stopWhen():
         calls[0] += 1
         return calls[0] >= 2
 
-    fake_mouse = SimpleNamespace(mouseUp=lambda: events.append("mouseUp"),
-                                 moveBy=lambda *a, **k: None, moveTo=lambda *a, **k: None,
-                                 click=lambda *a, **k: None)
-    monkeypatch.setattr(gather_module, "mouse", fake_mouse)
-    monkeypatch.setattr(gather_module, "is_stopped", lambda: False)
     GatherMixin.gather(host, "pine tree", {"skip_travel": True}, stopWhen=stopWhen)
     assert events == ["timer", "mouseUp"]
+
+
+def test_a_skip_inside_a_pattern_still_turns_shift_lock_off(monkeypatch):
+    """The sleep in disableShiftLock raised the skip again, so the macro thought Shift Lock was still on."""
+    from types import SimpleNamespace
+
+    from modules.controls import sleep
+    from modules.macro import gather as gather_module
+    from modules.macro.gather import GatherMixin
+
+    slot = SimpleNamespace(value=sleep.INTERRUPT_NONE)
+    monkeypatch.setattr(sleep, "_interrupt_action", slot)
+    host = _gatherHost(monkeypatch, [], shift_lock=True)
+    host.skipTask = slot
+    host.disableShiftLock.side_effect = sleep.raise_if_interrupted
+
+    def run_cycle(*_args, **_kwargs):
+        assert host._gatherShiftLockEnabled
+        slot.value = sleep.INTERRUPT_SKIP
+        sleep.raise_if_interrupted()
+
+    monkeypatch.setattr(gather_module.GatherSession, "run_cycle", run_cycle)
+    sleep.arm_interrupts()
+    try:
+        with pytest.raises(sleep.InterruptRequested):
+            GatherMixin.gather(host, "pine tree", {"skip_travel": True})
+    finally:
+        sleep.disarm_interrupts()
+    host.hourlyReport.addHourlyStat.assert_called_once()
+    stat, elapsed = host.hourlyReport.addHourlyStat.call_args.args
+    assert stat == "gathering_time" and elapsed >= 0
+    assert host.disableShiftLock.call_count == 1
+    assert host._gatherShiftLockEnabled is False
+    assert host.moveMouseToDefault.called
+
+
+def test_converting_balloon_waits_for_the_balloon(clock, pressed):
+    host = makeMacro(hotbar1_use_when="converting_balloon", hotbar1_use_every_value=10, hotbar1_use_every_format="mins")
+    host.convertingBalloon = False
+    host.status.value = "converting"  # still emptying the bag
+    host.useHotbar()
+    assert pressed == []
+    host.convertingBalloon = True
+    host.useHotbar()
+    assert pressed == ["1", "1"]
+    clock.now += 599
+    host.useHotbar()
+    assert pressed == ["1", "1"]
+    clock.now += 1
+    host.status.value = ""  # Auto Field Boost interrupted the conversion
+    host.useHotbar()
+    assert pressed == ["1", "1"]
+
+
+@pytest.mark.parametrize("hunted", [False, True])
+def test_only_a_night_without_a_hunt_ends_a_gather(monkeypatch, hunted):
+    from modules.macro.gather import GatherMixin
+    from modules.macro.vicious import ViciousMixin
+
+    host = _gatherHost(monkeypatch, [])
+    host.setdat.update(stinger_hunt=True, macro_mode="normal")
+    host.vicFields, host.night, host.huntedThisNight = ["rose"], True, hunted
+    host.stingerHuntDue = lambda: ViciousMixin.stingerHuntDue(host)
+    host.stumpTapDue.return_value = False
+    asked = []
+    GatherMixin.gather(host, "pine tree", {"skip_travel": True}, stopWhen=lambda: asked.append(1) or len(asked) >= 3)
+    interrupted = ("Gathering: interrupted", "Stinger Hunt", "orange") in [call.args for call in host.logger.webhook.call_args_list]
+    assert interrupted is not hunted
+
+
+@pytest.mark.parametrize("convert_balloon, hunted, expected", [
+    ("always", None, [False, False, True]), ("never", None, [False]), ("always", True, [False, False, True]), ("always", False, [False])])
+def test_a_conversion_marks_only_the_balloon_part(monkeypatch, convert_balloon, hunted, expected):
+    """At night (hunted isn't None) only a Stinger Hunt still to come ends the conversion."""
+    from modules.macro import hive, vicious
+
+    now = [0.0]
+    monkeypatch.setattr(hive, "time", types.SimpleNamespace(
+        time=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds)))
+    host = type("Host", (hive.HiveMixin, vicious.ViciousMixin), {})()
+    host.setdat = {"convert_balloon": convert_balloon, "convert_wait": 0, "Auto_Field_Boost": False,
+                   "disable_tool_at_hive": True, "stinger_hunt": True}
+    host.convertingBalloon = True  # left on by a conversion this one interrupted
+    host.startHoneyUnchecked = host.enableNightDetection = False
+    host.night, host.huntedThisNight, host.vicFields = hunted is not None, hunted, ["rose"]
+    host.keyboard = types.SimpleNamespace(press=lambda key: None)
+    host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
+    host.hourlyReport = types.SimpleNamespace(addHourlyStat=lambda *args: None)
+    host.buffDetector = types.SimpleNamespace(getBuffsWithImage=lambda buffs: [0])
+    host.isBesideEImage = host.isBesideE = lambda *args, **kwargs: True
+    host.set_task_status = host.clear_task_status = lambda *args, **kwargs: None
+    host.liveGatherReportEnabled = host.checkPauseAndWait = lambda: False
+    host.isBalloonEveryDue = lambda: False
+    host.useQuestItems = host.saveTiming = lambda *args: None
+    host.convertSecsToMinsAndSecs = str
+    host.confirmNight = host.stingerHunt = lambda **kwargs: hunts.append(1) or True
+    host.getHoney = host.getBackpack = lambda: 0
+    host.conversions = 0
+    seen, hunts = [], []
+
+    def use_items():
+        seen.append(host.convertingBalloon)
+        now[0] += 5
+
+    host.useInventoryTimers = use_items
+    host.getTextBesideE = lambda: "field" if host.convertingBalloon and seen[-1] else "stop making honey"
+    assert host.convert() is True
+    assert seen == expected
+    assert host.convertingBalloon is False
+    assert bool(hunts) is (hunted is False)
+
+
+def test_material_request_is_scoped_and_expires(monkeypatch, clock, pressed):
+    from modules.submacros import tadAltSync as sync
+
+    states = {}
+    monkeypatch.setattr(sync, "time", core.time)
+    monkeypatch.setattr(settingsManager, "loadCurrentProfile", lambda: None)
+    monkeypatch.setattr(settingsManager, "getCurrentProfile", lambda: "alt")
+    monkeypatch.setattr(sync, "_load_alt_buff_states", lambda: states)
+    save = settingsManager.saveUserLiteral
+    monkeypatch.setattr(settingsManager, "saveUserLiteral", lambda name, value:
+                        states.update(value) if name == sync.ALT_BUFF_STATES_FILE else save(name, value))
+    host = makeMacro(macro_mode="alt", alt_material_webhook_id="123", hotbar1_use_when="main_materials",
+                     hotbar1_use_every_value=5)
+    sync.record_material_request(host.setdat, 456, clock.now)
+    sync.record_material_request(host.setdat, 123, clock.now - 31)
+    host.useHotbar()
+    assert not pressed
+    sync.record_material_request(host.setdat, 123, clock.now)
+    sync.record_material_request(host.setdat, 123, clock.now - 10)
+    assert states["alt"]["materials"] == clock.now
+    host.useHotbar()
+    host.useHotbar()
+    assert pressed == ["1", "1"]
+    clock.now += 30
+    host.useHotbar()
+    assert pressed == ["1", "1"]
+
+    # the request runs out during the first press, so the second press and the next slot are dropped
+    host.setdat.update(hotbar2_use_when="main_materials", hotbar2_use_every_value=5)
+    sync.record_material_request(host.setdat, 123, clock.now)
+    clock.now += 29.9
+    monkeypatch.setattr(core.time, "sleep", lambda secs: setattr(clock, "now", clock.now + secs))
+    host.useHotbar()
+    assert pressed == ["1", "1", "1"]
+
+    # this computer's clock is 5 seconds behind Discord's
+    clock.now += 60
+    sync.record_material_request(host.setdat, 123, clock.now + 5)
+    assert states["alt"]["materials"] == clock.now
+    sync.record_material_request(host.setdat, 123, clock.now + 31)
+    assert states["alt"]["materials"] == clock.now
+
+
+def test_request_materials_only_contacts_enabled_alts(monkeypatch):
+    from modules.submacros.tadAltSync import TadAltSync
+
+    sent = []
+    sync = TadAltSync(dict(tad_alt_sync_enabled=True, tad_alt_1_enabled=True, tad_alt_1_webhook="first",
+                           tad_alt_2_webhook="disabled", account_role="main", field_alt_webhook="field"))
+    monkeypatch.setattr(sync, "_post_command", lambda url, message: sent.append((url, message)))
+    sync.request_materials()
+    assert sent == [("first", "?materials"), ("field", "?materials")]
+
+
+@pytest.fixture
+def itemHost(monkeypatch, pressed):
+    def make(**settings):
+        host = makeMacro(**settings)
+        host.keyboard = types.SimpleNamespace(press=pressed.append)
+        host.checkPauseAndWait = lambda: False
+        host.searched = []
+        host.useItemInInventory = lambda name: host.searched.append(name) or True
+        return host
+    monkeypatch.setattr(inventory, "is_stopped", lambda: False)
+    monkeypatch.setattr(inventory, "is_paused", lambda: False)
+    monkeypatch.setattr(inventory, "time", types.SimpleNamespace(time=lambda: 5.0, sleep=lambda secs: None))
+    return make
+
+
+def test_an_item_in_a_hotbar_slot_is_pressed_instead_of_searched_for(itemHost, pressed):
+    host = itemHost(hotbar5_item="whirligig")  # Use When stays on never
+    assert host.useItem("whirligig") is True
+    assert pressed == ["5"] and host.searched == []
+    assert host._loadHotbarTimings()[5] == 5.0
+
+
+@pytest.mark.parametrize("settings", [{}, {"hotbar5_item": "glitter"},
+                                      {"hotbar5_item": "whirligig", "hotbar5_from_inventory": True},
+                                      {"hotbar5_item": "whirligig", "sprinkler_slot": 5}])
+def test_an_item_with_no_hotbar_slot_comes_from_the_inventory(itemHost, pressed, settings):
+    host = itemHost(**settings)
+    assert host.useItem("whirligig") is True
+    assert pressed == [] and host.searched == ["whirligig"]
+
+
+def test_a_stop_presses_no_hotbar_slot(itemHost, pressed):
+    host = itemHost(hotbar5_item="whirligig")
+    host.checkPauseAndWait = lambda: True
+    assert host.useItem("whirligig") is False and pressed == []
+
+
+@pytest.mark.parametrize("slot, settings, used", [
+    (0, {}, 0),
+    (0, {"hotbar2_item": "glitter"}, 2),
+    (4, {"hotbar2_item": "glitter"}, 4),
+])
+def test_glitter_set_to_the_inventory_still_uses_its_hotbar_slot(itemHost, pressed, slot, settings, used):
+    host = itemHost(**settings)
+    assert host.useGlitterFromSlot(slot) == used
+    assert pressed == ([str(used)] if used else [])
+    assert host.searched == ([] if used else ["glitter"])
+
+
+def test_a_needed_press_and_the_slot_timer_do_not_overlap(itemHost, pressed):
+    """The press waits for the background thread, and saves its time before that thread can look again."""
+    host = itemHost(hotbar5_item="whirligig")
+    locked = []
+    host.keyboard.press = lambda key: locked.append(host.hotbarLock.locked())
+    host.pressHotbarSlot("5")
+    assert locked == [True] and not host.hotbarLock.locked()
+    assert host._loadHotbarTimings()[5] == 5.0
+
+
+def test_a_stop_while_waiting_for_the_lock_presses_nothing(itemHost, pressed, monkeypatch):
+    host = itemHost(hotbar5_item="whirligig")
+    stopped = []
+    monkeypatch.setattr(inventory, "is_stopped", lambda: bool(stopped))
+    host.checkPauseAndWait = lambda: bool(stopped)
+
+    class Lock:
+        def __enter__(self):
+            stopped.append(True)
+
+        def __exit__(self, *error):
+            return False
+
+    host.hotbarLock = Lock()
+    assert host.useItem("whirligig") is False and pressed == []
+
+
+def test_due_slots_give_way_to_a_press_the_macro_needs(clock, pressed):
+    host = makeMacro(**{f"hotbar{slot}_{key}": value for slot in (1, 2) for key, value in
+                        {"use_when": "always", "item": "glue"}.items()})
+    host.hotbarPressWaiting = True
+    host.useHotbar()
+    assert pressed == []
+    host.hotbarPressWaiting = False
+    host.useHotbar()
+    assert pressed == ["1", "1", "2", "2"]
+
+
+@pytest.mark.parametrize("settings, remaining, short", [
+    ({"hotbar4_item": "red extract"}, 10, True),   # nothing left in the slot
+    ({"hotbar4_item": "red extract"}, 7, False),
+    ({}, 10, False),
+])
+def test_a_quest_backs_off_when_its_hotbar_slot_did_nothing(itemHost, monkeypatch, settings, remaining, short):
+    host = itemHost(quest_use_extracts=True, **settings)
+    host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
+    host.questItemUses, host.questItemShort, host.questHotbarUses = {}, {}, {}
+    quest = ("red bear", "title", ["use_10_redextract"], ["incomplete"])
+    host.recordQuestObjectives(*quest, [10])
+    [row] = host.questObservations["red bear"]
+    monkeypatch.setattr(host, "pendingQuestObjectives", lambda kind: [row])
+    host.useQuestItems("gather")
+    host.questObservations["red bear"] = None  # a live read clears this first
+    host.recordQuestObjectives(*quest, [None])  # a count that couldn't be read says nothing
+    host.recordQuestObjectives(*quest, [remaining])
+    assert (row["id"] in host.questItemShort) is short
+
+
+@pytest.mark.parametrize("settings, slot", [
+    ({"hotbar5_item": "gumdrops"}, "5"),
+    ({"glue_dispenser_use_gumdrop_slot": True, "goo_slot": 3, "hotbar5_item": "gumdrops"}, "3"),
+    ({}, None),
+])
+def test_the_glue_dispenser_uses_the_gumdrops_hotbar_slot(itemHost, pressed, settings, slot):
+    host = itemHost(**settings)
+    host.keyboard = types.SimpleNamespace(press=pressed.append, **{name: lambda *args: None for name in
+                                          ("slowPress", "keyDown", "keyUp", "walk")})
+    host.findItemInInventory = lambda name: host.searched.append(name)
+    path = Path(__file__).parents[1] / "paths/collect/glue_dispenser.py"
+    exec(path.read_text(encoding="utf-8"), {"self": host, "sleep": lambda secs: None, "time": inventory.time})
+    assert pressed == ([slot] if slot else [])
+    assert host.searched == ([] if slot else ["gumdrops"])

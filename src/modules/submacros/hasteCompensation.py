@@ -49,12 +49,13 @@ class HasteCompensationRevamped():
         self._lastSteadyHaste = 0
         self._lastSteadyIcons = 0
         self._lastSteadyTime = 0.0
+        # Coconut Haste Surge lasts 2s and now uses the same buff icon as Haste, so a second
+        # haste icon is the signal. Hold the +10 for the full surge even if that icon is missed.
+        self._coconutHasteUntil = 0.0
+        self._coconutHasteSeenAt = float("-inf")
         if sys.platform == "win32" and not self.robloxWindow.isRetina:
             self.hasteFigure = self._loadHasteFigure()
             self.windowsDigitTemplates = self._loadWindowsDigitTemplates()
-
-        self.prevHaste = 0
-        self.endTime = 0
 
     def _loadWindowsDigitTemplates(self):
         kernel = np.ones((3, 3), np.uint8)
@@ -133,16 +134,16 @@ class HasteCompensationRevamped():
                 break
             if all(abs(int(xs[i]) - x) >= 20 for x in icons):
                 icons.append(int(xs[i]))
+        # A second icon means Coconut Haste Surge, so there they all have to be on a slot: parts of two
+        # neighbouring buffs can pass for a runner between them.
+        if len(icons) > 1:
+            icons = [x for x in icons if min(x % 38, -x % 38) <= 2]
         return sorted(icons)
 
     def _loadNatroBuffBitmap(self, encoded):
         bitmap = bitmap_matcher.create_bitmap_from_base64(encoded)
-        scale = max(1, int(self.robloxWindow.multi)) if self.robloxWindow.isRetina else 1
-        if scale != 1:
-            bitmap = bitmap.resize(
-                (bitmap.width * scale, bitmap.height * scale),
-                Image.Resampling.NEAREST,
-            )
+        if self.robloxWindow.isRetina:
+            bitmap = bitmap.resize((bitmap.width * 2, bitmap.height * 2), Image.Resampling.NEAREST)
         return bitmap
 
     def _loadCountBitmaps(self):
@@ -156,14 +157,11 @@ class HasteCompensationRevamped():
             return digitMasks("-retina")
         self.digitMasks = digitMasks("-standard")
 
-        scale = max(1, int(round(getattr(self.robloxWindow, "multi", 1) or 1)))
         bitmaps = []
         for value in range(2, 11):
             templateDigit = 1 if value == 10 else value
             raw = base64.b64decode(NATRO_BUFF_CHARACTER_TEMPLATES[templateDigit])
             img = Image.open(BytesIO(raw)).convert("RGBA")
-            if scale != 1:
-                img = img.resize((img.width * scale, img.height * scale), Image.Resampling.NEAREST)
             bitmaps.append(img)
         return bitmaps
 
@@ -177,10 +175,9 @@ class HasteCompensationRevamped():
         """Stack count on the haste icon whose left edge is hasteX. An icon without a number is one stack."""
         if self.robloxWindow.isRetina:
             return self.readRetinaCount(screen, hasteX)
-        if self.robloxWindow.multi == 1:
-            count = self.readStandardCount(screen, hasteX)
-            if count != 1:
-                return count
+        count = self.readStandardCount(screen, hasteX)
+        if count != 1:
+            return count
         # The game's old number font. These bitmaps are only parts of digits, so they also match inside the new ones.
         iconWidth = 38*self.robloxWindow.multi
         for i, img in enumerate(self.countBitmaps):
@@ -215,6 +212,39 @@ class HasteCompensationRevamped():
         #the x in front of the number is lower
         return self._countFromDigits(self._findDigits(white, (20, 27), 22, 60), self.countBitmaps, 8)
 
+    def readStackCount(self, screen, tileLeft, unmarked=None):
+        """A buff's stack count from the digits on its tile, or None when they don't settle it.
+        screen is the buff bar, and counts go up to 13. unmarked is returned for a tile with no number on it."""
+        if self.robloxWindow.isRetina:
+            tile = np.asarray(screen, dtype=np.int16)[:, tileLeft:tileLeft + 76, :3]
+            white = (np.abs(tile - 243).max(axis=2) <= 1).astype(np.uint8)
+            digits, masks, oneWidth, minArea = self._findDigits(white, (20, 27), 22, 60), self.countBitmaps, 8, 60
+        else:
+            tile = np.asarray(screen)[25:42, tileLeft:tileLeft + 38, :3]
+            white = (tile.min(axis=2) >= 190).astype(np.uint8)
+            digits, masks, oneWidth, minArea = self._findDigits(white, (11, 13), 10, 20), self.digitMasks, 4, 20
+        # A far looser white than the digits are read with, so a number dimmed or blurred past reading
+        # isn't taken for a tile without one.
+        if not digits and unmarked is not None:
+            scale = 2 if self.robloxWindow.isRetina else 1
+            bottom = np.asarray(screen)[25 * scale:42 * scale, tileLeft:tileLeft + 38 * scale, :3].astype(np.int16)
+            low = bottom.min(axis=2)
+            if ((low >= 150) & (bottom.max(axis=2) - low <= 50)).sum() < minArea:
+                return unmarked
+        if len(digits) == 1:
+            count = self._countFromDigits(digits, masks, oneWidth)
+            # a digit that looks most like a 0 is the end of an x10 whose 1 was missed, not the next closest digit
+            if count == 1 or (count != 8 and self._closestDigit(digits[0], masks) == 0):
+                return None
+            return count
+        # two digits are 10 to 13, and there is no 1 or 3 to tell 13 apart, so only 10, 11 and 12 are settled here
+        if len(digits) != 2 or digits[0].shape[1] > oneWidth:
+            return None
+        if digits[1].shape[1] <= oneWidth:
+            return 11
+        last = self._closestDigit(digits[1], masks)
+        return 10 + last if last in (0, 2) else None
+
     def _findDigits(self, white, heights, maxWidth, minArea):
         """Masks of the digits in white, left to right."""
         count, labels, stats, _ = cv2.connectedComponentsWithStats(white, connectivity=8)
@@ -233,6 +263,10 @@ class HasteCompensationRevamped():
             if digits[-1].shape[1] <= oneWidth:
                 return 11
             return 12 if self._closestDigit(digits[-1], {value: masks[value] for value in (0, 2)}) == 2 else 10
+        #only an 8 has two closed loops, and at normal size it can look closer to the 3
+        background = (~np.pad(digits[0], 1)).astype(np.uint8)
+        if cv2.connectedComponents(background, connectivity=4)[0] == 4: #the digit itself, around it, and its two loops
+            return 8
         return self._closestDigit(digits[0], {value: mask for value, mask in masks.items() if value}) or 1
 
     def _closestDigit(self, digit, masks):
@@ -283,47 +317,56 @@ class HasteCompensationRevamped():
                 bestCount = value
         return bestCount if bestScore >= 1.15 else 1
 
+    def isFadedMelody(self, screen, left):
+        """Whether the icon at left is Melody with little time left. Its note is dimmed then, so the exact colour isn't there.
+        The round head at the lower left of the note is still dark, with something lighter above it. Haste has neither there."""
+        scale = max(1, int(self.robloxWindow.multi))
+        tile = np.asarray(screen)[:, left:left + 38 * scale, :3].mean(axis=2)
+        head = np.median(tile[33 * scale:36 * scale, 6 * scale:11 * scale])
+        above = np.median(tile[21 * scale:25 * scale, 3 * scale:13 * scale])
+        return bool(head <= 60 and above - head >= 25)
+
     #similar to natro's implementation for haste detection
     def getHaste(self):
         screen = self.screenshotBuff()
         haste = 0
-        hasteX = None
-        hasteIcons = 0
-
-        if self.hasteFigure is not None:
-            icons = self.findHasteIcons(screen)
-            hasteIcons = len(icons)
-            hasteX = icons[0] if icons else None
+        icons = self.findHasteIcons(screen) if self.hasteFigure is not None else []
 
         x = 0
+        # white hives, walls and name tags just above and below the icons match too, so only search the icons' own rows
+        scale = int(self.robloxWindow.multi)
+        iconRows = screen.crop((0, 4 * scale, screen.width, 42 * scale))
         #locate haste. It shares the same color as melody
         for _ in range(3 if self.hasteFigure is None else 0):
-            res = bitmap_matcher.find_bitmap_cython(screen, self.hasteBitmap, x=x, variance=0)
+            res = bitmap_matcher.find_bitmap_cython(iconRows, self.hasteBitmap, x=x, variance=0)
             if not res:
                 break
             x = res[0]
             #can't find melody, so its haste
-            if not bitmap_matcher.find_bitmap_cython(screen, self.melodyBitmap, x=x+2, w=16*self.robloxWindow.multi, variance=2):
-                if hasteX is None:
-                    hasteX = res[0]
-                hasteIcons += 1
+            if not (bitmap_matcher.find_bitmap_cython(screen, self.melodyBitmap, x=x+2, w=16*self.robloxWindow.multi, variance=2)
+                    or self.isFadedMelody(screen, x)):
+                icons.append(res[0])
             #skip this buff, whether it is melody or haste
             x+= 40*self.robloxWindow.multi
 
-        #haste found, get count
-        if hasteIcons:
+        #haste found, get count. Coconut Haste looks the same without a number and can come first
+        for hasteX in icons:
             if self.hasteFigure is not None:
-                haste = self.readStandardCount(screen, hasteX)
-                if haste == 1:
-                    haste = self.readWindowsStackCount(screen, hasteX)
+                count = self.readStandardCount(screen, hasteX)
+                if count == 1:
+                    count = self.readWindowsStackCount(screen, hasteX)
             else:
-                haste = self.readHasteCount(screen, hasteX)
+                count = self.readHasteCount(screen, hasteX)
+            haste = max(haste, count)
+        hasteIcons = len(icons)
+        # Two haste icons means Coconut Haste Surge is up. Remember that before the brief
+        # miss-hold below, which can restore an older icon count for stack reading only.
+        seenCoconutHaste = hasteIcons >= 2
 
         if self.hasteFigure is not None:
             now = time.monotonic()
             if haste < self._lastSteadyHaste and now - self._lastSteadyTime < 0.3:
                 haste = self._lastSteadyHaste
-                # With one icon left, haste may have really ended, so Coconut Haste is only held when both are missing.
                 # Remember the last icon count actually seen, so a later miss does not go back to an older count.
                 self._lastSteadyIcons = hasteIcons or self._lastSteadyIcons
                 hasteIcons = self._lastSteadyIcons
@@ -341,8 +384,14 @@ class HasteCompensationRevamped():
                 bearmorphSpeed = 4
                 break
 
-        #a second haste icon is Coconut Haste, which adds 10 flat movespeed
-        coconutHasteSpeed = 10 if hasteIcons >= 2 else 0
+        # Coconut Haste Surge adds +10 flat for 2s and uses the same icon as Haste. Hold the
+        # bonus from its first detection, without restarting it on every speed poll. Speed isn't read
+        # while standing still, so after a gap longer than a surge the icons belong to a new one.
+        now = time.monotonic()
+        if seenCoconutHaste and now - self._coconutHasteSeenAt > 2.0 and now >= self._coconutHasteUntil:
+            self._coconutHasteUntil = now + 2.0
+        self._coconutHasteSeenAt = now if seenCoconutHaste else float("-inf")
+        coconutHasteSpeed = 10 if seenCoconutHaste or now < self._coconutHasteUntil else 0
 
         #search for haste+
         hastePlus = bool(bitmap_matcher.find_bitmap_cython(screen, self.hastePlus, variance=20 if self.robloxWindow.isRetina else 2))

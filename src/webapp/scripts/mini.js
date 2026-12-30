@@ -3,7 +3,7 @@
 Mini Window (mini.html)
 =============================================
 A small window with the run state, the current task, the run buttons, the Hotbar Buff tool
-and Alt Sync's Send To Field. gui.py opens it (Config > App Settings > Mini Window, or
+and Alt Sync's Send To Field. gui.py opens it (Config > Keybinds & Mini Window, or
 Hide on Run), keeps it on top and fits its window to the page.
 */
 
@@ -34,7 +34,6 @@ const MINI_MODE_LABELS = {
   bug: "Bug Run Mode",
   boost: "Boost Mode",
   resources: "Resources Mode",
-  vic: "Vic Hop Mode",
 };
 const HOTBAR_LABELS = { running: "Running", paused: "Paused", stopping: "Stopping…" };
 let miniRunState = null;
@@ -79,7 +78,6 @@ function renderMini(status) {
   const stopped = state === 3;
   if (stopped) setIconButton(miniEls.run, "start", `Start${keyLabel(miniKeys.start)}`);
   else setIconButton(miniEls.run, "stop", `Stop${keyLabel(miniKeys.stop)}`);
-  miniEls.run.classList.toggle("is-stop", !stopped);
   miniEls.run.disabled = state === 0;
   miniEls.pause.hidden = state !== 2 && state !== 6;
   // Paused shows the play icon, as the way to carry on
@@ -122,6 +120,7 @@ async function pollMiniTick() {
   // An outstanding Alt status request must not stall the run controls.
   refreshAltStatus().catch(() => {});
   await refreshMini();
+  fitMiniToContent();
   if (!miniPollTimer && !document.hidden) scheduleMiniPoll();
 }
 
@@ -188,7 +187,7 @@ async function loadMiniAlts(settings, request) {
       ...numbers.map((number) => {
         const button = document.createElement("button");
         button.type = "button";
-        button.className = "btn-cancel";
+        button.className = "purple-button";
         button.textContent = `Alt ${number}`;
         button.setAttribute("aria-label", `Send Alt ${number} to the field`);
         button.addEventListener("click", () => sendMiniAlt(number, button));
@@ -294,13 +293,16 @@ function closeWindow() {
 
 // Keep the window as tall as what is showing
 let miniFitHeight = 0;
-new ResizeObserver(() => {
+function fitMiniToContent() {
   const height = Math.ceil(document.querySelector(".mini-panel").getBoundingClientRect().height);
-  if (height !== miniFitHeight) {
+  // a taller window the user chose is left alone; one that cuts the page off is grown
+  if (height !== miniFitHeight || window.innerHeight < height) {
     miniFitHeight = height;
-    eel.fitMiniWindow(height);
+    eel.fitMiniWindow(height, window.innerHeight);
   }
-}).observe(document.querySelector(".mini-panel"));
+}
+new ResizeObserver(fitMiniToContent).observe(document.querySelector(".mini-panel"));
+window.addEventListener("resize", fitMiniToContent);
 
 const reloadMiniSettings = () => loadMiniSettings().catch(() => {});
 if (!document.hidden) reloadMiniSettings();

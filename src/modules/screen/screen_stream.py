@@ -1,4 +1,4 @@
-"""Screen capture from a ScreenCaptureKit stream on macOS 12.3+.
+"""Fast screen capture: a ScreenCaptureKit stream on macOS 12.3+, desktop_duplication on Windows.
 
 An mss screenshot waits about 14 ms for the window server however small the region is. A stream
 keeps each display's newest frame in memory, so grab() is a copy out of it (microseconds).
@@ -11,32 +11,74 @@ The stream leaves out notification banners, so captures show the game behind the
 sent off the Mac use grab_without_notifications(), which doesn't need ScreenCaptureKit.
 """
 import atexit
+import os
+import subprocess
 import sys
 import threading
 import time
 
+from modules.logging import terminal
 from modules.screen import capture_timing
 
 _lock = threading.Lock()
 _enabled = False
+_max_fps = 60
 _displays = None  # [(bounds, SCDisplay)] from one ScreenCaptureKit content query
 _hiddenApps = []  # SCRunningApplications the streams leave out
 # Apps whose windows the streams leave out: macOS notification banners.
 HIDDEN_BUNDLE_IDS = {"com.apple.notificationcenterui"}
 _streams = {}  # display id -> _Stream, or None once it failed for this process
+_problem = None  # why captures use mss although this Mac has ScreenCaptureKit
 
 
-def start():
-    """Let grab() serve captures from streams. Returns False where ScreenCaptureKit is unavailable."""
-    global _enabled, _displays
+def supported():
+    """True on macOS 12.3+. Python 3.8 can report any newer macOS as 10.16, so look for the framework."""
+    return (sys.platform == "darwin" and sys.version_info >= (3, 8)
+            and os.path.isdir("/System/Library/Frameworks/ScreenCaptureKit.framework"))
+
+
+def package_missing():
+    """True when the only thing keeping captures slow is the Python package for ScreenCaptureKit."""
+    import importlib.util
+    return supported() and importlib.util.find_spec("ScreenCaptureKit") is None
+
+
+def install_package():
+    """Install the package into this Python. Returns None, or the error text."""
+    try:
+        import objc
+        # The version of the installed pyobjc, so pip doesn't replace the packages the app has loaded.
+        command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+                   f"pyobjc-framework-ScreenCaptureKit=={objc.__version__}"]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=600)
+    except (ImportError, OSError, subprocess.SubprocessError) as error:
+        return str(error)
+    if result.returncode:
+        return (result.stderr or result.stdout).strip()[-600:] or f"pip exited with code {result.returncode}"
+    return None
+
+
+def problem():
+    """Why this process fell back to slow captures on a Mac that has fast ones, or None."""
+    return _problem if supported() else None
+
+
+def start(max_fps=60):
+    """Let grab() serve fast captures. Returns False where only mss is available."""
+    global _enabled, _displays, _problem, _max_fps
+    if sys.platform == "win32":
+        from modules.screen import desktop_duplication
+        return desktop_duplication.start()
     if sys.platform != "darwin":
         return False
     with _lock:
+        _max_fps = max_fps
         if _displays is None:
             try:
                 _displays = _queryDisplays()
             except Exception as error:
-                print(f"[screen stream] ScreenCaptureKit is unavailable, using mss: {error}")
+                terminal.warn(f"ScreenCaptureKit is unavailable, using mss: {error}", "screen")
+                _problem = str(error)
                 _displays = []
         if _displays and not _enabled:
             atexit.register(stop)
@@ -56,7 +98,7 @@ def stop():
         try:
             stream.stream.stopCaptureWithCompletionHandler_(None)
         except Exception as error:
-            print(f"[screen stream] Could not stop a stream: {error}")
+            terminal.warn(f"Could not stop a stream: {error}", "screen")
     if streams:
         # Let ScreenCaptureKit finish tearing down on its own queues before Python does.
         time.sleep(0.3)
@@ -64,6 +106,9 @@ def stop():
 
 def grab(x, y, w, h):
     """BGRA array of a global-coordinate region, the same shape and pixels an mss grab gives, or None."""
+    if sys.platform == "win32":
+        from modules.screen import desktop_duplication
+        return desktop_duplication.grab(int(x), int(y), int(w), int(h))
     if not _enabled:
         return None
     x, y, w, h = int(x), int(y), int(w), int(h)
@@ -96,7 +141,7 @@ def grab_without_notifications(x, y, w, h):
         pixels, width, height, rowBytes = _compositeWindows(ids, int(x), int(y), int(w), int(h))
         return np.frombuffer(pixels, dtype=np.uint8).reshape(height, rowBytes // 4, 4)[:, :width].copy()
     except Exception as error:
-        print(f"[screen stream] Could not leave notifications out of a capture: {error}")
+        terminal.warn(f"Could not leave notifications out of a capture: {error}", "screen")
         capture_timing.failed("no-banner", error)
         return None
 
@@ -150,6 +195,7 @@ def _compositeWindows(ids, x, y, w, h):
 
 
 def _streamFor(x, y, w, h):
+    global _problem
     for (left, top, width, height), display in _displays:
         if left <= x and top <= y and x + w <= left + width and y + h <= top + height:
             break
@@ -166,14 +212,15 @@ def _streamFor(x, y, w, h):
                 try:
                     stream = _Stream(display, (left, top, width, height))
                 except Exception as error:
-                    print(f"[screen stream] Could not stream display {key}, using mss: {error}")
+                    terminal.warn(f"Could not stream display {key}, using mss: {error}", "screen")
+                    _problem = str(error)
                     stream = None
                 _streams[key] = stream
     if stream is not None and stream.failed:
         _streams[key] = None
         # Mid-run, so unlike stop() at exit a completion handler is safe here.
         stream.stream.stopCaptureWithCompletionHandler_(
-            lambda error: print(f"[screen stream] Could not stop the failed stream: {error}") if error else None)
+            lambda error: terminal.warn(f"Could not stop the failed stream: {error}", "screen") if error else None)
         return None
     return stream
 
@@ -248,11 +295,19 @@ def _output_class():
                     self.owner.firstFrame.set()
 
             def stream_didStopWithError_(self, stream, error):
-                print(f"[screen stream] Stream stopped, using mss: {error}")
+                global _problem
+                terminal.warn(f"Stream stopped, using mss: {error}", "screen")
+                _problem = str(error)
                 self.owner.failed = True
 
         _outputClass = FuzzyScreenStreamOutput
     return _outputClass
+
+
+# The Quartz names crop() uses
+_CROP_QUARTZ = ("CVPixelBufferGetWidth", "CVPixelBufferGetHeight", "CVPixelBufferLockBaseAddress",
+                "CVPixelBufferGetBytesPerRow", "CVPixelBufferGetBaseAddress",
+                "CVPixelBufferUnlockBaseAddress", "kCVPixelBufferLock_ReadOnly")
 
 
 class _Stream:
@@ -260,6 +315,10 @@ class _Stream:
         import CoreMedia
         import Quartz
         import ScreenCaptureKit
+        # PyObjC looks a name up on first use, and two threads making that first use together raise
+        # KeyError. Look them up here, while _streamFor holds _lock and no thread can crop yet.
+        for name in _CROP_QUARTZ:
+            getattr(Quartz, name)
         left, top, width, height = bounds
         self.left, self.top = left, top
         self.scale = _pixelScale(left, top)
@@ -272,7 +331,7 @@ class _Stream:
         config.setWidth_(self.width)
         config.setHeight_(self.height)
         config.setPixelFormat_(Quartz.kCVPixelFormatType_32BGRA)
-        config.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, 60))
+        config.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, _max_fps))
         config.setQueueDepth_(4)
         config.setShowsCursor_(False)
         contentFilter = ScreenCaptureKit.SCContentFilter.alloc().initWithDisplay_excludingApplications_exceptingWindows_(

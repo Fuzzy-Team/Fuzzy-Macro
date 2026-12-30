@@ -8,6 +8,10 @@ that needs buttons or forms replies with a note instead.
 
 Newer installs can opt into the same prefix commands with the Command Style setting; the
 bot then also clears its old slash commands from Discord.
+
+One question needs an answer, not just a note: the Auto Gifted Basic Bee tool's keep-or-reroll
+question. In prefix mode discordBot.py posts it as text and takes the answer from the
+"fuzz!bee keep <n>" / "fuzz!bee reroll <n>" command instead of buttons.
 """
 import inspect
 import types
@@ -15,6 +19,7 @@ from typing import Optional
 
 import discord
 from discord.ext import commands
+from modules.logging import terminal
 
 IS_LEGACY = int(discord.__version__.split(".")[0]) < 2
 PREFIX = "fuzz!"
@@ -38,7 +43,7 @@ def make_bot(intents):
 
     return PrefixBot(command_prefix=PREFIX, intents=intents)
 INTERACTIVE_UNAVAILABLE = (
-    "ℹ️ Buttons, menus, and forms aren't available on this macOS version. "
+    "ℹ️ Buttons, menus, and forms aren't available in Prefix mode. "
     "Use the macro's GUI or the text commands in `" + PREFIX + "help` instead."
 )
 
@@ -244,6 +249,9 @@ class LegacyCommandTree:
         # the last text parameter takes the rest of the message, so values can contain spaces
         if params and params[-1].annotation in (str, Optional[str]) and params[-1].kind == inspect.Parameter.POSITIONAL_OR_KEYWORD:
             params[-1] = params[-1].replace(kind=inspect.Parameter.KEYWORD_ONLY)
+        # discord.py 2.x reads .converter and .required, which plain inspect parameters don't have
+        parameterType = inspect.Parameter if IS_LEGACY else commands.Parameter
+        params = [parameterType(p.name, p.kind, default=p.default, annotation=p.annotation) for p in params]
         signature = inspect.Signature(params)
         choiceOptions = getattr(func, "legacy_choices", {})
         checks = getattr(func, "legacy_checks", [])
@@ -257,7 +265,7 @@ class LegacyCommandTree:
                         return
                 bound = signature.bind(*args, **kwargs)
                 for paramName, options in choiceOptions.items():
-                    if paramName in bound.arguments:
+                    if bound.arguments.get(paramName) is not None:  # None is an optional choice left out
                         value = _resolveChoice(bound.arguments[paramName], options)
                         if value is None:
                             allowed = ", ".join(f"`{option.value}`" for option in options)
@@ -271,7 +279,7 @@ class LegacyCommandTree:
                 await tree.errorHandler(interaction, error)
 
         callback.__signature__ = inspect.Signature(
-            [inspect.Parameter("ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD)] + params
+            [parameterType("ctx", inspect.Parameter.POSITIONAL_OR_KEYWORD)] + params
         )
         return commands.Command(callback, name=name, help=description, usage=_usage(name, params), ignore_extra=False)
 
@@ -293,4 +301,4 @@ def attach(bot):
         if isinstance(error, (commands.MissingRequiredArgument, commands.BadArgument, commands.TooManyArguments)):
             await ctx.send(f"❌ Usage: {ctx.command.usage}")
             return
-        print(f"Discord command error: {error}")
+        terminal.warn(f"Discord command error: {error}")

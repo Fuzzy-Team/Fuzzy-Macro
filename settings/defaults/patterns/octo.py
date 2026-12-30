@@ -1,6 +1,8 @@
 # Octo
 # Original pattern by EliTheLegoGuy
 
+from modules.screen.imageSearch import captureLogicalBGR
+
 def key_down(*keys):
     for key in keys:
         self.keyboard.keyDown(key, False)
@@ -22,13 +24,13 @@ def find_octo_color():
     """First window pixel within 8 per channel of 0x01D8FF, scanning rows top to bottom.
     Returns (x, y) in window pixels, or None."""
     window = self.robloxWindow
-    bgra = mssScreenshotNP(window.mx, window.my, window.mw, window.mh)
-    lower = (247, 208, 0, 0)
-    upper = (255, 224, 9, 255)
-    height = bgra.shape[0]
+    bgr = captureLogicalBGR(window.mx, window.my, window.mw, window.mh)
+    lower = (247, 208, 0)
+    upper = (255, 224, 9)
+    height = bgr.shape[0]
     block_rows = 64
     for y0 in range(0, height, block_rows):
-        mask = cv2.inRange(bgra[y0:y0 + block_rows], lower, upper)
+        mask = cv2.inRange(bgr[y0:y0 + block_rows], lower, upper)
         first = int(mask.argmax())
         if mask.flat[first]:
             row, col = divmod(first, mask.shape[1])
@@ -40,60 +42,14 @@ def go_to_xy(x, y, win_x, win_y):
     mx = (x - win_x * 0.5) / win_y * 17
     my = (y - win_y * 0.5) / win_y * 16
     key_up("w", "a", "s", "d")
-    if mx > 0:
-        if my > 0:
-            if mx > my:
-                key_down("d", "s")
-                walk(my * 1.414)
-                key_up("s")
-                walk(mx - my)
-                key_up("d")
-            else:
-                key_down("d", "s")
-                walk(mx * 1.414)
-                key_up("d")
-                walk(my - mx)
-                key_up("s")
-        else:
-            if mx > -my:
-                key_down("d", "w")
-                walk(-my * 1.414)
-                key_up("w")
-                walk(mx + my)
-                key_up("d")
-            else:
-                key_down("d", "w")
-                walk(mx * 1.414)
-                key_up("d")
-                walk(-my - mx)
-                key_up("w")
-    else:
-        if my > 0:
-            if -mx > my:
-                key_down("a", "s")
-                walk(my * 1.414)
-                key_up("s")
-                walk(-mx - my)
-                key_up("a")
-            else:
-                key_down("a", "s")
-                walk(-mx * 1.414)
-                key_up("a")
-                walk(my + mx)
-                key_up("s")
-        else:
-            if mx < my:
-                key_down("a", "w")
-                walk(-my * 1.414)
-                key_up("w")
-                walk(-mx + my)
-                key_up("a")
-            else:
-                key_down("a", "w")
-                walk(-mx * 1.414)
-                key_up("a")
-                walk(-my + mx)
-                key_up("w")
+    x_key = "d" if mx > 0 else "a"
+    y_key = "s" if my > 0 else "w"
+    short, long = sorted(((abs(mx), x_key), (abs(my), y_key)), key=lambda leg: leg[0])
+    key_down(x_key, y_key)
+    walk(short[0] * 1.414)
+    key_up(short[1])
+    walk(long[0] - short[0])
+    key_up(long[1])
 
 def octo_moves():
     # `width` is the field's width setting (the source's reps).

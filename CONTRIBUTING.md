@@ -33,6 +33,17 @@ After each change, run `python check.py`. It stops at the first failure. You can
 - `python check.py lint` for Ruff, the Eel bridge, JavaScript syntax and ShellCheck.
 - `python check.py test` for portable tests covering patterns, profiles, settings and quest planning.
 
+### Share one environment between checkouts
+
+If you work in several checkouts or worktrees, `tests/check_env.py` builds one environment under `~/.cache/fuzzy-macro-checks` and prints its Python. Later runs reuse it until a requirements file changes. It installs with [uv](https://docs.astral.sh/uv/) if you have it and pip otherwise.
+
+```sh
+PY="$(python3.12 tests/check_env.py)"
+"$PY" check.py
+```
+
+The folder stays on your computer after the checks finish. You can delete it when no checks are running, and the next run rebuilds it with the newest package releases.
+
 ## Full macOS suite
 
 Some tests import Apple frameworks. Open a fresh terminal at the repo root and use Python 3.9.

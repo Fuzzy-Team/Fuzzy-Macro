@@ -41,9 +41,9 @@ EOF
     printf "Stopping existing Fuzzy Macro process(es): %s\n" "$fuzzy_pids"
     kill $fuzzy_pids 2>/dev/null || true
 
-    # The app stops the macro and releases held keys before it exits, so give it time.
+    # The app stops the macro, releases held keys and sends the session report before it exits, so give it time.
     attempt=0
-    while [ "$attempt" -lt 100 ]; do
+    while [ "$attempt" -lt 450 ]; do
         still_running=""
         for pid in $fuzzy_pids; do
             if kill -0 "$pid" 2>/dev/null; then
@@ -73,27 +73,6 @@ for cert_path in "$VENV_PATH"/lib/python3.*/site-packages/certifi/cacert.pem; do
         break
     fi
 done
-
-# get system information
-chip=$(arch)
-os_ver=$(sw_vers -productVersion)
-
-version_at_least() {
-    # sw_vers reports ".0" releases without the patch number (10.15), which sort -V
-    # ranks below 10.15.0, so pad both versions to major.minor.patch first.
-    local have="$1" need="$2"
-    case "$have" in *.*.*) ;; *) have="$have.0" ;; esac
-    case "$need" in *.*.*) ;; *) need="$need.0" ;; esac
-    [ "$(printf '%s\n' "$have" "$need" | sort -V | head -n1)" = "$need" ]
-}
-
-if [ "$chip" = "i386" ]; then
-	if version_at_least "$os_ver" "10.15.0"; then
-		printf "Correct python ver: 3.8\n"
-	else
-		printf "Correct python ver: 3.7\n"
-	fi
-fi
 
 cd "$(dirname "$0")" || exit 1
 

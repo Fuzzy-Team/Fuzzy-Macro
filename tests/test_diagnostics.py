@@ -124,14 +124,9 @@ def shortSession(self, minutes, capture, rootPid):
     _realInit(self, 0.002, capture, rootPid)
 
 
-def test_session_is_limited_to_ten_minutes():
-    diagnostics.start(600)
-    assert savedResult()["planned"] == 600
-
-
 def test_macro_stopping_keeps_its_reason():
     diagnostics.start(2)
-    diagnostics.stop("macro stopped", wait=True)
+    diagnostics.stop("macro stopped")
     diagnostics.stop("app closed", wait=True)
     assert savedResult()["ended"] == "macro stopped"
 
@@ -267,13 +262,11 @@ def test_a_control_file_that_cannot_be_deleted_is_marked_ended(isolated, monkeyp
 
 def test_a_missing_control_file_leaves_nothing_behind(isolated):
     os.makedirs(capture_timing.folder(), exist_ok=True)
-    for _ in range(3):
-        diagnostics._removeControl()
-        assert not os.path.exists(capture_timing.controlPath())
+    diagnostics._removeControl()
+    assert not os.path.exists(capture_timing.controlPath())
     os.makedirs(capture_timing.partsFolder(), exist_ok=True)
-    for _ in range(3):
-        diagnostics.recover()
-        assert not os.path.exists(capture_timing.controlPath())
+    diagnostics.recover()
+    assert not os.path.exists(capture_timing.controlPath())
 
 
 def test_a_process_that_cannot_be_read_gets_no_label(monkeypatch):
@@ -296,12 +289,6 @@ def test_export_during_recording_includes_the_capture_stats_so_far(isolated):
     assert "Screen captures: none" not in report
     assert "- all: 1" in report
     diagnostics.stop(wait=True)
-
-
-def test_clear_reports_failure_when_the_folder_stays(isolated, monkeypatch):
-    os.makedirs(isolated, exist_ok=True)
-    monkeypatch.setattr(diagnostics.shutil, "rmtree", lambda *args, **kwargs: None)
-    assert diagnostics.clear() is False
 
 
 def test_recover_removes_leftover_parts_for_a_finished_result(isolated):

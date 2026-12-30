@@ -2,8 +2,15 @@ import re
 import threading
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
-from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time
+from modules.controls.keyboard import HotbarDispatch
+from modules.controls.sleep import (InterruptRequested, interrupt_cleanup, interrupt_reset_owner, is_paused, is_stopped,
+                                    paused_seconds, pause_aware_time as time, raise_if_interrupted,
+                                    wait_while_paused)
+from modules.logging import terminal
+from modules.screen.imageSearch import require_match_score
 from modules.macro.game_data import startLocationDimensions
+from modules.misc import hotbar_limit
+from modules.misc.settings_defaults import hotbar_slot_for
 
 
 # The "(from <field>)" note on a loot line names where the item came from, never a
@@ -41,8 +48,8 @@ AFB_LOOT_LINE = re.compile(
 
 
 class AFBMixin:
-    def saveAFB(self, name):
-        return settingsManager.saveSettingFile(name, time.time(), settingsManager.getUserDataPath("AFB.txt"))
+    def saveAFB(self, name, when=None):
+        return settingsManager.saveSettingFile(name, time.time() if when is None else when, settingsManager.getUserDataPath("AFB.txt"))
 
     def resetAFBSessionTimings(self):
         try:
@@ -62,32 +69,100 @@ class AFBMixin:
 
         settingsManager.saveDict(settingsManager.getUserDataPath("AFB.txt"), data)
 
-    def getAFBtiming(self,name = None):
+    def getAFBtiming(self,name):
         for _ in range(3):
             data = settingsManager.readSettingsFile(settingsManager.getUserDataPath("AFB.txt"))
             if data: break #most likely another process is writing to the file
             time.sleep(0.1)
         data = data or {}
-        if name is not None:
-            if not name in data:
-                print(f"could not find timing for {name}, setting a new one")
-                self.saveAFB(name)
-                return time.time()
-            return data[name]
-        return data
+        if not name in data:
+            terminal.debug(f"No saved time for {name} yet, starting a new one")
+            self.saveAFB(name)
+            return time.time()
+        return data[name]
 
     def hasAFBRespawned(self, name, cooldown, applyMobRespawnBonus = False, timing = None):
         if timing is None: timing = self.getAFBtiming(name)
         if not isinstance(timing, float) and not isinstance(timing, int):
-            print(f"Timing is not a valid number? {timing}")
+            terminal.warn(f"The saved time for {name} is not a number: {timing}")
             timing = 0 #treat a corrupted entry as never done
-        mobRespawnBonus = 1
-        if applyMobRespawnBonus:
-            mobRespawnBonus -= 0.15 if self.setdat["gifted_vicious"] else 0
-            mobRespawnBonus -= self.setdat["stick_bug_amulet"]/100 
-            mobRespawnBonus -= self.setdat["icicles_beequip"]/100 
+        return self.hasRespawned(name, cooldown, applyMobRespawnBonus, timing)
 
-        return time.time() - timing >= cooldown*mobRespawnBonus
+    def _AFBSaveCooldown(self, name, pressTime):
+        """Write a cooldown. The hotbar path passes the moment the slot was pressed; every other
+        path has no such moment and keeps the one-argument call that all its callers and test
+        doubles expect."""
+        if pressTime is None:
+            return self.saveAFB(name)
+        return self.saveAFB(name, pressTime)
+
+    def _AFBGlitterRefusalUp(self):
+        """True or False when the feed was read, None when the read itself failed.
+
+        A read that fails says nothing about the feed: a refusal that was up before the press may
+        still be there, so an unknown can neither refuse the press nor clear that guard.
+        """
+        previous = require_match_score.get()
+        require_match_score.set(True)
+        try:
+            return bool(self.blueTextImageSearch("notinfield"))
+        except Exception:
+            return None
+        finally:
+            require_match_score.set(previous)
+
+    def _AFBMayAct(self, pressTime=None):
+        # Once the slot went down, a pause must not redeliver a pending request before
+        # the outcome is recorded. wait_while_paused still honors Stop.
+        if pressTime is not None:
+            return not wait_while_paused()
+        while is_paused():
+            if is_stopped():
+                return False
+            time.sleep(0.05)
+        return not is_stopped()
+
+    def _AFBGlitterRefused(self, refusalAlreadyUp, pressedAt):
+        """True when the game answered this hotbar press with its "you must be in a field" refusal.
+
+        The game prints nothing for a Glitter that works, so the press boosted the field unless it
+        refused, and only a refusal this press provoked means the Glitter did nothing. A refusal
+        that was already up before the press has to clear first, so a stale one is not blamed on
+        the press, and only a successful read of an empty feed clears it. Only time the macro was
+        running counts against the wait, so a pause cannot spend it, and a sample that only comes
+        back once the wait is over is not taken as the answer. A read that fails is neither a
+        refusal nor a clear, so the wait looks again.
+
+        An error that ends the wait out of the sleep between polls is raised on after one last
+        look has been recorded in self._afbGlitterRefusalSeen, so the caller can still record a
+        refusal that already happened. An error out of the stop and pause waits above skips that
+        look: the caller then reads the False set right after the press and records no refusal.
+        """
+        # None means the read before the press failed, so a refusal may already be up.
+        waitingForClear = refusalAlreadyUp is not False
+        deadline = pressedAt + 15
+
+        def inWindow():
+            return not wait_while_paused() and time.monotonic() - paused_seconds() < deadline
+
+        while inWindow():
+            refusalUp = self._AFBGlitterRefusalUp()
+            if not inWindow():
+                return False
+            if waitingForClear:
+                if refusalUp is False:
+                    waitingForClear = False
+            elif refusalUp is True:
+                return True
+            try:
+                time.sleep(0.05)
+            except Exception:
+                # A refusal may have come up while the macro slept, and the Glitter is already
+                # spent, so look once more before letting the error out.
+                if not waitingForClear and inWindow():
+                    self._afbGlitterRefusalSeen = self._AFBGlitterRefusalUp() is True and inWindow()
+                raise
+        return False
 
     def _AFBApplyGlitter(self, targetField, glitterslot):
         self.logger.webhook("", "Rebuffing: Glitter", "pink")
@@ -95,6 +170,9 @@ class AFBMixin:
         # slot 0 finds Glitter in the inventory. AFB always ends the gather before this, so it
         # never opens the inventory mid-pattern.
         glitterCoords = None
+        refused = False
+        waitError = None
+        pressTime = None
         if glitterslot == 0:
             try:
                 glitterCoords = self.findItemInInventory("glitter")
@@ -113,7 +191,11 @@ class AFBMixin:
         if glitterslot == 0 and glitterCoords:
             if is_stopped():
                 return False
-            self.useItemInInventory(x=glitterCoords[0], y=glitterCoords[1], closeInventoryAfter=False)
+            if self.useItemInInventory(x=glitterCoords[0], y=glitterCoords[1], closeInventoryAfter=False) is None:
+                self.toggleInventory("close")
+                # the box couldn't be confirmed: go back to dice, or every gather would be interrupted to try again
+                self.AFBglitter = self.cAFBglitter = False
+                return False
             if is_stopped():
                 return False
             if self.goToField(targetField) is False:
@@ -150,6 +232,9 @@ class AFBMixin:
                 return False
             if is_stopped():
                 return False
+            if results.get("glitter") is None:
+                self.AFBglitter = self.cAFBglitter = False  # not confirmed: back to dice, as above
+                return False
             if not results.get("glitter"):
                 self.logger.webhook("", "Glitter: Not found in inventory", "red")
                 # go back to dice, or every gather would be interrupted to look for Glitter again
@@ -172,21 +257,81 @@ class AFBMixin:
             time.sleep(0.5)
             if is_stopped():
                 return False
-            self.keyboard.press(str(glitterslot))
-            if is_stopped():
+            refusalAlreadyUp = self._AFBGlitterRefusalUp()
+            if not self._AFBMayAct():
                 return False
+            # A normal return can also mean the display held the key back. Start both clocks
+            # at dispatch, after any contention and before the key hold and slot bookkeeping.
+            with HotbarDispatch(str(glitterslot)) as dispatch:
+                # A key that was not sent leaves dispatch.wallTime unset, which is handled below
+                if not self.pressHotbarSlot(glitterslot) and not hotbar_limit.available(self.setdat, glitterslot):
+                    self.AFBglitter = self.cAFBglitter = False
+                    return False
+            if dispatch.wallTime is None:
+                # The player is still standing in the field, and an interrupted conversion has to go on at the hive.
+                if not is_stopped():
+                    self.reset(convert=not getattr(self, "converting", False))
+                return False
+            pressTime = dispatch.wallTime
+            pressedAt = dispatch.activeTime
+            self._afbGlitterRefusalSeen = False
+            try:
+                refused = self._AFBGlitterRefused(refusalAlreadyUp, pressedAt)
+            except Exception as error:
+                # Whatever ended the wait early (an interrupt request, a blocked walk) must not
+                # lose a refusal the game already gave: record what the last look saw, then
+                # let the error out once the outcome is on record.
+                refused = self._afbGlitterRefusalSeen
+                waitError = error
 
-        if is_stopped():
+        # A wait cut short by Stop also returns with no refusal, so check before reading it as a boost.
+        if not self._AFBMayAct(pressTime):
             return False
-        self.logger.webhook("", "Rebuffed: Glitter", "pink")
-        self.saveAFB("AFB_dice_cd")
-        self.saveAFB("AFB_glitter_cd")
+        if not refused:
+            self.logger.webhook("", "Rebuffed: Glitter", "pink")
+            # The webhook can take a moment, so a pause that starts inside it is waited out here.
+            if not self._AFBMayAct(pressTime):
+                return False
+            self._AFBSaveCooldown("AFB_dice_cd", pressTime)
+        else:
+            # The game refused the press, so this Glitter boosted nothing and must not delay the
+            # next roll. The Glitter cooldown still starts: the item was spent on the attempt.
+            self.logger.webhook(
+                "",
+                f"Glitter: Pressed hotbar slot {glitterslot}, the game refused it (you must be in a field), dice not held back",
+                "red",
+            )
+        if not self._AFBMayAct(pressTime):
+            return False
+        self._AFBSaveCooldown("AFB_glitter_cd", pressTime)
         self.AFBglitter = False
         self.cAFBglitter = False
         # Keep self.afb held across reset(): the convert() it starts must not trigger AFB again.
-        if is_stopped():
+        if is_stopped() or (pressTime is not None and wait_while_paused()):
             return False
-        self.reset()
+        # A refusal or timeout can end polling without another interruptible sleep. Take an
+        # armed request before reset's first sleep, but leave a second one for the runner.
+        if waitError is not None and not isinstance(waitError, InterruptRequested):
+            self.reset()
+            raise waitError
+        resetting = False
+        try:
+            if waitError is not None:
+                raise waitError
+            if pressTime is not None:
+                raise_if_interrupted()
+            resetting = True
+            self.reset()
+        except InterruptRequested as error:
+            # The task runner resets even if a first attempt here was interrupted. Outside
+            # its stack we still owe the return when a request cut the wait short.
+            if pressTime is not None and interrupt_reset_owner.get() is self:
+                error.returningFromGlitter = True
+                error.consume(self.skipTask)
+            elif not resetting:
+                with interrupt_cleanup(error, getattr(self, "skipTask", None)):
+                    self.reset()
+            raise
 
     def _normalizeAFBText(self, text):
         text = text.lower()
@@ -208,32 +353,9 @@ class AFBMixin:
     def _getAFBTargetFields(self):
         raw = str(self.setdat.get("AFB_field", "sunflower")).lower().replace("_", " ")
         chunks = [x.strip() for x in re.split(r"[,/|]", raw) if x.strip()]
-        if not chunks:
-            chunks = [raw.strip()] if raw.strip() else []
-        if not chunks:
-            chunks = ["sunflower"]
-        return chunks
+        return chunks or [raw.strip() or "sunflower"]
 
     def _extractAFBBoostedFields(self, rawBlueTexts, candidateFields):
-        fields = {
-            "rose": [["rose"]],
-            "strawberry": [["strawberry"]],
-            "mushroom": [["mushroom"]],
-            "pepper": [["pepper"]],
-            "sunflower": [["sunflower"]],
-            "dandelion": [["dandelion"]],
-            "spider": [["spider"]],
-            "coconut": [["coconut"]],
-            "pine tree": [["pine", "tree"]],
-            "blue flower": [["blue", "flower"]],
-            "bamboo": [["bamboo"]],
-            "stump": [["stump"]],
-            "clover": [["clover"]],
-            "pineapple": [["pineapple"]],
-            "pumpkin": [["pumpkin"]],
-            "cactus": [["cactus"]],
-            "mountain top": [["mountain", "top"]],
-        }
         ignore = {
             "strawberry",
             "strawberries",
@@ -254,8 +376,8 @@ class AFBMixin:
         prefix = r"(?:^|(?<=the)|(?<=in)|(?<=at)|(?<![a-z]))"
         tail = r"(?=\b|is|was|has|are|by|boost|guiding|falling)"
 
-        def findFieldPosition(line, pattern, requireSuffix=False):
-            words = r"\s*".join(re.escape(word) for word in pattern)
+        def findFieldPosition(line, name, requireSuffix=False):
+            words = r"\s*".join(re.escape(word) for word in name.split())
             if requireSuffix:
                 suffix = r"\s*(?:field|forest)s?"
             else:
@@ -263,17 +385,15 @@ class AFBMixin:
             match = re.search(prefix + words + suffix + tail, line)
             return match.start() if match else None
 
-        knownCandidates = [candidate for candidate in candidateFields if candidate in fields]
+        knownCandidates = [c for c in candidateFields if c in startLocationDimensions and c != "hive hub"]
 
         def findFields(line, candidates, requireSuffixForSingleWord=False):
             matches = []
             for candidate in candidates:
-                for pattern in fields[candidate]:
-                    requireSuffix = requireSuffixForSingleWord and len(pattern) == 1
-                    position = findFieldPosition(line, pattern, requireSuffix)
-                    if position is not None:
-                        matches.append((position, candidate))
-                        break
+                requireSuffix = requireSuffixForSingleWord and len(candidate.split()) == 1
+                position = findFieldPosition(line, candidate, requireSuffix)
+                if position is not None:
+                    matches.append((position, candidate))
             matches.sort()
             return [candidate for _, candidate in matches]
 
@@ -344,22 +464,37 @@ class AFBMixin:
                 return True
         return False
 
+    def _AFBSlot(self, override, item):
+        return self.setdat.get(override) or hotbar_slot_for(self.setdat, item)
+
+    def AFBDiceReady(self):
+        """Whether a dice roll can be made now: off cooldown, and its slot not at its Daily Limit."""
+        return (self.hasAFBRespawned("AFB_dice_cd", self.setdat["AFB_rebuff"] * 60)
+                and hotbar_limit.available(self.setdat, self._AFBSlot("AFB_slotD", self.setdat.get("AFB_dice"))))
+
+    def AFBGlitterUsable(self):
+        """Glitter is on and its slot is not at its Daily Limit."""
+        return bool(self.setdat["AFB_glitter"]
+                    and hotbar_limit.available(self.setdat, self._AFBSlot("AFB_slotG", "glitter")))
+
+    def AFBGlitterReady(self, extraSeconds=0):
+        return (self.AFBGlitterUsable()
+                and self.hasAFBRespawned("AFB_glitter_cd", self.setdat["AFB_rebuff"] * 60 + extraSeconds))
+
     def canAFBInterruptGather(self):
         """True if AFB(gatherInterrupt=True) would leave the field to boost. Does not start the boost."""
         if self._AFBTimeLimitReached():
             return False
-        rebuff = self.setdat["AFB_rebuff"]
-        glitter = self.setdat["AFB_glitter"]
-        afbGlitter = glitter and self.AFBglitter
-        diceReady = self.hasAFBRespawned("AFB_dice_cd", rebuff * 60)
-        glitterReady = glitter and self.hasAFBRespawned("AFB_glitter_cd", rebuff * 60)
+        afbGlitter = self.AFBGlitterUsable() and self.AFBglitter
+        diceReady = self.AFBDiceReady()
+        glitterReady = self.AFBGlitterReady()
         canUseGlitter = glitterReady and afbGlitter
         canUseDice = diceReady and not afbGlitter
         # The dice/glitter cooldowns already suppress a retry after a failed
         # roll; _AFBRun clears the latch when the next boost is actually due.
         return bool(canUseGlitter or canUseDice)
 
-    def AFB(self, gatherInterrupt = False, turnOffShiftLock = False):  # Auto Field Boost - WOOHOO
+    def AFB(self, gatherInterrupt = False):  # Auto Field Boost - WOOHOO
         """Returns the target fields on a boost. On a gather interrupt, other exits return whether
         the player was reset out of the field; the time limit always returns False."""
 
@@ -367,11 +502,11 @@ class AFBMixin:
         # AFB and is released on every exit, including failures, stops and interrupts.
         self.afb = True
         try:
-            return self._AFBRun(gatherInterrupt, turnOffShiftLock)
+            return self._AFBRun(gatherInterrupt)
         finally:
             self.afb = False
 
-    def _AFBRun(self, gatherInterrupt, turnOffShiftLock):
+    def _AFBRun(self, gatherInterrupt):
         returnVal = None
         # Only true when the inventory dice search ran and left the inventory open.
         # Initialized here because the cleanup below runs even when the dice branch is skipped.
@@ -387,16 +522,16 @@ class AFBMixin:
 
         attempts = max(1, int(self.setdat.get("AFB_attempts", 10) or self.setdat.get("attempts", 10) or 10))
         targetFields = self._getAFBTargetFields()
-        rebuff = self.setdat["AFB_rebuff"]
         dice = self.setdat["AFB_dice"]
-        glitter = self.setdat["AFB_glitter"]
-        diceslot = self.setdat["AFB_slotD"]
-        glitterslot = self.setdat["AFB_slotG"]
+        diceslot = self._AFBSlot("AFB_slotD", dice)
+        glitterslot = self._AFBSlot("AFB_slotG", "glitter")
+        # Glitter at its limit goes back to dice
+        glitter = self.AFBGlitterUsable()
         if not glitter:
             self.AFBglitter = False
             self.cAFBglitter = False
-        diceReady = self.hasAFBRespawned("AFB_dice_cd", rebuff * 60)
-        glitterReady = glitter and self.hasAFBRespawned("AFB_glitter_cd", rebuff * 60)
+        diceReady = self.AFBDiceReady()
+        glitterReady = self.AFBGlitterReady()
 
         # A failed roll armed the cooldowns above; clear the latch once a boost is
         # due again so the interrupt below can take AFB back to the hive.
@@ -406,10 +541,8 @@ class AFBMixin:
         if gatherInterrupt:
             canUseGlitter = glitterReady and self.AFBglitter
             canUseDice = diceReady and not self.AFBglitter
-            if (canUseGlitter or canUseDice) and not self.failed:
+            if canUseGlitter or canUseDice:
                 self.clear_task_status()
-                if turnOffShiftLock:
-                    self.disableShiftLock()
                 self.logger.webhook("Gathering: interrupted", "Automatic Field Boost", "orange")
                 if self.AFBglitter:
                     self.reset(convert=False)
@@ -479,8 +612,10 @@ class AFBMixin:
                                 self.useItemInInventory(x=diceCoords[0], y=diceCoords[1], closeInventoryAfter=False)
                                 if is_stopped():
                                     return failedExit()
-                        else:
-                            self.keyboard.press(str(diceslot))
+                        elif not self.pressHotbarSlot(diceslot):
+                            if is_stopped():
+                                return failedExit()
+                            break
 
                         deadline = time.monotonic() + 15
                         while True:
@@ -497,12 +632,15 @@ class AFBMixin:
                                 if diceslot == 0:
                                     self.toggleInventory("close")
                                 self.saveAFB("AFB_dice_cd")
+                                if glitter:
+                                    # Otherwise the Glitter still counts as due, and AFB is called after every task.
+                                    self.saveAFB("AFB_glitter_cd")
                                 self.AFBglitter = False
                                 return failedExit()
                             time.sleep(0.05)
 
                         for _ in range(8):
-                            bluetexts += ocr.readBlueText() + "\n"
+                            bluetexts += ocr.readBlueText(self.robloxWindow) + "\n"
 
                         if is_stopped():
                             return failedExit()
@@ -558,12 +696,6 @@ class AFBMixin:
                             self.logger.webhook("", f"Boosted Fields: {', '.join(boostedFields)}", "red")
                         else:
                             self.logger.webhook("", "Boosted Fields: None", "red")
-
-                            if glitter and not self.failed and self.hasAFBRespawned("AFB_glitter_cd", rebuff*60):
-                                if self.AFBglitter:
-                                    if self._AFBApplyGlitter(targetFields[0], glitterslot) is False:
-                                        return failedExit()
-                                    return targetFields
 
             if returnVal is None:
                 if is_stopped():

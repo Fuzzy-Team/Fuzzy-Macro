@@ -1,20 +1,15 @@
 from modules.screen.screenshot import mssScreenshotNP
 import modules.misc.settingsManager as settingsManager
-from modules.controls.keyboard import keyboard
-from modules.controls.sleep import InterruptRequested, is_stopped
+from modules.controls.keyboard import keyboard, _holdFor, _pausePoint
+from modules.controls.sleep import InterruptRequested, is_paused, is_stopped, wait_while_paused
+from modules.logging import terminal
 import numpy as np
 import cv2
 import time
-import pyautogui as pag
 from modules.screen.robloxWindow import RobloxWindowBounds
 import os
 from modules.misc.modelManager import CoreMLModel, ensure_missing_models, import_coreml
-try:
-    from PIL import Image
-except Exception:
-    Image = None
-
-mw, mh = pag.size()
+from modules.misc.ai_gather_common import postprocess, preprocess_onnx_image
 
 class fieldDriftCompensation():
     def __init__(self, robloxWindow: RobloxWindowBounds):
@@ -29,14 +24,12 @@ class fieldDriftCompensation():
         self._sprinkler_output_name = None
         self._sprinkler_model_kind = None
         self._sprinkler_input_is_image = False
-        self._sprinkler_use_float16 = False
         self._sprinkler_model_failed = False
         self._sprinkler_warning_shown = False
         self._sprinkler_target_read = False
         self._sprinkler_target_label = None
         self._sprinkler_input_size = 736
         self._sprinkler_confidence_threshold = 0.6
-        self._sprinkler_nms_threshold = 0.5
         self._sprinkler_label_map = {
             0: "Sprinkler",
             1: "Supreme",
@@ -99,7 +92,7 @@ class fieldDriftCompensation():
     def _warn_sprinkler_model(self, message):
         if self._sprinkler_warning_shown:
             return
-        print(f"[field drift compensation] {message}. Falling back to the current drift compensation method.")
+        terminal.warn(f"Field drift compensation: {message}. Falling back to the current drift compensation method.")
         self._sprinkler_warning_shown = True
 
     def _load_sprinkler_model(self):
@@ -123,26 +116,22 @@ class fieldDriftCompensation():
         coreml = import_coreml() if has_coreml else None
         try:
             if coreml is not None:
-                if Image is None:
-                    raise RuntimeError("Pillow is not installed")
                 self._sprinkler_session = CoreMLModel(model_path_coreml)
                 self._sprinkler_model_kind = "coreml"
                 self._sprinkler_input_name = "image"
                 self._sprinkler_output_name = "var_1445"
                 self._sprinkler_input_is_image = True
-                self._sprinkler_use_float16 = False
                 return True
             if has_onnx:
-                self._sprinkler_session = cv2.dnn.readNetFromONNX(str(model_path_onnx))
+                from modules.misc import ort_backend
+                self._sprinkler_session = ort_backend.read_net(model_path_onnx)
                 self._sprinkler_model_kind = "opencv_onnx"
                 self._sprinkler_input_name = None
                 self._sprinkler_output_name = None
-                self._sprinkler_input_is_image = False
-                self._sprinkler_use_float16 = False
                 self._sprinkler_input_size = 736
                 return True
             self._sprinkler_model_failed = True
-            self._warn_sprinkler_model("Core ML needs macOS 12.3 or later and no ONNX sprinkler model was found")
+            self._warn_sprinkler_model("Core ML isn't used on this computer and no ONNX sprinkler model was found")
             return False
         except Exception as e:
             self._sprinkler_model_failed = True
@@ -150,59 +139,17 @@ class fieldDriftCompensation():
             return False
 
     def _preprocess_sprinkler_image(self, imgSRC):
+        if not self._sprinkler_input_is_image:
+            return preprocess_onnx_image(imgSRC, self._sprinkler_input_size, self._sprinkler_input_size)
         size = (self._sprinkler_input_size, self._sprinkler_input_size)
         resized = cv2.resize(imgSRC, size, interpolation=cv2.INTER_LINEAR)
-        if self._sprinkler_input_is_image:
-            # CoreMLModel accepts BGR/BGRA numpy directly.
-            if resized.ndim == 3 and resized.shape[2] == 4:
-                return np.ascontiguousarray(resized)
-            return cv2.cvtColor(resized, cv2.COLOR_BGR2BGRA)
-        rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
-        dtype = np.float16 if self._sprinkler_use_float16 else np.float32
-        out = np.empty((1, 3, rgb.shape[0], rgb.shape[1]), dtype=dtype)
-        for c in range(3):
-            np.copyto(out[0, c], rgb[:, :, c])
-        out /= dtype(255.0)
-        return out
+        # CoreMLModel accepts BGR/BGRA numpy directly.
+        if resized.ndim == 3 and resized.shape[2] == 4:
+            return np.ascontiguousarray(resized)
+        return cv2.cvtColor(resized, cv2.COLOR_BGR2BGRA)
 
     def _postprocess_sprinkler_output(self, output):
-        outputs = np.squeeze(output[0])
-        if outputs.ndim != 2 or outputs.shape[0] < 5:
-            return []
-
-        class_probs = outputs[4:, :]
-        confidences = np.max(class_probs, axis=0)
-        mask = confidences > self._sprinkler_confidence_threshold
-        if not np.any(mask):
-            return []
-
-        filtered_confidences = confidences[mask]
-        class_ids = np.argmax(class_probs[:, mask], axis=0)
-        boxes_data = outputs[:4, mask]
-        cx, cy, box_w, box_h = boxes_data
-        x1 = cx - box_w / 2.0
-        y1 = cy - box_h / 2.0
-        boxes = np.stack((x1, y1, box_w, box_h), axis=1)
-
-        indices = cv2.dnn.NMSBoxes(
-            boxes.tolist(),
-            filtered_confidences.tolist(),
-            self._sprinkler_confidence_threshold,
-            self._sprinkler_nms_threshold,
-        )
-
-        detections = []
-        if len(indices) > 0:
-            for index in np.array(indices).flatten():
-                bx, by, bw, bh = boxes[index]
-                detections.append(
-                    (
-                        (bx, by, bx + bw, by + bh),
-                        int(class_ids[index]),
-                        float(filtered_confidences[index]),
-                    )
-                )
-        return detections
+        return postprocess(output, self._sprinkler_confidence_threshold)
 
     def _target_sprinkler_label(self):
         # The correction loop re-detects every 20 ms and loadAllSettings re-reads and re-parses
@@ -248,37 +195,17 @@ class fieldDriftCompensation():
         target_label = self._target_sprinkler_label()
         scale_x = imgSRC.shape[1] / float(self._sprinkler_input_size)
         scale_y = imgSRC.shape[0] / float(self._sprinkler_input_size)
-        best = None
-        best_score = None
-
-        for box, class_id, confidence in detections:
-            label = self._sprinkler_label_map.get(class_id)
-            if target_label and label != target_label:
-                continue
-
-            x1, y1, x2, y2 = box
-            center_x = ((x1 + x2) / 2.0) * scale_x
-            center_y = ((y1 + y2) / 2.0) * scale_y
-            score = confidence
-
-            if best is None or score > best_score:
-                best = (center_x, center_y)
-                best_score = score
-
-        if best is None and target_label:
-            for box, _class_id, confidence in detections:
-                x1, y1, x2, y2 = box
-                center_x = ((x1 + x2) / 2.0) * scale_x
-                center_y = ((y1 + y2) / 2.0) * scale_y
-                if best is None or confidence > best_score:
-                    best = (center_x, center_y)
-                    best_score = confidence
-
-        return best
+        matching = [d for d in detections if not target_label or self._sprinkler_label_map.get(d[1]) == target_label]
+        if not matching:
+            return None
+        (x1, y1, x2, y2), _class_id, _confidence = max(matching, key=lambda d: d[2])
+        return ((x1 + x2) / 2.0) * scale_x, ((y1 + y2) / 2.0) * scale_y
 
     def getSprinklerLocation(self):
         if self._sprinkler_model_failed:
             return self.getSaturatorLocation()
+        from modules.misc import ort_backend
+        ort_backend.wait_turn(self._sprinkler_session)
         screenshot = cv2.cvtColor(
             mssScreenshotNP(
                 self.robloxWindow.mx,
@@ -303,9 +230,11 @@ class fieldDriftCompensation():
         return (x, y)
         
     def press(self, k,t):
+        if wait_while_paused():
+            return
         try:
             keyboard.keyDown(k, False)
-            time.sleep(t)
+            _holdFor(t)
         finally:
             keyboard.keyUp(k, False)
         
@@ -367,6 +296,8 @@ class fieldDriftCompensation():
             #move towards saturator
             if x >= winLeft and x <= winRight and y >= winUp and y <= winDown: 
                 return
+            if wait_while_paused():
+                return
             try:
                 if x < winLeft:
                     keyboard.keyDown("a", False)
@@ -383,6 +314,8 @@ class fieldDriftCompensation():
 
                 deadline = time.monotonic() + max_seconds
                 while hmove or vmove:
+                    if is_paused():
+                        deadline += _pausePoint()
                     if is_stopped():
                         return
                     #check if reached saturator
@@ -397,7 +330,7 @@ class fieldDriftCompensation():
                     time.sleep(0.02)
                     #taking too long, just give up
                     if time.monotonic() >= deadline:
-                        print("give up")
+                        terminal.warn("Gave up lining up with the sprinkler")
                         keyboard.releaseMovement()
                         break
                     saturatorLocation = locator()
@@ -413,6 +346,9 @@ class fieldDriftCompensation():
                                 return
                             saturatorLocation = locator()
                             if saturatorLocation:
+                                deadline += _pausePoint() #no key is held here, so this only waits out a pause
+                                if is_stopped():
+                                    return
                                 #move towards saturator
                                 if hmove:
                                     keyboard.keyDown(hmove)
@@ -447,6 +383,9 @@ class fieldDriftCompensation():
         st = time.time()
         saturatorLocation = locator()
         timing = time.time()-st
+        # The fast version holds the keys while it waits for the next frame, so a low frame cap needs the slow one too.
+        if locator == self.getSprinklerLocation:
+            timing = max(timing, getattr(self._sprinkler_session, "interval", 0))
         if timing > 0.25:
             self.slowFieldDriftCompensation(saturatorLocation, locator, fieldDimensions)
         else:

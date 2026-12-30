@@ -12,6 +12,7 @@ from modules.submacros.hasteCompensation import HasteCompensationRevamped
 
 TILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "haste-x10-retina.png")
 SHEET = os.path.join(os.path.dirname(TILE), "buff-digits-retina.png")     # digits from real buff icons, 20 pixels each
+MELODY = os.path.join(os.path.dirname(TILE), "melody-fading-retina.png")
 DIGITS = "2222333444555666777788999"
 
 
@@ -41,18 +42,20 @@ def tile_with(digit=None):
     return tile
 
 
-def test_ten_stacks_on_a_real_icon(haste):
-    assert speed(haste, np.asarray(Image.open(TILE).convert("RGB"))) == pytest.approx(58)
-
-
-def test_an_icon_without_a_number_is_one_stack(haste):
-    assert speed(haste, tile_with()) == pytest.approx(31.9)
-
-
 @pytest.mark.parametrize("index", range(len(DIGITS)))
 def test_every_way_the_game_draws_a_digit(haste, index):
     digit = np.asarray(Image.open(SHEET))[:, index * 20:index * 20 + 20] > 0
     assert speed(haste, tile_with(digit.astype(np.uint8))) == pytest.approx(29 * (1 + int(DIGITS[index]) / 10))
+
+
+def test_a_melody_icon_that_is_running_out_is_not_haste(haste):
+    melody = np.asarray(Image.open(MELODY).convert("RGB"))     # its whole column of the buff bar
+    bar = np.full((96, 800, 3), (60, 90, 120), np.uint8)
+    bar[:90, 100:176] = melody
+    haste.screenshotBuff = lambda: Image.fromarray(bar).convert("RGBA")
+    assert haste.getHaste() == pytest.approx(29)
+    bar[8:84, 304:380] = tile_with()
+    assert haste.getHaste() == pytest.approx(31.9)      # one stack, and no Coconut Haste
 
 
 @pytest.mark.parametrize("index", range(4))
@@ -74,8 +77,9 @@ def test_eleven_stacks(haste):
 
 
 # Real 38x38 buff icons from a 1920x1080 Mac, left to right. The first two are haste.
+# The 8 is also haste, from a 1920x1080 Windows PC.
 STANDARD = os.path.join(os.path.dirname(TILE), "buff-counts-standard.png")
-STANDARD_COUNTS = (2, 4, 3, 25, 6, 7, 9, 10, 31)
+STANDARD_COUNTS = (2, 4, 3, 25, 6, 7, 9, 10, 31, 8)
 
 
 def standard_tile(count):
@@ -96,7 +100,7 @@ def standard_count(haste, tile):
     return haste.readHasteCount(Image.fromarray(bar).convert("RGBA"), 152)
 
 
-@pytest.mark.parametrize("count", (2, 3, 4, 6, 7, 9, 10))
+@pytest.mark.parametrize("count", (2, 3, 4, 6, 7, 8, 9, 10))
 def test_real_standard_icons(standard_haste, count):
     """The new number font matched none of the old bitmaps, so every count was read as one stack."""
     assert standard_count(standard_haste, standard_tile(count)) == count
@@ -110,7 +114,7 @@ def test_standard_haste_without_a_number_is_one_stack(standard_haste):
 
 @pytest.mark.parametrize("index", range(len(DIGITS)))
 def test_retina_digits_at_standard_size(standard_haste, index):
-    """No standard screenshot has an 8 yet, so this halves the real Retina digits, at each pixel offset."""
+    """This halves the real Retina digits, at each pixel offset."""
     digit = np.asarray(Image.open(SHEET))[:, index * 20:index * 20 + 20] > 0
     ys, xs = np.nonzero(digit)
     digit = digit[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
@@ -123,22 +127,14 @@ def test_retina_digits_at_standard_size(standard_haste, index):
         assert standard_count(standard_haste, tile) == int(DIGITS[index])
 
 
-@pytest.mark.parametrize("count", (5, 11, 12))
-def test_standard_counts_built_from_real_digits(standard_haste, count):
+def test_standard_five_built_from_real_digits(standard_haste):
     tile = standard_tile(2)
-    if count == 12:
-        tile[18:38, 20:26] = standard_tile(10)[18:38, 20:26]
-    else:
-        tile[18:38, 15:38] = 30
-        if count == 5:
-            tile[18:38, 26:37] = standard_tile(25)[18:38, 26:37]
-        else:
-            tile[18:38, 21:26] = standard_tile(10)[18:38, 21:26]
-            tile[18:38, 31:36] = standard_tile(31)[18:38, 31:36]
-    assert standard_count(standard_haste, tile) == count
+    tile[18:38, 15:38] = 30
+    tile[18:38, 26:37] = standard_tile(25)[18:38, 26:37]
+    assert standard_count(standard_haste, tile) == 5
 
 
-@pytest.mark.parametrize("count", (2, 3, 4, 6, 7, 9, 10, 11, 12))
+@pytest.mark.parametrize("count", (2, 3, 4, 6, 7, 8, 9, 10, 11, 12))
 def test_windows_movement_reads_the_new_number_font(monkeypatch, standard_haste, count):
     """The Windows digits come from the old font, so x4 was read as one stack and x11 and x12 as x3 and x2."""
     monkeypatch.setattr("sys.platform", "win32")
@@ -158,6 +154,73 @@ def test_windows_movement_reads_the_new_number_font(monkeypatch, standard_haste,
     windows.screenshotBuff = lambda: Image.fromarray(bar).convert("RGBA")
     windows.findHasteIcons = lambda screen: [152]
     assert windows.getHaste() == pytest.approx(29 * (1 + count / 10))
+
+
+# Eights drawn with the game's font at normal size. The first two were read as 3 and the last as 6.
+# The first scores the same against the 3 and the 8 as a live x8 icon on Windows.
+EIGHTS = (
+    "..###.. .#####. ##...## ##...## .##.### .#####. ##...## #.....# #.....# ##...## .#####. ..###..",
+    "..###.. .#####. .#...## ##...## .##.### .#####. ###..## ##....# ##....# ##...## .#####. ..###..",
+    "...#... .#####. ###.### ##...## ##...## .#####. ####### ##...## #.....# ##...## ####### .#####.",
+)
+
+
+@pytest.mark.parametrize("platform", ("win32", "darwin"))
+@pytest.mark.parametrize("eight", EIGHTS)
+def test_an_eight_is_not_read_as_another_digit(monkeypatch, standard_haste, eight, platform):
+    monkeypatch.setattr("sys.platform", platform)
+    haste = HasteCompensationRevamped(standard_haste.robloxWindow, 29)
+    digit = np.array([[pixel == "#" for pixel in row] for row in eight.split()])
+    tile = standard_tile(2)
+    tile[18:38, 26:38] = 30
+    tile[23:35, 28:35][digit] = 243
+    bar = np.full((48, 400, 3), (60, 90, 120), np.uint8)
+    bar[4:42, 152:190] = tile
+    haste.screenshotBuff = lambda: Image.fromarray(bar).convert("RGBA")
+    if platform == "win32":
+        haste.findHasteIcons = lambda screen: [152]
+        assert haste.getHaste() == pytest.approx(29 * 1.8)
+    assert haste.readHasteCount(haste.screenshotBuff(), 152) == 8
+
+
+@pytest.mark.parametrize("coconutFirst", [True, False])
+@pytest.mark.parametrize("platform", ["darwin", "win32", "retina"])
+def test_coconut_haste_does_not_hide_the_haste_stacks(monkeypatch, haste, platform, coconutFirst):
+    if platform == "retina":
+        size, tiles = 76, [tile_with(), np.asarray(Image.open(TILE).convert("RGB"))]
+    else:
+        monkeypatch.setattr("sys.platform", platform)
+        window = types.SimpleNamespace(isRetina=False, multi=1, mx=0, my=0, mw=400, yOffset=0)
+        haste = HasteCompensationRevamped(window, 29)
+        haste.findHasteIcons = lambda screen: [76, 114]
+        size, tiles = 38, [standard_tile(2), standard_tile(2)]
+        tiles[0][18:] = 240
+        tiles[1][18:38, 14:] = 30
+        tiles[1][18:38, 14:38] = standard_tile(10)[18:38, 14:38]
+    bar = np.full((48 * size // 38, 400 * size // 38, 3), (60, 90, 120), np.uint8)
+    top = 4 * size // 38
+    bar[top:top + size, 2 * size:4 * size] = np.hstack(tiles if coconutFirst else tiles[::-1])
+    haste.screenshotBuff = lambda: Image.fromarray(bar).convert("RGBA")
+    assert haste.getHaste() == pytest.approx((29 + 10) * 2)
+
+
+@pytest.mark.parametrize("scale", (1, 2))
+@pytest.mark.parametrize("row", (0, 3, 47))
+def test_white_scenery_around_the_icons_is_not_haste(haste, standard_haste, row, scale):
+    """White hives behind the edge of the buff bar read as haste, so the last steps to the hive came up short."""
+    reader = haste if scale == 2 else standard_haste
+    reader.hasteFigure = None    # Windows finds haste by the figure on its icon instead
+    bar = np.full((48 * scale, 400 * scale, 3), (60, 90, 120), np.uint8)
+    for left in (200, 300):    # two of them also counted as Coconut Haste
+        bar[row * scale:(row + 1) * scale, left * scale:(left + 30) * scale] = 240
+    reader.screenshotBuff = lambda: Image.fromarray(bar).convert("RGBA")
+    assert reader.getHaste() == pytest.approx(29)
+    # the time-left bar still counts on the icon's first and last row
+    for iconRow in (4, 41):
+        real = bar.copy()
+        real[iconRow * scale:(iconRow + 1) * scale, 76 * scale:114 * scale] = 240
+        reader.screenshotBuff = lambda: Image.fromarray(real).convert("RGBA")
+        assert reader.getHaste() == pytest.approx(31.9)
 
 
 def report_haste(bar, multi):

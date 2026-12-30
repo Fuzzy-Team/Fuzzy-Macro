@@ -54,6 +54,20 @@ def isPrivateServerLink(link):
     return _linkTarget(link) is not None
 
 
+def canonicalLink(link):
+    """One spelling of an accepted link, so joining now and rejoining with it saved go to the same place.
+
+    Rejoining reads links more loosely than the check above, so the extra parts of a link are dropped.
+    """
+    target = _linkTarget(link)
+    if target is None:
+        return None
+    kind, code = target
+    if kind == "share":
+        return f"https://www.roblox.com/share?code={code}&type=Server"
+    return f"https://www.roblox.com/games/{MAIN_GAME_PLACE_ID}?privateServerLinkCode={code}"
+
+
 def deeplink(link):
     """The Roblox app link for a link isPrivateServerLink accepted, as rejoining builds it."""
     target = _linkTarget(link)
@@ -133,7 +147,8 @@ def parseServers(payload):
         recognized += 1
         link = row.get("link")
         link = link.strip() if isinstance(link, str) else ""
-        if not isPrivateServerLink(link) or serverId in seen:
+        link = canonicalLink(link)
+        if not link or serverId in seen:
             continue
         seen.add(serverId)
         requirements, slots, tasks = (_dict(row.get(key)) for key in ("requirements", "slots", "tasks"))

@@ -102,7 +102,7 @@ def test_finder_caches_and_keeps_the_list_when_a_refresh_fails(monkeypatch):
     now[0] += private_servers.CACHE_SECONDS
     finder.refresh().join(timeout=5)
     assert finder.state()["error"] == "Couldn't reach Fuzzy Servers"
-    assert finder.find("a1")["link"] == LINK
+    assert finder.find("a1")["link"] == "https://www.roblox.com/games/1537690962?privateServerLinkCode=12345678"
     assert finder.find("missing") is None
 
 
@@ -199,3 +199,17 @@ console.log(JSON.stringify([full, empty, short, filtersOnly].map((profile) =>
     assert filtersOnly[0] is False
     assert short[1]["missing"] == ["level 16", "Supreme Saturator", "Supreme Star Amulet", "Pop Star"]
     assert short[2] == "Needs level 16 +3"
+
+
+@pytest.mark.parametrize("link", [
+    LINK,
+    SHARE,
+    LINK + "&PrivateServerLinkCode=evil456",
+    SHARE + "&Code=evil456&TYPE=ExperienceInvite",
+    "https://www.roblox.com/games/1537690962/share?privateServerLinkCode=12345678",
+    "https://www.roblox.com/games/1537690962/Bee-Swarm-share?privateServerLinkCode=12345678",
+])
+def test_joining_now_and_rejoining_with_the_saved_link_go_to_the_same_server(link):
+    from modules.macro.rejoin import RejoinMixin
+    saved = parseServers({"servers": [row(link=link)]})[0]["link"]
+    assert RejoinMixin._privateServerDeeplink(None, 1537690962, saved) == deeplink(link)

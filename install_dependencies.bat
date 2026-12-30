@@ -6,12 +6,17 @@ set "PYTHONUTF8=1"
 set "PROJECT_ROOT=%~dp0"
 set "VENV_PATH=%USERPROFILE%\fuzzy-macro-env"
 set "PYTHON_EXE=%VENV_PATH%\Scripts\python.exe"
-set "VERSION_CHECK=import struct, sys; sys.exit(0 if (3, 9) <= sys.version_info[:2] <= (3, 12) and struct.calcsize('P') == 8 else 1)"
+set "ONNX_DIR=%VENV_PATH%\onnx-download"
+:: Written when the graphics card package can't load on this PC, so later runs keep the CPU one. Delete it to try again.
+set "ONNX_CPU_ONLY=%VENV_PATH%\onnx-cpu-only.txt"
+set "ONNX_PACKAGE=onnxruntime-directml"
+if exist "%ONNX_CPU_ONLY%" set "ONNX_PACKAGE=onnxruntime"
+:: The Windows bitmap matcher and DirectML wheels need an x64 Python build, even on an Arm PC.
+set "VERSION_CHECK=import sys, sysconfig; sys.exit(0 if (3, 9) <= sys.version_info[:2] <= (3, 12) and sysconfig.get_platform() == 'win-amd64' else 1)"
 
 if exist "%PYTHON_EXE%" goto :venv_ready
 
-:: The bundled bitmap matcher is built for 64-bit Python 3.9 to 3.12. Use the newest one installed,
-:: and install 3.12 if there is none.
+:: Use the newest compatible Python installed, and install 3.12 if there is none.
 set "PYTHON_CMD="
 call :try_python py -3.12
 call :try_python py -3.11
@@ -20,7 +25,8 @@ call :try_python py -3.9
 if not defined PYTHON_CMD call :try_python python
 if not defined PYTHON_CMD call :install_python
 if not defined PYTHON_CMD (
-    echo Install 64-bit Python 3.12 from python.org, then run this again.
+    echo Install the Windows x64 edition of Python 3.12 from python.org, then run this again.
+    echo The bitmap matcher and DirectML wheels require x64 Python, even on an Arm PC.
     goto :failed
 )
 echo Creating virtual environment at "%VENV_PATH%"
@@ -30,10 +36,20 @@ if errorlevel 1 goto :failed
 :venv_ready
 "%PYTHON_EXE%" -c "%VERSION_CHECK%"
 if errorlevel 1 (
-    echo The virtual environment at "%VENV_PATH%" is not 64-bit Python 3.9 to 3.12.
+    echo The virtual environment at "%VENV_PATH%" is not Windows x64 Python 3.9 to 3.12.
+    echo The bitmap matcher and DirectML wheels require x64 Python, even on an Arm PC.
     echo Rename or delete that folder and run this again.
     goto :failed
 )
+
+:: If a switch below was interrupted with neither onnxruntime package installed, put one back from the saved
+:: download first. The rest needs internet, and text reading shouldn't stay broken without it.
+if not exist "%ONNX_DIR%" goto :onnx_recovered
+"%PYTHON_EXE%" -m pip show onnxruntime onnxruntime-directml >nul 2>&1
+if not errorlevel 1 goto :onnx_recovered
+"%PYTHON_EXE%" -m pip install --no-index --find-links "%ONNX_DIR%" "numpy<2" %ONNX_PACKAGE%
+if errorlevel 1 "%PYTHON_EXE%" -m pip install --no-index --find-links "%ONNX_DIR%" "numpy<2" onnxruntime
+:onnx_recovered
 
 "%PYTHON_EXE%" -m pip install --upgrade pip "setuptools<82" wheel
 if errorlevel 1 goto :failed
@@ -42,7 +58,23 @@ if errorlevel 1 goto :failed
 if not errorlevel 1 "%PYTHON_EXE%" -I -c "import cv2; cv2.matchTemplate; cv2.dnn.readNetFromONNX" >nul 2>&1
 if errorlevel 1 "%PYTHON_EXE%" -m pip uninstall -y opencv-python opencv-contrib-python opencv-python-headless opencv-contrib-python-headless
 if errorlevel 1 goto :failed
-"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 "numpy<2" "opencv-python-headless<4.11" onnxruntime pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests pynput psutil certifi
+
+:: onnxruntime-directml runs the AI models on the graphics card and still has the CPU provider for text reading.
+:: It shares its files with the CPU-only package, so removing that one breaks it. Remove both, then install it again.
+:: Download both first: a failed download leaves the working package alone, and the CPU one can be put back.
+if exist "%ONNX_CPU_ONLY%" goto :onnx_clean
+"%PYTHON_EXE%" -m pip show onnxruntime >nul 2>&1
+if errorlevel 1 goto :onnx_clean
+"%PYTHON_EXE%" -m pip download --only-binary=:all: --default-timeout=100 -d "%ONNX_DIR%" "numpy<2" onnxruntime
+if errorlevel 1 goto :failed
+"%PYTHON_EXE%" -m pip download --only-binary=:all: --default-timeout=100 -d "%ONNX_DIR%" "numpy<2" onnxruntime-directml
+if errorlevel 1 goto :failed
+"%PYTHON_EXE%" -m pip uninstall -y onnxruntime onnxruntime-directml
+if errorlevel 1 goto :onnx_restore
+"%PYTHON_EXE%" -m pip install --no-index --find-links "%ONNX_DIR%" "numpy<2" onnxruntime-directml
+if errorlevel 1 goto :onnx_restore
+:onnx_clean
+"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 "numpy<2" "opencv-python-headless<4.11" %ONNX_PACKAGE% pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests pynput psutil certifi
 if errorlevel 1 goto :failed
 
 :: Text reading runs on onnxruntime, which needs the Microsoft Visual C++ runtime. Windows doesn't always have it.
@@ -50,11 +82,18 @@ if errorlevel 1 goto :failed
 if not errorlevel 1 goto :onnx_ok
 call :install_vc_runtime
 "%PYTHON_EXE%" -c "import onnxruntime" >nul 2>&1
+if not errorlevel 1 goto :onnx_ok
+:: The graphics card version can't load on this PC. Text reading and the AI models still work on the CPU.
+"%PYTHON_EXE%" -m pip uninstall -y onnxruntime-directml
+if exist "%ONNX_DIR%" "%PYTHON_EXE%" -m pip install --no-index --find-links "%ONNX_DIR%" "numpy<2" onnxruntime
+if not exist "%ONNX_DIR%" "%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 onnxruntime
+"%PYTHON_EXE%" -c "import onnxruntime" >nul 2>&1
 if errorlevel 1 (
     echo Text reading needs the Microsoft Visual C++ Redistributable. Install it from
     echo https://aka.ms/vs/17/release/vc_redist.x64.exe, then run this again.
     goto :failed
 )
+echo onnxruntime-directml could not load on this PC.>"%ONNX_CPU_ONLY%"
 :onnx_ok
 :: Text reading used easyocr and torch before. Remove them and what only they used (about 1 GB).
 "%PYTHON_EXE%" -m pip uninstall -y easyocr torch torchvision scipy scikit-image shapely pyclipper python-bidi ninja networkx imageio tifffile lazy_loader
@@ -66,11 +105,17 @@ if errorlevel 1 echo Could not download the text models. The macro will try agai
 popd
 
 :: Install the tunnel binary alongside Python so no separate install is needed.
-powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile ($env:VENV_PATH + '\Scripts\cloudflared.exe.download'); Move-Item -Force ($env:VENV_PATH + '\Scripts\cloudflared.exe.download') ($env:VENV_PATH + '\Scripts\cloudflared.exe') } catch { Write-Error $_; exit 1 }"
+:: Skip the 56 MB download when the latest version is already there and works. If that can't be checked in time,
+:: download it.
+:: PowerShell's progress bar makes downloads many times slower, so every download here turns it off.
+echo Checking the remote access tool (cloudflared)...
+powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $exe = $env:VENV_PATH + '\Scripts\cloudflared.exe'; try { $request = [Net.WebRequest]::Create('https://github.com/cloudflare/cloudflared/releases/latest'); $request.AllowAutoRedirect = $false; $request.Timeout = 15000; $response = $request.GetResponse(); $latest = ($response.Headers['Location'] -split '/')[-1]; $response.Close(); $info = New-Object Diagnostics.ProcessStartInfo($exe, '--version'); $info.UseShellExecute = $false; $info.RedirectStandardOutput = $true; $check = [Diagnostics.Process]::Start($info); if (-not $check.WaitForExit(10000)) { $check.Kill(); $null = $check.WaitForExit(5000) } elseif ($latest -and $check.ExitCode -eq 0 -and $check.StandardOutput.ReadToEnd() -like ('*version ' + $latest + ' *')) { exit 0 } } catch { }; try { Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile ($exe + '.download'); Move-Item -Force ($exe + '.download') $exe } catch { Write-Error $_; exit 1 }"
 if errorlevel 1 goto :failed
 "%VENV_PATH%\Scripts\cloudflared.exe" --version
 if errorlevel 1 goto :failed
 
+:: run_macro.bat takes this folder as a sign that an installation is running or was interrupted, so delete it last.
+call :clear_onnx_download
 echo Installation complete.
 if /i "%~1"=="--no-launch" exit /b 0
 :: --after-install stops the macro from starting this installer again if it still cannot load a library.
@@ -79,10 +124,10 @@ exit /b %errorlevel%
 
 :install_python
 set "PY_INSTALLER=%TEMP%\python-3.12.10-amd64.exe"
-echo Python 3.9 to 3.12 not found. Downloading Python 3.12.10...
-powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile $env:PY_INSTALLER"
+echo Windows x64 Python 3.9 to 3.12 not found. Downloading Python 3.12.10 x64...
+powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe' -OutFile $env:PY_INSTALLER"
 if errorlevel 1 exit /b 0
-echo Installing Python 3.12.10...
+echo Installing Python 3.12.10 x64...
 start /wait "" "%PY_INSTALLER%" /quiet InstallAllUsers=0 Include_launcher=0 PrependPath=0 Include_test=0
 del "%PY_INSTALLER%" >nul 2>&1
 call :try_python "%LOCALAPPDATA%\Programs\Python\Python312\python.exe"
@@ -91,7 +136,7 @@ exit /b 0
 :install_vc_runtime
 set "VC_INSTALLER=%TEMP%\vc_redist.x64.exe"
 echo Installing the Microsoft Visual C++ runtime. Choose Yes if Windows asks for permission.
-powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $env:VC_INSTALLER"
+powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $env:VC_INSTALLER"
 if errorlevel 1 exit /b 0
 start /wait "" "%VC_INSTALLER%" /install /quiet /norestart
 del "%VC_INSTALLER%" >nul 2>&1
@@ -103,7 +148,23 @@ if defined PYTHON_CMD exit /b 0
 if not errorlevel 1 set "PYTHON_CMD=%*"
 exit /b 0
 
+:clear_onnx_download
+if exist "%ONNX_DIR%" rmdir /s /q "%ONNX_DIR%" >nul 2>&1
+exit /b 0
+
+:onnx_restore
+:: This can be temporary, such as a file in use, so the next installation tries the switch again.
+echo Could not switch to the graphics card package. Putting the CPU package back.
+"%PYTHON_EXE%" -m pip uninstall -y onnxruntime-directml
+"%PYTHON_EXE%" -m pip install --force-reinstall --no-deps --no-index --find-links "%ONNX_DIR%" onnxruntime
+if errorlevel 1 goto :failed
+set "ONNX_PACKAGE=onnxruntime"
+goto :onnx_clean
+
 :failed
+:: Keep the download while neither package is installed, so run_macro.bat finishes this on the next start.
+"%PYTHON_EXE%" -m pip show onnxruntime onnxruntime-directml >nul 2>&1
+if not errorlevel 1 call :clear_onnx_download
 echo Dependency installation failed. See the error above.
 pause
 exit /b 1
