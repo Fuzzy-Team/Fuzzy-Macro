@@ -2992,6 +2992,10 @@ select:focus {
   grid-template-columns: 1fr 1fr;
 }
 
+.server-finder-list.stacked .server-hop-actions {
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+}
+
 .server-finder-filters.server-finder-bees {
   display: grid;
   grid-template-columns: repeat(4, max-content);

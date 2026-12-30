@@ -1961,7 +1961,7 @@ def _startToolBesideNoMacro(start):
         return {"ok": False, "message": "Stop the macro before starting this tool."}
     try:
         if isFinderJoining():
-            return {"ok": False, "message": "Roblox is still opening."}
+            return {"ok": False, "message": "Roblox is still opening.", "joining": True}
         return start()
     finally:
         _tool_start_claim.release()

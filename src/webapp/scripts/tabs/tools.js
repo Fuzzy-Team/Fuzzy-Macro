@@ -1526,7 +1526,7 @@ async function clearPatternResults() {
 }
 
 const FINDER_PAGE_SIZE = 25;
-const serverFinder = { servers: [], version: null, started: false, starting: false, joining: false, open: "", shown: FINDER_PAGE_SIZE, busy: false, loading: false, error: "", message: "", filterKey: null, saved: [], profile: "" };
+const serverFinder = { servers: [], version: null, started: false, starting: false, joining: false, open: "", shown: FINDER_PAGE_SIZE, busy: false, loading: false, error: "", message: "", messageHolds: null, filterKey: null, saved: [], profile: "" };
 
 function finderElement(tag, className, text) {
   const element = document.createElement(tag);
@@ -1873,12 +1873,16 @@ function fillFinderOptions(id, values) {
   select.value = options.includes(chosen) ? chosen : "";
 }
 
+// holds answers from the macro's state whether the message is still true; without it, it stays until the next action
+function setFinderMessage(message, holds = null) {
+  Object.assign(serverFinder, { message, messageHolds: holds });
+}
+
 function applyFinderState(state) {
   layoutFinderList();
-  // the message only stands while Roblox is opening
-  const opened = serverFinder.message === "Opening Roblox" && !state.joining;
-  if (opened) serverFinder.message = "";
-  let changed = opened || state.busy !== serverFinder.busy || state.loading !== serverFinder.loading || state.error !== serverFinder.error ||
+  const outdated = !!serverFinder.message && !!serverFinder.messageHolds && !serverFinder.messageHolds(state);
+  if (outdated) serverFinder.message = "";
+  let changed = outdated || state.busy !== serverFinder.busy || state.loading !== serverFinder.loading || state.error !== serverFinder.error ||
     String(state.saved) !== String(serverFinder.saved);
   Object.assign(serverFinder, { busy: state.busy, loading: state.loading, error: state.error, version: state.version, saved: state.saved });
   if (state.servers) {
@@ -1997,10 +2001,11 @@ function saveFinderLink(server, backup = false) {
         result = await eel.saveFinderLink(server.id, backup, result.confirm)();
       }
       if (result.changes) loadInputs(result.changes);
-      serverFinder.message = result.message;
-      applyFinderState(await eel.getServerFinderState(serverFinder.version)());
+      const state = await eel.getServerFinderState(serverFinder.version)();
+      setFinderMessage(result.message, ({ saved }) => String(saved) === String(state.saved));
+      applyFinderState(state);
     } catch (error) {
-      serverFinder.message = String(error?.errorText || error);
+      setFinderMessage(String(error?.errorText || error));
     }
     renderServerFinder();
   })());
@@ -2013,9 +2018,11 @@ async function joinFinderServer(server) {
   renderServerFinder();
   try {
     const result = await eel.joinFinderServer(server.id)();
-    serverFinder.message = result?.message || (result?.ok ? "" : "Could not open Roblox.");
+    const opening = result?.ok || result?.joining;
+    setFinderMessage(result?.message || "Could not open Roblox.", opening ? (state) => state.joining : null);
+    if (opening) serverFinder.busy = true; // the next status check says when it's done
   } catch (error) {
-    serverFinder.message = String(error?.errorText || error);
+    setFinderMessage(String(error?.errorText || error));
   } finally {
     serverFinder.joining = false;
     renderServerFinder();
