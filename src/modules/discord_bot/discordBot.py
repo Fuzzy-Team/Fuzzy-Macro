@@ -22,7 +22,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
-from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
+from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM, INTERRUPT_RUN_TASK
 
 from modules.misc import hotbar_limit
 from modules.misc.badgeData import FIELD_BADGES, setting_key as badge_setting_key
@@ -35,6 +35,7 @@ from modules.misc.planter_clock import planterTime
 from modules.macro.planter_plan import dueTimes
 from modules.submacros.tadAltSync import record_alt_buff_state, record_material_request
 from modules.misc.cooldowns import get_cooldown_rows, reset_cooldown
+from modules.misc.task_requests import MAX_GATHER_MINUTES, find_task, mob_back_at, requestable_tasks
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import field_alt_update, is_field_alt
 from modules.gather_session import gather_entries, gather_task_id
@@ -355,7 +356,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
     "task_interrupts": {
         "label": "Task Interrupts",
         "setting": "discord_permission_task_interrupt_ids",
-        "commands": ["amulet", "collectplanter", "cooldownreset", "finditem", "planterreset", "reroll", "reset", "skip", "ssa", "usehotbar"],
+        "commands": ["amulet", "collectplanter", "cooldownreset", "finditem", "gather", "planterreset", "reroll", "reset", "runtask", "skip", "ssa", "usehotbar"],
     },
     "configuration": {
         "label": "Configuration",
@@ -4351,6 +4352,75 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             await interaction.response.send_message(f"❌ Error resetting cooldown: {str(e)}")
 
+    # === DO SOMETHING NOW ===
+
+    async def requestable_task_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
+        """Suggest the tasks /runtask can start"""
+        names = [(task, _format_task_name(task)) for task in requestable_tasks(get_cached_settings())]
+        return [app_commands.Choice(name=name, value=task) for task, name in names
+                if current.lower().replace(" ", "") in name.lower().replace(" ", "")][:25]
+
+    async def _request_from_macro(interaction, command, confirmation):
+        """Hand a command to the running macro, which leaves its current task for it."""
+        if run.value != 2:
+            await interaction.response.send_message("Macro is not running")
+            return
+        mode = get_cached_settings().get("macro_mode", "normal")
+        if mode in ("alt", "night"):
+            await interaction.response.send_message(
+                "❌ This doesn't work in Alt mode, which only gathers in its own field." if mode == "alt" else
+                "❌ This doesn't work while the macro hops servers.")
+            return
+        planter_command_queue.put(command)
+        skipTask.value = INTERRUPT_RUN_TASK
+        await interaction.response.send_message(f"{confirmation} The macro will interrupt its current task.")
+
+    @bot.tree.command(name="runtask", description="Interrupt the macro and run one task now, even if it is turned off")
+    @requires_discord_permission("task_interrupts")
+    @app_commands.describe(task="Task to run, such as Wealth Clock or Ladybug")
+    @app_commands.autocomplete(task=requestable_task_autocomplete)
+    async def run_task(interaction: discord.Interaction, task: str):
+        """Queue one task to run right away in the running macro."""
+        settings = get_cached_settings()
+        task_id = find_task(task, settings)
+        if task_id is None:
+            await interaction.response.send_message(f"❌ \"{task[:100]}\" can't be run on request. Pick a task from the suggestions.")
+            return
+        back_at = mob_back_at(task_id, settings)
+        if back_at > time.time():
+            await interaction.response.send_message(f"❌ {_format_task_name(task_id)} is not back yet. It should be <t:{int(back_at)}:R>.")
+            return
+        await _request_from_macro(interaction, {"action": "task", "task": task_id}, f"Running {_format_task_name(task_id)}.")
+
+    async def gather_minutes_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
+        """Infinite and some common times. Any other number can be typed."""
+        times = [("Infinite, until you skip it", "infinite")] + [(f"{n} minutes", str(n)) for n in (15, 30, 60, 120, MAX_GATHER_MINUTES)]
+        return [app_commands.Choice(name=name, value=value) for name, value in times if value.startswith(current.strip().lower())]
+
+    @bot.tree.command(name="gather", description="Interrupt the macro and gather in a field now")
+    @requires_discord_permission("task_interrupts")
+    @app_commands.describe(field="Field to gather in (e.g., pine_tree)", minutes=f"1 to {MAX_GATHER_MINUTES}, or infinite. Leave out for one gather with the field's own settings")
+    @app_commands.autocomplete(field=all_fields_autocomplete, minutes=gather_minutes_autocomplete)
+    async def gather_now(interaction: discord.Interaction, field: str, minutes: Optional[str] = None):
+        """Queue a gather in any field, whether or not it is in the gather list."""
+        # "fuzz!gather pine tree 30" arrives as "pine" and "tree 30", so find the field in all of it.
+        words, fields = f"{field} {minutes or ''}".lower().replace("_", " ").split(), _load_field_map()
+        count = next((n for n in range(len(words), 0, -1) if " ".join(words[:n]) in fields), 0)
+        if not count:
+            await interaction.response.send_message(f"❌ Field '{' '.join(words)[:100]}' not found.")
+            return
+        name, minutes = " ".join(words[:count]), " ".join(words[count:])
+        length, time_left = "", None
+        if minutes == "infinite":
+            length, time_left = " until you skip it or ask for another gather", math.inf
+        elif minutes:
+            time_left = int(minutes) if minutes.isdecimal() else 0
+            if not 1 <= time_left <= MAX_GATHER_MINUTES:
+                await interaction.response.send_message(f"❌ Minutes must be from 1 to {MAX_GATHER_MINUTES}, or `infinite`.")
+                return
+            length = f" for {time_left} minute{'s' if time_left != 1 else ''}"
+        await _request_from_macro(interaction, {"action": "gather", "field": name, "minutes": time_left}, f"Gathering in {name.title()}{length}.")
+
     # === MOB RUN COMMANDS ===
 
     @bot.tree.command(name="mobs", description="View mob run configuration")
@@ -4542,6 +4612,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         embed.add_field(name="**Collectibles**", value="`/collectibles` - View collectibles\n`/collectible <item> <true/false>` - Enable or disable collectible", inline=False)
 
         embed.add_field(name="**Planters**", value="`/plantertimers` - View active planter timers\n`/planterreset <planter>` - Reset the timer for one active enabled planter\n`/collectplanter <planter>` - Interrupt the macro and collect one active planter", inline=False)
+
+        embed.add_field(name="**Do It Now**", value="`/runtask <task>` - Interrupt the macro and run one task, even if it is turned off\n`/gather <field> [minutes/infinite]` - Interrupt the macro and gather in a field", inline=False)
 
         embed.add_field(name="**Mob Runs**", value="`/mobs` - View mob configuration\n`/mob <mob> <true/false>` - Enable or disable mob run", inline=False)
 
