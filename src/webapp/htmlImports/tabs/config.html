@@ -352,6 +352,8 @@
         ]),
       ]);
 
+      // Digits only: a pasted "1,000" would save as 1 and delete old reports.
+      const saveReportHistoryLimit = "this.value = this.value.replace(/\\D/g, ''); " + saveGeneralTriggerFunction;
       const configReports = splitPanel("config-reports", { docs: "discord-setup/reports-and-pings", untitled: true });
       buildStandardContainer(configReports, "Hourly / Session Reports", "", [
         {
@@ -365,6 +367,8 @@
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
+        settingTextbox("report_history_sessions", "Past Sessions to Keep", "How many finished sessions stay in the interactive report. 0 keeps them all. Lowering it deletes the oldest ones when the next session is saved. All profiles share these reports, so the profile that keeps the most decides", "int", 5, saveReportHistoryLimit),
+        settingTextbox("report_history_hours", "Past Hours to Keep", "How many finished hours stay in the interactive report. Works the same way as Past Sessions to Keep", "int", 5, saveReportHistoryLimit),
         settingSwitch("hourly_report_card_layout", "Card Report Layout", "Show the first 9 tracked buffs on their own graph cards with a larger honey chart. Turn off for the original report layout", saveGeneralTriggerFunction),
         settingSwitch("item_monitor", "Item Monitor", "Track loot toast popups (+N Item) and send a separate Item Monitor report with hourly/session reports", saveGeneralTriggerFunction),
         {

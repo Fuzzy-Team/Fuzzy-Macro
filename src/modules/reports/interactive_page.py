@@ -1285,7 +1285,7 @@ stBindDonut("#st-single-donut");
 /* ---------- compare ---------- */
 const MAX_PICKS = 5;
 const PALETTE = ["#f4ba1b", "#5ec8f2", "#c58bff", "#ff7a6b", "#7ee081"];
-const cmp = { scope: "sessions", list: { sessions: [], hours: [] }, picks: { sessions: null, hours: null }, cache: {}, sort: { key: "start", dir: -1 }, buff: "boost", pending: {}, bad: {}, mode: "overlay", side: { a: null, b: null } };
+const cmp = { scope: "sessions", list: { sessions: [], hours: [], limits: {} }, picks: { sessions: null, hours: null }, cache: {}, sort: { key: "start", dir: -1 }, buff: "boost", pending: {}, bad: {}, mode: "overlay", side: { a: null, b: null } };
 const ocharts = [];
 const liveKey = () => (cmp.scope === "sessions" ? "session" : "hourly");
 const dateFmt = {};
@@ -1362,6 +1362,10 @@ function pickedEntries() {
 const combine = (row) => (row.series.length === 1 ? row.series[0].data :
   row.series[0].data.map((_, i) => (row.series.every((s) => s.data[i] === null) ? null : row.series.reduce((a, s) => a + (s.data[i] || 0), 0))));
 const rateOf = (h) => h.total.map((v, i) => (i ? Math.max(0, v - h.total[i - 1]) / h.step : 0));
+function keptNote() {
+  const limit = cmp.list.limits[cmp.scope], one = cmp.scope === "sessions" ? "session" : "hour";
+  return (limit ? "The last " + (limit === 1 ? one + " is" : limit + " " + one + "s are") : "All " + one + "s are") + " kept. Change this in Config, under Reports.";
+}
 async function loadHistory() {
   try {
     const res = await fetch("report/history", { cache: "no-store" });
@@ -1438,7 +1442,7 @@ function renderCompare() {
         esc(x.live ? dateLabel(x.start) : label) + (x.live ? '<span class="tag">Live</span>' : "") + "</th><td>" + fmtDur(x.duration) + "</td><td>" + fmt(x.earned) + "</td><td>" + fmt(x.perHour) +
         "</td><td>" + c.bosses + "</td><td>" + c.bugs + "</td><td>" + c.quests + "</td><td>" + c.disconnects + "</td></tr>";
     }).join("") + "</tbody>";
-  $("#cmp-note").textContent = rows.length ? "Tick up to " + MAX_PICKS + " to draw them on the same graphs. The last " + (cmp.scope === "sessions" ? "10 sessions" : "24 hours") + " are kept." :
+  $("#cmp-note").textContent = rows.length ? "Tick up to " + MAX_PICKS + " to draw them on the same graphs. " + keptNote() :
     "Nothing saved yet. " + (cmp.scope === "sessions" ? "A session is saved when the next one starts, if it ran at least 5 minutes." : "An hour is saved at the top of each hour while the macro runs.");
   document.querySelectorAll(".seg button[data-scope]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.scope === cmp.scope)));
   fetchEntries();
