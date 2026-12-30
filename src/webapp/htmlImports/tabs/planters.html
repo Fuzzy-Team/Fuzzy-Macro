@@ -1,391 +1,45 @@
-<div class="page planters-page">
-<div class="sub-nav-bar">
-    <label for="planters_mode" class="sub-nav-label">Planter mode</label>
-    <div class="planter-mode">
-        <input type="range" min="0" max="2" class="slider" oninput="changePlanterMode()" id = "planters_mode">
-        <div class="planter-mode-labels">
-            <span>Off</span>
-            <span>Manual</span>
-            <span>Auto</span>
-        </div>
+<div class="split-page planters-page">
+  <div class="split-list">
+    <h2>Planters</h2>
+    <input type="range" min="0" max="2" id="planters_mode" hidden>
+    <div class="planter-modes" role="group" aria-label="Planter mode">
+      <button type="button" data-planter-mode="0">Off</button>
+      <button type="button" data-planter-mode="1">Manual</button>
+      <button type="button" data-planter-mode="2">Auto</button>
     </div>
-</div>
-<div class="sub-tab-panel active">
-    <div id = "planters-off" class="planter-tab tab-main" style="display: none;">
-        <div class="poppins-medium standard-container" style="flex-direction: column; padding-top: 2rem; align-items: center; justify-content: center; text-align: center;">
-            <h2 style="margin-bottom: 1rem;">Planters are Off</h2>
-            <p style="font-weight:500; font-size:1.1rem; color: #adb4bc; max-width: 80%;">The macro will not harvest or plant any planters.<br>Move the slider <span class="planter-mode-where">above</span> to <b>Manual</b> or <b>Auto</b> to enable planter management.</p>
-            <div style="margin-top: 2rem; opacity: 0.5;">
-                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-pause-circle"><circle cx="12" cy="12" r="10"></circle><line x1="10" y1="15" x2="10" y2="9"></line><line x1="14" y1="15" x2="14" y2="9"></line></svg>
-            </div>
-        </div>
-    </div>
-
-    <div id = "planters-manual" class="planter-tab tab-main" style="display: none;">
-        <div class="poppins-medium standard-container" style="flex-direction: column; padding-top: 1rem; justify-content: unset;">
-            <h2 id="manual-planters">Manual Planters<button type="button" class="docs-link" data-docs="using-the-macro/planters" aria-label="Open the guide" title="Open the guide"></button></h2>
-            <p style="font-weight:500; font-size:1rem;"></p>
-            <div class="seperator"></div>
-            
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%;">
-                <div style="width: 70%;">
-                    <label>Harvest Every X Hours</label>
-                    <p>How often the macro should collect each cycle of planters. 2-3 is recommended</p>
-                </div>
-                <input type="text" id="manual_planters_collect_every" style="width: 8rem; margin-top: 0.6rem;" class="poppins-regular textbox" data-input-type="float" data-input-limit="4" onkeypress="return textboxRestriction(this, event)" onchange="saveSetting(this, 'profile')">
-            </form> 
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label>Harvest When Full</label>
-                    <p>Collect the planters when they are fully grown. Overrides the 'Harvest Every X Hours' setting</p>
-                </div>
-                    <label class="checkbox-container" style="margin-top: 0.6rem;">
-                        <input type="checkbox" id="manual_planters_collect_full" onchange="saveSetting(this, 'profile')">
-                        <span class="checkmark"></span>
-                    </label>
-            </form> 
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label>Collect Planter Loot</label>
-                    <p>Collect tokens dropped after harvesting planters. Disable this to harvest planters without sweeping up loot.</p>
-                </div>
-                <label class="checkbox-container" style="margin-top: 0.6rem;">
-                    <input type="checkbox" id="manual_planters_collect_loot" data-setting-id="planters_collect_loot" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label>
-            </form>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label for="manual_planter_timers_hold">Hold Planter Timers</label>
-                    <p>Stop the timers while the macro is paused, stopped or closed, instead of letting them run. Real planters only stop growing while you are out of the game, so turn this on only if you leave Bee Swarm whenever the macro isn't running and don't use an Offline Voucher.</p>
-                </div>
-                <label class="checkbox-container" style="margin-top: 0.6rem;">
-                    <input type="checkbox" id="manual_planter_timers_hold" data-setting-id="planter_timers_hold" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label>
-            </form>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label>Planter check</label>
-                    <p>Check inventory after looting planters and make sure that the planter was in fact collected.</p>
-                </div>
-                <label class="checkbox-container" style="margin-top: 0.6rem; margin-left: 8px;">
-                        <input type="checkbox" id="manual_planters_check" onchange="saveSetting(this, 'profile')">
-                        <span class="checkmark"></span>
-                    </label>
-                </form>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label>Clear Planter Timers</label>
-                    <p>Resets the macro's tracking data for the planters</p>
-                </div>
-                <!--Use div instead of button to avoid triggering form reload. event.preventDefault would be better but this is getting loaded by jquery so its a hassle-->
-                <div id = "manual-planters-reset-btn" class="purple-button" onclick="clearManualPlantersData()" style="width: 5rem; display: flex; justify-content: center; padding: 0.3rem; cursor: pointer;">Reset</div>
-            </form> 
-        </div>
-        
-        <div class = "poppins-medium standard-container" style="flex-direction: column; padding-top: 1rem; justify-content: unset;" id = "manual-planters-cycles">
-            <h2>Planter Cycles</h2>
-            <p style = "font-weight:500; font-size:1rem;">The macro can place and collect up to 3 planters at once each cycle. Setting a field or planter as 'none' will make the macro ignore that slot</p>
-        </div>
-
-        <div class="poppins-medium standard-container" style="flex-direction: column; padding-top: 1rem; justify-content: unset;">
-            <h2>Selected Planters</h2>
-            <p style="font-weight:500; font-size:1rem;">Map selected planters to hotbar slots. Slot 0 uses inventory search.</p>
-            <div class="seperator"></div>
-            <div id="manual-selected-planter-hotbar-slots" class="planter-hotbar-grid">
-
-            </div>
-        </div>
-    </div>
-    
-    <div id = "planters-auto" class="planter-tab tab-main" style="display: none;">
-        <div class="poppins-medium standard-container" style="flex-direction: column; padding-top: 1rem; justify-content: unset;">
-            <h2 id="auto-planters">Auto Planters/Planter+<button type="button" class="docs-link" data-docs="using-the-macro/planters" aria-label="Open the guide" title="Open the guide"></button></h2>
-            <p style="font-weight:500; font-size:1rem;"></p>
-            <div class="seperator"></div>
-            
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%;">
-                <div style="width: 70%;">
-                    <label>Harvest Every X Hours</label>
-                    <p>The maximum amount of time for planters to grow before being harvested. 2-3 is recommended</p>
-                </div>
-                <input type="text" id="auto_planters_collect_every" style="width: 8rem; margin-top: 0.6rem;" class="poppins-regular textbox" data-input-type="float" data-input-limit="4" onkeypress="return textboxRestriction(this, event)" onchange="saveSetting(this, 'profile')">
-            </form> 
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label>Harvest When Full</label>
-                    <p>Collect the planters when they are fully grown. Overrides the 'Harvest Every X Hours' setting</p>
-                </div>
-                    <label class="checkbox-container" style="margin-top: 0.6rem;">
-                        <input type="checkbox" id="auto_planters_collect_full" onchange="saveSetting(this, 'profile')" data-input-bind="auto_planters_collect_auto">
-                        <span class="checkmark"></span>
-                    </label>
-            </form> 
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label>Collect Planter Loot</label>
-                    <p>Collect tokens dropped after harvesting planters. Disable this to harvest planters without sweeping up loot.</p>
-                </div>
-                <label class="checkbox-container" style="margin-top: 0.6rem;">
-                    <input type="checkbox" id="auto_planters_collect_loot" data-setting-id="planters_collect_loot" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label>
-            </form>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label for="auto_planter_timers_hold">Hold Planter Timers</label>
-                    <p>Stop the timers while the macro is paused, stopped or closed, instead of letting them run. Real planters only stop growing while you are out of the game, so turn this on only if you leave Bee Swarm whenever the macro isn't running and don't use an Offline Voucher.</p>
-                </div>
-                <label class="checkbox-container" style="margin-top: 0.6rem;">
-                    <input type="checkbox" id="auto_planter_timers_hold" data-setting-id="planter_timers_hold" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label>
-            </form>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label>Planter check</label>
-                    <p>Check inventory after looting planters and make sure that the planter was in fact collected.</p>
-                </div>
-                <label class="checkbox-container" style="margin-top: 0.6rem; margin-left: 8px;">
-                        <input type="checkbox" id="auto_planters_check" onchange="saveSetting(this, 'profile')">
-                        <span class="checkmark"></span>
-                    </label>
-                </form>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label for="auto_drops_monthly_waxes">Monthly Waxes</label>
-                    <p>Plant the planter and field pairs that drop a Caustic or Swirled Wax when their cooldown is up. These go before the other planters and grow fully. Uses the planters and fields allowed below.</p>
-                    <p id="auto_drops_monthly_waxes_hint" style="display: none; color: #6b7280;">Select a planter below that gives this drop to turn it on.</p>
-                </div>
-                <label class="checkbox-container" style="margin-top: 0.6rem;">
-                    <input type="checkbox" id="auto_drops_monthly_waxes" data-setting-id="planter_monthly_waxes" onchange="savePlanterDropSetting(this)">
-                    <span class="checkmark"></span>
-                </label>
-            </form>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label for="auto_drops_bonus_loot">Bonus Loot</label>
-                    <p>Plant the pairs and field orders that drop other loot, like Glue, Oil, Blue Extract, Neonberries and a daily Loaded Dice, when their cooldown is up. These go before the other planters and grow fully. Uses the planters and fields allowed below.</p>
-                    <p id="auto_drops_bonus_loot_hint" style="display: none; color: #6b7280;">Select a planter below that gives this drop to turn it on.</p>
-                </div>
-                <label class="checkbox-container" style="margin-top: 0.6rem;">
-                    <input type="checkbox" id="auto_drops_bonus_loot" data-setting-id="planter_bonus_loot" onchange="savePlanterDropSetting(this)">
-                    <span class="checkmark"></span>
-                </label>
-            </form>
-            <div style="padding-right: 5%; margin-top:1rem">
-                <label for="planter-drop-add">Bonus Drop Ranking</label>
-                <p id="planter-drop-hint"></p>
-                <ol id="planter-drop-ranking" class="planter-drop-ranking"></ol>
-                <select id="planter-drop-add" class="poppins-regular planter-hotbar-slot-select planter-drop-add" onchange="addPlanterDrop(this.value)"></select>
-            </div>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label>Auto Harvest</label>
-                    <p>Let the macro decide when to harvest planters for optimal nectar maintenance. Overrides the 'Harvest Every X Hours' setting</p>
-                </div>
-                <label class="checkbox-container" style="margin-top: 0.6rem;">
-                    <input type="checkbox" id="auto_planters_collect_auto" onchange="saveSetting(this, 'profile')" data-input-bind="auto_planters_collect_full">
-                    <span class="checkmark"></span>
-                </label>
-            </form> 
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top: 1rem;">
-                <div style="width: 70%;">
-                    <label>Max Planters</label>
-                    <p>Maximum number of planters that can be placed at any time</p>
-                </div>
-                <input type="text" id="auto_max_planters" style="width: 8rem; margin-top: 0.6rem;" class="poppins-regular textbox" data-input-type="int" data-input-limit="1" onkeypress="return textboxRestriction(this, event)" onchange="saveSetting(this, 'profile')">
-            </form>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top: 1rem;">
-                <div style="width: 70%;">
-                    <label for="auto_degradation_weight">Degradation Weight</label>
-                    <p>When choosing a field, count its degradation this many times worse, so planters spread across more fields for more loot. Doesn't change how long planters grow</p>
-                </div>
-                <input type="text" id="auto_degradation_weight" style="width: 8rem; margin-top: 0.6rem;" class="poppins-regular textbox" data-input-type="float" data-input-limit="4" onkeypress="return textboxRestriction(this, event)" onchange="saveSetting(this, 'profile')">
-            </form>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top: 1rem;">
-                <div style="width: 70%;">
-                    <label for="auto_upkeep_nectars">Nectars to Upkeep</label>
-                    <p>How many nectars from the top of the Nectar Priority list get planters (1-5). Lower it if you can't keep all 5 up</p>
-                </div>
-                <input type="text" id="auto_upkeep_nectars" style="width: 8rem; margin-top: 0.6rem;" class="poppins-regular textbox" data-input-type="int" data-input-limit="1" onkeypress="return textboxRestriction(this, event)" onchange="saveSetting(this, 'profile')">
-            </form>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label>Clear Planter Timers</label>
-                    <p>Resets the macro's tracking data for the planters</p>
-                </div>
-                
-                <div id = "auto-planters-reset-btn" class="purple-button" onclick="resetAutoPlantersTimersAll()" style="width: 5rem; display: flex; justify-content: center; padding: 0.3rem; cursor: pointer;">Reset</div>
-            </form> 
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label>Presets</label>
-                    <p>Recommended nectar priority and field settings based on hive color</p>
-                </div>
-                
-                <div data-onchange="changePreset(this)" id="auto_preset" class="custom-select poppins-regular" style="width: 10rem; margin-top: 0.6rem;">
-                    <div class="select-area">
-                        <div class="value" data-value="m">M</div>
-                        <div class="chevron">&gt;</div>
-                    </div>
-                    <div class="select-menu-relative">
-                        <div class="select-menu" style="display: none;">
-                            <div class="option" data-value="blue">Blue</div>
-                            <div class="option" data-value="red">Red</div>
-                            <div class="option" data-value="white">White</div>
-                            <div class="option" data-value="custom">Custom</div>
-                        </div>
-                    </div>
-                </div>
-            </form>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label>Gather in Planter Fields</label>
-                    <p>When enabled, the macro will gather the planter's field immediately after placement so it collects while the planter grows.</p>
-                </div>
-                <label class="checkbox-container" style="margin-top: 0.6rem;">
-                    <input type="checkbox" id="auto_planters_gather" onchange="toggleAutoPlantersGather(this.checked)">
-                    <span class="checkmark"></span>
-                </label>
-            </form>
-        </div>
-
-        <div class="poppins-medium standard-container" style="flex-direction: column; padding-top: 1rem; justify-content: unset;">
-            <h2>Nectar Priority</h2>
-            <p style="font-weight:500; font-size:1rem;">The macro will aim to maintain nectars above the min%. The higher up a nectar is, the greater its priority</p>
-            <div class="seperator"></div>
-            <div id="auto-nectar-priority">
-                
-            </div>
-            <div style="display: flex; flex-direction: column; align-items: center; gap: 1rem; margin-top: 2rem;">
-                <img 
-                    src="./assets/cheatsheet/nectar.webp" 
-                    alt="Nectar Types Cheat Sheet"
-                    class="zoomable-image"
-                    loading="lazy"
-                    decoding="async"
-                    style="width: 100%; max-width: 500px; height: auto; border-radius: 8px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3); cursor: pointer;"
-                />
-            </div>
-        </div>
-
-        <!-- Each planter's enable toggle lives inside its panel in Planters Allowed & Restrictions -->
-
-        <div class="poppins-medium standard-container" style="flex-direction: column; padding-top: 1rem; justify-content: unset;">
-            <h2>Planters Allowed & Restrictions</h2>
-            <p style="font-weight:500; font-size:1rem;">Restrict which fields each planter can be placed in when using Auto Planters.</p>
-            <div class="seperator"></div>
-            <div id="auto-planter-field-restrictions">
-
-            </div>
-        </div>
-
-        <div class="poppins-medium standard-container" style="flex-direction: column; padding-top: 1rem; justify-content: unset;">
-            <h2>Allowed Fields</h2>
-            <p style="font-weight:500; font-size:1rem;">Fields the macro can plant in</p>
-            <div class="seperator"></div>
-            <div id="auto-allowed-fields">
-
-            </div>
-        </div>
-
-        <div class="poppins-medium standard-container" style="flex-direction: column; padding-top: 1rem; justify-content: unset;">
-            <h2>Selected Planters</h2>
-            <p style="font-weight:500; font-size:1rem;">Map enabled planters to hotbar slots. Slot 0 uses inventory search.</p>
-            <div class="seperator"></div>
-            <div id="auto-selected-planter-hotbar-slots" class="planter-hotbar-grid">
-
-            </div>
-        </div>
-        
-        <div class="poppins-medium standard-container" style="flex-direction: column; padding-top: 1rem; justify-content: unset;">
-            <h2>Wax from Planters</h2>
-            <p style="font-weight:500; font-size:1rem;">Reference guide for wax drops from different planters</p>
-            <div class="seperator"></div>
-            <div style="display: flex; flex-direction: column; align-items: center; gap: 1rem; margin-top: 1rem;">
-                <img 
-                    src="./assets/cheatsheet/planters.webp" 
-                    alt="Wax from Planters Cheat Sheet"
-                    class="zoomable-image"
-                    loading="lazy"
-                    decoding="async"
-                    style="width: 100%; max-width: 600px; height: auto; border-radius: 8px; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3); cursor: pointer;"
-                />
-            </div>
-        </div>
-    
-    </div>
-
-    <div id = "planters-plan" class="tab-main" style="display: none;">
-        <div class="poppins-medium standard-container" style="flex-direction: column; padding-top: 1rem; justify-content: unset;">
-            <h2>Rules and Schedule</h2>
-            <p>Choose when each planter slot is used and when it is harvested.</p>
-            <div class="planter-table-scroll">
-            <table class="planter-plan-table">
-                <tr>
-                    <td></td>
-                    <td><h4 class="poppins-semibold">Slot 1</h4></td>
-                    <td><h4 class="poppins-semibold">Slot 2</h4></td>
-                    <td><h4 class="poppins-semibold">Slot 3</h4></td>
-                </tr>
-                <tr>
-                    <th scope="row">Place and harvest</th>
-                    <td><select id="planter_slot1_rule" aria-label="Slot 1 rule" class="poppins-regular planter-hotbar-slot-select" onchange="savePlanterPlanSetting(this)"><option value="always">Always</option><option value="nectar">Protect nectar only</option><option value="leftover">Spare time only</option></select></td>
-                    <td><select id="planter_slot2_rule" aria-label="Slot 2 rule" class="poppins-regular planter-hotbar-slot-select" onchange="savePlanterPlanSetting(this)"><option value="always">Always</option><option value="nectar">Protect nectar only</option><option value="leftover">Spare time only</option></select></td>
-                    <td><select id="planter_slot3_rule" aria-label="Slot 3 rule" class="poppins-regular planter-hotbar-slot-select" onchange="savePlanterPlanSetting(this)"><option value="always">Always</option><option value="nectar">Protect nectar only</option><option value="leftover">Spare time only</option></select></td>
-                </tr>
-                <tr>
-                    <th scope="row">Harvest schedule</th>
-                    <td><select id="planter_slot1_schedule" aria-label="Slot 1 schedule" class="poppins-regular planter-hotbar-slot-select" onchange="savePlanterPlanSetting(this)"><option value="default">Harvest settings</option><option value="timer">Every X hours</option><option value="clock">At set times</option></select><input type="text" id="planter_slot1_hours" class="poppins-regular textbox planter-plan-input" data-input-type="float" data-input-limit="4" aria-label="Slot 1 hours between harvests" onkeypress="return textboxRestriction(this, event)" onchange="savePlanterPlanSetting(this)"><input type="text" id="planter_slot1_times" class="poppins-regular textbox planter-plan-input" data-input-type="string" placeholder="8:00, 8:30pm" aria-label="Slot 1 harvest times of day" onchange="savePlanterPlanSetting(this)"><p id="planter_slot1_times_note" class="planter-times-note" aria-live="polite" hidden></p></td>
-                    <td><select id="planter_slot2_schedule" aria-label="Slot 2 schedule" class="poppins-regular planter-hotbar-slot-select" onchange="savePlanterPlanSetting(this)"><option value="default">Harvest settings</option><option value="timer">Every X hours</option><option value="clock">At set times</option></select><input type="text" id="planter_slot2_hours" class="poppins-regular textbox planter-plan-input" data-input-type="float" data-input-limit="4" aria-label="Slot 2 hours between harvests" onkeypress="return textboxRestriction(this, event)" onchange="savePlanterPlanSetting(this)"><input type="text" id="planter_slot2_times" class="poppins-regular textbox planter-plan-input" data-input-type="string" placeholder="8:00, 8:30pm" aria-label="Slot 2 harvest times of day" onchange="savePlanterPlanSetting(this)"><p id="planter_slot2_times_note" class="planter-times-note" aria-live="polite" hidden></p></td>
-                    <td><select id="planter_slot3_schedule" aria-label="Slot 3 schedule" class="poppins-regular planter-hotbar-slot-select" onchange="savePlanterPlanSetting(this)"><option value="default">Harvest settings</option><option value="timer">Every X hours</option><option value="clock">At set times</option></select><input type="text" id="planter_slot3_hours" class="poppins-regular textbox planter-plan-input" data-input-type="float" data-input-limit="4" aria-label="Slot 3 hours between harvests" onkeypress="return textboxRestriction(this, event)" onchange="savePlanterPlanSetting(this)"><input type="text" id="planter_slot3_times" class="poppins-regular textbox planter-plan-input" data-input-type="string" placeholder="8:00, 8:30pm" aria-label="Slot 3 harvest times of day" onchange="savePlanterPlanSetting(this)"><p id="planter_slot3_times_note" class="planter-times-note" aria-live="polite" hidden></p></td>
-                </tr>
-            </table>
-            </div>
-            <p>"Protect nectar only" waits until the field's nectar is under the percentage below. "Spare time only" waits until no other task is ready. A schedule sets the harvest time when the planter is placed, so changes apply from the next planter. Set times can be 24-hour (20:30) or AM/PM (8:30pm). Bonus Loot planters always grow fully.</p>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label>Protect Nectar Below (%)</label>
-                    <p>Used by slots set to only protect a nectar.</p>
-                </div>
-                <input type="text" id="planter_rule_nectar" aria-label="Protect nectar below percent" style="width: 8rem; margin-top: 0.6rem;" class="poppins-regular textbox" data-input-type="float" data-input-limit="5" onkeypress="return textboxRestriction(this, event)" onchange="saveSetting(this, 'profile')">
-            </form>
-            <form style="display: flex; align-items:flex-start; justify-content: space-between; padding-right: 5%; margin-top:1rem">
-                <div style="width: 70%;">
-                    <label>Restart Timers on Harvest</label>
-                    <p>For "Every X hours". On: the hours count from each new planter. Off: a late harvest keeps the original rhythm.</p>
-                </div>
-                <label class="checkbox-container" style="margin-top: 0.6rem;">
-                    <input type="checkbox" id="planter_schedule_restart" aria-label="Restart Timers on Harvest" onchange="saveSetting(this, 'profile')">
-                    <span class="checkmark"></span>
-                </label>
-            </form>
-        </div>
-
-        <div class="poppins-medium standard-container" style="flex-direction: column; padding-top: 1rem; justify-content: unset;">
-            <h2>Nectar Forecast</h2>
-            <div id="planter-forecast" aria-live="polite"></div>
-        </div>
-    </div>
-
-
+    <div class="split-cards"></div>
     <div class="planter-actions">
-        <button id="export-planters-button" class="import-export-button">Export Settings</button>
-        <button id="import-planters-button" class="import-export-button">Import Settings</button>
+      <button type="button" id="export-planters-button" class="bar-button" title="Export planter settings">Export</button>
+      <button type="button" id="import-planters-button" class="bar-button" title="Import planter settings">Import</button>
     </div>
+  </div>
+    <script>
+      buildSplitCards("planters", [
+        ["cycles", "planter", "Cycles", { modes: "1" }],
+        ["manual-harvest", "icons/tacky_planter.png", "Harvest", { modes: "1" }],
+        ["hotbar-slots", "icons/super_smoothie.png", "Hotbar Slots", { modes: "1" }],
+        ["nectars", "icons/comforting.png", "Nectars", { modes: "2" }],
+        ["allowed", "icons/hydroponic_planter.png", "Planters", { modes: "2" }],
+        ["fields", "sunflower_field", "Fields", { modes: "2" }],
+        ["auto-harvest", "icons/tacky_planter.png", "Harvest", { modes: "2" }],
+        ["bonus-loot", "icons/glue.png", "Bonus Loot", { modes: "2" }],
+        ["rules", "wealth_clock", "Rules & Schedule", { modes: "12" }],
+        ["forecast", "icons/refreshing.png", "Nectar Forecast", { modes: "12" }],
+      ]);
+    </script>
 </div>
-<script>
-    //the top bar keeps these in the left rail beside the slider
-    if (topNav) {
-        const rail = document.querySelector(".planters-page > .sub-nav-bar");
-        const actions = document.querySelector(".planter-actions");
-        rail.append(...actions.children);
-        actions.remove();
-        document.querySelector(".planter-mode-where").textContent = "on the left";
-    }
-</script>
+
+<div id="drop-cooldowns-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="drop-cooldowns-title">
+    <div class="modal-dialog poppins-regular">
+        <h3 id="drop-cooldowns-title">Drop Cooldowns</h3>
+        <p>Enter the days left until you can get each drop again, like 12 or 12.5. Leave it at 0 if it's ready. The macro fills these in itself when it harvests one.</p>
+        <div id="drop-cooldowns-list"></div>
+        <p id="drop-cooldowns-error" class="profiles-modal-error" role="alert" hidden></p>
+        <div class="modal-actions">
+            <button type="button" class="btn-cancel" onclick="closeDropCooldowns()">Cancel</button>
+            <button type="button" class="btn-confirm" onclick="saveDropCooldowns()">Save Cooldowns</button>
+        </div>
+    </div>
 </div>
 
 <div id="import-planters-modal" class="modal-overlay">

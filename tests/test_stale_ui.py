@@ -21,11 +21,13 @@ const jq = { load: () => jq, on: (event, target, run) => { handlers[target] = ru
 globalThis.$ = () => jq;
 globalThis.alert = () => {};
 globalThis.localStorage = { setItem() {} };
-const heading = { childNodes: [{ nodeValue: "Gather Field 1" }, { nodeValue: "Guide" }],
+const heading = { childNodes: [{ nodeValue: "Gather Field" }, { nodeValue: "Guide" }],
   get firstChild() { return this.childNodes[0]; }, set innerText(text) { this.childNodes = [{ nodeValue: text }]; } };
-const picker = { click() {} }, elements = { "gather-field": heading, gather: { scrollTo() {} }, field: {}, field_enable: {} };
+const picker = { click() {} }, elements = { "gather-field": heading, gather: { scrollTo() {} }, field: {}, field_enable: {},
+  "gather-title": {}, "remove-field-button": { setAttribute() {} } };
 globalThis.document = { getElementById: (id) => elements[id] ?? null, getElementsByClassName: () => [], createElement: () => picker };
-globalThis.eel = { importPatterns: () => async () => ({ saved: ["mine"] }) };
+globalThis.eel = { importPatterns: () => async () => ({ saved: ["mine"] }), loadFields: () => async () => ({}),
+  getCurrentProfile: () => async () => "one" };
 globalThis.loadSettings = async () => ({ fields: ["rose", "clover"], fields_enabled: [true, true] });
 globalThis.setDropdownValue = globalThis.setDropdownData = () => {};
 globalThis.loadQuests = async () => loaded.push("quests");
@@ -51,9 +53,9 @@ def test_an_imported_pattern_is_offered_on_the_quests_and_boost_tabs():
 
 def test_switching_gather_fields_keeps_the_guide_button():
     assert gather_page("""
-        await switchGatherTab({ id: "field-2", isConnected: true, classList: { add() {} } });
-        console.log(JSON.stringify(heading.childNodes.map((node) => node.nodeValue)));
-    """) == ["Gather Field 2", "Guide"]
+        await switchGatherTab({ id: "field-2", isConnected: true, classList: { add() {} }, scrollIntoView() {} });
+        console.log(JSON.stringify([elements["gather-title"].textContent, ...heading.childNodes.map((node) => node.nodeValue)]));
+    """) == ["Gather Field 2", "Gather Field", "Guide"]
 
 
 def test_a_profile_change_reloads_the_boost_tab_behind_another_tab():

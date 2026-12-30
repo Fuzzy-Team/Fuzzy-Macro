@@ -1,5 +1,14 @@
 ==polar bear==
 
+-polar bear's beesmas feast
+gather_pumpkin
+nectar_satisfying
+manual_pop 10 puffshrooms in the pumpkin patch
+manual_pop 10 puffshrooms in the strawberry field
+manual_pop 1 rare puffshroom
+fieldtoken_sunflowerseed
+collect_gingerbread
+
 -spooky stew
 gather_spider
 gather_mushroom
@@ -103,6 +112,16 @@ kill_4_rhinobeetle
 
 ==bucko bee==
 
+-bucko bee's snow machine
+gather_bamboo
+token_snowflake
+gatherpetal_blue
+gatherpetal_cyan
+manual_grow 50 bamboo shoots
+manual_collect 10 blue extracts from bamboo shoots
+manual_discover the explosively cool hive combo
+manual_discover the blue team go hive combo
+
 -abilities
 token_blueability
 
@@ -180,6 +199,16 @@ kill_5_rhinobeetle
 kill_3_mantis
 
 ==riley bee==
+
+-riley bee's honeyday candles
+gather_rose
+loot_100_soft wax
+manual_collect 1 hour of flame heat
+kill_10_fireant
+manual_defeat 500 brambles
+manual_collect 10 red extracts from the rosebud
+manual_discover the mischief maker hive combo
+manual_discover the red team go hive combo
 
 -abilities	
 token_redability
@@ -260,7 +289,36 @@ kill_3_scorpion
 -honey hunt
 token_honey
 
+-honey bee's honey wreath
+pollen_honey
+pollen_conversion
+token_honey
+collect_honeystorm
+gatherpetal_yellow
+fieldtoken_hub
+manual_collect 999 honey gift lobs
+manual_discover the handsome hive combo
+manual_give honey bee a honey bee bear sticker
+
+==brown bear==
+
+-brown bear's stockings
+gather_clover
+token_ability
+collect_sprouts
+loot_25_bitterberries
+loot_5_field dice
+loot_5_micro-converter
+
 ==black bear==
+
+-black bear's honey wreath
+pollen_honey
+pollen_white
+gatherpetal_any
+token_honey
+manual_collect 10 tokens from leaves
+token_snowflake
 
 -just white
 pollen_white
@@ -682,10 +740,10 @@ gather_coconut
 -panda bear's snowbear
 kill_5_spider
 vicious_5
-manual_collect 5 gingerbread bears
-manual_collect 100 snowflake tokens
+collect_gingerbread
+token_snowflake
 manual_earn 1 battle badge
-manual_obtain 6 blueberries
+fieldtoken_blueberry
 
 -lesson on ladybugs
 kill_1_ladybug
@@ -1105,6 +1163,14 @@ kill_1_tunnelbear
 
 ==mother bear==
 
+-mother bear's gingerbread house
+gather_sunflower
+token_treat
+fieldtoken_strawberry
+fieldtoken_blueberry
+loot_100_gumdrops
+collect_moon-sprouts
+
 -treat tutorial
 manual_raise a bee to level 2
 feed_1_treat
@@ -1194,7 +1260,7 @@ feed_250_blueberry
 
 -onett's yard art on the lid
 gather_mountain top
-manual_collect 250 stacks of inspire
+token_inspire
 manual_catch 250 lobs
 manual_activate 25 anomalies
 manual_activate a hive combo in the retro swarm challenge
@@ -1273,6 +1339,18 @@ kill_5_kingbeetle
 kill_5_tunnelbear
 
 ==spirit bear==
+
+-spirit bear's galentine's shrine
+pollen_white
+gathergoo_rose
+gatherpetal_white
+manual_collect 1,100 tokens from wild windy bee
+manual_let lobs bounce 400 times
+use_400_jellybean
+pairs_80
+manual_grow a rosebud to level 10
+donate_1_star jelly
+manual_obtain sticker to give to spirit bear
 
 -spirit's starter
 pollen_white

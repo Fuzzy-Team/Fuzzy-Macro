@@ -149,7 +149,9 @@ SPRINKLER_RESCAN_DELAY = agc.coerce_float(
 PREFERRED_TOKENS = agc.preferred_token_weights(globals().get("pattern_preferred_tokens"), PREFERRED_TOKENS)
 PREFERRED_TOKEN_RANKS = {name: index for index, name in enumerate(PREFERRED_TOKENS.keys())}
 IGNORED_TOKENS = agc.ignored_token_names(globals().get("pattern_ignored_tokens"), IGNORED_TOKENS)
-SPROUT_IDLE_SQUARE = agc.coerce_bool(globals().get("pattern_sprout_idle_square"), False)
+NO_SPRINKLER = globals().get("pattern_sprinkler_spots") == []  # the Hive Hub blocks sprinklers
+FIELD_DRIFT_COMPENSATION = FIELD_DRIFT_COMPENSATION and not NO_SPRINKLER
+SPROUT_IDLE_SQUARE = agc.coerce_bool(globals().get("pattern_sprout_idle_square"), False) and not NO_SPRINKLER
 
 
 size, width = agc.parse_size_and_width(size, sizeword, width)
@@ -489,7 +491,21 @@ def _execute_active_sweep(runtime):
     current_x = runtime["current_x"]
     current_y = runtime["current_y"]
     current_dist = math.hypot(current_x, current_y)
-    if current_dist > metrics["soft_leash"]:
+    if NO_SPRINKLER:
+        # Nothing to stay near, so walk between the middle and the corners of a square, a tile at a time to turn off
+        # for a token. After a token further out, go through the middle first.
+        if current_dist > metrics["soft_leash"]:
+            sweep_index |= 1
+        reach = 0 if sweep_index % 2 else metrics["soft_leash"] * 0.7
+        side_x, side_y = ((1, 1), (-1, 1), (-1, -1), (1, -1))[sweep_index // 2 % 4]
+        corner_x, corner_y = side_x * reach, side_y * reach
+        runtime["sweep_index"] = sweep_index + 1
+        tx, ty = corner_x - current_x, corner_y - current_y
+        distance = math.hypot(tx, ty)
+        if distance > 1:
+            tx, ty = tx / distance, ty / distance
+            runtime["sweep_index"] = sweep_index  # not at this corner yet
+    elif current_dist > metrics["soft_leash"]:
         scale = min(step / max(current_dist, 0.001), 1.0)
         tx = -current_x * scale
         ty = -current_y * scale
@@ -700,6 +716,8 @@ def _clear_targets(runtime, reset_spot=None, frame_time=0.0):
 
 
 def _recalibrate(runtime):
+    if NO_SPRINKLER:
+        return False
     _debug_log(
         f"recalibrating from pos=({runtime['current_x']:.2f},{runtime['current_y']:.2f}) moves={runtime['movement_count']}",
         min_interval=1.0,
@@ -766,7 +784,7 @@ def _initialise_runtime():
         (MODEL_DIR / "token_detection_standard.onnx", "opencv_onnx", "Standard"),
     ]
     if not coreml_ok:
-        standard_candidates.reverse()
+        standard_candidates = standard_candidates[1:]  # a leftover Core ML model must not stop the ONNX download
     token_candidates = [candidate for candidate in standard_candidates if candidate[0].exists()]
     download_result = {}
     if not token_candidates:
@@ -786,7 +804,7 @@ def _initialise_runtime():
     if token_model_kind == "coreml":
         agc.require_coreml_or_raise()
 
-    sprinkler_path, sprinkler_model_kind = agc.resolve_sprinkler_model(tag="fuzzy_ai_gather", download=False)
+    sprinkler_path, sprinkler_model_kind = agc.resolve_sprinkler_model(tag="fuzzy_ai_gather")
 
     capture = agc.build_capture(getattr(self, "robloxWindow", None), CAPTURE_BACKEND)
     token_crop_info = agc.token_crop_for_capture(capture)

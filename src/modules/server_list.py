@@ -1,4 +1,4 @@
-"""Bee Swarm's public server list, shared by Night Hop, Vic Hop and the Server Hop tool.
+"""Bee Swarm's public server list, shared by Night Hop and the Server Hop tool.
 
 Requests are anonymous: no cookies, account details or anything else about the user.
 """

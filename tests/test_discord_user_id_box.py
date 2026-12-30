@@ -10,9 +10,10 @@ SCRIPT = Path(__file__).parents[1] / "src/webapp/scripts/script.js"
 # Runs the real saveSetting on each typed value, then reports what was saved, rejected and left in the box.
 PAGE = """
 const source = require("fs").readFileSync(process.argv[1], "utf8");
-const saveSetting = eval("(" + source.slice(source.indexOf("async function saveSetting("),
+const saveSetting = eval("(" + source.slice(source.indexOf("async function saveSettingNow("),
   source.indexOf("//returns a object based on the settings")) + ")");
 let saved, rejected;
+globalThis.document = { querySelectorAll: () => [] };
 globalThis.getInputValue = () => box.value;
 globalThis.saveSettingValue = async (type, id, value) => { saved = value; return true; };
 globalThis.rejectSettingChange = async (id) => { rejected = true; };

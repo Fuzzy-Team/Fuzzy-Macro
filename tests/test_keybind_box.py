@@ -156,16 +156,18 @@ const [script, home, tools] = ["script.js", "tabs/home.js", "tabs/tools.js"].map
 const cut = (source, start, end) => source.slice(source.indexOf(start), source.indexOf(end));
 const settings = JSON.parse(process.argv[2]), made = {};
 const document = { getElementById: (id) => id.endsWith("_keybind") ? null
-  : made[id] ||= { classList: { add() {}, remove() {} } } };
+  : made[id] ||= { parts: {}, classList: { toggle() {} }, setAttribute() {},
+      querySelector(part) { return this.parts[part] ||= { textContent: "" }; } } };
+const label = (id) => made[id].title;
 const loadAllSettings = async () => settings, keybindIds = [];
 const eel = { getRunState: () => async () => 3 };
 eval(home.slice(0, home.indexOf("//toggle the start/stop/pause button"))
   + cut(tools, "async function refreshToolStopHotkey", "async function loadTools").split("\\n}\\n")[0] + "\\n}\\n"
   + cut(script, "// Function to update all keybind displays", "function stopKeybindRecording")
-  + `(async () => { await updateKeybindDisplay(); const start = made["start-btn"].textContent;
-       renderRunButtons(6, settings); const paused = made["start-btn"].textContent;
+  + `(async () => { await updateKeybindDisplay(); const start = label("start-btn");
+       renderRunButtons(6, settings); const paused = label("pause-btn");
        renderRunButtons(2, settings);
-       console.log(JSON.stringify([start, paused, made["stop-btn"].textContent, made["autoclicker_stop_hotkey"]?.textContent,
+       console.log(JSON.stringify([start, paused, label("stop-btn"), made["autoclicker_stop_hotkey"]?.textContent,
                                    made["hotbar-buff-start-hotkey"]?.textContent, made["hotbar-buff-pause-hotkey"]?.textContent])); })()`);
 """
 
@@ -176,7 +178,7 @@ eval(home.slice(0, home.indexOf("//toggle the start/stop/pause button"))
      ["Start [F6]", "Unpause [F7]", "Stop [F9]", "F9", "F8", "F7"]),
     ({}, ["Start [F1]", "Unpause [F2]", "Stop [F3]", "F3", "F4", "F2"]),
     ({"start_keybind": "", "stop_keybind": "", "pause_keybind": "", "hotbar_buff_start_keybind": ""},
-     ["Start", "Unpause", "Stop", "Not set", "Not set", "Not set"]),
+     ["Start", "Unpause", "Stop", "", "", ""]),
 ], ids=["changed", "defaults", "cleared"])
 def test_home_and_tools_show_the_keys_that_work_now(settings, shown):
     run = subprocess.run(["node", "-e", LABELS, str(SCRIPT.parent), json.dumps(settings)], capture_output=True, text=True, check=True)
