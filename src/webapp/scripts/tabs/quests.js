@@ -35,6 +35,8 @@ function buildQuestGivers(parent) {
     buildStandardContainer(parent, "", "Turn on the quest givers to do quests for. Panda Bear, Science Bear, Mother Bear, Onett and Spirit Bear also ask for things the macro can't do, and those are left for you.", [
         withSubSettings(settingSwitch("quest_beesmas", "Do Beesmas Quests", "During Beesmas, also do the Beesmas quests of the quest givers you turn on"), true, [
             settingSwitch("quest_only_beesmas", "Only Beesmas Quests", "Leave their normal quests alone during Beesmas. Polar Bear's normal quests are still done"),
+            { id: "open-beesmas-tasks-button", title: "Beesmas Tasks", desc: "Turn off the tasks of a Beesmas quest that you want to do yourself",
+              type: { name: "button", text: "Choose Tasks", triggerFunction: "openBeesmasTasks()" } },
         ]),
     ]);
     parent.lastElementChild.insertAdjacentHTML("beforeend", `<div class="quest-givers">${questGivers.map(([key, name, bees]) => {
@@ -60,6 +62,54 @@ function buildQuestGivers(parent) {
             </form>
         </div>`;
     }).join("")}</div>`);
+}
+
+let beesmasQuests = [];
+let openBeesmasGiver = "";
+
+function showBeesmasTasks() {
+    const quest = beesmasQuests.find(item => item.giver === openBeesmasGiver) || beesmasQuests[0];
+    openBeesmasGiver = quest.giver;
+    document.getElementById("beesmas-task-quests").innerHTML = beesmasQuests.map(({giver, tasks}) => {
+        const off = tasks.filter(task => !task.manual && !task.on).length;
+        return `<button type="button" data-beesmas-giver="${giver}" aria-pressed="${giver === openBeesmasGiver}">${giver}${off ? ` <small>${off} off</small>` : ""}</button>`;
+    }).join("");
+    const macroTasks = quest.tasks.filter(task => !task.manual);
+    const manualTasks = quest.tasks.filter(task => task.manual);
+    document.getElementById("beesmas-task-title").textContent = quest.title;
+    document.getElementById("beesmas-task-bulk").hidden = !macroTasks.length;
+    document.getElementById("beesmas-task-list").innerHTML = macroTasks.map(task => `
+        <label class="checkbox-container beesmas-task${task.need ? " waiting" : ""}">
+            <input type="checkbox" data-beesmas-task="${escapeHtml(task.key)}"${task.on ? " checked" : ""}>
+            <span class="checkmark"></span>
+            <span>${escapeHtml(task.label)}${task.need ? `<small>${escapeHtml(task.need)}</small>` : ""}</span>
+        </label>`).join("") || "<p>The macro can't do any task of this quest.</p>";
+    document.getElementById("beesmas-task-manual").innerHTML = manualTasks.length
+        ? `<h4>Always yours to do</h4><ul>${manualTasks.map(task => `<li>${escapeHtml(task.label)}</li>`).join("")}</ul>` : "";
+}
+
+async function openBeesmasTasks() {
+    beesmasQuests = await eel.getBeesmasQuestTasks()();
+    showBeesmasTasks();
+    document.getElementById("beesmas-tasks-modal").style.display = "flex";
+}
+
+function closeBeesmasTasks() {
+    document.getElementById("beesmas-tasks-modal").style.display = "none";
+}
+
+// turns the open quest's tasks on or off and saves the ones that are off, for every quest
+async function setBeesmasTasks(keys, on) {
+    const tasks = beesmasQuests.flatMap(quest => quest.tasks);
+    tasks.filter(task => keys.includes(task.key)).forEach(task => { task.on = on; });
+    showBeesmasTasks();
+    const off = tasks.filter(task => !task.manual && !task.on).map(task => task.key);
+    await trackSave(saveSettingValue("profile", "quest_beesmas_off_tasks", off));
+}
+
+function setOpenBeesmasQuest(on) {
+    const quest = beesmasQuests.find(item => item.giver === openBeesmasGiver);
+    return setBeesmasTasks(quest.tasks.filter(task => !task.manual).map(task => task.key), on);
 }
 
 const questObjectiveIcons = {
@@ -260,5 +310,15 @@ $("#quests-placeholder")
     await showQuestObjectiveSettings(key);
     // the tiles were drawn again, so put the keyboard back where it was
     if (document.activeElement === document.body) document.querySelector(`[data-objective="${key}"]`)?.focus({ preventScroll: true });
+})
+.on("click", "[data-beesmas-giver]", ({ currentTarget }) => {
+    openBeesmasGiver = currentTarget.dataset.beesmasGiver;
+    showBeesmasTasks();
+    document.querySelector(`[data-beesmas-giver="${openBeesmasGiver}"]`).focus({ preventScroll: true });
+})
+.on("change", "[data-beesmas-task]", async ({ currentTarget }) => {
+    const key = currentTarget.dataset.beesmasTask;
+    await setBeesmasTasks([key], currentTarget.checked);
+    Array.from(document.querySelectorAll("[data-beesmas-task]")).find(input => input.dataset.beesmasTask === key)?.focus({ preventScroll: true });
 })
 .on("change", "input", () => { refreshTaskCards(); updateQuestCards(); })
