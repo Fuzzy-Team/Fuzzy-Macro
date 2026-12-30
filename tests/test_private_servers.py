@@ -198,9 +198,10 @@ console.log(JSON.stringify([...[full, empty, short, filtersOnly].map((profile) =
   finderVerdict(finderCheck(vector, full)).text,
   finderCheck(server, {...empty, beeCounts: {...empty.beeCounts, fuzzy: bee(0, null)}}).missing,
   finderCheck(server, {...empty, beeCounts: {...empty.beeCounts, fuzzy: bee(1, null)}}).missing,
-  finderCheck({...server, ssa: false}, {...full, ssa: "no"}).missing]));
+  finderCheck({...server, ssa: false}, {...full, ssa: "no"}).missing,
+  finderCheck(server, {...full, ssa: ""})]));
 """
-    full, empty, short, filtersOnly, vector, noFuzzy, oneFuzzy, noAmulet = json.loads(subprocess.run(
+    full, empty, short, filtersOnly, vector, noFuzzy, oneFuzzy, noAmulet, passiveOnly = json.loads(subprocess.run(
         ["node", "-e", script], capture_output=True, text=True, check=True).stdout)
     assert full == [True, {"missing": [], "unknown": []}, "You qualify"]
     assert empty[0] is False and empty[1]["missing"] == []
@@ -210,6 +211,7 @@ console.log(JSON.stringify([...[full, empty, short, filtersOnly].map((profile) =
     assert vector == "Check 1 gifted Vector"
     assert noFuzzy == ["1 gifted Fuzzy"] and oneFuzzy == []
     assert noAmulet == ["Pop Star"]
+    assert passiveOnly == {"missing": [], "unknown": []}
 
 
 @pytest.mark.parametrize("link", [
@@ -226,6 +228,38 @@ def test_a_saved_link_is_read_as_rejoining_reads_it(link):
     kind, code = savedLinkTarget(link).split(" ")
     assert joined == (f"roblox://navigation/share_links?code={code}&type=Server" if kind == "share"
                       else f"roblox://placeID=1537690962&linkCode={code}")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_bee_counts_settle_every_rule_they_can():
+    """Compares each verdict with every hive the player's numbers allow."""
+    source = (Path(__file__).parents[1] / "src/webapp/scripts/tabs/tools.js").read_text(encoding="utf-8")
+    start = source.index("const FINDER_SPRINKLERS")
+    script = source[start:source.index("function finderMatches", start)] + """
+const wrong = [], amounts = [null, 0, 1, 2, 3], none = {count: null, gifted: null};
+for (const count of amounts) for (const gifted of amounts) {
+  const known = count !== null && gifted > count ? count : gifted; // gifted can't be more than the total
+  const hives = [];
+  for (let c = 0; c <= 6; c++) for (let g = 0; g <= c; g++)
+    if ((count === null || c === count) && (known === null || g === known)) hives.push([c, g]);
+  const profile = {color: "", level: null, bees: null, sprinkler: null, ssa: "", passives: [],
+    beeCounts: {buoyant: none, tadpole: none, windy: none, fuzzy: {count, gifted}}};
+  const compare = (rule, giftedRules, fits) => {
+    const got = finderVerdict(finderCheck({hiveColor: "Any", level: 0, bees: 0, sprinkler: "", ssa: false, passive: "",
+      beeRules: rule ? [{name: "Fuzzy Bee", ...rule}] : [], giftedRules}, profile)).kind;
+    const fitting = hives.filter(fits).length;
+    const want = !fitting ? "missing" : fitting === hives.length ? "qualify" : "unknown";
+    if (got !== want) wrong.push([count, gifted, rule, giftedRules, got, want]);
+  };
+  compare({count: 0, gifted: 0, banned: true}, {}, ([c]) => c === 0);
+  for (let n = 0; n <= 3; n++) {
+    compare(null, {fuzzy: n}, ([, g]) => g >= n);
+    for (let m = 0; m <= 3; m++) compare({count: n, gifted: m, banned: false}, {}, ([c, g]) => c >= n && g >= m);
+  }
+}
+console.log(JSON.stringify(wrong));
+"""
+    assert json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout) == []
 
 
 MAIN, FIRST, SECOND, THIRD = private_servers.LINK_SETTINGS

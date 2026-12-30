@@ -1625,9 +1625,12 @@ function finderCheck(server, profile) {
     if (have === null) unknown.push(what);
     else if (have < need) missing.push(what);
   };
-  // too few bees of a kind is too few gifted ones as well
-  const giftedAtLeast = (have, need, name) =>
-    atLeast(have.gifted === null && have.count < need ? have.count : have.gifted, need, `${need} gifted ${name}`);
+  // gifted bees are part of the total, so either number can settle a rule about the other
+  const checkBees = ({ count, gifted }, name, need, needGifted) => {
+    if (count !== null || gifted === null || gifted < need) atLeast(count, need, `${need} ${name}`);
+    const settled = count !== null && (gifted === null ? count < needGifted : gifted > count);
+    atLeast(settled ? count : gifted, needGifted, `${needGifted} gifted ${name}`);
+  };
   if (server.hiveColor !== "Any") {
     if (!profile.color) unknown.push(`${server.hiveColor} hive`);
     else if (profile.color !== server.hiveColor) missing.push(`${server.hiveColor} hive`);
@@ -1639,7 +1642,9 @@ function finderCheck(server, profile) {
     if (!rank) unknown.push(server.sprinkler);
     else atLeast(profile.sprinkler, rank, server.sprinkler.replace(/^The /, ""));
   }
-  if (server.ssa && profile.ssa !== "yes") (profile.ssa ? missing : unknown).push("Supreme Star Amulet");
+  // passives come from the amulet
+  const ssa = profile.ssa || (profile.passives.length ? "yes" : "");
+  if (server.ssa && ssa !== "yes") (ssa ? missing : unknown).push("Supreme Star Amulet");
   if (server.passive && (profile.ssa === "no" || !profile.passives.includes(server.passive))) {
     (profile.passives.length || profile.ssa === "no" ? missing : unknown).push(server.passive);
   }
@@ -1647,16 +1652,16 @@ function finderCheck(server, profile) {
     const name = rule.name.replace(/ Bee$/, "");
     const have = profile.beeCounts[name.toLowerCase()] || { count: null, gifted: null };
     if (rule.banned) {
-      if (have.count === null) unknown.push(`no ${name}`);
-      else if (have.count > 0) missing.push(`no ${name}`);
+      const total = have.count === null ? have.gifted || null : have.count;
+      if (total === null) unknown.push(`no ${name}`);
+      else if (total > 0) missing.push(`no ${name}`);
     } else {
-      atLeast(have.count, rule.count, `${rule.count} ${name}`);
-      giftedAtLeast(have, rule.gifted, name);
+      checkBees(have, name, rule.count, rule.gifted);
     }
   }
   for (const [kind, need] of Object.entries(server.giftedRules)) {
     const name = kind[0].toUpperCase() + kind.slice(1);
-    giftedAtLeast(profile.beeCounts[kind], need, name);
+    checkBees(profile.beeCounts[kind], name, 0, need);
   }
   return { missing: [...new Set(missing)], unknown: [...new Set(unknown)] };
 }
@@ -1859,6 +1864,8 @@ function fillFinderOptions(id, values) {
 }
 
 function applyFinderState(state) {
+  // the message only stands while Roblox is opening
+  if (serverFinder.busy && !state.busy && serverFinder.message === "Opening Roblox") serverFinder.message = "";
   let changed = state.busy !== serverFinder.busy || state.loading !== serverFinder.loading || state.error !== serverFinder.error ||
     String(state.saved) !== String(serverFinder.saved);
   Object.assign(serverFinder, { busy: state.busy, loading: state.loading, error: state.error, version: state.version, saved: state.saved });
@@ -1995,6 +2002,7 @@ async function joinFinderServer(server) {
   try {
     const result = await eel.joinFinderServer(server.id)();
     serverFinder.message = result?.message || (result?.ok ? "" : "Could not open Roblox.");
+    if (result?.ok) serverFinder.busy = true; // until the next status check says it's done
   } catch (error) {
     serverFinder.message = String(error?.errorText || error);
   } finally {
