@@ -10,7 +10,7 @@ import signal
 import subprocess
 import sys
 import time
-from threading import Lock, Thread, current_thread, main_thread
+from threading import RLock, Thread, current_thread, main_thread
 import modules.controls.mouse as mouse
 from modules.controls.hotkeys import release_inputs, watch_for_hotkeys
 from modules.controls.sleep import HANG_FILE, summarize_hang
@@ -100,16 +100,29 @@ def offerFastCapture():
         messageBox.msgBox(title="Faster screen capture", text="Installed. It is used the next time you start the macro.")
 
 _exitHandlers = []
-_shutdownLock = Lock()
+_shutdownLock = RLock()
 _WIN_CLOSE_EVENTS = frozenset((2, 5, 6))  # CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT
 _consoleCtrlHandler = None
+_consoleCtrlKernel32 = None
+
+
+def _removeWindowsCloseHandler():
+    global _consoleCtrlHandler, _consoleCtrlKernel32
+    if _consoleCtrlHandler is not None and _consoleCtrlKernel32 is not None:
+        try:
+            _consoleCtrlKernel32.SetConsoleCtrlHandler(_consoleCtrlHandler, False)
+        except Exception:
+            pass
+    _consoleCtrlHandler = None
+    _consoleCtrlKernel32 = None
 
 
 def _installWindowsCloseHandler(onClose):
     """Run onClose when the Windows console closes or the user logs off so held keys are released."""
-    global _consoleCtrlHandler
+    global _consoleCtrlHandler, _consoleCtrlKernel32
     if sys.platform != "win32":
         return False
+    _removeWindowsCloseHandler()
     import ctypes.wintypes
     handlerType = ctypes.WINFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.DWORD)
 
@@ -129,6 +142,7 @@ def _installWindowsCloseHandler(onClose):
     if kernel32.SetConsoleCtrlHandler(callback, True):
         # Keep the callback alive for the process lifetime so ctypes does not GC the thunk.
         _consoleCtrlHandler = callback
+        _consoleCtrlKernel32 = kernel32
         return True
     return False
 
@@ -180,6 +194,7 @@ def runApp(macroTarget):
         terminal.debug("start method set to spawn")
         multiprocessing.set_start_method("spawn")
     macroProc = None
+    macroProcLock = RLock()
     nightHopRun = False
     sessionWatch = session_end.SessionWatch()
     setdat = {}  # onExit reads it, and the app can close before the main loop loads the settings
@@ -359,17 +374,18 @@ def runApp(macroTarget):
             return True
 
     def onExit():
-        if current_thread() is main_thread():
+        fromMain = current_thread() is main_thread()
+        if fromMain:
             for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
                 if sig is not None:
                     signal.signal(sig, signal.SIG_IGN)  # a second one must not cut the cleanup short
-        sessionOpen = sessionWatch.active  # also true while a Stop is still making its report
-        stopReportQueued = sessionWatch.reportQueued
-        try:
-            # before the children go, so they can hand over their last capture totals
-            diagnostics.stop("app closed", wait=True)
-        except Exception as error:
-            terminal.warn(f"Could not finish the diagnostics session: {error}")
+            sessionOpen = sessionWatch.active  # also true while a Stop is still making its report
+            stopReportQueued = sessionWatch.reportQueued
+            try:
+                # before the children go, so they can hand over their last capture totals
+                diagnostics.stop("app closed", wait=True)
+            except Exception as error:
+                terminal.warn(f"Could not finish the diagnostics session: {error}")
         stopStandbyKeepAwake()
         try:
             # let the macro process see the stop and clean up before stopApp ends it
@@ -378,12 +394,23 @@ def runApp(macroTarget):
             # the shared-state process can be gone when the whole process group was signalled;
             # stopApp below still has to stop the macro and release held keys
             pass
+        if not fromMain:
+            # Windows gives CTRL_CLOSE_EVENT ~5s before hard-killing the process; release inputs
+            # and stop the macro first, skip gevent/Eel UI calls off the main thread, and leave
+            # the out-of-process sessionWatch helper to deliver the final report without duplicates.
+            release_inputs()
         try:
-            stopApp()
+            stopApp(fast=not fromMain)
         except Exception as e:
             terminal.warn(f"Error during shutdown cleanup: {e!r}")
+        if not fromMain:
+            try:
+                diagnostics.stop("app closed", wait=False)
+            except Exception as error:
+                terminal.warn(f"Could not finish the diagnostics session: {error}")
         displaySession.close()
-        gui.closeWindow()
+        if fromMain:
+            gui.closeWindow()
         # Reset timed bear quest states on exit so macro resumes checking next run
         try:
             settingsManager.saveSettingFile("brown_bear_quest_state", 0, settingsManager.getUserDataPath("timings.txt"))
@@ -393,31 +420,33 @@ def runApp(macroTarget):
             settingsManager.saveSettingFile("black_bear_quest_state", 0, settingsManager.getUserDataPath("timings.txt"))
         except Exception:
             pass
-        # The macro has stopped and released its keys. The Discord bot still runs, as it may carry the report.
-        botMessages = None
-        reportSent = False
-        if not botCanSend():
-            botMessages = logger.discordMessageQueue = queue.Queue()  # sent from here instead
-        if sessionOpen:
-            # Reading the screen could bring Roblox to the front just as the user closes the app.
-            session_end.sendSessionReport(logger, setdat, time.time(), readScreen=False)
-        try:
-            reportSent = finishDiscordMessages()
-            if botMessages is not None:
-                reportSent = session_end.sendBotMessages(logger, setdat, botMessages, 15) and reportSent
-            if discordBotProc and not botCanSend() and (stopReportQueued or botMessages is None):
-                reportSent = False  # the report was with the bot, which is gone
-        except Exception as error:
-            terminal.warn(f"Could not finish sending Discord messages: {error!r}")
-        if reportSent:
-            sessionWatch.end()  # otherwise the helper sends the report once the app is gone
+        if fromMain:
+            # The macro has stopped and released its keys. The Discord bot still runs, as it may carry the report.
+            botMessages = None
+            reportSent = False
+            if not botCanSend():
+                botMessages = logger.discordMessageQueue = queue.Queue()  # sent from here instead
+            if sessionOpen:
+                # Reading the screen could bring Roblox to the front just as the user closes the app.
+                session_end.sendSessionReport(logger, setdat, time.time(), readScreen=False)
+            try:
+                reportSent = finishDiscordMessages()
+                if botMessages is not None:
+                    reportSent = session_end.sendBotMessages(logger, setdat, botMessages, 15) and reportSent
+                if discordBotProc and not botCanSend() and (stopReportQueued or botMessages is None):
+                    reportSent = False  # the report was with the bot, which is gone
+            except Exception as error:
+                terminal.warn(f"Could not finish sending Discord messages: {error!r}")
+            if reportSent:
+                sessionWatch.end()  # otherwise the helper sends the report once the app is gone
+        botJoin = 2 if fromMain else 0.75
         try:
             if discordBotProc and discordBotProc.is_alive():
                 discordBotProc.terminate()
-                discordBotProc.join(timeout=2)
+                discordBotProc.join(timeout=botJoin)
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
-                    discordBotProc.join(timeout=2)
+                    discordBotProc.join(timeout=botJoin)
         except NameError:
             pass
         try:
@@ -425,32 +454,37 @@ def runApp(macroTarget):
                 richPresenceManager.stop()
         except NameError:
             pass
+        if fromMain:
+            _removeWindowsCloseHandler()
         
-    def stopApp(keepReport=False):
+    def stopApp(keepReport=False, fast=False):
         nonlocal macroProc, startCancelled
         # Remote Stop and standby bypass gui.stop(). Retire the request before publishing 3:
         # a new hop can arrive as soon as Start is accepted again.
         startCancelled = True
-        gui.cancelHopRequests()
+        if not fast:
+            gui.cancelHopRequests()
         release_inputs()
         release_inputs()
-        if macroProc:
+        with macroProcLock:
+            proc = macroProc
+            macroProc = None
+        if proc:
             diagnostics.stop("macro stopped")
-        if macroProc and macroProc.is_alive():
+        if proc and proc.is_alive():
             # Give the macro process a chance to observe run.value == 0 and run
             # gather cleanup hooks, including AI gather video finalization.
-            stop_wait_deadline = time.time() + 1
-            while macroProc.is_alive() and time.time() < stop_wait_deadline:
+            stop_wait_deadline = time.time() + (0.4 if fast else 1)
+            while proc.is_alive() and time.time() < stop_wait_deadline:
                 release_inputs()
                 release_inputs()
-                macroProc.join(timeout=0.05)
-        if macroProc and macroProc.is_alive():
-            macroProc.terminate()
-            macroProc.join(timeout=2)
-            if macroProc.is_alive():
-                killProcess(macroProc)
-                macroProc.join(timeout=2)
-        macroProc = None
+                proc.join(timeout=0.05)
+        if proc and proc.is_alive():
+            proc.terminate()
+            proc.join(timeout=0.75 if fast else 2)
+            if proc.is_alive():
+                killProcess(proc)
+                proc.join(timeout=0.5 if fast else 2)
         # a normal Stop leaves a requested report link up so the session report can still be opened
         if keepReport:
             stream.stopVideo()
@@ -509,15 +543,19 @@ def runApp(macroTarget):
                        "macro stopped after repeated Roblox closures")
 
     def startMacroProcess():
-        nonlocal disconnectDetected, robloxPlayingChecks, robloxConfirmedClosed
+        nonlocal macroProc, disconnectDetected, robloxPlayingChecks, robloxConfirmedClosed
         # all belong to the previous process, and one that ended around a rejoin left
         # "rejoining", which would hide this one's disconnects
         disconnectDetected = robloxConfirmedClosed = False
         robloxPlayingChecks = 0
         stoppingPid.value = signInPending.value = 0
         status.value = ""
-        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, signInPending, playerListQueue), kwargs={"stoppingPid": stoppingPid}, daemon=True)
-        proc.start()
+        with macroProcLock:
+            if quitRequested:
+                sys.exit(0)
+            proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, signInPending, playerListQueue), kwargs={"stoppingPid": stoppingPid}, daemon=True)
+            proc.start()
+            macroProc = proc
         diagnostics.labelProcess(proc.pid, "macro")
         if sys.platform == "darwin":
             try:

@@ -74,18 +74,71 @@ def test_update_copy_renames_locked_binary_on_windows(monkeypatch, tmp_path):
     assert (tmp_path / "bitmap_matcher.pyd.old").read_bytes() == b"old-binary"
 
 
-def test_app_installs_windows_console_close_handler(monkeypatch):
+def test_update_copy_fallback_name_rollback_and_non_windows(monkeypatch, tmp_path):
+    import pytest
+    from modules.misc import update
+
+    src = tmp_path / "new.pyd"
+    dst = tmp_path / "ext.pyd"
+    stale = tmp_path / "ext.pyd.old"
+    src.write_bytes(b"v2")
+    dst.write_bytes(b"v1")
+    stale.write_bytes(b"v0-locked")
+
+    real_copy2 = update.shutil.copy2
+    real_remove = update.os.remove
+
+    # Fallback to unique .old.<pid>.<ns> when .old is still locked
+    first = {"fail": True}
+    def locked_copy(s, d, *args, **kwargs):
+        if d == str(dst) and first["fail"]:
+            first["fail"] = False
+            raise PermissionError("mapped")
+        return real_copy2(s, d, *args, **kwargs)
+
+    def locked_remove(path):
+        if path == str(stale):
+            raise PermissionError("still locked")
+        return real_remove(path)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(update.shutil, "copy2", locked_copy)
+    monkeypatch.setattr(update.os, "remove", locked_remove)
+    monkeypatch.setattr(update.time, "time_ns", lambda: 123456789)
+
+    update._copy_update_file(str(src), str(dst))
+    assert dst.read_bytes() == b"v2"
+    assert (tmp_path / f"ext.pyd.old.{update.os.getpid()}.123456789").read_bytes() == b"v1"
+
+    # Rollback restores original file if the second copy fails
+    def always_fail(s, d, *args, **kwargs):
+        raise PermissionError("copy failed")
+
+    monkeypatch.setattr(update.shutil, "copy2", always_fail)
+    monkeypatch.setattr(update.time, "time_ns", lambda: 987654321)
+    with pytest.raises(PermissionError):
+        update._copy_update_file(str(src), str(dst))
+    assert dst.read_bytes() == b"v2"
+    assert not (tmp_path / f"ext.pyd.old.{update.os.getpid()}.987654321").exists()
+
+    # Non-Windows re-raises without renaming aside
+    monkeypatch.setattr(sys, "platform", "darwin")
+    with pytest.raises(PermissionError):
+        update._copy_update_file(str(src), str(dst))
+    assert dst.read_bytes() == b"v2"
+
+
+def test_app_installs_and_unregisters_windows_console_close_handler(monkeypatch):
     from modules import app
 
-    registered = {}
+    calls = []
 
     class FakeFn:
         argtypes = None
         restype = None
 
         def __call__(self, callback, add):
-            registered["callback"] = callback
-            registered["add"] = add
+            calls.append((callback, add))
             return 1
 
     fake_kernel32 = types.SimpleNamespace(SetConsoleCtrlHandler=FakeFn())
@@ -97,38 +150,44 @@ def test_app_installs_windows_console_close_handler(monkeypatch):
     monkeypatch.setitem(sys.modules, "ctypes.wintypes", fake_wintypes)
     monkeypatch.setattr(ctypes, "wintypes", fake_wintypes, raising=False)
     monkeypatch.setattr(app, "_consoleCtrlHandler", None)
+    monkeypatch.setattr(app, "_consoleCtrlKernel32", None)
 
     events = []
     assert app._installWindowsCloseHandler(lambda ctrl: events.append(ctrl)) is True
-    assert registered["add"] is True
-    assert app._consoleCtrlHandler is registered["callback"]
+    first_cb = app._consoleCtrlHandler
+    assert calls == [(first_cb, True)]
 
-    assert registered["callback"](0) is False
-    assert registered["callback"](1) is False
+    assert first_cb(0) is False
+    assert first_cb(1) is False
     assert events == []
 
     for code in (2, 5, 6):
-        assert registered["callback"](code) is True
+        assert first_cb(code) is True
     assert events == [2, 5, 6]
+
+    # Re-installing unregisters the previous callback first
+    assert app._installWindowsCloseHandler(lambda ctrl: None) is True
+    second_cb = app._consoleCtrlHandler
+    assert calls == [(first_cb, True), (first_cb, False), (second_cb, True)]
+
+    # Removing unregisters and clears module references
+    app._removeWindowsCloseHandler()
+    assert calls[-1] == (second_cb, False)
+    assert app._consoleCtrlHandler is None
+    assert app._consoleCtrlKernel32 is None
 
 
 def test_hourly_and_interactive_use_retry_helpers(monkeypatch, tmp_path):
     from modules.reports import hourly, interactive
 
-    replaced, read = [], []
+    replaced = []
     real_replace = hourly.replaceFile
-    real_read = hourly.readFile
 
     def track_replace(src, dst):
         replaced.append((src, dst))
         return real_replace(src, dst)
 
-    def track_read(path, mode="rb"):
-        read.append((path, mode))
-        return real_read(path, mode)
-
     monkeypatch.setattr(hourly, "replaceFile", track_replace)
-    monkeypatch.setattr(hourly, "readFile", track_read)
     monkeypatch.setattr(hourly.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
 
     report = hourly.HourlyReport()
@@ -136,11 +195,25 @@ def test_hourly_and_interactive_use_retry_helpers(monkeypatch, tmp_path):
     report.loadHourlyReportData()
 
     assert len(replaced) == 1 and replaced[0][1].endswith("hourly_report_stats.pkl")
-    assert len(read) == 1 and read[0][0].endswith("hourly_report_stats.pkl")
+    assert report.snapshotSavedAt > 0
+
+    # A PermissionError that exhausts retries must not quarantine a valid report file
+    real_open = open
+    def deny_pkl(path, *args, **kwargs):
+        if str(path).endswith("hourly_report_stats.pkl"):
+            raise PermissionError("locked by writer")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", deny_pkl)
+    report.loadHourlyReportData(quarantine=True)
+    assert (tmp_path / "hourly_report_stats.pkl").exists()
+    assert not (tmp_path / "hourly_report_stats.pkl.corrupt").exists()
+    monkeypatch.setattr("builtins.open", real_open)
 
     ireplaced, iread = [], []
+    real_read = interactive.readFile
     monkeypatch.setattr(interactive, "replaceFile", lambda src, dst: (ireplaced.append(dst), real_replace(src, dst))[1])
-    monkeypatch.setattr(interactive, "readFile", lambda path, mode="rb": (iread.append(path), real_read(path, mode))[1])
+    monkeypatch.setattr(interactive, "readFile", lambda path, mode="rb": (iread.append((path, mode)), real_read(path, mode))[1])
     monkeypatch.setattr(interactive.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
     monkeypatch.setattr(interactive.settingsManager, "getUserDataDir", lambda: str(tmp_path))
 
@@ -153,7 +226,7 @@ def test_hourly_and_interactive_use_retry_helpers(monkeypatch, tmp_path):
     assert interactive._readIndex("session") == [{"id": "session-123"}]
     assert interactive.loadEntry("session-123") == {"id": "session-123", "ok": True}
     assert len(ireplaced) == 2
-    assert len(iread) == 2
+    assert [mode for _, mode in iread] == ["rb", "rb"]
 
 
 def test_mini_window_declares_argtypes_and_restype_for_all_user32_calls():

@@ -10,6 +10,7 @@ import requests
 import zipfile
 import shutil
 import tempfile
+import time
 from modules.misc.messageBox import msgBox, msgBoxOkCancel
 try:
     from modules.logging import terminal
@@ -740,7 +741,7 @@ def _copy_update_file(src_file, dest_file):
             if os.path.exists(old_file):
                 os.remove(old_file)
         except OSError:
-            old_file = f"{dest_file}.old.{os.getpid()}"
+            old_file = f"{dest_file}.old.{os.getpid()}.{time.time_ns()}"
         os.replace(dest_file, old_file)
         try:
             shutil.copy2(src_file, dest_file)

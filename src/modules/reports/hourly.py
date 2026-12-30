@@ -9,7 +9,7 @@ import time
 from datetime import datetime
 from modules.logging import terminal
 from modules.misc import settingsManager
-from modules.misc.macro_profile import readFile, replaceFile
+from modules.misc.macro_profile import replaceFile
 from modules.reports import statistics
 from modules.misc.formatting import millify
 from modules.misc.planter_clock import heldSeconds
@@ -615,12 +615,20 @@ class HourlyReport():
         if not os.path.exists(path):
             return
         try:
-            raw = readFile(path, "rb")
-            data = pickle.loads(raw)
-            try:
-                savedAt = os.path.getmtime(path)
-            except OSError:
-                savedAt = 0
+            for attempt in range(20):
+                try:
+                    with open(path, "rb") as f:
+                        data = pickle.load(f)
+                        # The writer replaces the path, so take the time from the file we read.
+                        try:
+                            savedAt = os.fstat(f.fileno()).st_mtime
+                        except OSError:
+                            savedAt = 0
+                    break
+                except PermissionError:
+                    if os.name != "nt" or attempt == 19:
+                        raise
+                    time.sleep(0.01)
             if not isinstance(data, dict):
                 raise ValueError("expected a dictionary")
             self.hourlyReportStats = data["hourlyReportStats"]
@@ -659,6 +667,10 @@ class HourlyReport():
                 else:
                     self.sampleRanges = {60: (0, 60), 600: (0, 600)}
             self.snapshotSavedAt = savedAt
+        except PermissionError as exc:
+            # Exhausted lock retries on Windows mean another process still holds the file, not corruption.
+            terminal.warn(f"Could not load hourly report data: {exc}")
+            self._resetStats()
         except Exception as exc:
             terminal.warn(f"Could not load hourly report data: {exc}")
             corruptPath = f"{path}.corrupt"

@@ -419,7 +419,7 @@ def _writeJson(path, value):
 
 def _readIndex(kind):
     try:
-        index = json.loads(readFile(os.path.join(_historyDir(), f"{kind}.index.json"), "r"))
+        index = json.loads(readFile(os.path.join(_historyDir(), f"{kind}.index.json"), "rb"))
         return index if isinstance(index, list) else []
     except (OSError, ValueError):
         return []
@@ -503,7 +503,7 @@ def loadEntry(entryId):
         # Open the name the folder lists, never one built from the request.
         for name in os.listdir(_historyDir()):
             if name == entryId + ".json":
-                return json.loads(readFile(os.path.join(_historyDir(), name), "r"))
+                return json.loads(readFile(os.path.join(_historyDir(), name), "rb"))
     except (OSError, ValueError):
         return None
     return None
