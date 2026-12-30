@@ -209,3 +209,18 @@ def test_jump_inventory_steps_stops_immediately_when_stopped(monkeypatch):
         runner._jump_inventory_steps(20)
     assert len(ticks) == 3
     assert runner._scroll_steps == 3
+
+
+def test_find_item_after_scrolling_raises_if_stopped_during_settle_wait(monkeypatch):
+    runner = autoGiftedBasicBee.AutoGiftedBasicBeeRunner()
+    ocr_called = []
+
+    def stop_during_sleep(_seconds):
+        runner._stop_event.set()
+
+    monkeypatch.setattr(autoGiftedBasicBee.time, "sleep", stop_during_sleep)
+    runner._find_item_in_visible_inventory = lambda *_a, **_k: ocr_called.append(1) or (10, 10)
+
+    with pytest.raises(RuntimeError, match="Stopped by user"):
+        runner._find_item_after_scrolling("royaljelly")
+    assert ocr_called == []

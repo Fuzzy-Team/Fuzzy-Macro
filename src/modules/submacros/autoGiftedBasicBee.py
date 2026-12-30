@@ -382,7 +382,10 @@ class AutoGiftedBasicBeeRunner:
     def _find_item_after_scrolling(self, item_name):
         """Look once the list has stopped moving, so the drag can't pick up the item next to it."""
         time.sleep(0.3)
-        return self._find_item_in_visible_inventory(item_name, whole_list=True)
+        self._raise_if_stopped()
+        position = self._find_item_in_visible_inventory(item_name, whole_list=True)
+        self._raise_if_stopped()
+        return position
 
     def _find_item_in_inventory(self, item_name):
         if not self._inventory_open:
@@ -739,6 +742,7 @@ class AutoGiftedBasicBeeRunner:
                 if not item_position:
                     raise RuntimeError(f"Could not find {readable_name} in your inventory. You may have run out.")
 
+                self._raise_if_stopped()
                 self._update_status(message=f"Using {readable_name}.")
                 self._drag_item_to_bee_slot(item_position, bee_slot)
 
