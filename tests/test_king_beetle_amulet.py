@@ -40,6 +40,7 @@ def king_beetle(monkeypatch, setting, popup=(400, 300), outcome="defeated", comm
     owner.checkPauseAndWait = lambda: False
     owner.blueTextScreen = lambda: None
     owner.blueTextImageSearch = lambda text, screen=None: text == outcome
+    owner.defeatNamesOtherMob = lambda *args: False
     owner.keepOldCheck = popup if callable(popup) else lambda: popup
     owner.saveTiming = lambda name: events.append(("saved", name))
     owner.reset = lambda **kwargs: events.append("reset")

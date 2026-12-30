@@ -348,7 +348,7 @@ class MobMixin:
                 return False
             text = "".join(filter(str.isalpha, text))
             named = [name for name in mobRespawnTimes if name in text]
-            if mob in named or not named:
+            if mob in text or not named:  # bosses aren't in mobRespawnTimes, so look for the name itself
                 return False
             screen[line] = 0  # look for the next message
         return True
