@@ -45,8 +45,15 @@ def test_the_panel_shows_the_status_and_keeps_working_after_a_restart(bot):
     assert [field.name for field in posted["embed"].fields][:2] == ["State", "Current Task"]
     assert posted["view"].is_persistent()
 
+    # Discord sends these back for a panel posted by an older version too, so they can't change
+    assert [button.custom_id for button in posted["view"].children] == [
+        "fuzzy_panel_" + action for action in ("start", "pause", "resume", "stop", "skip", "rejoin", "screenshot", "refresh")]
+
     async def ready():
-        bot.client.tree.sync = AsyncMock(return_value=[])
+        async def sync():
+            assert bot.client.persistent_views  # a press must not wait for this
+            return []
+        bot.client.tree.sync = sync
         bot.client.change_presence = AsyncMock()
         await bot.client.on_ready()
         return [view.is_persistent() for view in bot.client.persistent_views]
@@ -79,6 +86,7 @@ def test_start_keeps_the_panel_and_reports_the_outcome(bot, monkeypatch):
     monkeypatch.setattr(asyncio, "sleep", app_starts_it)
     pressed = bot.press("Start")
     assert pressed.response.edit_message.await_args.kwargs["embed"].description.startswith("Starting Macro")
+    assert pressed.edit_original_response.await_args.kwargs["attachments"] == []
     embed = pressed.edit_original_response.await_args.kwargs["embed"]
     assert embed.description.startswith("The macro is running.") and embed.fields[0].value == "✅ Running"
 
@@ -100,6 +108,20 @@ def test_a_screenshot_shows_inside_the_panel(bot, monkeypatch, fails):
         assert "no screen" in edited["embed"].description and edited["attachments"] == []
     else:
         assert edited["embed"].image.url == "attachment://screenshot.jpg" and edited["attachments"][0].filename == "screenshot.jpg"
+
+
+def test_the_screenshot_command_answers_before_it_captures(bot, monkeypatch):
+    from PIL import Image
+    from modules.screen import screenshot
+
+    interaction = SimpleNamespace(user=SimpleNamespace(id=1), response=SimpleNamespace(defer=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
+
+    def capture():
+        interaction.response.defer.assert_awaited_once()  # Discord waits 3 seconds for the first answer
+        return Image.new("RGB", (4, 4))
+    monkeypatch.setattr(screenshot, "screenshotRobloxWindow", capture)
+    asyncio.run(bot.client.tree.get_command("screenshot").callback(interaction))
+    assert interaction.followup.send.await_args.kwargs["file"].filename == "screenshot.jpg"
 
 
 @pytest.mark.parametrize("label, setting", [

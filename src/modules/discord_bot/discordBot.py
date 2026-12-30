@@ -936,6 +936,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def on_ready():
         terminal.info("Discord bot is ready")
         app_log.tell("Discord bot", "Connected.", "bright green", every=3600)
+        if not prefixMode:
+            bot.add_view(ControlPanel())  # answers the panels posted before this start, so before the slow sync
         try:
             synced = await bot.tree.sync()
             terminal.info(f"Synced {len(synced)} commands")
@@ -948,9 +950,6 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             terminal.warn(f"Failed to set Discord status: {e}")
         
-        if not prefixMode:
-            bot.add_view(ControlPanel())  # answers the panels posted before this start
-
         # on_ready runs again after a reconnect, so start only one consumer
         # for each shared queue.
         if pin_requests is not None and not getattr(bot, "_fuzzy_pin_task_started", False):
@@ -3010,7 +3009,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await start_macro(
                     interaction,
                     lambda text: interaction.response.edit_message(embed=_panel_embed(text), attachments=[]),
-                    lambda text: interaction.edit_original_response(embed=_panel_embed(text)),
+                    lambda text: interaction.edit_original_response(embed=_panel_embed(text), attachments=[]),
                 )
             elif self.action == "screenshot":
                 await interaction.response.defer()

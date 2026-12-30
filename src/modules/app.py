@@ -848,7 +848,7 @@ def runApp(macroTarget):
             toolRunningShared = toolRunning
             remoteState.toolRunning = toolRunning
         task = status.value
-        if task != taskShared:
+        if task not in ("paused", taskShared):  # the task goes on after a pause
             taskShared = task
             remoteState.taskAt = current_time
         processStandbyCommands()
