@@ -89,14 +89,6 @@ def choose_workers(jobs=None):
     return workers, reason
 
 
-def parallel_options(jobs=None):
-    """Split the full suite across up to four processes when CPU and memory have room."""
-    workers, _ = choose_workers(jobs)
-    if workers < 2:
-        return []
-    return ["-n", str(workers), "--dist", "worksteal"]
-
-
 def lint():
     # Paths and patterns rely on names injected at runtime.
     run(PYTHON, "-m", "ruff", "check", "--select", "F,E9,FA102",
@@ -131,8 +123,8 @@ if __name__ == "__main__":
     parser.add_argument("-j", "--jobs", type=int, default=None,
                         help="Override pytest worker count for --full (1 runs sequentially)")
     args = parser.parse_args()
-    if args.jobs is not None and not args.full:
-        parser.error("--jobs requires --full")
+    if args.jobs is not None and (not args.full or args.group not in ("all", "test")):
+        parser.error("--jobs requires test --full (or all --full)")
     if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be at least 1")
     if args.group in ("all", "compile"):
@@ -144,10 +136,10 @@ if __name__ == "__main__":
         if args.full:
             workers, reason = choose_workers(args.jobs)
             if workers < 2:
-                print(f"Running full suite sequentially ({reason})")
+                print(f"Running full suite sequentially ({reason})", flush=True)
                 options = []
             else:
-                print(f"Running full suite with {workers} workers ({reason})")
+                print(f"Running full suite with {workers} workers ({reason})", flush=True)
                 options = ["-n", str(workers), "--dist", "worksteal"]
             # tests/conftest.py changes directory, so the test processes need an absolute path.
             run(PYTHON, "-m", "pytest", "-q", *options, str(ROOT / "tests"))
