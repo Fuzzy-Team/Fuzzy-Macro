@@ -212,6 +212,8 @@ def runApp(macroTarget):
     remoteState.waitingTool = False
     remoteState.signInPending = False
     remoteState.toolRunning = False
+    remoteState.startedAt = 0.0
+    remoteState.taskStart = ("", 0)  # one value, so a new task never shows with the time of the last
     pin_requests = manager.StreamPin()
     start_keyboard_listener_fn = watch_for_hotkeys(run)
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
@@ -836,6 +838,7 @@ def runApp(macroTarget):
     claimedToolStarts = False  # set while a start pass holds the tools' input
     signInPendingShared = False  # the last sign-in wait copied into remoteState for /status
     toolRunningShared = False  # the same for a tool, which /players must not press Esc under
+    taskShared = None  # the task whose start time /status shows
 
     while True:
         if claimedToolStarts:
@@ -856,6 +859,10 @@ def runApp(macroTarget):
         if toolRunning != toolRunningShared:
             toolRunningShared = toolRunning
             remoteState.toolRunning = toolRunning
+        task = status.value
+        if task not in ("paused", taskShared):  # the task goes on after a pause
+            taskShared = task
+            remoteState.taskStart = (task, current_time)
         processStandbyCommands()
         standby_active = standbyState.active
 
@@ -1182,7 +1189,7 @@ def runApp(macroTarget):
                     start_details.append("Alt Field: Waiting for Host")
             start_details.append(f'Display: {screenInfo["display_type"]}, {screenInfo["screen_width"]}x{screenInfo["screen_height"]}')
             logger.webhook("Macro Started", "\n".join(start_details), "purple", route_category="macro_status")
-            autoStopStartTime = time.time()
+            autoStopStartTime = remoteState.startedAt = time.time()
             autoStopHours = parseAutoStopHours(setdat)
             autoStopDeadline = autoStopStartTime + (autoStopHours * 3600) if autoStopHours > 0 else None
             # the last run's pop-up pause must not outlast it
