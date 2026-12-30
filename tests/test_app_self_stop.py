@@ -462,8 +462,10 @@ def test_a_start_from_discord_that_is_refused_is_answered_and_the_macro_stays_st
     assert closed == 0
 
 
-def test_a_start_without_cloudflared_still_shows_its_dialog_and_goes_on(runPlan, monkeypatch):
-    """Only the two refusals stopped using a dialog; a warning that does not stop the start still does."""
+def test_a_start_without_cloudflared_does_not_wait_for_its_dialog(runPlan, monkeypatch):
+    """/stream enable and /start from a phone froze the app, and /stop with it, until someone clicked OK."""
+    import threading
+
     import gevent
     import modules.misc.settingsManager as settingsManager
     import modules.submacros.stream as stream
@@ -473,17 +475,25 @@ def test_a_start_without_cloudflared_still_shows_its_dialog_and_goes_on(runPlan,
         "blender_enable": False, "blender_slots": 0, "discord_rich_presence": False, "enable_stream": True})
     stream.cloudflaredStream.return_value.videoActive = False
     stream.cloudflaredStream.return_value.isCloudflaredInstalled = lambda: False
-    shown = []
-    app.messageBox.msgBox = lambda title, text: shown.append(title)
+    shown, clicked, click = [], [], threading.Event()
+
+    def msgBox(title, text):
+        shown.append(title)
+        if title == "Cloudflared not installed":  # the window's own start-up dialogs are also shown
+            click.wait(5)
+            clicked.append(title)
+    app.messageBox.msgBox = msgBox
 
     def finished(run, left):
         gevent.sleep(0.01)  # a dialog's worker finishes through gevent, as in the real window loop
         return not left
 
     titles, closed = runPlan(["play"], finished)
+    clickedInTime = list(clicked)
+    click.set()
 
-    assert shown.count("Cloudflared not installed") == 1  # the window's own start-up dialogs are also shown
-    assert "Macro Started" in titles
+    assert shown.count("Cloudflared not installed") == 1 and not clickedInTime
+    assert "Cloudflared not installed" in titles and "Macro Started" in titles
     assert closed == 0
 
 

@@ -655,7 +655,10 @@ def runApp(macroTarget):
             Thread(target=waitForStreamURL, args=(launch,), daemon=True).start()
             return True
 
-        showMessageBox(text='Cloudflared is required for streaming but is not installed. Installation instructions: ' + docsUrl('discord-setup/stream-setup'), title='Cloudflared not installed')
+        # Not waited for: a /start or /stream enable from Discord held up /stop until someone clicked OK at the computer.
+        title, text = "Cloudflared not installed", "Cloudflared is required for streaming but is not installed. Installation instructions: " + docsUrl('discord-setup/stream-setup')
+        logger.webhook(title, text, "red", route_category="system")
+        showMessageBoxLater(title, text)
         return False
 
     def retireUnpublishedReport(launch):

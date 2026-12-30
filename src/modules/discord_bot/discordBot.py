@@ -3559,6 +3559,16 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 )
                 return
 
+            if profile in settingsManager.listProfiles():
+                from modules.logging.log import delivery_uses_bot_commands
+                target = settingsManager.loadMacroProfile(profile)["settings"]
+                if not (delivery_uses_bot_commands(target) and str(target.get("discord_bot_token") or "").strip()):
+                    await interaction.response.send_message(
+                        f"❌ {profile} has no Discord bot set up, so this bot would go offline and only someone at the computer could switch back. "
+                        "Set up the bot in that profile in the app first, or switch there."
+                    )
+                    return
+
             success, message = settingsManager.switchProfile(profile)
             if success:
                 # Clear settings cache to reload new profile settings
@@ -3596,6 +3606,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @bot.tree.command(name="interactivereport", description="Get a link to the interactive hourly and session report")
     @requires_discord_permission("reports")
     async def interactive_report(interaction: discord.Interaction):
+        if getattr(standby_state, "active", False):
+            await interaction.response.send_message("The interactive report can't be opened in standby. Send /standby again to end it first.", ephemeral=True)
+            return
         await interaction.response.defer(ephemeral=True)
         try:
             # the macro opens the server and tunnel; the link appears in the stream URL file
