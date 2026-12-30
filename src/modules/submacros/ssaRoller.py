@@ -275,7 +275,7 @@ class SsaRollerRunner:
             self._update_status(message=message)
         return {"ok": False, "message": message}
 
-    def start(self, config, run_state=3):
+    def start(self, config, run_state=3, stopped=lambda: False):
         if run_state != 3:
             return self._refuse("Stop the macro before starting this tool.")
         try:
@@ -286,6 +286,8 @@ class SsaRollerRunner:
             if self._thread and self._thread.is_alive():
                 return {"ok": False, "message": "The tool is already running."}
             self._stop_event.clear()
+            if stopped():  # asked after the clear, which would otherwise erase that stop
+                return {"ok": False, "message": "The tool was stopped before it could start."}
             self._status = self._fresh_status()
             self._status.update(running=True, state="starting", message="Preparing Roblox window.")
             self._thread = threading.Thread(target=self._run, args=(config,), daemon=True)

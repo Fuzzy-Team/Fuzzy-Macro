@@ -226,7 +226,8 @@ class MacroProfileStore:
     # them: each profile stores how many have run, so the version bumps by itself.
     # The priority step runs a second time to add the quest giver tasks introduced after it first ran.
     MIGRATIONS = ("_migrate_legacy_settings", "_migrate_priority_tasks", "_migrate_priority_tasks",
-                  "_migrate_gather_entry_settings", "_migrate_hive_skin_toggle", "_migrate_edited_gather_entries")
+                  "_migrate_gather_entry_settings", "_migrate_hive_skin_toggle", "_migrate_edited_gather_entries",
+                  "_migrate_vic_hop", "_migrate_sprinkler_spread", "_migrate_sprout_token_order")
     # Gather patterns that lost their version suffix. Saved and imported `shape` values are mapped on load.
     PATTERN_RENAMES = {"bamb_dupe_v11": "bamb_dupe", "pine_dupe_v12": "pine_dupe", "octo_v4": "octo"}
 
@@ -253,14 +254,18 @@ class MacroProfileStore:
             # Migrations wait until every file reads, so a half-read profile is never migrated.
             pending = () if errors else self.MIGRATIONS[self._migrated_version(profile):]
             for migration in pending:
+                fields_before = copy.deepcopy(fields_data)
                 profile_changed, general_changed = getattr(self, migration)(profile_data, general_data, fields_data)
+                changed[self.FIELDS_FILE] = changed[self.FIELDS_FILE] or fields_data != fields_before
                 changed[self.PROFILE_FILE] = changed[self.PROFILE_FILE] or profile_changed
                 changed[self.GENERAL_FILE] = changed[self.GENERAL_FILE] or general_changed
 
+            # Fields go first and general settings last. If the app closes in between, the general
+            # settings the fields were given are still there for the next start.
             for filename, data in (
+                (self.FIELDS_FILE, fields_data),
                 (self.PROFILE_FILE, profile_data),
                 (self.GENERAL_FILE, general_data),
-                (self.FIELDS_FILE, fields_data),
             ):
                 if filename in errors:
                     continue
@@ -603,6 +608,54 @@ class MacroProfileStore:
         profile_data["fields_remembered"] = remembered + added
         return bool(added), False
 
+    @staticmethod
+    def _migrate_vic_hop(profile_data, general_data, fields_data):
+        """Vic Hop was removed. Profiles left in that mode go back to Normal, and its settings are dropped."""
+        changed = []
+        for data in (profile_data, general_data):
+            before = dict(data)
+            for key in ("quest_hunt_vicious", "vic_hop_per_night", "vic_hop_minutes_per_server", "vic_hop_loss_backoff_secs"):
+                data.pop(key, None)
+            if data.get("macro_mode") == "vic":
+                data["macro_mode"] = "normal"
+            changed.append(data != before)
+        return tuple(changed)
+
+    @staticmethod
+    def _migrate_sprinkler_spread(profile_data, general_data, fields_data):
+        """Spread Out Sprinklers and Sprinkler Spacing became field settings. Every field, and every
+        gather-list entry with its own settings, starts with the choice the profile had."""
+        saved = {}
+        for data in (general_data, profile_data):
+            for key in ("spread_sprinklers", "sprinkler_spacing"):
+                if key in data:
+                    value = data.pop(key)
+                    saved.setdefault(key, value)
+        if not saved:
+            return False, False
+        copies = list(fields_data.values()) + list(profile_data.get("fields_settings") or [])
+        for kept in profile_data.get("fields_remembered") or []:
+            copies += kept.values()
+        for settings in copies:
+            if isinstance(settings, dict) and settings:
+                settings.update(saved)
+                # Presets generated on load already hold the defaults.
+                presets = settings.get("pattern_presets")
+                for preset in presets.values() if isinstance(presets, dict) else ():
+                    if isinstance(preset, dict):
+                        preset.update({key: value for key, value in saved.items() if key in preset})
+        return True, True
+
+    @staticmethod
+    def _migrate_sprout_token_order(profile_data, general_data, fields_data):
+        """The default sprout token order became empty lists. Profiles still on the old default follow the new one."""
+        if profile_data.get("sprouts_preferred_tokens") != (
+                "Festive Blessing Token,Beesmas Cheer Token,Treat,Sunflower Seed,Pineapple,Strawberry,Blueberry,"
+                "Jelly Bean,Snowflake,Coconut,Honey Token,Token Link"):
+            return False, False
+        profile_data["sprouts_preferred_tokens"] = profile_data["sprouts_ignored_tokens"] = ""
+        return True, False
+
     def _set_gather_entry(self, profile_data, fields_data, index, field, settings):
         """Set an entry's settings, recording the edit. Returns the settings to write."""
         entries = list(profile_data.get("fields_settings") or [])
@@ -755,6 +808,9 @@ class MacroProfileStore:
                 current = copy.deepcopy(defaults)
             else:
                 for key, value in defaults.items():
+                    if key == "pattern_presets":
+                        # Without a saved Blooms AI preset, it starts from the field's own limits.
+                        value = {name: preset for name, preset in value.items() if name != "blooms_ai"}
                     current.setdefault(key, copy.deepcopy(value))
             fields_data[field] = self._normalize_field(field, current)
             shape = fields_data[field].get("shape")
@@ -808,6 +864,9 @@ class MacroProfileStore:
             raise MacroProfileValidationError(setting, "choose one of the listed options")
         if setting == "cooldown_field" and value not in ("none", *FIELDS):
             raise MacroProfileValidationError(setting, "choose a field or None")
+        if setting == "quest_beesmas_off_tasks" and (not isinstance(value, list)
+                                                     or not all(isinstance(task, str) for task in value)):
+            raise MacroProfileValidationError(setting, "expected a list of tasks")
         property_name = None
         if setting.startswith("quest_objective_"):
             name = setting[len("quest_objective_"):]

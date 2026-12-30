@@ -46,6 +46,28 @@ def test_a_preferred_token_is_chosen_over_a_nearer_ignored_one(run):
     assert result["tokens"]["Honey Token"]["collected"] == 0
 
 
+def _hive_hub_variables():
+    game = sim._load()
+    owner = sim.Owner(None, {"sprinkler_type": "saturator", "use_sprinkler_model_for_drift_compensation": True})
+    owner.gatherStartTiles = None
+    values = game.gather.GatherMixin.aiGatherPatternVariables(
+        owner, "hive_hub", game.defaults.DEFAULT_FIELDS["hive hub"]["pattern_presets"][sim.PATTERN])
+    names = ("sprinkler_spots", "field_drift_compensation", "field_dimensions", "field_center")
+    return {name: values[f"pattern_{name}"] for name in names}
+
+
+def test_in_the_hive_hub_it_walks_around_until_it_sees_a_token(run):
+    """The Hive Hub blocks sprinklers. Waiting for one there kept the player within a third of a tile of the start."""
+    with _new_process() as pool:
+        hub = pool.submit(_hive_hub_variables).result()
+    result = run(seed=0, seconds=60, tokens=[], overrides=hub)
+    assert 2 < result["max_sprinkler_distance"] < 6
+    assert result["mean_sprinkler_distance"] < 2.5  # it keeps coming back through the middle
+    assert result["distance_walked"] > 100
+    result = run(seed=0, seconds=20, tokens=[sim.Token("Token Link", 4.0, 4.0, 5.0, 1000.0)], overrides=hub)
+    assert result["collected"] == 1
+
+
 def test_a_crippled_rule_set_scores_worse(run):
     default = run(seed=1, seconds=60)
     blind = run(seed=1, seconds=60, overrides={"confidence_threshold": 0.99})

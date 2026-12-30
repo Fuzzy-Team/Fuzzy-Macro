@@ -1,6 +1,6 @@
 /*
 =============================================
-Config > Task Rules
+Config > Task Rules & Beesmas
 =============================================
 The rules are saved in the profile as task_rules (by task id) and task_groups (by group name).
 src/modules/task_rules.py decides what they mean; keep supportedRuleKeys() in step with it.
@@ -55,11 +55,11 @@ function ruleElement(tag, properties = {}, ...children) {
 }
 
 function ruleButton(text, onClick) {
-  return ruleElement("button", { type: "button", className: "import-export-button", textContent: text, onclick: onClick });
+  return ruleElement("button", { type: "button", className: "bar-button", textContent: text, onclick: onClick });
 }
 
 function ruleSelect(options, value) {
-  const select = ruleElement("select", {}, ...options.map(([optionValue, label]) =>
+  const select = ruleElement("select", { className: "textbox tool-select" }, ...options.map(([optionValue, label]) =>
     ruleElement("option", { value: optionValue, textContent: label })));
   select.value = value;
   return select;
@@ -72,12 +72,12 @@ function ruleField(label, control, key) {
 
 // The inputs for the rules in `keys`. A blank one is not saved, so a task takes its group's value.
 function ruleEditorFields(rules, keys, blank) {
-  const number = (label, key, min = 0) => ruleField(label, ruleElement("input", {
+  const number = (label, key, min = 0) => ruleField(label, ruleElement("input", { className: "textbox",
     type: "number", min, step: 1, value: rules[key] ?? "", placeholder: blank,
   }), key);
   const yesNo = (label, key) => ruleField(label,
     ruleSelect([["", blank], ["yes", "Yes"], ["no", "No"]], rules[key] === undefined ? "" : rules[key] ? "yes" : "no"), key);
-  const time = (label, key) => ruleField(label, ruleElement("input", { type: "time", value: rules[key] || "" }), key);
+  const time = (label, key) => ruleField(label, ruleElement("input", { className: "textbox", type: "time", value: rules[key] || "" }), key);
   const fields = {
     when: () => ruleField("Day or night",
       ruleSelect([["", blank], ["any", "Either"], ["day", "Day only"], ["night", "Night only"]], rules.when || ""), "when"),
@@ -96,13 +96,21 @@ function ruleEditorFields(rules, keys, blank) {
 
 function readRuleEditor(editor) {
   const rules = {};
-  editor.querySelectorAll("[data-rule]").forEach((input) => {
+  for (const input of editor.querySelectorAll("[data-rule]")) {
     const key = input.dataset.rule;
-    if (input.value === "") return;
+    if (["per_hour", "per_session", "max_retries"].includes(key)) {
+      const count = Number(input.value);
+      if (input.validity.badInput || !Number.isSafeInteger(count) || count < 0) {
+        alert("Enter a whole number of 0 or more, or leave the field blank.");
+        input.focus();
+        return null;
+      }
+    }
+    if (input.value === "") continue;
     if (key === "group" || key === "when" || key === "from" || key === "to") rules[key] = input.value;
     else if (TASK_RULE_TRIGGERS.includes(key)) rules[key] = input.value === "yes";
     else rules[key] = Math.max(0, Number(input.value));
-  });
+  }
   return rules;
 }
 
@@ -143,8 +151,9 @@ function taskRuleEditor(kind, id, saved, groups) {
   editor.append(...notes.map((note) => ruleElement("p", { textContent: note })));
 
   editor.append(ruleElement("div", { className: "task-rule-actions" },
-    ruleButton("Save rules", () => {
+    ruleButton("Save Rules", () => {
       const rules = readRuleEditor(editor);
+      if (!rules) return;
       editTaskRules(isTask ? "task_rules" : "task_groups", (all) => {
         if (isTask && !Object.keys(rules).length) delete all[id];
         else all[id] = rules;
@@ -194,7 +203,7 @@ async function loadTaskRules() {
 
   const picker = ruleSelect([["", "Choose a task to add rules to"],
     ...(settings.task_priority_order || [])
-      .filter((id) => !rules[id] && id !== openTask && supportedRuleKeys(id).length)
+      .filter((id) => !id.startsWith("slot:") && !rules[id] && id !== openTask && supportedRuleKeys(id).length)
       .map((id) => [id, taskRuleName(id)])], "");
   picker.setAttribute("aria-label", "Add rules to a task");
   picker.onchange = () => {
@@ -220,7 +229,7 @@ async function loadTaskRules() {
       }, groups[name], groups);
   });
 
-  const groupName = ruleElement("input", { type: "text", maxLength: 40, placeholder: "New group name" });
+  const groupName = ruleElement("input", { className: "textbox", type: "text", maxLength: 40, placeholder: "New group name" });
   groupName.setAttribute("aria-label", "New group name");
   const addGroup = () => {
     const name = groupName.value.trim();
@@ -236,17 +245,17 @@ async function loadTaskRules() {
 
   root.replaceChildren(
     ruleElement("div", { className: "standard-container task-rules" },
-      ruleElement("h2", { textContent: "Task rules" }),
+      ruleElement("h2", { textContent: "Task Rules" }),
       ruleElement("p", { textContent: "Limit when a task runs and how often. A task without rules follows the priority order as usual." }),
       picker,
       ruleElement("ul", {}, ...taskRows)),
     ruleElement("div", { className: "standard-container task-rules" },
       ruleElement("h2", { textContent: "Groups" }),
       ruleElement("p", { textContent: "Rules that several tasks share. A task's own rule wins over its group's." }),
-      ruleElement("div", { className: "task-rule-new-group" }, groupName, ruleButton("Add group", addGroup)),
+      ruleElement("div", { className: "task-rule-new-group" }, groupName, ruleButton("Add Group", addGroup)),
       ruleElement("ul", {}, ...groupRows)));
 }
 
-$("#config-placeholder").on("click", "#setting-taskrules", () => {
+$("#config-placeholder").on("click", "#config-rules", () => {
   openRuleEditor = null;
 });

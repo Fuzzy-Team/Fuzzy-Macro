@@ -40,6 +40,7 @@ def king_beetle(monkeypatch, setting, popup=(400, 300), outcome="defeated", comm
     owner.checkPauseAndWait = lambda: False
     owner.blueTextScreen = lambda: None
     owner.blueTextImageSearch = lambda text, screen=None: text == outcome
+    owner.defeatNamesOtherMob = lambda *args: False
     owner.keepOldCheck = popup if callable(popup) else lambda: popup
     owner.saveTiming = lambda name: events.append(("saved", name))
     owner.reset = lambda **kwargs: events.append("reset")
@@ -74,3 +75,8 @@ def test_no_amulet_goes_straight_home(monkeypatch):
 
 def test_a_missed_defeat_message_still_answers_the_popup(monkeypatch):
     assert king_beetle(monkeypatch, "replace", outcome=None) == REPLACE
+
+
+def test_a_missed_defeat_message_without_a_popup_starts_no_timer(monkeypatch):
+    # Nothing proves a kill here, so the fight that timed out must not start the respawn timer.
+    assert king_beetle(monkeypatch, "replace", outcome=None, popup=None) == ["reset"]
