@@ -232,6 +232,83 @@ def test_the_checks_after_a_load_use_the_wait_that_is_needed_anyway(monkeypatch,
     assert calls[calls.index(call.startDetect()) - 1] == call.setRobloxWindowInfo(setYOffset=True)
 
 
+@pytest.mark.parametrize("back", [True, None])
+def test_a_loading_screen_that_is_back_or_unreadable_after_start_detect_restarts_the_three_seconds(monkeypatch, back):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro.setdat = {}
+    monkeypatch.setattr(rejoin, "JoinLog", lambda placeId: FakeLog(now, inGame=1))
+    detected, clearFrom, claimed = [], [], []
+    macro.startDetect.side_effect = lambda: (now.__setitem__(0, now[0] + 3), detected.append(now[0]))
+
+    def loading():
+        if not detected:
+            return now[0] < 4
+        if now[0] < detected[0] + 5:
+            return back
+        clearFrom.append(now[0])
+        return False
+
+    macro._loadingScreenShowing.side_effect = loading
+    monkeypatch.setattr(rejoin, "acquire_hive", lambda *a, **k: claimed.append(now[0]) or (3, None))
+
+    assert rejoin_now(macro)
+    assert len(links) == 1 and claimed[0] - clearFrom[0] >= 3
+    macro.startDetect.assert_called_once()
+
+
+def test_a_roblox_that_closed_after_the_load_is_opened_again_at_once(monkeypatch):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro.setdat = {}
+    closed = lambda: len(links) == 1 and now[0] >= 6
+    monkeypatch.setattr(rejoin, "JoinLog", lambda placeId: FakeLog(now))
+    monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(
+        active=lambda: True, state=lambda: {"window_ready": not closed()}, roblox_closed=lambda wait=5: closed(),
+        prepare_window=MagicMock(), DisplayError=OSError, DisplayWaitStopped=OSError))
+    macro._loadingScreenShowing.side_effect = lambda: None if closed() else now[0] - links[-1][1] < 4
+
+    assert rejoin_now(macro)
+    assert len(links) == 2 and links[1][1] < 30
+
+
+def test_slow_failed_captures_after_the_load_end_the_try_in_time(monkeypatch):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro.setdat = {}
+    monkeypatch.setattr(rejoin.sys, "platform", "darwin")
+    loaded = []
+    monkeypatch.setattr(rejoin.terminal, "info", lambda text: loaded.append(now[0]) if "has loaded" in text else None)
+
+    def loading():
+        if len(links) == 1 and loaded:
+            now[0] += 8
+            return None
+        return now[0] - links[-1][1] < 4
+
+    macro._loadingScreenShowing.side_effect = loading
+
+    assert rejoin_now(macro)
+    assert len(links) == 2 and links[1][1] - loaded[0] < 80
+
+
+def test_a_pause_after_the_load_does_not_end_the_try(monkeypatch):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro.setdat = {}
+    paused, loaded = [0], []
+    monkeypatch.setattr(rejoin, "paused_seconds", lambda: paused[0])
+    monkeypatch.setattr(rejoin.terminal, "info", lambda text: loaded.append(now[0]) if "has loaded" in text else None)
+
+    def loading():
+        if loaded and not paused[0]:
+            now[0] += 600
+            paused[0] += 600
+            return None
+        return now[0] < 4
+
+    macro._loadingScreenShowing.side_effect = loading
+
+    assert rejoin_now(macro)
+    assert len(links) == 1 and paused == [600]
+
+
 def test_every_join_gets_its_own_start_detect_and_loaded_line(monkeypatch):
     macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
     macro.setdat = {}

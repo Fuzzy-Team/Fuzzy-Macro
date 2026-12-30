@@ -1,5 +1,6 @@
 """What a rejoin learns from Roblox's own log."""
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -172,6 +173,10 @@ def test_another_game_is_not_the_join(folder):
     log.read()
     clock[0] += 60
     assert not log.inGame and not log.queued()
+    # nor when it comes after the join
+    write(request() + JOINED + request("17579225831") + JOINED)
+    log.read()
+    assert not log.inGame
 
 
 def test_a_line_still_being_written_is_read_once_it_is_whole(folder):
@@ -181,6 +186,86 @@ def test_a_line_still_being_written_is_read_once_it_is_whole(folder):
     log.read()
     assert not log.inGame
     write(JOINED[60:])
+    log.read()
+    assert log.inGame
+
+
+def test_a_request_without_a_known_place_reports_nothing(folder):
+    path, write, clock = folder
+    log = follow(path)
+    write(request().replace("placeId", "place") + answer(22) + JOINED)
+    log.read()
+    clock[0] += 60
+    assert not log.inGame and not log.queued()
+
+
+def test_another_open_roblox_does_not_change_the_join(folder):
+    path, write, clock = folder
+    write("")
+    log = follow(path)
+    write(request(), NEW)
+    write(answer(22) + JOINED)
+    log.read()
+    clock[0] += 60
+    assert not log.inGame and not log.queued()
+    write(JOINED, NEW)
+    log.read()
+    for line in (KICKED, LEFT, request("17579225831")):
+        write(line)
+        log.read()
+        assert log.inGame
+
+
+def test_a_newer_request_in_another_log_is_the_join(folder):
+    path, write, _ = folder
+    log = follow(path)
+    write(request() + JOINED)
+    log.read()
+    write(request(), NEW)
+    log.read()
+    assert not log.inGame
+    write(JOINED, NEW)
+    log.read()
+    assert log.inGame
+
+
+@pytest.mark.parametrize("gone", [True, False])
+def test_a_log_that_can_no_longer_be_read_reports_nothing(folder, monkeypatch, gone):
+    path, write, clock = folder
+    log = follow(path)
+    write(request() + answer(22))
+    log.read()
+    clock[0] += 60
+    assert log.queued()
+    if gone:
+        (path / OPEN).unlink()
+    else:
+        monkeypatch.setattr(roblox_log, "open", MagicMock(side_effect=PermissionError), raising=False)
+    log.read()
+    assert not log.queued()
+    # and it counts again once it can be read
+    monkeypatch.undo()
+    monkeypatch.setattr(roblox_log.time, "monotonic", lambda: clock[0])
+    if not gone:
+        write(answer(22))
+        log.read()
+        clock[0] += 60
+        assert log.queued()
+
+
+def test_another_log_that_cannot_be_read_does_not_change_the_join(folder, monkeypatch):
+    path, write, _ = folder
+    write("")
+    log = follow(path)
+    write(request() + JOINED, NEW)
+    log.read()
+
+    def refuse(name, mode):
+        if str(name).endswith(OPEN):
+            raise PermissionError
+        return open(name, mode)
+
+    monkeypatch.setattr(roblox_log, "open", refuse, raising=False)
     log.read()
     assert log.inGame
 

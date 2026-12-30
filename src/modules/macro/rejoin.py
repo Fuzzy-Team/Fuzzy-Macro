@@ -1043,22 +1043,31 @@ class RejoinMixin:
                 if not virtual_display.active() and not appManager.isAppFocused("Roblox") and not is_stopped():
                     appManager.openApp("Roblox")
                 clearChecks = 0
+                checksStart = time.time() - paused_seconds()
                 for _ in range(loadTimeout):
                     if clearChecks >= 3 or is_stopped() or skipRequested():
                         break
                     joinLog.read() # the watching thread has ended, and the player can still be sent home
+                    loadingScreen = None
                     try:
                         self.setRobloxWindowInfo(setYOffset=False)
-                        if self._loadingScreenShowing():
-                            clearChecks = 0
-                            time.sleep(1)
-                            continue
-                        homeShowing = not joinLog.inGame and self._robloxHomeShowing()
+                        loadingScreen = self._loadingScreenShowing()
+                        homeShowing = loadingScreen is False and not joinLog.inGame and self._robloxHomeShowing()
                     except InterruptRequested:
                         raise
                     except Exception:
                         # A failed capture is not evidence of the home screen.
                         homeShowing = False
+                    if loadingScreen is not False:
+                        # A failed capture is not evidence the loading screen is gone. With Fuzzy Display it can take seconds.
+                        if (time.time() - paused_seconds() - checksStart >= loadTimeout
+                                or loadingScreen is None and virtual_display.active() and virtual_display.roblox_closed(wait=0)):
+                            gameLoaded = False
+                            break
+                        # Three seconds again. The last check has no wait after it once startDetect has run.
+                        clearChecks = -1 if detectStarted else 0
+                        time.sleep(1)
+                        continue
                     if homeShowing:
                         self.logger.webhook("", "Roblox Home Page is open", "brown", _joinScreenshot(self))
                         gameLoaded = False

@@ -17,7 +17,7 @@ QUEUE_WAIT_SECS = 5
 NEWEST_LOGS = 4
 
 _REQUEST = re.compile(r"GameJoinUtil::joinGamePost\w+")
-_PLACE = re.compile(r'"placeId":(\d+)')
+_PLACE = re.compile(r'"placeId":\s*(\d+)')
 _ANSWER = re.compile(r'"jobId":[^,]*,"status":(\d+)')
 _POSITION = re.compile(r'"queuePosition":(\d+)')
 _JOINED = "[FLog::Network] Replicator created for player"
@@ -52,7 +52,7 @@ class JoinLog:
         self.inGame = False
         self.queuePosition = ""
         self._queuedSince = None
-        self._ours = False
+        self._source = None # the log with the newest request for this place, the only one that tells about the join
         self._lock = threading.Lock()
         self._partial = {}
         # what is already written belongs to earlier joins
@@ -79,7 +79,10 @@ class JoinLog:
 
     def read(self):
         with self._lock:
-            for path in self._newest(self._logs()):
+            paths = self._newest(self._logs())
+            if self._source not in paths:
+                self._forget()
+            for path in paths:
                 if path in self._old and path not in self._offsets:
                     continue
                 offset = self._offsets.get(path, 0)
@@ -88,24 +91,32 @@ class JoinLog:
                         f.seek(offset)
                         data = f.read()
                 except OSError:
+                    if path == self._source:
+                        self._forget()
                     continue
                 self._offsets[path] = offset + len(data)
                 lines = (self._partial.get(path, b"") + data).split(b"\n")
                 self._partial[path] = lines.pop()
                 for line in lines:
-                    self._readLine(line.decode("utf-8", "replace"))
+                    self._readLine(path, line.decode("utf-8", "replace"))
 
-    def _readLine(self, line):
+    def _forget(self):
+        self.inGame = False
+        self._queuedSince = None
+
+    def _readLine(self, path, line):
         if _REQUEST.search(line):
             place = _PLACE.search(line)
-            self._ours = place is None or place.group(1) == self.placeId
-            self.inGame = False
-            self._queuedSince = None
-        elif any(left in line for left in _LEFT):
-            self.inGame = False
-            self._queuedSince = None
-        elif not self._ours:
+            if place and place.group(1) == self.placeId:
+                self._forget()
+                self._source = path
+            elif path == self._source:
+                self._forget()
+                self._source = None
+        elif path != self._source:
             return
+        elif any(left in line for left in _LEFT):
+            self._forget()
         elif _JOINED in line:
             self.inGame = True
             self._queuedSince = None
