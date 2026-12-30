@@ -238,8 +238,11 @@ class Game(rbc.RoboBearMixin):
         elif self.stage == "upgrades":
             self.cogs, self.credit = self.cogs - 7, False
 
-    def _rbcConfirm(self):
+    def _rbcConfirm(self, about):
         return True
+
+    def _rbcSnapshot(self):
+        return "snapshot.png"
 
     def gather(self, field, overrides, stopWhen=None):
         self.gathered.append(field)
@@ -334,3 +337,49 @@ def test_finds_the_windows_by_their_green_titles(monkeypatch):
     assert macro.readRoundPanel().origin == (1705, 471, 1)
     screen[:] = 40
     assert macro.readChallengeWindow() is None and macro.readRoundPanel() is None
+
+
+def test_a_yes_is_only_clicked_for_the_expected_question():
+    macro, clicked = rbc.RoboBearMixin(), []
+    macro._rbcClick = lambda x, y: clicked.append((x, y))
+    macro._rbcMiddle = lambda: [Line("Hand in your stickers?", 1, 1), Line("Yes", 2, 2)]
+    assert not macro._rbcConfirm(rbc.START_QUESTION) and clicked == []
+    macro._rbcMiddle = lambda: [Line("Use a Robo Pass?", 1, 1), Line("Yes", 2, 2)]
+    assert macro._rbcConfirm(rbc.START_QUESTION) and clicked == [(2, 2)]
+
+
+def test_an_unexpected_screen_waits_before_using_another_pass(monkeypatch):
+    game = Game(monkeypatch, ignoredClicks=10**9, rbc_runs=3)
+    game.passes, game.timings["robo_bear_challenge"] = 3, 0
+    game.roboBearChallenge()
+    assert game.passes == 2 and game.timings["robo_bear_challenge"] > 0
+
+
+def shop(monkeypatch, lines, cogsAfter):
+    game = Game(monkeypatch)
+    game.stage, game.cogs, game.clicks = "finished", 120, []
+    game.runPath = lambda name: None
+    game.isBesideE = lambda words: True
+    game.keyboard = MagicMock()
+    game._rbcMiddle = lambda: lines
+
+    def click(x, y, origin=None):
+        game.clicks.append((x, y))
+        game.cogs = cogsAfter(game.cogs)
+
+    game._rbcClick = click
+    record = rules.RunRecord()
+    game._buyDrives(record, SimpleNamespace(drive="red"))
+    return game, record
+
+
+def test_only_a_clear_drive_offer_is_bought(monkeypatch):
+    offer = [Line("Red Drive", 1, 1), Line("50 Cogs", 1, 2), Line("Purchase", 3, 3)]
+    game, record = shop(monkeypatch, offer, lambda cogs: cogs - 50)
+    assert record.drives_bought == 2 and len(game.clicks) == 2
+    # One click is all it risks when the Cogs don't go down
+    game, record = shop(monkeypatch, offer, lambda cogs: cogs)
+    assert record.drives_bought == 0 and len(game.clicks) == 1
+    for lines in (offer + [Line("Buy", 4, 4)], offer + [Line("Robux", 4, 4)], [Line("Buy", 3, 3)]):
+        game, record = shop(monkeypatch, lines, lambda cogs: cogs - 50)
+        assert game.clicks == []

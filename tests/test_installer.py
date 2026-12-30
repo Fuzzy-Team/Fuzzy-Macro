@@ -151,3 +151,31 @@ def test_bot_process_reports_a_discord_library_it_cannot_import(monkeypatch, cap
     monkeypatch.setitem(sys.modules, "discord", None)  # importing it raises ModuleNotFoundError
     startDiscordBot()
     assert "Discord bot could not start" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_the_certificate_link_leaves_homebrews_file_alone(tmp_path, monkeypatch, shared):
+    """Homebrew's cert.pem is used by its other programs; the installer pointed it into the macro's folder."""
+    import ssl
+    from types import SimpleNamespace
+
+    import certifi
+
+    python = tmp_path / "opt" / "python@3.12"
+    folder = tmp_path / "etc" / "openssl@3" if shared else python / "etc" / "openssl"
+    folder.mkdir(parents=True)
+    original = tmp_path / "original.pem"
+    original.write_text("original")
+    link = folder / "cert.pem"
+    link.symlink_to(original)
+    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: SimpleNamespace(openssl_cafile=str(link)))
+    monkeypatch.setattr(sys, "base_prefix", str(python))
+    monkeypatch.setattr(subprocess, "check_call", lambda _command: None)
+    monkeypatch.chdir(tmp_path)
+
+    script = _between(INSTALLER.read_text(encoding="utf-8"), "import os\nimport os.path\nimport ssl", "\nEOF")
+    monkeypatch.setattr("os.chmod", lambda *_args: None)
+    exec(script, {"__name__": "__main__"})
+
+    assert link.resolve() == (original if shared else Path(certifi.where())).resolve()
+    assert original.read_text() == "original"

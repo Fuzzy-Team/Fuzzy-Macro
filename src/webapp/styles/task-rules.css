@@ -1,4 +1,4 @@
-/* Config > Task Rules */
+/* Config > Task Rules & Beesmas */
 
 .task-rules ul {
   list-style: none;
@@ -9,12 +9,6 @@
 .task-rules select,
 .task-rules input {
   min-width: 0;
-  padding: 0.45rem 0.6rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--textbox-bg);
-  color: var(--text-main);
-  font: inherit;
   font-size: 0.85rem;
 }
 

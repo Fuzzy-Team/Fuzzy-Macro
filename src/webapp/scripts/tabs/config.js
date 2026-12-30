@@ -5,21 +5,11 @@ Config Tab
 */
 
 async function switchConfigTab(target) {
-  setActiveSubtab("activeConfigSubtab", target.id);
-  Array.from(document.getElementsByClassName("config-tab-item")).forEach(
-    (x) => {
-      x.classList.remove("active");
-      document.getElementById(x.id.split("-")[1]).style.display = "none";
-    }
-  );
-  target.classList.add("active");
-  const showElement = document.getElementById(target.id.split("-")[1]);
-  showElement.style.display = "block";
-  showElement.scrollTo(0, 0);
-  if (target.id === "setting-taskrules") await loadTaskRules();
-  if (target.id === "setting-profiles" && typeof loadProfiles === "function") {
-    await loadProfiles();
-  }
+  openSplitPage("config", target);
+  // the list can be longer than a short window
+  target.scrollIntoView({ block: "nearest" });
+  if (target.id === "config-rules") await loadTaskRules();
+  if (target.id === "config-profiles") await loadProfiles();
 }
 
 async function loadConfig() {
@@ -37,12 +27,8 @@ async function loadConfig() {
   await loadModelStatus();
   resumeModelDownload();
 
-  // Restore active subtab
-  // a remembered sub-tab that no longer exists (the old Stream or Task Priorities tab) opens the first one
-  switchConfigTab(
-    document.getElementById(getActiveSubtab("activeConfigSubtab", "setting-bss")) ||
-      document.getElementById("setting-bss")
-  );
+  // Restore the open page. A remembered one that no longer exists (from the old Config tabs) opens the first
+  switchConfigTab(document.getElementById(getActiveSubtab("activeConfigSubtab", "config-hive")));
 }
 
 async function savePatternSelectorSetting(ele) {
@@ -57,45 +43,13 @@ async function saveTopNav(ele) {
   location.href = location.pathname + (ele.checked ? "?nav=top" : "");
 }
 
-//Sprinkler and item slots: Config > Bee Swarm with the sidebar, Boost > Hotbar with the top bar
+//Sprinkler and item slots: Config > Hive & Travel with the sidebar, Boost > Item Slots with the top bar
 function hotbarItemSettings() {
   return [
-    {
-      id: "sprinkler_type",
-      title: "Sprinkler Type",
-      desc: "The type of sprinkler that you use",
-      type: { name: "dropdown", data: ["Basic", "Silver", "Golden", "Diamond", "Saturator"], triggerFunction: saveGeneralTriggerFunction },
-    },
-    {
-      id: "spread_sprinklers",
-      title: "Spread Out Sprinklers",
-      desc: "Place Silver, Golden and Diamond sprinklers across the field when gathering. When off, they are all placed in one spot",
-      type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
-    },
-    {
-      id: "sprinkler_spacing",
-      title: "Sprinkler Spacing (studs)",
-      desc: "With Spread Out Sprinklers on: studs between Silver, Golden and Diamond sprinklers, placed around the start location. Set to 0 to spread them across the whole field",
-      type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveGeneralTriggerFunction },
-    },
-    {
-      id: "sprinkler_slot",
-      title: "Sprinkler Slot",
-      desc: "The hotbar slot of the sprinkler",
-      type: { name: "dropdown", data: [1, 2, 3, 4, 5, 6], triggerFunction: saveGeneralTriggerFunction },
-    },
-    {
-      id: "goo_slot",
-      title: "Gumdrop Slot",
-      desc: "The hotbar slot of your gumdrops, used for goo in fields, goo quests, and the glue dispenser",
-      type: { name: "dropdown", data: [1, 2, 3, 4, 5, 6, 7], triggerFunction: saveGeneralTriggerFunction },
-    },
-    {
-      id: "glitter_slot",
-      title: "Glitter Slot",
-      desc: "The hotbar slot of your Glitter, used by field booster extending. Set to 0 to find Glitter in the inventory. Auto Field Boost and alts have their own Glitter slots.",
-      type: { name: "dropdown", data: [0, 1, 2, 3, 4, 5, 6, 7], triggerFunction: saveGeneralTriggerFunction },
-    },
+    settingDropdown("sprinkler_type", "Sprinkler Type", "The type of sprinkler that you use", ["Basic", "Silver", "Golden", "Diamond", "Saturator"], saveGeneralTriggerFunction),
+    settingSlot("sprinkler_slot", "Sprinkler Slot", "Hotbar slot of your sprinkler. Gathering places it, so the hotbar timers never press this slot", "", saveGeneralTriggerFunction),
+    settingSlot("goo_slot", "Gumdrop Slot", "Hotbar slot of your gumdrops, used for goo in fields, goo quests and the glue dispenser", "", saveGeneralTriggerFunction),
+    settingSlot("glitter_slot", "Glitter Slot", "Hotbar slot of your Glitter, used by field booster extending, Auto Field Boost and Alt Sync. \"Find it for me\" looks on the hotbar, then in the inventory", "Find it for me", saveGeneralTriggerFunction),
   ];
 }
 
@@ -119,10 +73,6 @@ const MODEL_PRESENTATION = {
 };
 const MODEL_GROUP_ORDER = ["Standard", "Small", "Mini", "Vicious Bee"];
 
-function getModelPresentation(model) {
-  return MODEL_PRESENTATION[model.name] || { group: "Other", label: "AI Model" };
-}
-
 function setModelDownloadStatus(message, isError = false) {
   const status = document.getElementById("model-download-status");
   if (!status) return;
@@ -145,7 +95,6 @@ function setModelDownloadButtonsDisabled(disabled) {
 
 async function loadModelStatus() {
   const list = document.getElementById("model-download-list");
-  if (!list || !window.eel || typeof eel.getModelStatus !== "function") return;
 
   try {
     const result = await eel.getModelStatus()();
@@ -161,7 +110,7 @@ async function loadModelStatus() {
     setModelDownloadSummary(missingCount ? `${missingCount} missing` : "All installed");
     list.replaceChildren();
     const modelsByGroup = models.reduce((groups, model) => {
-      const presentation = getModelPresentation(model);
+      const presentation = MODEL_PRESENTATION[model.name] || { group: "Other", label: "AI Model" };
       groups[presentation.group] ||= [];
       groups[presentation.group].push({ ...model, presentation });
       return groups;
@@ -194,7 +143,7 @@ async function loadModelStatus() {
 
         if (!model.installed) {
           const button = document.createElement("button");
-          button.className = "purple-button download-model-button";
+          button.className = "bar-button download-model-button";
           button.type = "button";
           button.textContent = "Download";
           button.addEventListener("click", () => downloadMissingModels([model.name]));
@@ -217,7 +166,6 @@ async function loadModelStatus() {
 let modelDownloadInFlight = false;
 
 async function waitForModelDownload() {
-  if (!window.eel || typeof eel.getModelDownloadStatus !== "function") return null;
   while (true) {
     let status = null;
     try {
@@ -249,7 +197,6 @@ async function applyModelDownloadResult(result) {
 }
 
 async function downloadMissingModels(modelNames = null) {
-  if (!window.eel || typeof eel.downloadMissingModels !== "function") return;
   if (modelDownloadInFlight) return;
   modelDownloadInFlight = true;
   setModelDownloadButtonsDisabled(true);
@@ -275,7 +222,6 @@ async function downloadMissingModels(modelNames = null) {
 }
 
 async function resumeModelDownload() {
-  if (!window.eel || typeof eel.getModelDownloadStatus !== "function") return;
   if (modelDownloadInFlight) return;
 
   modelDownloadInFlight = true;
@@ -483,7 +429,7 @@ function renderProfileListRows() {
     if (!isActive) {
       const switchBtn = document.createElement("button");
       switchBtn.type = "button";
-      switchBtn.className = "import-export-button profile-row-switch";
+      switchBtn.className = "bar-button profile-row-switch";
       switchBtn.textContent = "Switch";
       switchBtn.setAttribute("aria-label", `Switch to ${profile}`);
       switchBtn.addEventListener("click", () => switchToProfile(profile));
@@ -550,7 +496,7 @@ document.addEventListener("keydown", (e) => {
   if (e.defaultPrevented || !["Tab", "Escape", "Enter", " "].includes(e.key)) return;
   if (e.key !== "Tab" && (e.isComposing || e.keyCode === 229)) return;
   const modal = activeProfileModal;
-  const scope = modal || document.getElementById("profiles");
+  const scope = modal || document.getElementById("config-profiles-tab");
   const fallback = e.target === document || e.target === document.body || e.target === document.documentElement;
   if (!fallback && !scope?.contains(e.target)) return;
   if (focusCoveringUpdate()) {
@@ -584,7 +530,7 @@ function handleProfileNameKeydown(e, submit) {
 
 function setupProfileControls() {
   // Native Shift+Tab from the update can land back on a covered row or dialog button.
-  document.getElementById("profiles")?.addEventListener("focusin", focusCoveringUpdate);
+  document.getElementById("config-profiles-tab")?.addEventListener("focusin", focusCoveringUpdate);
   ["duplicate-profile-modal", "import-profile-modal", "delete-profile-modal"].forEach((id) =>
     trapProfileModalFocus(document.getElementById(id))
   );
@@ -695,6 +641,7 @@ async function loadProfileList() {
 
 async function switchToProfile(profileName) {
   try {
+    await finishSettingSaves();
     const [success, message] = await eel.switchProfile(profileName)();
     if (success) {
       showProfileStatus("profile-status-banner", message, "success");
@@ -724,6 +671,7 @@ async function refreshAllSettings(profile) {
     // Update all input elements with new settings
     loadInputs(settings);
     updateDiscordUniversalRouteText();
+    if (typeof refreshToolStopHotkey === "function") await refreshToolStopHotkey();
 
     // Reload gather tab (field settings)
     const currentGatherTab = document.querySelector(".gather-tab-item.active");
@@ -817,14 +765,15 @@ async function updateDiscordCommandStyleText() {
   const desc = form.querySelector("p");
   if (!desc) return;
   const example = prefix ? "<code>fuzz!status</code>" : "<code>/status</code>";
-  let html = `Bot commands are currently typed as <strong>${prefix ? "fuzz!" : "/"}</strong>, for example ${example}.`;
-  if (legacy) {
-    html += " This macOS version only supports <code>fuzz!</code> commands.";
-  }
+  const lines = [`Bot commands are currently typed as <strong>${prefix ? "fuzz!" : "/"}</strong>, for example ${example}`];
+  if (legacy) lines.push("This macOS version only supports <code>fuzz!</code> commands");
   if (prefix) {
-    html += " Enable Message Content access in the Discord Developer Portal so the bot can read them. If it is unavailable, mention the bot instead, for example <code>@Bot status</code>.";
+    lines.push(
+      "Enable Message Content access in the Discord Developer Portal so the bot can read them",
+      "If it is unavailable, mention the bot instead, for example <code>@Bot status</code>",
+    );
   }
-  desc.innerHTML = html;
+  desc.innerHTML = lines.join(". ");
 }
 
 async function createNewProfile() {
@@ -936,16 +885,8 @@ function openDuplicateModal(sourceName) {
 function hideDuplicateModal(restoreFocus = true) {
   if (profileModalSubmitting && restoreFocus) return;
   const modal = document.getElementById("duplicate-profile-modal");
-  const input = document.getElementById("duplicate-new-name");
-  const hint = document.getElementById("duplicate-name-hint");
   if (modal) modal.style.display = "none";
   clearProfileModalInert(modal);
-  if (input) {
-    input.value = "";
-    input.classList.remove("is-invalid");
-  }
-  if (hint) hint.textContent = "";
-  clearProfileModalError("duplicate-modal-error");
   pendingDuplicateSource = "";
   if (restoreFocus && profileLastFocus?.isConnected) {
     profileLastFocus.focus?.();
@@ -983,11 +924,6 @@ async function confirmDuplicateProfile() {
 }
 
 async function exportProfile(profileName) {
-  if (!profileName) {
-    showProfileStatus("profile-status-banner", "Choose a profile to export.", "error");
-    return;
-  }
-
   try {
     const result = await eel.exportProfile(profileName)();
     const [success, contentOrMessage, filename] = result;
@@ -1019,7 +955,6 @@ function showImportModal(fileName) {
     const fileInput = document.getElementById("import-profile-file");
     if (fileInput) {
       fileInput.value = "";
-      delete fileInput.dataset.selectedFile;
     }
     return;
   }
@@ -1049,21 +984,13 @@ function showImportModal(fileName) {
 function hideImportModal(restoreFocus = true) {
   if (profileModalSubmitting && restoreFocus) return;
   const modal = document.getElementById("import-profile-modal");
-  const profileNameInput = document.getElementById("modal-profile-name");
   const fileInput = document.getElementById("import-profile-file");
-  const hint = document.getElementById("import-name-hint");
 
   if (modal) modal.style.display = "none";
   clearProfileModalInert(modal);
-  if (profileNameInput) {
-    profileNameInput.classList.remove("is-invalid");
-  }
-  if (hint) hint.textContent = "";
-  clearProfileModalError("import-modal-error");
 
   if (fileInput) {
     fileInput.value = "";
-    delete fileInput.dataset.selectedFile;
   }
 
   if (restoreFocus && profileLastFocus?.isConnected) {
@@ -1104,7 +1031,8 @@ async function confirmImportProfile() {
     if (success) {
       hideImportModal(false);
       // a Natro import lists what the player still has to set up, so it stays until the next message
-      showProfileStatus("profile-status-banner", message, "success", fromNatro);
+      const stay = fromNatro || message.includes("Left out invalid settings");
+      showProfileStatus("profile-status-banner", message, "success", stay);
       await loadProfileList();
       document.getElementById("new-profile-name")?.focus?.();
     } else {
@@ -1120,19 +1048,14 @@ async function confirmImportProfile() {
 // loadProfiles() runs on every visit to the Profiles subtab, so bind only once.
 function setupFileInputListener() {
   const importFileInput = document.getElementById("import-profile-file");
-  if (importFileInput && importFileInput.dataset.changeBound !== "true") {
+  if (importFileInput.dataset.changeBound !== "true") {
     importFileInput.dataset.changeBound = "true";
     importFileInput.addEventListener("change", function (e) {
       if (e.target.files && e.target.files.length > 0) {
         const fileName = e.target.files[0].name;
-        e.target.dataset.selectedFile = fileName;
         showImportModal(fileName);
-      } else {
-        delete e.target.dataset.selectedFile;
       }
     });
-  } else if (!importFileInput) {
-    console.error("Could not find import-profile-file element");
   }
 }
 
@@ -1163,7 +1086,6 @@ function showProfileStatus(elementId, message, type, stay = false) {
 // Trigger beta update from commit hash
 async function triggerBetaUpdate() {
   const el = document.getElementById("beta_commit_hash");
-  if (!el) return alert("Beta commit input not found.");
   const hash = el.value.trim();
   const isLatest = hash.toLowerCase() === "latest";
   if (!isLatest && !/^[0-9a-fA-F]{7}$/.test(hash)) {

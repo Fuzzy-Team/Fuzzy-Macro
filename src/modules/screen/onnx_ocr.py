@@ -65,15 +65,13 @@ def load():
     return _sessions
 
 
-def _run(session, x, input_name=None):
-    if input_name is None:
-        input_name = session.get_inputs()[0].name
+def _run(session, x, input_name):
     return session.run(None, {input_name: x})[0]
 
 
 def _toColorAndGrey(image):
-    """The colour image the detector reads and the grey image the recognizer reads. A 3-channel
-    image is used as given; a 4-channel one is taken as RGBA."""
+    """Keep the detector's channel order; use the input format for recognizer grayscale."""
+    pillowRGB = isinstance(image, Image.Image) and image.mode == "RGB"
     image = np.asarray(image)
     if image.ndim == 2:
         return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR), image
@@ -82,7 +80,8 @@ def _toColorAndGrey(image):
         return cv2.cvtColor(grey, cv2.COLOR_GRAY2BGR), grey
     if image.shape[2] == 4:
         image = cv2.cvtColor(image[:, :, :3], cv2.COLOR_RGB2BGR)
-    return image, cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    greyCode = cv2.COLOR_RGB2GRAY if pillowRGB else cv2.COLOR_BGR2GRAY
+    return image, cv2.cvtColor(image, greyCode)
 
 
 # Detection
@@ -151,8 +150,6 @@ def _wordBoxes(textmap, linkmap):
         segmap = cv2.dilate(segmap, kernel)
 
         ys, xs = np.where(segmap != 0)
-        if xs.size == 0:
-            continue
         points = np.column_stack((xs + sx, ys + sy)).astype(np.float32)
         box = cv2.boxPoints(cv2.minAreaRect(points))
         # a nearly square box can come out as a diamond, so use the axis-aligned bounds instead
@@ -168,7 +165,7 @@ def _wordBoxes(textmap, linkmap):
 def _detect(image):
     x, ratio = _detectorInput(image)
     detector, _recognizer = load()
-    scores = _run(detector, x, _inputNames[0] if _inputNames else None)[0]
+    scores = _run(detector, x, _inputNames[0])[0]
     boxes = _wordBoxes(scores[:, :, 0], scores[:, :, 1])
     if not boxes:
         return []
@@ -295,7 +292,7 @@ def _recognize(crop, inputWidth, raiseContrast=False):
     x[0, 0, :, width:] = pixels[:, width - 1:width]
 
     _detector, recognizer = load()
-    logits = _run(recognizer, x, _inputNames[1] if _inputNames else None)[0]
+    logits = _run(recognizer, x, _inputNames[1])[0]
     probs = np.exp(logits - logits.max(axis=1, keepdims=True))
     probs /= probs.sum(axis=1, keepdims=True)
     probs /= probs.sum(axis=1, keepdims=True)  # normalised twice so confidences match earlier releases exactly
@@ -310,7 +307,7 @@ def _recognize(crop, inputWidth, raiseContrast=False):
 
 
 def readText(image):
-    """Read every line of text in an image (numpy array or PIL image, RGB or grey)."""
+    """Read a Pillow image (RGB/RGBA/grey), or a BGR, RGBA or grey array."""
     color, grey = _toColorAndGrey(image)
     horizontal, free = _groupLines(_detect(color))
     horizontal = [b for b in horizontal if max(b[1] - b[0], b[3] - b[2]) > MIN_SIZE]

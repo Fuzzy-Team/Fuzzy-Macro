@@ -96,7 +96,7 @@ def _placeHasteTile(
 
 def _toRgbaImage(strip):
     alpha = np.full((strip.shape[0], strip.shape[1], 1), 255, dtype=np.uint8)
-    return Image.fromarray(np.concatenate([strip, alpha], axis=2), mode="RGBA")
+    return Image.fromarray(np.concatenate([strip, alpha], axis=2))
 
 
 def _makePartialBodyIcon(comp, keepFraction=0.6):
@@ -279,19 +279,61 @@ def _makeHasteTimeline(monkeypatch, **screens):
 def test_windows_hold_keeps_coconut_haste_when_both_icons_are_missed(monkeypatch):
     read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], haste=[(38, 10)], neither=[])
     assert read(100.0, "both") == pytest.approx((28 + 10) * 2.0)
+    # Surge lasts 2s, so a brief miss still keeps the +10 even after the 0.3s stack hold ends.
     assert read(100.1, "neither") == pytest.approx((28 + 10) * 2.0)
-    assert read(100.35, "neither") == pytest.approx(28)
+    assert read(100.35, "neither") == pytest.approx(28 + 10)
+    assert read(101.9, "neither") == pytest.approx(28 + 10)
+    assert read(102.1, "neither") == pytest.approx(28)
 
-    # Coconut Haste that ended before the miss must not come back.
-    assert read(101.0, "both") == pytest.approx((28 + 10) * 2.0)
-    assert read(101.1, "haste") == pytest.approx(28 * 2.0)
-    assert read(101.2, "neither") == pytest.approx(28 * 2.0)
+    # A later surge starts a new 2s window; when only normal Haste remains the +10 still runs out.
+    assert read(103.0, "both") == pytest.approx((28 + 10) * 2.0)
+    assert read(103.1, "haste") == pytest.approx((28 + 10) * 2.0)
+    assert read(105.1, "haste") == pytest.approx(28 * 2.0)
+    assert read(105.2, "neither") == pytest.approx(28 * 2.0)
 
 
-def test_windows_hold_does_not_add_coconut_haste_when_one_icon_is_left(monkeypatch):
+def test_windows_coconut_haste_surge_lasts_two_seconds_with_one_icon_left(monkeypatch):
     read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], coconut=[(114, 1)], neither=[])
     assert read(100.0, "both") == pytest.approx((28 + 10) * 2.0)
-    assert read(100.1, "coconut") == pytest.approx(28 * 2.0)
-    # A miss right after the one-icon reading keeps that reading; Coconut Haste must not come back.
-    assert read(100.2, "neither") == pytest.approx(28 * 2.0)
-    assert read(100.35, "coconut") == pytest.approx(28 * 1.1)
+    # One icon left is normal Haste after the surge icon drops; keep +10 until the 2s surge ends.
+    assert read(100.1, "coconut") == pytest.approx((28 + 10) * 2.0)
+    assert read(100.2, "neither") == pytest.approx((28 + 10) * 2.0)
+    assert read(101.9, "coconut") == pytest.approx((28 + 10) * 1.1)
+    assert read(102.1, "coconut") == pytest.approx(28 * 1.1)
+
+
+def test_coconut_surge_repeated_reads_and_brief_misses_do_not_extend_deadline(monkeypatch):
+    read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], haste=[(38, 10)])
+    assert read(100.0, "both") == pytest.approx(38 * 2.0)
+    assert read(100.5, "both") == pytest.approx(38 * 2.0)
+    assert read(100.6, "haste") == pytest.approx(38 * 2.0)
+    assert read(101.8, "both") == pytest.approx(38 * 2.0)
+    assert read(102.0, "haste") == pytest.approx(28 * 2.0)
+    assert read(103.0, "both") == pytest.approx(38 * 2.0)
+    assert read(105.0, "haste") == pytest.approx(28 * 2.0)
+
+
+def test_continuous_surge_icon_does_not_start_an_extra_hold_at_expiry(monkeypatch):
+    read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], haste=[(38, 10)])
+    assert read(100.0, "both") == pytest.approx(38 * 2.0)
+    assert read(102.0, "both") == pytest.approx(38 * 2.0)
+    assert read(102.1, "haste") == pytest.approx(28 * 2.0)
+
+
+def test_surge_after_a_break_in_readings_gets_its_own_hold(monkeypatch):
+    read = _makeHasteTimeline(monkeypatch, both=[(38, 10), (114, 1)], haste=[(38, 10)])
+    assert read(100.0, "both") == pytest.approx(38 * 2.0)
+    # Speed isn't read while standing still, so the end of the first surge was never seen.
+    assert read(160.0, "both") == pytest.approx(38 * 2.0)
+    assert read(160.1, "haste") == pytest.approx(38 * 2.0)
+    assert read(162.1, "haste") == pytest.approx(28 * 2.0)
+
+
+@pytest.mark.parametrize("offSlotX", [96, 97, 209])
+def test_an_off_slot_runner_is_not_a_second_haste_icon(monkeypatch, offSlotX):
+    comp = _makeWindowsComp(monkeypatch)
+    strip = _makeStrip(width=300)
+    _placeHasteTile(strip, 38, count=10, dim=0.9)  # the real one scores no higher than the other
+    _placeHasteTile(strip, offSlotX)
+
+    assert comp.findHasteIcons(_toRgbaImage(strip)) == [38]

@@ -1,4 +1,5 @@
 import ast
+import contextlib
 import math
 import threading
 import time
@@ -63,6 +64,7 @@ class _FakeKeyboard:
         self.walked.append((tuple(self.held), tiles))
         if self.clock is not None and self.speed_tps > 0:
             self.clock.advance(tiles / self.speed_tps)
+        return True
 
 
 SLOW_READ = 0.25
@@ -88,14 +90,21 @@ def _walk_loop_keyboard(clock, speed_at, run_state, *, tick=0.01, oversleep=0.0,
     path = Path(agc.__file__).parents[1] / "controls" / "keyboard.py"
     module = ast.parse(path.read_text()).body
     cls = next(n for n in module if isinstance(n, ast.ClassDef) and n.name == "keyboard")
-    methods = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in ("tileWait", "_walkDistance")]
-    pause = [n for n in module if isinstance(n, ast.FunctionDef) and n.name == "_pausePoint"]
+    # a pause lets go of the held keys and a walk ends on keys the display held back, so the module's own records are used
+    names = ("_pausePoint", "_refused", "_dropKeys", "_lifted", "_ownHolds", "_sendDown", "_noteKeyChange", "_Hold", "_Withheld")
+    helpers = [n for n in module if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
+    settle = [n for n in module if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) in ("REFUSED_SETTLE_SECONDS", "MOVE_KEYS")]
     ns = dict(time=SimpleNamespace(perf_counter=clock, sleep=lambda s: clock.advance(max(s, 1e-6) + oversleep)),
               WALK_TICK=tick, check_run_state=run_state, wait_while_paused=wait_while_paused, is_stopped=is_stopped,
-              keys=keys, _held=keys.held, virtual_display=SimpleNamespace(active=lambda: False))
-    exec(compile(ast.Module(body=pause + methods, type_ignores=[]), str(path), "exec"), ns)
-    for method in methods:
-        setattr(keys, method.name, ns[method.name].__get__(keys))
+              begin_walk_step=lambda _amount: None, raise_if_walk_blocked=lambda: None, walk_on_hold=contextlib.nullcontext,
+              is_paused=lambda: False, threading=threading, sys=SimpleNamespace(platform="test"),
+              sleepModule=SimpleNamespace(walkCheck=None), _shiftPresses=0, _held=[], _heldLock=threading.RLock(),
+              keys=SimpleNamespace(keyDown=keys.keyDown, keyUp=keys.keyUp), virtual_display=SimpleNamespace(
+                  active=lambda: False, stalled=lambda: False, input_allowed=lambda kind: True))
+    exec(compile(ast.Module(body=module[:1] + helpers + settle + [cls], type_ignores=[]), str(path), "exec"), ns)
+    ns["_withheld"] = ns["_Withheld"]()
+    for name in ("tileWait", "_walkDistance", "keyDown", "keyUp"):
+        setattr(keys, name, vars(ns["keyboard"])[name].__get__(keys))
     keys.currentSpeed = current_speed
     return keys
 
@@ -106,8 +115,6 @@ def _make_sprinkler_runtime(
     *,
     current_x=0.0,
     current_y=0.0,
-    field_dimensions=BLUE_FLOWER_DIMS,
-    field_center=(0.0, 0.0),
     sprinkler_spots=None,
     pose_tracking=True,
 ):
@@ -124,8 +131,8 @@ def _make_sprinkler_runtime(
         "homography": None,
         "current_x": float(current_x),
         "current_y": float(current_y),
-        "field_dimensions": field_dimensions,
-        "field_center": field_center,
+        "field_dimensions": BLUE_FLOWER_DIMS,
+        "field_center": (0.0, 0.0),
         "sprinkler_spots": list(sprinkler_spots) if sprinkler_spots is not None else [(0.0, 0.0)],
         "movement_count": 0,
         "scan_lock": threading.Lock(),
@@ -140,18 +147,18 @@ def _det(tx, ty, *, class_id=0, confidence=0.95):
     return ((tx, ty, tx, ty), class_id, confidence)
 
 
-def _find(runtime, *, frame_time=None, max_distance=12.0, confidence_threshold=0.6, target_label=None):
+def _find(runtime, *, frame_time=None, target_label=None):
     return agc.find_sprinkler(
         runtime,
         frame=object(),
-        confidence_threshold=confidence_threshold,
-        max_distance=max_distance,
+        confidence_threshold=0.6,
+        max_distance=12.0,
         target_label=target_label,
         frame_time=frame_time,
     )
 
 
-def _load_fuzzy_pattern(monkeypatch, *, pattern_overrides=None):
+def _load_fuzzy_pattern(monkeypatch):
     """Execute fuzzy_ai_gather.py with runtime startup stubbed so helpers can be tested."""
     monkeypatch.setattr(agc, "start_runtime", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(agc, "start_scanners", lambda *_args, **_kwargs: None)
@@ -177,8 +184,6 @@ def _load_fuzzy_pattern(monkeypatch, *, pattern_overrides=None):
         "pattern_field_dimensions": BLUE_FLOWER_DIMS,
         "pattern_field_center": (0.0, 0.0),
     }
-    if pattern_overrides:
-        ns.update(pattern_overrides)
     code = compile(PATTERN_PATH.read_text(encoding="utf-8"), str(PATTERN_PATH), "exec")
     exec(code, ns)
     return ns, fake_self
@@ -211,8 +216,8 @@ def test_sprinkler_outside_field_is_never_used(monkeypatch, player_x, tx):
         assert _find(runtime, frame_time=200.0 + step * 0.75) is None
 
 
-def _sightings(runtime, count, start=200.0, step=0.75):
-    return [_find(runtime, frame_time=start + index * step) for index in range(count)]
+def _sightings(runtime, count, start=200.0):
+    return [_find(runtime, frame_time=start + index * 0.75) for index in range(count)]
 
 
 @pytest.mark.parametrize("player_x,tx", [(-6.5, 0.0), (5.0, 1.0)])
@@ -263,9 +268,6 @@ def test_two_outside_sprinklers_with_one_placed_are_not_trusted(monkeypatch):
 
 def test_simulated_gather_recovers_a_position_six_tiles_off(monkeypatch):
     clock = _Clock()
-    monkeypatch.setattr(time, "time", clock)
-    monkeypatch.setattr(time, "monotonic", clock)
-    monkeypatch.setattr(time, "sleep", clock.advance)
     true = [0.0, 0.0]
     moves = {"w": (0, 1), "s": (0, -1), "d": (1, 0), "a": (-1, 0)}
 
@@ -274,7 +276,7 @@ def test_simulated_gather_recovers_a_position_six_tiles_off(monkeypatch):
             x, y = (sum(moves[key][axis] for key in self.held) for axis in (0, 1))
             true[0] += x / math.hypot(x, y) * tiles
             true[1] += y / math.hypot(x, y) * tiles
-            super().tileWait(tiles, on_progress)
+            return super().tileWait(tiles, on_progress)
 
     ns, owner = _load_fuzzy_pattern(monkeypatch)
     monkeypatch.undo()  # drop the loader's stubs, keep the real anchor refresh
@@ -572,6 +574,7 @@ def test_correction_for_the_first_leg_can_arrive_during_the_second(monkeypatch):
             else:
                 seen.append(True)
                 clock.advance(tiles / 14.0)
+            return True
 
     assert agc.walk_tracked(runtime, Keyboard(clock=clock), 6.0, 2.0, "w", "s", "a", "d")
     # Seen at (2, 1) when the path said (1, 1): one tile of real drift.
@@ -602,6 +605,59 @@ def test_diagonal_plus_cardinal_two_segment_interpolation(monkeypatch):
     x2, y2 = agc.pose_at(runtime, mid_seg2)
     assert x2 == pytest.approx(3.0, abs=1e-6)
     assert y2 == pytest.approx(2.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("stop", ["running", "paused", None])
+@pytest.mark.parametrize("track_pose", [True, False])
+def test_tracked_two_leg_walk_respects_stop(monkeypatch, stop, track_pose):
+    clock = _Clock()
+    state = 1
+    presses = []
+    monkeypatch.setattr(agc.time, "monotonic", clock)
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: [], pose_tracking=track_pose)
+
+    def is_stopped():
+        return state == 0
+
+    def run_state():
+        nonlocal state
+        if stop and state == 1 and clock() - start >= 0.065:
+            state = 6 if stop == "paused" else 0
+        return state == 0, state == 6
+
+    def stop_while_paused():
+        nonlocal state
+        assert not kb.held
+        clock.advance(0.2)
+        state = 0
+        return True
+
+    monkeypatch.setattr(agc, "is_stopped", is_stopped)
+    kb = _walk_loop_keyboard(clock, lambda _: 28, run_state, is_stopped=is_stopped,
+                             wait_while_paused=stop_while_paused)
+    kb.currentSpeed()
+    start = clock()
+    key_down = kb.keyDown
+
+    def press(key, *args, **kwargs):
+        presses.append((state, key))
+        key_down(key, *args, **kwargs)
+
+    kb.keyDown = press
+    result = agc.walk_tracked(runtime, kb, 3.0, 2.0, *"wsad")
+    assert not kb.held and not runtime["movement_active"]
+    if stop:
+        assert presses == [(1, "w"), (1, "d")]
+        assert result is False
+        # Seven 10 ms ticks at 28 studs/s against the diagonal's distance budget.
+        component = 2 * (0.07 * 28) / (2 * math.sqrt(2) * 4 - 0.125)
+        assert (runtime["current_x"], runtime["current_y"]) == pytest.approx((component, component))
+        assert runtime["movement_count"] == 0
+    else:
+        assert presses == [(1, "w"), (1, "d"), (1, "d")]
+        assert result is True
+        assert (runtime["current_x"], runtime["current_y"]) == (3.0, 2.0)
+        assert runtime["movement_count"] == 1
 
 
 def test_walk_tracked_exception_cancels_uncommitted_walk(monkeypatch):
@@ -1079,3 +1135,169 @@ def test_apply_anchor_reads_the_pose_under_the_scan_lock(monkeypatch):
     )
     assert lock.entries == 1
     assert seen_held and all(seen_held)
+
+
+def _load_blooms_pattern(monkeypatch, keyboard=None, **settings):
+    monkeypatch.setattr(agc, "start_runtime", lambda *_args, **_kwargs: None)
+    ns = dict(self=SimpleNamespace(keyboard=keyboard or _FakeKeyboard()), size=1, sizeword="m", width=1,
+              tcfbkey="w", afcfbkey="s", tclrkey="a", afclrkey="d", pattern_ai_warmup_only=True,
+              pattern_field_drift_compensation=True, pattern_field_dimensions=[2500, 1000], **settings)
+    path = PATTERN_PATH.with_name("blooms_ai.py")
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)
+    return ns
+
+
+def test_every_gather_field_has_a_size_the_same_way_round():
+    from modules.macro.game_data import fieldFlowerSizes, startLocationDimensions
+
+    assert set(fieldFlowerSizes) == set(startLocationDimensions) - {"hive hub"}
+    for field, (length, width) in fieldFlowerSizes.items():
+        forward, right = startLocationDimensions[field]
+        assert (length - width) * (forward - right) >= 0, field
+
+
+@pytest.mark.parametrize("field_size,x,y,reached", [
+    ([36, 18], 8.0, 0.0, True),
+    ([36, 18], 0.0, 17.0, True),
+    ([36, 18], 11.0, 0.0, False),
+    (None, 3.0, 0.0, True),
+    (None, 8.0, 0.0, False),
+])
+def test_blooms_reaches_the_real_field_edges(monkeypatch, field_size, x, y, reached):
+    ns = _load_blooms_pattern(monkeypatch, pattern_field_size=field_size)
+    assert (ns["_leash_distance"](x, y) <= ns["_token_metrics"]()["hard_leash"]) == reached
+
+
+def _sweep_corners(ns, bloom):
+    runtime = dict(current_x=bloom[0], current_y=bloom[1], petal_orbit_center=bloom,
+                   petal_orbit_deadline=time.time() + 0.01)
+    corners = []
+
+    def walk(tx, ty):
+        runtime["current_x"] += tx
+        runtime["current_y"] += ty
+        corners.append((runtime["current_x"], runtime["current_y"]))
+        return True
+
+    ns.update(_execute_movement=walk, _finish_petal_orbit=lambda _runtime: None)
+    ns["_execute_petal_orbit"](runtime)
+    assert len(corners) >= 6
+    return corners
+
+
+@pytest.mark.parametrize("yaw", [0, 2, 4, -2])
+@pytest.mark.parametrize("along,across", [(19.0, 0.0), (-19.0, 0.0), (0.0, 6.0)])
+def test_blooms_petal_sweep_stays_on_a_long_field(monkeypatch, yaw, along, across):
+    from modules.macro.game_data import fieldFlowerSizes, turnedFieldSize
+
+    ns = _load_blooms_pattern(monkeypatch, pattern_field_size=turnedFieldSize(fieldFlowerSizes["blue flower"], yaw))
+    turned = yaw % 4 == 2
+    corners = _sweep_corners(ns, (along, across) if turned else (across, along))
+    # The field is 42 by 16.6 tiles, and the character can land 1.5 tiles off the start spot.
+    for x, y in corners:
+        long_side, short_side = (x, y) if turned else (y, x)
+        assert abs(long_side) + 1.5 <= 21.01 and abs(short_side) + 1.5 <= 8.31
+
+
+def test_a_diagonal_camera_leaves_the_field_size_unknown():
+    from modules.macro.game_data import turnedFieldSize
+
+    assert turnedFieldSize([43, 17], 1) is turnedFieldSize([43, 17], -3) is turnedFieldSize(None, 2) is None
+
+
+def _bloom(ns, runtime, x, y, **extra):
+    here = (runtime["current_x"], runtime["current_y"])
+    return dict(name=ns["BLOOM_LABEL"], tx=x - here[0], ty=y - here[1], future_x=x, future_y=y,
+                seen_at=time.time(), confidence=0.9, score=1.0, pose=here, **extra)
+
+
+@pytest.mark.parametrize("bloom_y,started", [(18.0, False), (8.0, True)])
+def test_blooms_only_works_a_lost_bloom_it_got_close_to(monkeypatch, bloom_y, started):
+    ns = _load_blooms_pattern(monkeypatch, pattern_field_size=[43, 17])
+    runtime = ns["_runtime_state"]()
+    runtime.update(current_x=0.0, current_y=6.0, movement_requires_fresh_scan=False, bloom_mode="patrol",
+                   latest_target=None, ready=True, runtime_version=ns["RUNTIME_VERSION"],
+                   bloom_model_selection=ns["BLOOM_MODEL_SELECTION"])
+    target = _bloom(ns, runtime, 0.0, bloom_y, last_seen=time.time() - 5, locked_at=time.time() - 5)
+    agc.set_locked_target(runtime, target)
+    for name in ("start_scanners", "refresh_sprinkler_anchor"):
+        monkeypatch.setattr(agc, name, lambda *_args, **_kwargs: None)
+    path = PATTERN_PATH.with_name("blooms_ai.py")
+    ns["pattern_ai_warmup_only"] = False
+    ns["self"].readBlueText = lambda: ""
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)
+    ns["_stop_petal_feed"](runtime)
+    assert not runtime.get("error")
+    assert agc.locked_target(runtime) is None
+    assert (runtime["bloom_mode"] == "work") == started
+
+
+def test_blooms_keeps_its_bloom_when_the_position_is_corrected(monkeypatch):
+    ns = _load_blooms_pattern(monkeypatch)
+    runtime = dict(current_x=1.0, current_y=1.0, latest_bloom_candidates=[])
+    ns["_start_bloom_work"](runtime, _bloom(ns, runtime, 1.0, 1.2))
+    runtime["current_y"] = 3.0  # a correction, not a walk
+    runtime["latest_bloom_candidates"] = [_bloom(ns, runtime, 1.0, 3.2)]
+    assert ns["_active_bloom_detection"](runtime)["future_y"] == pytest.approx(3.2)
+    # A second correction before the next scan moves both.
+    runtime["current_y"] = 1.0
+    assert ns["_active_bloom_detection"](runtime)["future_y"] == pytest.approx(1.2)
+    # So does one that lands just before the sweep.
+    runtime["current_x"] = 3.0
+    assert ns["_start_petal_orbit"](runtime)
+    assert runtime["petal_orbit_center"] == pytest.approx((3.0, 1.2))
+
+
+@pytest.mark.parametrize("keys", [["w"], ["w", "d"]])
+@pytest.mark.parametrize("speed,before,after,release", [(40.0, 0.01, 0.01, 0.01), (60.0, 0.0, 0.02, 0.02)])
+def test_blooms_walks_count_the_time_spent_sending_keys(monkeypatch, keys, speed, before, after, release):
+    """On macOS pressing a key also releases fn first. On Windows each event is followed by a pause."""
+    clock = _Clock(100.0)
+    down, held = {}, {}
+
+    class SlowKeys:
+        def currentSpeed(self):
+            return speed
+
+        def keyDown(self, key, pause=True):
+            clock.advance(before)
+            down[key] = clock()
+            clock.advance(after)
+
+        def keyUp(self, key, pause=True):
+            held[key] = clock() - down[key]
+            clock.advance(release)
+
+        def tileWait(self, tiles, until=None, *, on_progress=None):
+            clock.advance(tiles * 4 / speed)
+            return True
+
+    ns = _load_blooms_pattern(monkeypatch, SlowKeys())
+    monkeypatch.setattr(time, "perf_counter", clock)
+    walker = ns["walk_keys"]
+    agc.tile_multi_walk(walker, keys, 3.0)  # learns how long a key takes
+    held.clear()
+    agc.tile_multi_walk(walker, keys, 3.0)
+    assert set(held) == set(keys)
+    for key in keys:
+        assert held[key] * speed / 4 == pytest.approx(3.0, abs=0.11), key
+
+
+@pytest.mark.parametrize("walk", [agc.tile_multi_walk, agc.interruptible_tile_walk])
+def test_blooms_releases_every_key_when_the_first_release_fails(monkeypatch, walk):
+    class FlakyKeyboard(_FakeKeyboard):
+        walkLeft = 0
+        failed = False
+
+        def keyUp(self, key, *args, **kwargs):
+            if not self.failed:
+                self.failed = True
+                raise OSError("key event failed")
+            super().keyUp(key, *args, **kwargs)
+
+        def tileWait(self, tiles, until=None, *, on_progress=None):
+            return super().tileWait(tiles, on_progress)
+
+    keyboard = FlakyKeyboard()
+    walk(_load_blooms_pattern(monkeypatch, keyboard)["walk_keys"], ["w", "d"], 1.0)
+    assert keyboard.failed and keyboard.held == []

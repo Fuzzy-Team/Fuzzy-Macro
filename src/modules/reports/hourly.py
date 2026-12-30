@@ -6,9 +6,13 @@ import pickle
 import tempfile
 import threading
 import time
+from datetime import datetime
+from modules.logging import terminal
 from modules.misc import settingsManager
 from modules.reports import statistics
 from modules.misc.formatting import millify
+from modules.misc.planter_clock import heldSeconds
+from modules.macro.planter_plan import dueTimes
 from modules.misc.settingsManager import loadFields
 from modules.reports.buffs import (
     BuffDetector,
@@ -46,18 +50,27 @@ def loadReportPlanterData(setdat):
             plantersMode = 0
         if plantersMode == 1:
             planterData = settingsManager.loadUserText("manualplanters.txt")
-            return ast.literal_eval(planterData) if planterData else ""
+            if not planterData:
+                return ""
+            planterData = ast.literal_eval(planterData)
+            held = heldSeconds()
+            saved = planterData.get("harvestTimes", [])
+            due = dueTimes(setdat, [(name, t, False) for name, t in zip(planterData.get("planters", []), saved)])
+            planterData["harvestTimes"] = [t + held for t in due]
+            return planterData
         if plantersMode == 2:
             planters = settingsManager.loadUserJson("auto_planters.json")["planters"]
             if all(not p["planter"] for p in planters):
                 return ""
+            held = heldSeconds()
             return {
                 "planters": [p["planter"] for p in planters],
-                "harvestTimes": [p["harvest_time"] for p in planters],
+                "harvestTimes": [t + held for t in dueTimes(
+                    setdat, [(p["planter"], p["harvest_time"], p.get("bonus")) for p in planters])],
                 "fields": [p["field"] for p in planters],
             }
     except Exception as e:
-        print(f"Error loading planter data: {e}")
+        terminal.warn(f"Error loading planter data: {e}")
     return ""
 
 
@@ -99,10 +112,7 @@ class HourlyReport():
 
         # hourly snapshot buff detection config (template-based)
         # key → [position, transform, stackable]
-        self.hourBuffs = {k: ["top", True, True] for k in self.configuredHourlyBuffs if k not in ("tide_blessing", "mondo")}
-        self.hourBuffs.update({k: list(v) for k, v in SIDE_BUFF_DETECTORS.items()})
-        # keep only the buffs that are actually configured
-        self.hourBuffs = {k: v for k, v in self.hourBuffs.items() if k in self.configuredHourlyBuffs}
+        self.hourBuffs = sideBuffDetectors(self.configuredHourlyBuffs)
 
         self.uptimeBearBuffs = {
             "bearmorph1": ["top", True, False],
@@ -124,10 +134,17 @@ class HourlyReport():
         self._palette = THEMES.get(theme)
 
         # setup stats; loadHourlyReportData replaces these when saved stats exist
+        self._resetStats()
+        self.lastEmbedFields = None
+        self._saveLock = threading.RLock()
+        self._dirty = False
+        self._lastSave = 0.0
+
+    def _resetStats(self):
         self.hourlyReportStats = {**self._defaultSessionReportStats(), "start_time": 0, "start_honey": 0}
+        self.sampleRanges = {}
         self.sessionReportStats = self._defaultSessionReportStats()
-        self.vicLastSession = {}
-        self.vicCompletedTotals = {}
+        self.reportHour = 0  # start of the clock hour the hourly stats belong to
         self.uptimeBuffsValues = self._defaultHourlyUptimeBuffs()
         self.buffGatherIntervals = [0]*600
         self.sessionUptimeBuffsValues = self._defaultSessionUptimeBuffs()
@@ -137,11 +154,7 @@ class HourlyReport():
         self.latestBuffQuantity = []
         self.latestBuffKeys = []
         self.latestNectarQuantity = []
-        self.lastEmbedFields = None
         self.itemMonitorSnapshot = None
-        self._saveLock = threading.RLock()
-        self._dirty = False
-        self._lastSave = 0.0
 
     def _defaultSessionReportStats(self):
         return {
@@ -152,7 +165,6 @@ class HourlyReport():
             "vicious_bees": 0,
             "bosses": 0,
             "disconnects": 0,
-            **dict.fromkeys(("vic_servers", "vic_nights", "vic_sightings", "vic_defeats", "vic_stingers", "vic_deaths", "vic_returns"), 0),
             "gathering_time": 0,
             "converting_time": 0,
             "bug_run_time": 0,
@@ -203,15 +215,11 @@ class HourlyReport():
                 self.sessionUptimeBuffsValues[buffName] = []
             self.sessionUptimeBuffsValues[buffName].append(value)
 
-        if not hasattr(self, "buffGatherIntervals") or self.buffGatherIntervals is None:
-            self.buffGatherIntervals = [0] * 600
         if 0 <= index < len(self.buffGatherIntervals):
             self.buffGatherIntervals[index] = 1 if isGathering else 0
 
         if not recordSession:
             return
-        if not hasattr(self, "sessionBuffGatherIntervals") or self.sessionBuffGatherIntervals is None:
-            self.sessionBuffGatherIntervals = []
         self.sessionBuffGatherIntervals.append(1 if isGathering else 0)
 
         if len(self.sessionBuffGatherIntervals) > MAX_SESSION_UPTIME_SAMPLES:
@@ -221,15 +229,12 @@ class HourlyReport():
             self.sessionUptimeStride *= 2
 
     def generateEmbedFields(self, hourlyReportStats, sessionTime, sessionHoney, honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData, reportType="hourly", itemMonitorData=None):
-        """Build old-style Discord embed text fields for hybrid embed+image output."""
+        """Text sections for the report's Discord message. Discord puts three inline sections on a row, or stacks them on a phone."""
         def fmt(n):
             return millify(n, "compact")
         def fmtTime(s):
-            return self.hourlyReportDrawer.displayTime(s, ['h', 'm', 's']).replace(" ", "")
-        def pct(part, total):
-            return f"{round(part / total * 100, 1)}%" if total else "0%"
-        def planterEmoji(planterName):
-            return "🪴" if planterName else "🌱"
+            # a column is narrow, so seconds only show under an hour
+            return self.hourlyReportDrawer.displayTime(s, ['h', 'm'] if s >= 3600 else ['m', 's']).replace(" ", "")
         def fieldEmoji(fieldName):
             field_emojis = {
                 "sunflower": "🌻",
@@ -270,17 +275,17 @@ class HourlyReport():
         if reportType == "session":
             session_lines = [
                 f"🍯 Current: {fmt(currentHoney)}",
-                f"🍯 Honey Earned: {fmt(honeyThisHour)}",
-                f"🍯 Hourly Average: {fmt(avgHoney)}",
+                f"🍯 Earned: {fmt(honeyThisHour)}",
+                f"🍯 Per Hour{' (est.)' if sessionTime < 3600 else ''}: {fmt(avgHoney)}",
                 f"🕓 Duration: {fmtTime(sessionTime)}",
             ]
-            fields.append({"name": "Session", "value": "\n".join(session_lines), "inline": False})
+            fields.append({"name": "Session", "value": "\n".join(session_lines), "inline": True})
         else:
             honeyLines = [
-                f"🍯 Honey Earned: {fmt(honeyThisHour)}",
-                f"🍯 Hourly Average: {fmt(avgHoney)}",
+                f"🍯 Earned: {fmt(honeyThisHour)}",
+                f"🍯 Per Hour: {fmt(avgHoney)}",
             ]
-            fields.append({"name": "Hourly", "value": "\n".join(honeyLines), "inline": False})
+            fields.append({"name": "Hourly", "value": "\n".join(honeyLines), "inline": True})
 
             session_lines = [
                 f"🍯 Starting: {fmt(hourlyReportStats.get('start_honey', 0))}",
@@ -288,7 +293,7 @@ class HourlyReport():
                 f"🍯 Session: {fmt(sessionHoney)}",
                 f"🕓 Duration: {fmtTime(sessionTime)}",
             ]
-            fields.append({"name": "Session", "value": "\n".join(session_lines), "inline": False})
+            fields.append({"name": "Session", "value": "\n".join(session_lines), "inline": True})
 
         # Activity breakdown
         gath = hourlyReportStats.get("gathering_time", 0)
@@ -302,28 +307,15 @@ class HourlyReport():
         if bug > 0:
             activity_lines.append(f"🔴 Bug Run: {fmtTime(bug)}")
         activity_lines.append(f"🔵 Travelling: {fmtTime(misc)}")
-        fields.append({"name": "Activity", "value": "\n".join(activity_lines), "inline": False})
-
-        # Bugs / quests / vicious bees (compact inline)
-        stats_parts = []
-        if hourlyReportStats.get("bugs", 0):
-            stats_parts.append(f"🐛 Bugs: {hourlyReportStats['bugs']}")
-        if hourlyReportStats.get("quests_completed", 0):
-            stats_parts.append(f"📜 Quests: {hourlyReportStats['quests_completed']}")
-        if hourlyReportStats.get("vicious_bees", 0):
-            stats_parts.append(f"🐝 Vicious: {hourlyReportStats['vicious_bees']}")
-        if stats_parts:
-            fields.append({"name": "Stats", "value": "  •  ".join(stats_parts), "inline": False})
+        fields.append({"name": "Activity", "value": "\n".join(activity_lines), "inline": True})
 
         # Nectars (non-zero)
-        nectar_names = ["comforting", "motivating", "satisfying", "refreshing", "invigorating"]
-        nectar_order = [0, 2, 4, 3, 1]
         nectar_parts = []
-        for name, data_index in zip(nectar_names, nectar_order):
-            if data_index < len(nectarQuantity) and int(nectarQuantity[data_index] or 0) > 0:
-                nectar_parts.append(f"{nectarEmoji(name)} {name.title()}: {int(nectarQuantity[data_index])}%")
+        for name, level in zip(self.hourlyReportDrawer.nectarNames, self.hourlyReportDrawer._nectarLevels(nectarQuantity)):
+            if level > 0:
+                nectar_parts.append(f"{nectarEmoji(name)} {name.title()}: {level}%")
         if nectar_parts:
-            fields.append({"name": "Nectar", "value": "\n".join(nectar_parts), "inline": False})
+            fields.append({"name": "Nectar", "value": "\n".join(nectar_parts), "inline": True})
 
         # Planters
         if planterData:
@@ -335,14 +327,25 @@ class HourlyReport():
                 field = planterData.get("fields", [])[i] if i < len(planterData.get("fields", [])) else ""
                 harvest = planterData.get("harvestTimes", [])[i] if i < len(planterData.get("harvestTimes", [])) else 0
                 remaining = harvest - time.time()
-                timeStr = self.hourlyReportDrawer.displayTime(max(0, remaining), ['h', 'm']) if remaining > 0 else "Ready!"
-                planter_parts.append(f"{planterEmoji(pname)} {pname.title()}: {timeStr} {fieldEmoji(field)}")
+                timeStr = self.hourlyReportDrawer.displayTime(max(0, remaining), ['h', 'm']).replace(" ", "") if remaining > 0 else "Ready!"
+                planter_parts.append(f"{fieldEmoji(field) or '🪴'} {pname.title()}: {timeStr}")
             if planter_parts:
-                fields.append({"name": "Planters", "value": "\n".join(planter_parts), "inline": False})
+                fields.append({"name": "Planters", "value": "\n".join(planter_parts), "inline": True})
+
+        # Bugs / quests / vicious bees
+        stats_parts = []
+        if hourlyReportStats.get("bugs", 0):
+            stats_parts.append(f"🐛 Bugs: {hourlyReportStats['bugs']}")
+        if hourlyReportStats.get("quests_completed", 0):
+            stats_parts.append(f"📜 Quests: {hourlyReportStats['quests_completed']}")
+        if hourlyReportStats.get("vicious_bees", 0):
+            stats_parts.append(f"🐝 Vicious: {hourlyReportStats['vicious_bees']}")
+        if stats_parts:
+            fields.append({"name": "Stats", "value": "\n".join(stats_parts), "inline": True})
 
         return fields
 
-    def generateHourlyReport(self, setdat, itemMonitorData=None):
+    def generateHourlyReport(self, setdat, itemMonitorData=None, hourStart=None, endedAt=None):
         raw_hourly = setdat.get("hourly_report_hourly_buffs", "") if isinstance(setdat, dict) else ""
         hourly_buffs = normalizeHourlyBuffSelection(raw_hourly, self.configuredHourlyBuffs)
         self.configuredHourlyBuffs = hourly_buffs
@@ -372,19 +375,11 @@ class HourlyReport():
         # one point per minute; minutes with no gain count as 0 so the chart keeps its time axis
         honeyPerMin = FinalReport._buildHoneyPerSec(cumulativeHoney)
         
-        if len(set(cumulativeHoney)) <= 1:
-            onlyValidHourlyHoney = cumulativeHoney.copy()
-        else:
-            onlyValidHourlyHoney = [x for x in cumulativeHoney if x]
-        # a start honey of 0 means the first read failed, so there is no session total to report
+        onlyValidHourlyHoney = [x for x in cumulativeHoney if x] or cumulativeHoney.copy()
         startHoney = self.hourlyReportStats["start_honey"]
-        # honey spent in an earlier hour is only visible in the session's own readings
-        sessionReads = self.sessionReportStats.get("honey_per_min")
-        latestHoney = (FinalReport._normalizeCumulativeHoneySeries(sessionReads, baseline=startHoney)
-                       if sessionReads else onlyValidHourlyHoney)[-1]
-        sessionHoney = max(0, latestHoney - startHoney) if startHoney else 0
+        sessionHoney = self.sessionHoney(onlyValidHourlyHoney[-1])
         startTime = self.hourlyReportStats["start_time"]
-        sessionTime = time.time()-startTime if startTime else 0
+        sessionTime = (endedAt or time.time())-startTime if startTime else 0
         honeyThisHour = max(0, onlyValidHourlyHoney[-1] - onlyValidHourlyHoney[0])
 
         hourlyReportStats = copy.deepcopy(self.hourlyReportStats)
@@ -408,21 +403,21 @@ class HourlyReport():
         # parse configurable buff lists from settings (comma-separated strings)
         raw_uptime = setdat.get("hourly_report_uptime_buffs", "") if isinstance(setdat, dict) else ""
         uptime_buffs = normalizeUptimeBuffSelection(raw_uptime, self.configuredUptimeBuffs)
-        detectedBuffByKey = {
-            key: buffQuantity[i] if i < len(buffQuantity) else 0
-            for i, key in enumerate(self.latestBuffKeys or list(self.hourBuffs.keys()))
-        }
+        detectedBuffByKey = dict(zip(self.latestBuffKeys, buffQuantity))
         displayBuffQuantity = [detectedBuffByKey.get(key, 0) for key in hourly_buffs]
 
         time_format = setdat.get("hourly_report_time_format", self.hourlyReportDrawer.time_format) if isinstance(setdat, dict) else self.hourlyReportDrawer.time_format
         card_layout = setdat.get("hourly_report_card_layout", True) if isinstance(setdat, dict) else True
+        hourStart = hourStart or self.reportHour or None
         # the Custom theme keeps its name while its colours change, so compare the colours too
         if theme != self._theme or THEMES.get(theme) != self._palette or time_format != self.hourlyReportDrawer.time_format or card_layout != self.hourlyReportDrawer.cardLayout:
             self.hourlyReportDrawer.releaseCanvas()
             self.hourlyReportDrawer = HourlyReportDrawer(time_format, theme=theme, cardLayout=card_layout)
             self._theme = theme
             self._palette = THEMES.get(theme)
+        self.hourlyReportDrawer.hourStart = hourStart
 
+        self.hourlyReportDrawer.sampleRanges = self.sampleRanges
         canvas = self.hourlyReportDrawer.drawHourlyReport(hourlyReportStats, sessionTime, honeyPerMin,
                                                           sessionHoney, honeyThisHour, onlyValidHourlyHoney,
                                                           displayBuffQuantity, nectarQuantity, planterData,
@@ -448,21 +443,19 @@ class HourlyReport():
 
         return hourlyReportStats
 
+    def recordHourSlot(self, hour, count, index):
+        # Minute readings and six-second buff samples need not start or stop together. A session can take
+        # its first reading in the hour before it starts, and that reading must not widen this hour's range.
+        # When reportHour is still the old hour, its report hasn't been sent yet and needs its ranges.
+        if not self.sampleRanges or (self.sampleRanges.setdefault("hour", self.reportHour) != hour and hour == self.reportHour):
+            self.sampleRanges = {"hour": hour}
+            self.reportHour = hour
+        first, end = self.sampleRanges.get(count, (index, index + 1))
+        self.sampleRanges[count] = min(first, index), max(end, index + 1)
+
     def resetHourlyStats(self):
-        self.hourlyReportStats["honey_per_min"] = []
-        self.hourlyReportStats["backpack_per_min"] = []
-        self.hourlyReportStats["bugs"] = 0
-        self.hourlyReportStats["quests_completed"] = 0
-        self.hourlyReportStats["vicious_bees"] = 0
-        self.hourlyReportStats["bosses"] = 0
-        self.hourlyReportStats["disconnects"] = 0
-        for key in self._defaultSessionReportStats():
-            if key.startswith("vic_"):
-                self.hourlyReportStats[key] = 0
-        self.hourlyReportStats["gathering_time"] = 0
-        self.hourlyReportStats["converting_time"] = 0
-        self.hourlyReportStats["bug_run_time"] = 0
-        self.hourlyReportStats["misc_time"] = 0
+        self.sampleRanges = {}
+        self.hourlyReportStats.update(self._defaultSessionReportStats())
 
         self.uptimeBuffsValues = self._defaultHourlyUptimeBuffs()
         self.buffGatherIntervals = [0]*600
@@ -480,14 +473,9 @@ class HourlyReport():
         try:
             self.loadHourlyReportData()
         except Exception as exc:
-            print(f"Could not load previous report statistics: {exc}")
+            terminal.warn(f"Could not load previous report statistics: {exc}")
         from modules.reports.interactive import archiveSession
         archiveSession(self)
-        from modules.reports.vicious import METRICS
-        if self.sessionReportStats.get("vic_servers", 0):
-            self.vicLastSession = {key: self.sessionReportStats.get(key, 0) for key, _ in METRICS}
-            for key, _ in METRICS:
-                self.vicCompletedTotals[key] = self.vicCompletedTotals.get(key, 0) + self.sessionReportStats.get(key, 0)
         self.hourlyReportStats["start_time"] = 0
         self.hourlyReportStats["start_honey"] = 0
         self.sessionReportStats = self._defaultSessionReportStats()
@@ -499,14 +487,16 @@ class HourlyReport():
         self.latestBuffKeys = []
         self.latestNectarQuantity = []
         self.itemMonitorSnapshot = None
+        self.reportHour = 0
         self.resetHourlyStats()
         # the Honey Earned arrow compares with the last hour of this run only
         settingsManager.saveUserLiteral("hourly_report_history.txt", [])
 
     def addHourlyStat(self, stat, value, save=True):
-        self.hourlyReportStats.setdefault(stat, 0)
-        if stat.startswith("vic_"):
-            self.sessionReportStats.setdefault(stat, 0)
+        # a duration leaves out pauses and time another stat already counted, as on the Statistics page
+        counted = statistics.record(stat, value)
+        if counted is not None:
+            value = counted
         if isinstance(self.hourlyReportStats[stat], list):
             self.hourlyReportStats[stat].append(value)
         else:
@@ -518,7 +508,6 @@ class HourlyReport():
                 self.sessionReportStats[stat].append(value)
             else:
                 self.sessionReportStats[stat] += value
-        statistics.record(stat, value)
         if save:
             # Stat bumps are batched; saveHourlyReportData() writes immediately.
             self._dirty = True
@@ -533,6 +522,27 @@ class HourlyReport():
         if honey > start and (not start or start >= 10 ** 9 and start % 1000 and (
                 str(honey).endswith(str(start)) or str(honey).startswith(str(start)))):
             self.setSessionStats(honey, self.hourlyReportStats["start_time"])
+
+    def sessionHoney(self, latest=0):
+        """Honey made since the start. latest: the last reading, for when the session has none of its own."""
+        # a start honey of 0 means the first read failed, so there is no session total to report
+        startHoney = self.hourlyReportStats["start_honey"]
+        if not startHoney:
+            return 0
+        # honey spent in an earlier hour is only visible in the session's own readings
+        sessionReads = self.sessionReportStats.get("honey_per_min")
+        if sessionReads:
+            from modules.reports.final import FinalReport  # lazy: final imports this module
+            latest = FinalReport._normalizeCumulativeHoneySeries(sessionReads, baseline=startHoney)[-1]
+        return max(0, latest - startHoney)
+
+    def sessionProgress(self):
+        """How the session is going, in one line for the app's log. Empty until there is honey to show."""
+        honey, startTime = self.sessionHoney(), self.hourlyReportStats["start_time"]
+        seconds = time.time() - startTime if startTime else 0
+        if not honey or seconds < 300:
+            return ""
+        return f"{millify(honey)} honey in {terminal.duration(seconds)}, about {millify(honey * 3600 / seconds)} an hour"
 
     def setSessionStats(self, start_honey, start_time):
         self.hourlyReportStats["start_honey"] = start_honey
@@ -557,18 +567,18 @@ class HourlyReport():
         data = pickle.dumps({
             "hourlyReportStats": self.hourlyReportStats,
             "sessionReportStats": self.sessionReportStats,
-            "vicLastSession": self.vicLastSession,
-            "vicCompletedTotals": self.vicCompletedTotals,
             "uptimeBuffsValues": self.uptimeBuffsValues,
             "buffGatherIntervals": self.buffGatherIntervals,
             "sessionUptimeBuffsValues": self.sessionUptimeBuffsValues,
             "sessionBuffGatherIntervals": self.sessionBuffGatherIntervals,
             "sessionUptimeStride": self.sessionUptimeStride,
             "sessionUptimeSampleCount": self.sessionUptimeSampleCount,
+            "sampleRanges": self.sampleRanges,
             "latestBuffQuantity": self.latestBuffQuantity,
             "latestBuffKeys": self.latestBuffKeys,
             "latestNectarQuantity": self.latestNectarQuantity,
             "itemMonitorSnapshot": self.itemMonitorSnapshot,
+            "reportHour": self.reportHour,
         })
         # The interactive report uses mtime for session duration, even for identical snapshots.
         directory = os.path.dirname(path)
@@ -596,6 +606,7 @@ class HourlyReport():
             self._loadHourlyReportData(quarantine)
 
     def _loadHourlyReportData(self, quarantine):
+        self.snapshotSavedAt = 0
         # Unsaved stat bumps would be lost when the file replaces memory.
         if self._dirty:
             self.saveHourlyReportData()
@@ -605,10 +616,13 @@ class HourlyReport():
         try:
             with open(path, "rb") as f:
                 data = pickle.load(f)
+                # The writer replaces the path, so take the time from the file we read.
+                try:
+                    savedAt = os.fstat(f.fileno()).st_mtime
+                except OSError:
+                    savedAt = 0
             if not isinstance(data, dict):
                 raise ValueError("expected a dictionary")
-            self.vicLastSession = data.get("vicLastSession", {})
-            self.vicCompletedTotals = data.get("vicCompletedTotals", {})
             self.hourlyReportStats = data["hourlyReportStats"]
             self.sessionReportStats = data["sessionReportStats"] if "sessionReportStats" in data else self._defaultSessionReportStats()
             # Backfill stats added after older saves were written.
@@ -627,31 +641,32 @@ class HourlyReport():
             self.latestBuffKeys = data.get("latestBuffKeys", [])
             self.latestNectarQuantity = data.get("latestNectarQuantity", [])
             self.itemMonitorSnapshot = data.get("itemMonitorSnapshot")
+            self.reportHour = data.get("reportHour", 0)
             # older saves kept misread stacks above a buff's cap
             for series in (self.uptimeBuffsValues, self.sessionUptimeBuffsValues):
                 for key, values in series.items():
                     series[key] = [capUptimeStacks(key, value) for value in values]
+            self.sampleRanges = data.get("sampleRanges", {})
+            if "sampleRanges" not in data and (self.hourlyReportStats["honey_per_min"] or self.hourlyReportStats["backpack_per_min"]):
+                # Older snapshots have only the file time as an estimate. Keep it across later saves.
+                if not self.reportHour and savedAt:
+                    self.reportHour = datetime.fromtimestamp(savedAt).replace(minute=0, second=0, microsecond=0).timestamp()
+                if self.reportHour:
+                    start = self.hourlyReportStats.get("start_time")
+                    end = savedAt if savedAt >= self.reportHour else self.reportHour + 3600
+                    for count in (60, 600):
+                        self.sampleRanges[count] = HourlyReportDrawer.estimateHourSlots(self.reportHour, start, end, count)
+                else:
+                    self.sampleRanges = {60: (0, 60), 600: (0, 600)}
+            self.snapshotSavedAt = savedAt
         except Exception as exc:
-            print(f"Warning: Could not load hourly report data: {exc}")
+            terminal.warn(f"Could not load hourly report data: {exc}")
             corruptPath = f"{path}.corrupt"
             try:
                 # a reader that is not the writer must not move a file the macro may just have replaced
                 if quarantine:
                     os.replace(path, corruptPath)
-                    print(f"Moved corrupt hourly report data to {corruptPath}")
+                    terminal.info(f"Moved corrupt hourly report data to {corruptPath}")
             except OSError as moveError:
-                print(f"Warning: Could not quarantine hourly report data: {moveError}")
-            self.vicLastSession = {}
-            self.vicCompletedTotals = {}
-            self.hourlyReportStats = {**self._defaultSessionReportStats(), "start_time": 0, "start_honey": 0}
-            self.sessionReportStats = self._defaultSessionReportStats()
-            self.uptimeBuffsValues = self._defaultHourlyUptimeBuffs()
-            self.buffGatherIntervals = [0]*600
-            self.sessionUptimeBuffsValues = self._defaultSessionUptimeBuffs()
-            self.sessionBuffGatherIntervals = []
-            self.sessionUptimeStride = 1
-            self.sessionUptimeSampleCount = 0
-            self.latestBuffQuantity = []
-            self.latestBuffKeys = []
-            self.latestNectarQuantity = []
-            self.itemMonitorSnapshot = None
+                terminal.warn(f"Could not quarantine hourly report data: {moveError}")
+            self._resetStats()

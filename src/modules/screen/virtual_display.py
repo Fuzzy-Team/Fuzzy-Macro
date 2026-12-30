@@ -8,8 +8,12 @@ import platform
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import uuid
+from modules.logging import terminal
+
+from modules.controls.sleep import check_run_state
 
 ENV = "FUZZY_DISPLAY_SESSION"
 # Published by DisplaySession so a child started before the session can find it.
@@ -18,10 +22,30 @@ POINTER = os.path.join(tempfile.gettempdir(), "fuzzy-display-session.json")
 SIZES = {"1920x1080": (1920, 1080), "1600x900": (1600, 900), "1366x768": (1366, 768)}
 DEFAULT_SIZE = "1920x1080"
 ASSETS = Path(__file__).resolve().parents[2] / "assets" / "fuzzy-display"
+# The helper rewrites status.json every 0.2 s from its main thread, which its macOS calls can hold up.
+STALE_SECONDS = 3
+STALL_LIMIT_SECONDS = 15
+# The macro process exits with this code when Roblox is gone and the app should rejoin.
+ROBLOX_CLOSED_EXIT = 75
 
 
 class DisplayError(RuntimeError):
     pass
+
+
+class DisplayStalled(DisplayError):
+    """The status is old, but not yet old enough to give up on the helper."""
+
+
+class DisplayWaitStopped(DisplayError):
+    """Stop was pressed while waiting out a stall. Not a display failure."""
+
+
+# Counts old statuses. A thread's keys need Roblox confirmed in front after any it hasn't confirmed since.
+# Kept per thread, so one thread's check can't clear another's.
+_stalls = 0
+_confirmed = threading.local()
+_stallCheckedAt = 0.0
 
 
 def active():
@@ -59,11 +83,11 @@ def adopted_session():
 
 
 def live_status(directory):
-    """True while the helper in directory is still writing status.json."""
+    """True while the helper in directory is writing status.json, or has only just stalled."""
     try:
         with open(os.path.join(directory, "status.json")) as handle:
             result = json.load(handle)
-        return result.get("protocol") == 1 and abs(time.time() - result["updated"]) <= 3
+        return result.get("protocol") == 1 and abs(time.time() - result["updated"]) <= STALL_LIMIT_SECONDS
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
@@ -75,7 +99,7 @@ def publish_session(directory):
         os.replace(temporary, POINTER)
     except OSError as error:
         # The display is already running; a failed publish only costs children the session.
-        print("Could not publish the Fuzzy Display session: {}".format(error))
+        terminal.warn("Could not publish the Fuzzy Display session: {}".format(error))
 
 
 def unpublish_session(directory):
@@ -88,15 +112,34 @@ def unpublish_session(directory):
         pass
 
 
-def state(require_window=False, allow_error=False):
+def state(require_window=False, allow_error=False, wait=True):
+    """The helper's status, never older than STALE_SECONDS.
+
+    During a short stall this waits for a new status, so no input or capture uses the old one.
+    wait=False raises DisplayStalled instead of waiting.
+    """
+    global _stalls
     directory = session_dir()
     if directory is None:
         raise DisplayError("Virtual display mode is not active.")
+    stalledFor = 0
     try:
-        with open(os.path.join(directory, "status.json")) as handle:
-            result = json.load(handle)
-        if result.get("protocol") != 1 or abs(time.time() - result["updated"]) > 3:
-            raise DisplayError("Fuzzy Display stopped responding. Restart the macro.")
+        while True:
+            with open(os.path.join(directory, "status.json")) as handle:
+                result = json.load(handle)
+            age = time.time() - result["updated"]
+            if result.get("protocol") == 1 and abs(age) <= STALE_SECONDS:
+                break
+            late = result.get("protocol") == 1 and STALE_SECONDS < age <= STALL_LIMIT_SECONDS
+            _stalls += late
+            if late and not wait:
+                raise DisplayStalled("Fuzzy Display is slow to respond.")
+            if not late:
+                raise DisplayError("Fuzzy Display stopped responding. Restart the macro.")
+            stalledFor = age
+            time.sleep(0.1)
+        if stalledFor:
+            terminal.info("Fuzzy Display recovered after not responding for {:.1f}s.".format(stalledFor))
         if result.get("error") and not allow_error:
             raise DisplayError(result["error"])
         if require_window and not result.get("window_ready"):
@@ -106,28 +149,150 @@ def state(require_window=False, allow_error=False):
         raise DisplayError("Cannot read Fuzzy Display status: {}".format(error))
 
 
-def command(action, timeout=8):
+def stall_count():
+    """Goes up during every stall, so a caller can tell whether there was one since it last asked."""
+    return _stalls
+
+
+def stalled():
+    """True while the status is old. Walks ask every 10 ms, so it is read at most 4 times a second."""
+    global _stallCheckedAt
+    if time.monotonic() - _stallCheckedAt < 0.25:
+        return False
+    _stallCheckedAt = time.monotonic()
+    if not active():
+        return False
+    try:
+        state(wait=False)
+    except DisplayStalled:
+        _stallCheckedAt = 0.0
+        return True
+    except DisplayError:
+        pass  # the next input raises it
+    return False
+
+
+def input_allowed(kind):
+    """Call right before sending input, and send nothing on False.
+
+    kind is "key", "move" for a move to a game point, "pointer" for input that acts where the pointer is, or
+    "drag" for the same while a button is held: it never waits, since a Stop then would leave the button down.
+    "cleanup" is a key that also goes after Stop, without waiting, if Roblox is confirmed in front.
+    """
+    if not active():
+        return True
+    if kind == "cleanup":
+        if not check_run_state()[0]:
+            kind = "key"
+        else:
+            try:
+                state(require_window=True, wait=False)
+            except DisplayError:
+                return False
+            from modules.misc.appManager import isRobloxPlayerFocusedMac
+            return isRobloxPlayerFocusedMac(assumeOnFailure=False)
+    try:
+        result = state(require_window=True, wait=kind != "drag")
+    except DisplayStalled:
+        if kind != "drag":
+            raise
+        return False
+    if kind in ("pointer", "drag"):
+        import pyautogui
+        x, y = pyautogui.position()
+        left, top, width, height = result["content"]
+        if not (left <= x < left + width and top <= y < top + height):
+            return False
+    stalls = _stalls
+    unconfirmed = kind == "key" and stalls != getattr(_confirmed, "stalls", 0)
+    if unconfirmed:
+        from modules.misc.appManager import isRobloxPlayerFocusedMac
+        if not isRobloxPlayerFocusedMac(assumeOnFailure=False):
+            terminal.warn("Key held back: Roblox is not confirmed in front after Fuzzy Display stalled.")
+            return False
+    # Last: Stop must hold back the very next input, and the checks above give the user time to pause.
+    if any(check_run_state()):
+        return False
+    if unconfirmed:
+        _confirmed.stalls = stalls
+    return True
+
+
+def roblox_closed(wait=5):
+    """True when the Roblox player has exited and the display still passes the helper's checks."""
+    if not active():
+        return False
+    from modules.misc.appManager import isRobloxPlayerRunningMac, ownsGameWindowMac
+    deadline = time.monotonic() + wait
+    # Its window goes away shortly before the process does.
+    while isRobloxPlayerRunningMac():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.25)
+    try:
+        # A new command also clears an error the helper kept from reading the closing window.
+        result = prepare_window()
+    except DisplayWaitStopped:
+        raise
+    except (DisplayError, OSError):
+        return False
+    # A pid without a game window, such as one left over from a player that has quit, is not an open Roblox.
+    pid = result.get("window_pid")
+    return not result.get("window_ready") and not (pid and ownsGameWindowMac({pid}))
+
+
+def command(action, timeout=8, wait=True, cancelled=None):
+    """cancelled() ends the wait out of a stall, like Stop does in the macro process.
+    wait=False never blocks: it sends without waiting for an answer, or returns False without sending
+    while another command holds the lock."""
     # GUI lifecycle and macro placement may request commands from different processes.
     import fcntl  # Fuzzy Display is macOS only
     directory = session_dir()
     if directory is None:
         raise DisplayError("Virtual display mode is not active.")
+    if wait and action != "quit":
+        _wait_for_current_status(directory, cancelled)
     with open(os.path.join(directory, "command.lock"), "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        return _command(directory, action, timeout)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return _command(directory, action, timeout, wait)
 
 
-def _command(directory, action, timeout=8):
+def _wait_for_current_status(directory, cancelled=None):
+    """Wait out a stall before sending, so it doesn't use up the command's deadline. Stop ends the wait."""
+    global _stalls
+    while True:
+        try:
+            with open(os.path.join(directory, "status.json")) as handle:
+                age = time.time() - json.load(handle)["updated"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return # the command reports it
+        # The helper writes every 0.2 s. Past the limit, the command reports that it stopped.
+        if not 1 < age <= STALL_LIMIT_SECONDS:
+            return
+        _stalls += age > STALE_SECONDS
+        if check_run_state()[0] or (cancelled and cancelled()):
+            raise DisplayWaitStopped("Stopped while waiting for Fuzzy Display.")
+        time.sleep(0.1)
+
+
+def _command(directory, action, timeout=8, wait=True):
     request = {"id": uuid.uuid4().hex, "action": action}
     directory = Path(directory)
     temporary = directory / (request["id"] + ".json")
     temporary.write_text(json.dumps(request))
     temporary.replace(directory / "command.json")
-    if action == "quit":
+    if action == "quit" or not wait:
         return None
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        result = state(allow_error=True)
+        try:
+            # Waiting out a stall inside state() would run past this command's deadline.
+            result = state(allow_error=True, wait=False)
+        except DisplayStalled:
+            result = {}
         if result.get("command") == request["id"]:
             if result.get("error"):
                 raise DisplayError(result["error"])
@@ -136,10 +301,16 @@ def _command(directory, action, timeout=8):
     raise DisplayError("Fuzzy Display did not complete {}.".format(action))
 
 
-def prepare_window():
+def prepare_window(cancelled=None):
+    directory = session_dir()
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
-        result = command("prepare")
+        if directory:
+            # Time spent waiting out a stall isn't time Roblox had to settle.
+            started = time.monotonic()
+            _wait_for_current_status(directory, cancelled)
+            deadline += time.monotonic() - started
+        result = command("prepare", cancelled=cancelled)
         if not result.get("settling") and (result.get("window_ready") or not result.get("window_pid")):
             return result
         time.sleep(0.2)

@@ -20,9 +20,6 @@ from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 
 
 class AutoGiftedBasicBeeRunner:
-    ROYAL_JELLY_B64 = (
-        "iVBORw0KGgoAAAANSUhEUgAAAGwAAAAcCAMAAACzmqo+AAAB+FBMVEUbKjUcKzYdLDceLDceLTgfLjkgLzohMDoiMDsjMTwkMj0kMz0lND4mND8nNUAoNkApN0EpOEIqOEMrOUMsOkQtO0UuPEYvPEYvPUcwPkgyQEkzQUo0QUs1Qkw1Q0w3RU44RU85Rk86SFE7SVI8SVM+S1Q/TFVDUFlEUVlFUVpGUltGU1xIVV1KVl9LV19MWWFPW2NWYWlXYmpXY2tbZm5cZ29daG9daXBga3JibXRibnVlcHdpdHttd35weoFxe4FyfIJzfYN0foR1f4V2gIZ3gYd4god5goh6hIp7hYt8hot+h41/iI6Aio+BipCCi5GFjpSFjpOGj5SHkJWIkZaJkpeKk5iKk5eLlJmMlZqNlpqPl5yQmJ2QmZ2Rmp6Sm5+UnKCVnaGaoqabo6ecpKigp6ujq66kq6+lrLCor7Ots7avtrmwt7mxt7qyuLu1vL62vL+3vcC5wMK6wMO8wsS9w8W/xcfAxsjDyMrDycvEyszGzM3HzM7Jzs/K0NHL0NLN0tPO09TP1NXQ1dbR1tfS19jT2NjV2drV2tvW29zX3NzY3N3a39/b4ODc4OHd4eLe4uLf4+Pg5OTg5eXi5ubj5+fk6Ojm6enm6urn6+vo7Ovp7ezq7e3r7u7r7+7s8O/t8fDu8fHv8vHw8/Lx9fTy9fTz9vX09/a7z3nGAAACf0lEQVR42u3W+VOMcQDH8Y9KVkUUkXQqJEqH0OWokHLlzplyRSgJFZWjnEmOtqhWx77/TbNPzHeenbZtZk3GjPcPO7O73/m8dvZ5fnjEPKb/2L+IpcqTI+sBc6s9d2RuR8xBb0wKaWEuXZe+Y69Beul9ZPrVJ6Z1bvBf7eyYOVI7M7YHGMiROucLo0tqwmdtRfEL4/YN/insmfQC+FyW4EiqGIRT1nvr81LeBk//0c5ZMFd1UujaiiEbZlsx2NBOpQMD8fKU8pX3QaoEqJSeQlni0frt0knf2FSOPKW7bJhtReYGWfwEKFdks6txsY5AtmImYDJWGcDYBEwlKds3Vqfo5pGWKF2yYbYVgwV1A1NLdBo4qFVwU7oF96Q64HXB8pA1S5XpG9ugGqBamXbMrJhr1ig1Ax+kx1jfDeNapm1QqLBh6IuR1Raf2NgCTRdhx8yKwcajVAR0Sr1Ah/QK9iq43+lQMVCu5K4fvSm+sZ4B/W7ChpkVg7Fb4SPwUWoDmqxz7VJNvfQI2KR6IMMbw9kHcE3qH5XOznjrmxWDtUo3wB3965rFA6xXSqbSsJhzM2CTu8K2TgIlWuEmWXnAuB2zrRjMHa9s4LAi7rpuO6Z/5UVJugxQqpUPnVcWeWHsl3b0OOtCVAXHteDqWGtsXpsXZlYMxiEF9YMzTZ7SRwA+hUihXwDezXyDuApktXkURjfKU+Rzb8ysGKxbugAMVyU7Uo+NYpUvFYKlFa92ZJXkHrBjuBuyYxelnrCOD1cmhMYVv8EbMytits5L9wkks+IfS1eimwAyK/6xDukMgWRW/GMlCu4ngMyKf+xbuPIJJLPiH6uT7hBAZuVvPMr9BDBOM9MqS26gAAAAAElFTkSuQmCC"
-    )
     GIFTED_STAR_B64 = (
         "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAIAgMAAAC5YVYYAAAACVBMVEX9rDT+rDT/rDOj6H2ZAAAAFElEQVR42mNYtYoBgVYyrFoBYQMAf4AKnlh184sAAAAASUVORK5CYII="
     )
@@ -34,6 +31,8 @@ class AutoGiftedBasicBeeRunner:
         "baby", "carpenter", "demon", "diamond", "lion", "music", "ninja", "shy",
         "buoyant", "fuzzy", "precise", "spicy", "tadpole", "vector",
     }
+    DISCORD_SEND_TIMEOUT = 60  # seconds for the bot to post the question before the bee is kept
+    DISCORD_ANSWER_TIMEOUT = 600
 
     def __init__(self, event_callback=None):
         self._lock = threading.Lock()
@@ -49,6 +48,12 @@ class AutoGiftedBasicBeeRunner:
         self._inventory_open = False
         self._event_callback = event_callback
         self._final_event_sent = False
+        # Shared with the Discord bot (set by gui.configureToolRuntime), like the SSA Roller's. The tool
+        # writes "waiting:<n>" and the bot answers "sent:<n>", "failed:<n>", "keep:<n>" or "reroll:<n>";
+        # "stopping:<n>" is Discord's /stop, and "closed:<n>" means the tool stopped waiting, so the bot
+        # takes the buttons off the message.
+        self.command = None
+        self._prompt_id = 0
 
     def _default_pause_settings(self):
         return {
@@ -100,7 +105,7 @@ class AutoGiftedBasicBeeRunner:
         if not self._event_callback:
             return
         try:
-            self._event_callback(event_name, payload)
+            return self._event_callback(event_name, payload)
         except Exception:
             pass
 
@@ -111,7 +116,7 @@ class AutoGiftedBasicBeeRunner:
             self._final_event_sent = True
         self._emit_event("finished", result=result, message=message)
 
-    def start(self, capture_delay_seconds=3, run_state=3, pause_settings=None):
+    def start(self, capture_delay_seconds=3, run_state=3, pause_settings=None, stopped=lambda: False):
         capture_delay_seconds = int(capture_delay_seconds or 3)
         capture_delay_seconds = max(1, min(capture_delay_seconds, 10))
 
@@ -142,6 +147,8 @@ class AutoGiftedBasicBeeRunner:
             merged_pause_settings["pause_on_gifted_basic"] = True
             self._pause_settings = merged_pause_settings
             self._stop_event.clear()
+            if stopped():  # asked after the clear, which would otherwise erase that stop
+                return {"ok": False, "message": "The tool was stopped before it could start."}
             self._final_event_sent = False
             self._cached_inventory_positions = {}
             self._scroll_steps = None
@@ -186,20 +193,12 @@ class AutoGiftedBasicBeeRunner:
 
     def _prepare_templates(self):
         self._templates = {
-            "royal_jelly_pil": self._decode_template(self.ROYAL_JELLY_B64),
             "gifted_star_pil": self._decode_template(self.GIFTED_STAR_B64),
         }
-        self._templates["royal_jelly_cv2"] = cv2.cvtColor(
-            self._as_np(self._templates["royal_jelly_pil"]),
-            cv2.COLOR_RGBA2BGR,
-        )
         self._templates["gifted_star_cv2"] = cv2.cvtColor(
-            self._as_np(self._templates["gifted_star_pil"]),
+            np.array(self._templates["gifted_star_pil"]),
             cv2.COLOR_RGBA2BGR,
         )
-
-    def _as_np(self, img):
-        return np.array(img)
 
     def _activate_roblox(self):
         if not appManager.isAppOpen("Roblox"):
@@ -244,12 +243,9 @@ class AutoGiftedBasicBeeRunner:
         self._move_mouse_to_default()
         time.sleep(0.3)
 
-    def _focus_inventory_scroll_area(self, click=False):
+    def _focus_inventory_scroll_area(self):
         mouse.moveTo(self._roblox_window.mx + 150, self._roblox_window.my + 300)
         time.sleep(0.03)
-        if click:
-            mouse.click()
-            time.sleep(0.05)
 
     def _scroll_inventory_to_top(self):
         previous_hash = None
@@ -295,13 +291,6 @@ class AutoGiftedBasicBeeRunner:
                 return True
         return False
 
-    def _contains_fuzzy_name(self, tokens, names, threshold=0.82):
-        for token in tokens:
-            for name in names:
-                if token == name or self._similar(token, name) >= threshold:
-                    return True
-        return False
-
     def _coordinate_scale(self):
         """OCR boxes are in screenshot pixels, which are twice the screen points the window
         bounds and the mouse use on Retina, so bbox coordinates must be divided by this."""
@@ -328,7 +317,6 @@ class AutoGiftedBasicBeeRunner:
     def _find_item_in_visible_inventory(self, item_name):
         import modules.screen.ocr as ocr
 
-        target_text = "basicegg" if item_name == "basicegg" else "royaljelly"
         crop_x, crop_y, crop_w, crop_h = self._get_inventory_search_region()
         inventory_image = mssScreenshot(crop_x, crop_y, crop_w, crop_h)
         for entry in ocr.ocrRead(inventory_image):
@@ -339,7 +327,7 @@ class AutoGiftedBasicBeeRunner:
             _, normalized = self._normalize_text(text)
             if not normalized:
                 continue
-            if target_text in normalized or self._similar(normalized, target_text) > 0.78:
+            if item_name in normalized or self._similar(normalized, item_name) > 0.78:
                 return self._inventory_icon_point_from_bbox(bbox, crop_x, crop_y)
         return None
 
@@ -381,6 +369,7 @@ class AutoGiftedBasicBeeRunner:
             time.sleep(0.12)
 
         previous_hash = None
+        unchanged = 0
 
         for _ in range(180):
             self._raise_if_stopped()
@@ -395,7 +384,9 @@ class AutoGiftedBasicBeeRunner:
                 cv2.COLOR_BGRA2RGB,
             )
             current_hash = average_hash(Image.fromarray(scan))
-            if previous_hash is not None and previous_hash == current_hash:
+            # One lagged frame looks like the end of the list, so wait for three.
+            unchanged = unchanged + 1 if current_hash == previous_hash else 0
+            if unchanged >= 3:
                 break
             previous_hash = current_hash
         return None
@@ -507,19 +498,59 @@ class AutoGiftedBasicBeeRunner:
         setting = mapping.get(result_code)
         return bool(setting and self._pause_settings.get(setting))
 
-    def _prompt_pause_decision(self, title, body):
-        # None means the dialog could not be shown, so keep the bee: only Cancel may reroll it.
-        keep = messageBox.msgBoxOkCancel(title, body)
-        if keep is not False:
-            self._update_status(
-                running=False,
-                state="finished",
-                result="stopped",
-                message="Stopped after a paused result was kept." if keep
-                else "Stopped and kept the bee because the dialog could not be shown.",
+    def _prompt_pause_decision(self, title, detected):
+        """True stops the tool with the bee kept; only an explicit reroll, by either route, returns False."""
+        command = getattr(self, "command", None)  # None until the app shares the bot's value
+        decision = self._ask_discord(command, detected) if command is not None else None
+        if decision is None:
+            dialog = messageBox.msgBoxOkCancel(title, detected + "\nPress OK to keep it and stop, or Cancel to continue rerolling.")
+            decision = (
+                dialog is not False,  # None: the dialog could not be shown, so keep the bee
+                "Stopped after a paused result was kept." if dialog else "Stopped and kept the bee because the dialog could not be shown.",
             )
-            return True
-        return False
+        keep, reason = decision
+        if keep:
+            self._update_status(running=False, state="finished", result="stopped", message=reason)
+        return keep
+
+    def _ask_discord(self, command, detected):
+        """Ask in Discord through the bot's shared value. Returns (keep, reason), or None when Discord can't
+        carry the question and the local dialog has to ask instead. The bee is kept unless Discord says reroll."""
+        with self._lock:
+            self._prompt_id += 1
+            prompt_id = self._prompt_id
+        command.value = f"waiting:{prompt_id}"
+        if self._emit_event("question", detected=detected, prompt_id=prompt_id) is not True:
+            command.value = ""
+            return None
+        send_deadline = time.time() + self.DISCORD_SEND_TIMEOUT
+        answer_deadline = None
+        try:
+            while True:
+                self._raise_if_stopped()  # /stop, the Stop button and F3 end the wait with the bee kept
+                state = command.value
+                if state == f"stopping:{prompt_id}":
+                    self._stop_event.set()  # Discord's /stop: the same as the Stop button
+                    continue
+                if state in (f"keep:{prompt_id}", f"reroll:{prompt_id}"):
+                    return state.startswith("keep"), "Stopped after a paused result was kept."
+                if state == f"failed:{prompt_id}":
+                    return True, "Stopped and kept the bee because the question could not be sent to Discord."
+                now = time.time()
+                gave_up = None
+                if answer_deadline is None:
+                    if now >= send_deadline:
+                        gave_up = "Stopped and kept the bee because the question could not be sent to Discord."
+                    elif state == f"sent:{prompt_id}":
+                        answer_deadline = now + self.DISCORD_ANSWER_TIMEOUT
+                elif now >= answer_deadline:
+                    gave_up = "Stopped and kept the bee because nobody answered in Discord."
+                # An answer or a /stop that arrived since the read above wins: the next pass reads it.
+                if gave_up and command.move(prompt_id, ("waiting", "sent"), "closed"):
+                    return True, gave_up
+                time.sleep(0.1)
+        finally:
+            command.move(prompt_id, ("waiting", "sent", "stopping", "failed"), "closed")  # never over an answer
 
     def _inspect_roll_result(self):
         import modules.screen.ocr as ocr
@@ -535,7 +566,7 @@ class AutoGiftedBasicBeeRunner:
         has_gifted_star = self._match_template_on_image(result_image, self._templates["gifted_star_cv2"], 0.84)
         has_gifted_word = "gifted" in lowered or "gifted" in collapsed or self._contains_fuzzy_token(tokens, "gifted", 0.8)
         has_bee_word = "bee" in lowered or collapsed.endswith("bee") or self._contains_fuzzy_token(tokens, "bee", 0.72)
-        has_known_bee_name = self._contains_fuzzy_name(tokens, self.KNOWN_BEE_NAMES, 0.82)
+        has_known_bee_name = any(self._contains_fuzzy_token(tokens, name, 0.82) for name in self.KNOWN_BEE_NAMES)
         is_gifted = has_gifted_word and (has_bee_word or has_known_bee_name or has_gifted_star)
         is_basic = "basicbee" in collapsed or ("basic" in lowered and "bee" in lowered)
         is_mythic = "mythic" in lowered or any(name in collapsed for name in self.MYTHIC_NAMES)
@@ -547,6 +578,7 @@ class AutoGiftedBasicBeeRunner:
             "result_code": "other",
             "message": "",
             "is_gifted": is_gifted,
+            "is_legendary": is_legendary,
         }
 
         if is_gifted and is_basic:
@@ -642,10 +674,7 @@ class AutoGiftedBasicBeeRunner:
 
                 if inspection["result_code"] == "success":
                     if self._should_pause_for("success"):
-                        if self._prompt_pause_decision(
-                            "Auto Gifted Basic Bee Tool",
-                            "Gifted Basic Bee detected.\nPress OK to keep it and stop, or Cancel to continue rerolling.",
-                        ):
+                        if self._prompt_pause_decision("Auto Gifted Basic Bee Tool", "Gifted Basic Bee detected."):
                             return
                         inspection["next_item"] = "basicegg"
                         inspection["message"] = "Gifted Basic skipped. Returning to Basic Eggs."
@@ -661,11 +690,10 @@ class AutoGiftedBasicBeeRunner:
                     return
 
                 if inspection["result_code"] == "mythic":
-                    if self._should_pause_for("mythic"):
-                        if self._prompt_pause_decision(
-                            "Auto Gifted Basic Bee Tool",
-                            "Mythic bee detected.\nPress OK to keep it and stop, or Cancel to continue rerolling.",
-                        ):
+                    if self._should_pause_for("mythic") or (
+                        inspection["is_gifted"] and self._should_pause_for("gifted_other")
+                    ):
+                        if self._prompt_pause_decision("Auto Gifted Basic Bee Tool", "Mythic bee detected."):
                             return
                     inspection["next_item"] = "basicegg"
                     inspection["message"] = "Mythic skipped. Returning to Basic Eggs."
@@ -673,21 +701,17 @@ class AutoGiftedBasicBeeRunner:
 
                 if inspection["result_code"] == "legendary":
                     if self._should_pause_for("legendary"):
-                        if self._prompt_pause_decision(
-                            "Auto Gifted Basic Bee Tool",
-                            "Legendary bee detected.\nPress OK to keep it and stop, or Cancel to continue rerolling.",
-                        ):
+                        if self._prompt_pause_decision("Auto Gifted Basic Bee Tool", "Legendary bee detected."):
                             return
                     inspection["next_item"] = "basicegg"
                     inspection["message"] = "Legendary skipped. Returning to Basic Eggs."
                     self._update_status(message=inspection["message"])
 
                 if inspection["result_code"] == "gifted_other":
-                    if self._should_pause_for("gifted_other"):
-                        if self._prompt_pause_decision(
-                            "Auto Gifted Basic Bee Tool",
-                            "Gifted non-Basic bee detected.\nPress OK to keep it and stop, or Cancel to continue rerolling.",
-                        ):
+                    if self._should_pause_for("gifted_other") or (
+                        inspection["is_legendary"] and self._should_pause_for("legendary")
+                    ):
+                        if self._prompt_pause_decision("Auto Gifted Basic Bee Tool", "Gifted non-Basic bee detected."):
                             return
                     inspection["next_item"] = "basicegg"
                     inspection["message"] = "Gifted non-Basic skipped. Returning to Basic Eggs."

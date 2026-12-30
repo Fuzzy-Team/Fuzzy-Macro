@@ -10,11 +10,12 @@ check.py
 # Tests
 tests/
 
+# Developer tools
+tools/
+
 # Contributor docs
 AGENTS.md
 ARCHITECTURE.md
 CONTRIBUTING.md
+DESIGN.md
 src/assets/fuzzy-display/README.md
-
-# Read from main over the network, never from the install
-beesmas.txt

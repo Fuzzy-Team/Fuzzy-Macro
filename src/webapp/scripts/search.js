@@ -5,11 +5,12 @@ Settings search
 Searches the setting rows that are on the page right now, so it never has its own list to keep in step with the tabs.
 A row is a <label> (the title) with the <p> after it (the description) and a control in the same form,
 which is what buildStandardContainer and the hand-written rows all use.
-Rows the macro has hidden because they don't apply (like a return option that is off) are left out.
+The bond and ticket calculators have a label and a control but no description, and are searched too.
+Rows the macro has hidden because they don't apply are left out, except sub-settings, which lead to the setting they belong to.
 */
 
 const SEARCH_RESULT_LIMIT = 30;
-const SEARCH_CONTROLS = "input, select, textarea, button, .custom-select, .keybind-input, .drag-list, .multi-checklist, .purple-button";
+const SEARCH_CONTROLS = "input, select, textarea, button, .custom-select, .keybind-input, .multi-checklist, .purple-button";
 
 //where a row lives: its main tab, the sub-tab inside it, and the section heading above it
 function searchRowPath(row, subTabCache) {
@@ -24,9 +25,7 @@ function searchRowPath(row, subTabCache) {
       subTabCache?.set(content, tabItems);
     }
     const panelBase = panel.id.replace(/-tab$/, "");
-    subTab = tabItems.find(
-      (item) => item.id === panelBase || item.id === `setting-${panel.id}`
-    );
+    subTab = tabItems.find((item) => item.id === panelBase);
   }
   const section = row.closest(".standard-container")?.querySelector("h2");
   return {
@@ -34,20 +33,35 @@ function searchRowPath(row, subTabCache) {
     panel,
     mainTab,
     subTab,
-    names: [mainTab, subTab, section].map((el) => el?.textContent.trim()).filter(Boolean),
+    // a card also says how many tasks are on, which is not part of its name
+    names: [mainTab, subTab?.querySelector(".tab-name") || subTab, section].map((el) => el?.textContent.trim()).filter((name, i, names) => name && name !== names[i - 1]),
   };
 }
 
+//the hotbar slot a result opens: the open one, or the first with timer settings while the sprinkler's slot is open
+function searchSlotPanel(panel) {
+  const slots = Array.from(panel.parentElement.querySelectorAll(".game-hotbar-panel"));
+  const open = slots.find((slot) => slot.matches(".active"));
+  return open?.matches(".sprinkler-slot") ? slots.find((slot) => !slot.matches(".sprinkler-slot")) || open : open;
+}
+
 //hidden by the macro for this setup (not just inside a sub-tab that isn't open)
+//a hidden sub-setting is still found, because the setting above it brings it back
 function searchRowHidden(row, panel, content) {
   for (let el = row; el && el !== panel && el !== content; el = el.parentElement) {
+    if (el.matches(".sub-settings[hidden]")) continue;
+    if (el.matches(".game-hotbar-panel")) {
+      if (el !== searchSlotPanel(el)) return true;
+      continue;
+    }
     if (getComputedStyle(el).display === "none") return true;
   }
   return false;
 }
 
 function searchSettings(query) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  // the page calls a hotkey a keybind
+  const words = query.toLowerCase().replace(/hot ?key/g, "keybind").split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const joinedWords = words.join(" ");
   const subTabCache = new Map();
@@ -56,9 +70,9 @@ function searchSettings(query) {
     const title = label.textContent.trim();
     const next = label.nextElementSibling;
     const hasDescription = next?.tagName === "P";
-    const nextIsControl = next?.id === "ssa-main-passive" || next?.id === "auto-gifted-basic-bee-delay";
     const allowedForm = label.closest("#auto-allowed-fields") && label.closest("form");
-    if (!title || (!hasDescription && !nextIsControl && !allowedForm)) continue;
+    const calculatorField = label.closest(".bond-calc-input-group");
+    if (!title || (!hasDescription && !allowedForm && !calculatorField)) continue;
     const row =
       hasDescription
         ? label.closest("form") || label.parentElement.parentElement
@@ -75,7 +89,7 @@ function searchSettings(query) {
     const lowerPlace = path.names.join(" ").toLowerCase();
     const haystack = `${lowerTitle} ${lowerPlace} ${description.toLowerCase()}`;
     if (!words.every((word) => haystack.includes(word))) continue;
-    if (searchRowHidden(row, path.panel, path.content)) continue;
+    if (path.subTab?.hidden || searchRowHidden(row, path.panel, path.content)) continue;
     // title matches first, then matches that need the section or tab name, then description matches
     const rank = lowerTitle.includes(joinedWords) ? 0 : words.every((w) => lowerTitle.includes(w)) ? 1 : words.every((w) => `${lowerTitle} ${lowerPlace}`.includes(w)) ? 2 : 3;
     results.push({ row, title, path, rank, order: results.length });
@@ -85,10 +99,19 @@ function searchSettings(query) {
 
 //open the row's tab and sub-tab, scroll to it and outline it for a moment
 function showSearchResult({ row, path }) {
+  // a hidden sub-setting can't be shown, so go to the setting it belongs to
+  for (let group; (group = row.closest(".sub-settings[hidden]")); ) {
+    const parent = group.parentElement;
+    const unmet = Object.entries(JSON.parse(group.dataset.when)).map(([id, wanted]) => [document.getElementById(id), wanted])
+      .find(([ele, wanted]) => parent.contains(ele) && !settingMatches(getInputValueFromElement(ele), wanted));
+    row = unmet?.[0].closest("form") || parent.firstElementChild;
+  }
   // rows can sit in collapsed sections, which have to open before the row can be seen
   for (let el = row.closest("details"); el; el = el.parentElement?.closest("details")) el.open = true;
   path.mainTab?.click();
   path.subTab?.click();
+  const slotPanel = row.closest(".game-hotbar-panel:not(.active)");
+  if (slotPanel) (slotPanel.matches(".boost-hotbar-panel") ? switchBoostHotbarSlot : switchHotbarBuffToolSlot)(Number(slotPanel.id.match(/\d/)[0]));
   // the tab switches above show and hide panels, so wait for the layout before scrolling
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
@@ -110,7 +133,7 @@ function showSearchResult({ row, path }) {
   let active = -1;
 
   //Command on macOS, Control everywhere else (the Windows key is Meta there and shouldn't count)
-  input.placeholder = `Search settings… ${isMac ? "⌘K" : "Ctrl+K"}`;
+  input.nextElementSibling.textContent = isMac ? "⌘K" : "Ctrl+K";
   input.setAttribute("aria-keyshortcuts", isMac ? "Meta+K" : "Control+K");
 
   const setActive = (index) => {
@@ -133,6 +156,7 @@ function showSearchResult({ row, path }) {
   const choose = (index) => {
     if (!results[index]) return;
     const result = results[index];
+    input.value = "";
     close();
     showSearchResult(result);
   };
@@ -169,12 +193,14 @@ function showSearchResult({ row, path }) {
       fragment.appendChild(item);
     });
     list.replaceChildren(fragment);
-    // the list floats over the page, so it can't be clipped by the sidebar
-    const box = input.getBoundingClientRect();
-    const width = Math.min(Math.max(box.width, 24 * parseFloat(getComputedStyle(document.documentElement).fontSize)), innerWidth - 16);
-    list.style.top = `${box.bottom + 4}px`;
-    list.style.width = `${width}px`;
-    list.style.left = `${Math.max(8, Math.min(box.left, innerWidth - width - 8))}px`;
+    // Top navigation opens a wider menu beside the tabs. Sidebar search uses the field's width.
+    if (topNav) {
+      const box = input.getBoundingClientRect();
+      const width = Math.min(Math.max(box.width, 24 * parseFloat(getComputedStyle(document.documentElement).fontSize)), innerWidth - 16);
+      list.style.top = `${box.bottom + 4}px`;
+      list.style.width = `${width}px`;
+      list.style.left = `${Math.max(8, Math.min(box.left, innerWidth - width - 8))}px`;
+    }
     list.hidden = false;
     input.setAttribute("aria-expanded", "true");
     setActive(results.length ? 0 : -1);
@@ -200,6 +226,16 @@ function showSearchResult({ row, path }) {
       else close();
     }
   });
+
+  // With top navigation the tabs move when the box closes, so it stays open until the click on a tab has landed
+  if (topNav) {
+    input.title = "Search settings";
+    const tabs = document.getElementById("tabs-placeholder");
+    tabs.addEventListener("mousedown", (event) => {
+      if (document.activeElement === input) event.preventDefault();
+    });
+    tabs.addEventListener("click", () => input.blur());
+  }
 
   // Cmd+K on macOS, Ctrl+K elsewhere, from anywhere except while a keybind is being recorded
   document.addEventListener("keydown", (event) => {

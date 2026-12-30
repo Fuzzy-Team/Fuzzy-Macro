@@ -4,11 +4,16 @@ import os
 import re
 import threading
 from difflib import SequenceMatcher
+from modules.misc import hotbar_limit
 from modules.controls.keyboard import keyboard
 # path files run by goToPlanter use time and sleep
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
+from modules.logging import terminal
 from modules.macro.game_data import planterFullGrowSeconds
+from modules.macro.planter_plan import scheduledHarvest
 from modules.misc.docs import guide
+from modules.misc.formatting import formatHMS
+from modules.misc.planter_clock import planterTime
 from modules.reports import statistics
 from modules.screen.imageSearch import findColorObjectRGB
 from modules.screen.screenshot import mssScreenshotNP
@@ -121,11 +126,8 @@ class PlanterMixin:
             if res:
                 self.planterCoords = res
                 return
-            if is_stopped() or (stop_event is not None and stop_event.is_set()):
-                return
             help_line = guide("troubleshooting/planters") if attempt else ""
             self.logger.webhook("", f"Could not find {name}planter in inventory (attempt {attempt+1}) - retrying{help_line}", "red")
-            self.planterCoords = None
             time.sleep(1)
 
     def refindPlanterInInventory(self, name):
@@ -162,7 +164,6 @@ class PlanterMixin:
         self.lastPlanterPlacementFailure = None
         self.glitterUsedOnPlanter = False
         name = planter.lower().replace(" ","").replace("-","")
-        hotbarSlot = self.getPlanterHotbarSlot(planter)
 
         def updateHourlyTime():
             # Add only the slice since the previous call: retries call this more
@@ -193,10 +194,12 @@ class PlanterMixin:
             if is_stopped():
                 updateHourlyTime()
                 return False
+            # A slot at its daily limit places from the inventory, which doesn't use the planter up
+            hotbarSlot = self.getPlanterHotbarSlot(planter)
+            if hotbarSlot and not hotbar_limit.available(self.setdat, hotbarSlot):
+                hotbarSlot = 0
             findPlanterInventoryThread = None
             stopInventorySearch = threading.Event()
-            # Invalidate cached planter coordinates before each attempt
-            self.planterCoords = None
             # The blue text log keeps a message up for several seconds, so remember what was
             # already there: only a max-planters message that appears after this point is
             # about this placement.
@@ -231,8 +234,13 @@ class PlanterMixin:
                     return False
                 if hotbarSlot:
                     self.logger.webhook("", f"Placing {planter.title()} (slot {hotbarSlot})", "dark brown")
-                    self.keyboard.press(str(hotbarSlot))
-                else:
+                    # A key that was not sent is caught by the placement check below
+                    if (not hotbar_limit.press(self.setdat, hotbarSlot, lambda: self.keyboard.press(str(hotbarSlot)))
+                            and not hotbar_limit.available(self.setdat, hotbarSlot)):
+                        # The slot's last use went elsewhere on the way here
+                        hotbarSlot = 0
+                        startInventorySearch()
+                if not hotbarSlot:
                     #wait for thread to finish; a legitimate scan may take >5 s
                     joinInventorySearch()
                     if is_stopped():
@@ -326,7 +334,7 @@ class PlanterMixin:
             if placedPlanter: 
                 self.logger.webhook("",f"Placed {planter.title()} Planter", "light green", "screen")
                 if glitter and not is_stopped():
-                    self.glitterUsedOnPlanter = self.useItemInInventory("glitter")
+                    self.glitterUsedOnPlanter = self.useItem("glitter")
                 updateHourlyTime()
                 return True
             if placementError == "maxplanters" and recoverAlreadyPlacedPlanterState():
@@ -421,7 +429,7 @@ class PlanterMixin:
                 time.sleep(0.02)
                 #taking too long, just give up
                 if i >= 100:
-                    print("give up")
+                    terminal.warn("Gave up lining up with the planter")
                     keyboard.releaseMovement()
                     break
                 location = getPlanterLocation()
@@ -500,7 +508,6 @@ class PlanterMixin:
                     return False
                 # If we cannot find the planter in-field, verify inventory before failing.
                 # If it is already in inventory, treat this as collected so callers reset timers/state.
-                self.planterCoords = None
                 self.findPlanterInInventory(name)
                 if not is_stopped():
                     self.toggleInventory("close")
@@ -542,7 +549,6 @@ class PlanterMixin:
                     updateHourlyTime()
                     return False
                 #no harvest message: the planter being back in the inventory also proves it
-                self.planterCoords = None
                 self.findPlanterInInventory(name)
                 if not is_stopped():
                     self.toggleInventory("close")
@@ -578,7 +584,6 @@ class PlanterMixin:
 
             # Planter-check enabled: verify the planter is now in inventory
             # findPlanterInInventory will set self.planterCoords if found
-            self.planterCoords = None
             self.findPlanterInInventory(name)
             if not is_stopped():
                 self.toggleInventory("close")
@@ -643,10 +648,13 @@ class PlanterMixin:
         else:
             planterGrowthTime = self.setdat["manual_planters_collect_every"]*60*60 
         
-        planterReady = time.strftime("%H:%M:%S", time.gmtime(planterGrowthTime))
+        scheduled = scheduledHarvest(self.setdat, slot)
+        if scheduled is not None:
+            planterGrowthTime = max(0, scheduled - planterTime())
+        planterReady = formatHMS(planterGrowthTime)
         self.logger.webhook("", f"Planter will be ready in: {planterReady}", "light blue")
 
-        planterCompleteTime = time.time() + planterGrowthTime
+        planterCompleteTime = planterTime() + planterGrowthTime
 
         if not is_stopped() and not (nextField and self.directPath(nextField)):
             self.reset()

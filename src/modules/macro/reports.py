@@ -1,4 +1,6 @@
 import cv2
+import re
+import numpy as np
 import traceback
 from datetime import datetime
 from functools import lru_cache
@@ -6,10 +8,12 @@ from PIL import Image
 import modules.logging.log as logModule
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
-from modules.controls.sleep import is_stopped, pause_aware_time as time
+from modules.logging import app_log, terminal
+from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time
 from modules.screen.imageSearch import captureRegionBGR, locateMaskedImage
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.macro.events import BUFF_BAND_HEIGHT
+from modules.misc.formatting import millify
 from modules.reports import statistics
 from modules.reports.buffs import BUFF_RENDER_CONFIG, FIELD_BOOST_BUFFS, ICON_UPTIME_BUFFS, TILE_FILL_COLORS
 from modules.reports.live_gather import LiveGatherReport, LiveQuestProgressReport, LiveBadgeProgressReport
@@ -24,13 +28,22 @@ def fieldBoostIcon(key):
     return cv2.imread(f"hourly_report/assets/{BUFF_RENDER_CONFIG[key][3]}.png", cv2.IMREAD_UNCHANGED)
 
 
+def hourStart(seconds):
+    """When the clock hour of a time.time() value began."""
+    return datetime.fromtimestamp(seconds).replace(minute=0, second=0, microsecond=0).timestamp()
+
+
 class ReportMixin:
     def liveGatherReportEnabled(self):
         return (
             (logModule.delivery_uses_webhook(self.setdat) or logModule.delivery_uses_bot_messages(self.setdat))
-            and self.setdat.get("live_gather_report", self.setdat.get("live_honey_report", False))
+            and self.setdat.get("live_gather_report", False)
             and not self.setdat.get("only_send_hourly_report", False)
         )
+
+    def liveQuestProgressReportEnabled(self):
+        # Quest watching is not a Live Gather Report: its panel screenshots follow Only Send Reports alone.
+        return not self.setdat.get("only_send_hourly_report", False)
 
     def _live_report_args(self, route_category):
         return (
@@ -61,33 +74,105 @@ class ReportMixin:
         )
 
     def getHoney(self):
+        """The honey in the bar, or 0 when it can't be read."""
+        return self.readHoney() or 0
+
+    def readHoney(self):
+        """The honey in the bar, which can be 0, or None when it can't be read."""
         # the bar starts about 270 points left of centre and the Pollen bar begins to the right of centre;
         # a 14-digit number is ~145 points wide in the new font, so a narrow crop cuts off the leading digits
         cap = mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw//2-275), self.robloxWindow.my+self.robloxWindow.yOffset+5, 245, 36)
         # the same picture at another size usually reads right
-        return self._readHoneyNumber(cap) or self._readHoneyNumber(cap.resize((cap.width*2, cap.height*2), Image.BICUBIC))
+        first = self._readHoneyNumber(cap)
+        if first:
+            return first
+        second = self._readHoneyNumber(cap.resize((cap.width*2, cap.height*2), Image.BICUBIC))
+        return first if second is None else second
 
     @staticmethod
     def _readHoneyNumber(cap):
-        """The honey number in the picture, or 0 when it can't be read or a comma group is short of digits.
+        """The honey number in the picture, or None when it can't be read or a comma group is short of digits.
         macOS can read the last digit as letters ("5,038,974,954,12îš"), which made the number ten times too small."""
-        ocrres = ocr.ocrFunc(cap)
-        honeyText = ""
         try:
-            # boxes are joined with a space and the read stops at the first gap after the number, so
-            # a rate box ("(+533,110/sec)") that lost its "(+" cannot have its digits glued on
-            result = ' '.join([x[1][0] for x in ocrres])
-            for i in result:
-                if i == "(" or i == "+" or i == "/" or (i.isspace() and honeyText):
-                    break
-                elif i.isdigit() or (i == "," and honeyText):
-                    honeyText += i
+            honeyText = ReportMixin._readHoneyText(cap)
+            if honeyText and not ReportMixin._hasEveryComma(honeyText):
+                # the black outline around the digits can make a comma read as one ("349,315" as "3495315")
+                clean = ReportMixin._readHoneyText(ReportMixin._withoutOutline(cap))
+                if "," in clean and ReportMixin._hasEveryComma(clean) and ReportMixin._dropsOnlyCommas(honeyText, clean):
+                    honeyText = clean
             # some text readers miss commas, so a group can also hold six or more digits
             if honeyText and all(group and len(group) % 3 == 0 for group in honeyText.split(",")[1:]):
                 return int(honeyText.replace(",", ""))
         except Exception:
             pass
-        return 0
+        return None
+
+    @staticmethod
+    def _hasEveryComma(honeyText):
+        digits = honeyText.replace(",", "")
+        return bool(digits) and f"{int(digits):,}" == honeyText
+
+    @staticmethod
+    def _dropsOnlyCommas(honeyText, clean):
+        """Whether clean is honeyText with only its comma misreads undone. A missing comma may have been read as a 5,
+        and a comma that was read can have a stray digit beside it. Any other difference is another misread, such as
+        a popup over the number."""
+        return re.fullmatch(clean.replace(",", r"(?:,\d?|\d,|5)?"), honeyText) is not None
+
+    @staticmethod
+    def _withoutOutline(cap):
+        """The picture's yellow text in black on white, which leaves out the black outline around it."""
+        red, green, blue = np.moveaxis(np.asarray(cap.convert("RGB"), dtype=np.int16), 2, 0)
+        yellow = np.clip((np.minimum(red, green) - blue - 20) * 3, 0, 255)
+        return Image.fromarray((255 - yellow).astype(np.uint8)).convert("RGB")
+
+    @staticmethod
+    def _readHoneyText(cap):
+        """The digits and commas of the honey number in the picture."""
+        boxes = []
+        for corners, (text, *_) in ocr.ocrFunc(cap) or []:
+            xs, ys = zip(*corners)
+            boxes.append((min(ys), max(ys), min(xs), max(xs), text))
+        lines = []
+        for box in sorted(boxes, key=lambda box: box[0]):
+            if lines and box[0] - lines[-1][0][0] < (lines[-1][0][1] - lines[-1][0][0]) * 0.4:
+                lines[-1].append(box)
+            else:
+                lines.append([box])
+        result = ""
+        for line in lines:
+            previous = None
+            for top, bottom, left, right, text in sorted(line, key=lambda box: box[2]):
+                # the reader can box the end of a number twice
+                if previous and left >= previous[2] and right < previous[3] + (previous[1] - previous[0]) / 4:
+                    continue
+                # one number can be split over two boxes that touch, while the rate is further off
+                split = previous and any(c.isdigit() for c in previous[4]) and left - previous[3] < (previous[1] - previous[0]) / 4
+                if result and not split:
+                    result += " "
+                result += text
+                previous = (top, bottom, left, right, text)
+        # the read stops at the first gap after the number, so a rate box ("(+533,110/sec)") that lost its "(+"
+        # cannot have its digits glued on
+        honeyText = ""
+        for i in result:
+            if i == "(" or i == "+" or i == "/" or (i.isspace() and honeyText):
+                break
+            elif i.isdigit() or (i == "," and honeyText):
+                honeyText += i
+        return honeyText
+
+    def getAgreedHoney(self):
+        """Honey that two reads in a row agree on, which can be 0, or None without agreement in four reads."""
+        last = None
+        for _ in range(4):
+            honey = self.readHoney()
+            if None not in (honey, last) and abs(honey - last) <= honey * 0.005:
+                return honey
+            if is_stopped():
+                return None
+            last = honey
+        return None
 
     def getSettledHoney(self, agreedOnly=False):
         """Honey that two reads in a row agree on, so one misread digit is not recorded. Without agreement in
@@ -108,34 +193,42 @@ class ReportMixin:
     def hourlyReportBackgroundOnce(self):
         from modules.screen import virtual_display
         try:
-            currMin = datetime.now().minute
-            currSec = datetime.now().second
+            sample = datetime.now()
+            currMin = sample.minute
+            currSec = sample.second
 
-            #check if its time to send hourly report
-            if currMin == 0 and time.time() - self.lastHourlyReport > 120:
+            #check if its time to send hourly report. A pause can cover the start of the hour, so compare hours, not minutes
+            hour = hourStart(time.time())
+            stats = self.hourlyReport.hourlyReportStats
+            if not stats["start_time"]:
+                # the session is still starting, so the hour before has nothing to report
+                self.hourlyReport.reportHour = hour
+            elif hour != self.hourlyReport.reportHour and time.time() - self.lastHourlyReport > 120:
                 # mark first so a failing report is not retried every second
                 self.lastHourlyReport = time.time()
+                endedHour = self.hourlyReport.reportHour
+                lastHoney = 0
                 try:
                     itemSnapshot = self.itemMonitor.get_snapshot() if self.setdat.get("item_monitor", True) else None
-                    try:
-                        from modules.reports.vicious import send_report
-                        send_report(self.logger, self.hourlyReport)
-                    except Exception:
-                        self.logger.webhook("Vic Hop Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors")
-                    hourlyReportData = self.hourlyReport.generateHourlyReport(self.setdat)
+                    hourlyReportData = self.hourlyReport.generateHourlyReport(self.setdat, hourStart=endedHour)
+                    if any(self.hourlyReport.hourlyReportStats["honey_per_min"]):
+                        lastHoney = hourlyReportData["current_honey"]
                     self.logger.hourlyReport("Hourly Report", "", "purple", fields=getattr(self.hourlyReport, "lastEmbedFields", None))
+                    hourHoney = max(0, hourlyReportData["honey_per_min"][-1] - hourlyReportData["honey_per_min"][0])
+                    app_log.tell("Hourly report", f"{millify(hourHoney)} honey this hour", "purple")
 
                     if itemSnapshot and itemSnapshot.get("collected_items"):
                         try:
                             from modules.reports.item_monitor import generate_item_report
-                            path, fields = generate_item_report(itemSnapshot, self.setdat, report_type="hourly")
+                            path, fields = generate_item_report({**itemSnapshot, "hour_start": endedHour}, self.setdat, report_type="hourly")
                             if path:
                                 self.logger.itemReport("Item Monitor", "", "purple", fields=fields, imagePath=path)
                         except Exception:
-                            self.logger.webhook("Item Monitor Error", traceback.format_exc(), "red", ping_category="ping_critical_errors")
+                            self.logger.webhook("Item Monitor Error", traceback.format_exc(), "red", ping_category="ping_critical_errors",
+                                                appLog=("Item Monitor report", f"It could not be made. The macro keeps running. The reason is in {app_log.detailsPlace()}."))
 
                     from modules.reports.interactive import archiveHour
-                    archiveHour(self.hourlyReport, self.setdat)
+                    archiveHour(self.hourlyReport, self.setdat, endedHour)
 
                     #add to history
                     try:
@@ -158,8 +251,12 @@ class ReportMixin:
                     settingsManager.saveUserLiteral("hourly_report_history.txt", history)
                 finally:
                     #reset stats even if the report failed, so this hour's data is not carried forward
+                    self.hourlyReport.reportHour = hour
                     self.hourlyReport.resetHourlyStats()
                     self.itemMonitor.reset_hourly()
+                    # the next hour starts from this reading, or the honey made before its first one is in no hour
+                    if lastHoney:
+                        self.hourlyReport.hourlyReportStats["honey_per_min"].append(lastHoney)
 
             if virtual_display.active():
                 try:
@@ -173,23 +270,39 @@ class ReportMixin:
                 #instead of using time.sleep, we want to run the code at the start of the min
                 if currMin != self.prevMin:
                     honey = self.getSettledHoney()
-                    print(honey)
+                    terminal.debug(f"Honey reads: {honey}")
                     backpack = self.getBackpack()
 
                     self.prevMin = currMin
+                    self.hourlyReport.recordHourSlot(hourStart(sample.timestamp()), 60, currMin)
                     self.hourlyReport.addHourlyStat("honey_per_min", honey, save=False)
                     self.hourlyReport.addHourlyStat("backpack_per_min", backpack)
+                    if currMin in (15, 30, 45):
+                        progress = self.hourlyReport.sessionProgress()
+                        if progress:
+                            app_log.tell("Progress", progress, "purple")
 
-            # Item monitor: loot toast detection
+            # Item monitor: loot toast detection. The sticker ping reads the same pop-ups, so it runs for either setting
+            counting = self.setdat.get("item_monitor", True)
+            pinging = self.setdat.get("ping_sticker_pickup", False)
             if (
-                self.setdat.get("item_monitor", True)
+                (counting or pinging)
                 and self.status.value != "rejoining"
                 and currSec != getattr(self, "prevItemMonitorSec", -1)
             ):
                 self.prevItemMonitorSec = currSec
+
+                def atCapture():
+                    # A pick-up while paused is the player's own, and there is no point reading what can't be sent
+                    ping = (pinging and getattr(self, "isGathering", False) and not is_paused() and not is_stopped()
+                            and self.logger.can_send("Sticker Picked Up", "ping_sticker_pickup"))
+                    return counting, self.location if ping else None
+
                 try:
-                    self.itemMonitor.detect_once()
-                    self.hourlyReport.itemMonitorSnapshot = self.itemMonitor.get_snapshot()
+                    self.itemMonitor.detect_once(atCapture)
+                    if counting:
+                        self.hourlyReport.itemMonitorSnapshot = self.itemMonitor.get_snapshot()
+                    self.sendStickerPings()
                 except Exception:
                     pass
 
@@ -252,6 +365,20 @@ class ReportMixin:
 
                 for j in [key for key in selectedUptimeRows if key in uptimeBuffsColors and key not in {"baby_love", "haste", "melody", "boost", "bear", *ICON_UPTIME_BUFFS, *TILE_FILL_COLORS}]:
                     res = self.buffDetector.detectBuffColorInImage(screen, uptimeBuffsColors[j][0], uptimeBuffsColors[j][1], y1=30*self.multi, y2=50*self.multi, variation=uptimeBuffsColorVariations.get(j, 0), searchDirection=7)
+                    if not res and j == "popstar":
+                        res = self.buffDetector.findDrainedPopStar(screen)
+                    if not res and j == "blessing":
+                        # The drained yellow is darker. Confirm the blue balloon above it.
+                        candidate = self.buffDetector.detectBuffColorInImage(screen, 0xb6bd2a, (12, 2), y1=30*self.multi, variation=6)
+                        if candidate:
+                            x = candidate[0]
+                            if self.buffDetector.detectBuffColorInImage(screen, 0x3052e3, (4, 3), x, 0, x+38*self.multi, 30*self.multi, variation=8):
+                                res = candidate
+                    if not res and j == "blessing" and self.robloxWindow.display_type == "built-in":
+                        # The tile is see-through, so scenery can shift both colours; the icon's shape stays the same.
+                        iconX = self.buffDetector.findBlessingIcon(screen)
+                        if iconX is not None:
+                            res = (iconX, 0, 38, screen.shape[0])
                     if res and j == "balloon_aura" and self.buffDetector.balloonAuraShare(screen, res[0] + res[2] // 2) < 0.04:
                         continue
                     if res:
@@ -283,6 +410,11 @@ class ReportMixin:
                         if not res:
                             break
                         x = res[0]
+                        # Enlarged white Bomb Combo digits can span the width of a Haste bar.
+                        bomb = self.buffDetector.findFillTile(screen, "bomb_combo") if 20*self.multi < res[2] < 38*self.multi else None
+                        if bomb and bomb[0] <= x < bomb[0] + bomb[2]:
+                            x = bomb[0] + bomb[2]
+                            continue
                         if "melody" in monitoredBuffs and self.buffDetector.detectBuffColorInImage(screen, uptimeBuffsColors["melody"][0], uptimeBuffsColors["melody"][1], x+2*self.multi, 30*self.multi, x+34*self.multi, 40*self.multi, max(12, uptimeBuffsColorVariations.get("melody", 0))):
                             sampleValues["melody"] = 1
                         elif "haste" in monitoredBuffs:
@@ -335,12 +467,26 @@ class ReportMixin:
 
                 isGathering = "gather_" in self.status.value
                 self.hourlyReport.recordUptimeSample(i, sampleValues, isGathering=isGathering, monitoredBuffs=monitoredBuffs)
+                self.hourlyReport.recordHourSlot(hourStart(sample.timestamp()), 600, i)
                 self.hourlyReport.saveHourlyReportData()
         except virtual_display.DisplayError:
             # The macro's display-error handler reports the failure and stops input.
             return
         except Exception:
-            self.logger.webhook("Hourly Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors")
+            self.logger.webhook("Hourly Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors",
+                                appLog=("Hourly report", f"It could not be made. The macro keeps running. The reason is in {app_log.detailsPlace()}."))
+
+    def sendStickerPings(self):
+        for name, amount, field in self.itemMonitor.take_stickers():
+            count = f" (x{amount})" if amount > 1 else ""
+            desc = f"{name}{count} while gathering in {str(field).title()}"
+            # One failure must not lose the other stickers. A failed screenshot still sends the text.
+            for screenshot in ("screen", None):
+                try:
+                    self.logger.webhook("Sticker Picked Up", desc, "purple", screenshot, ping_category="ping_sticker_pickup")
+                    break
+                except Exception:
+                    terminal.warn(f"Sticker ping failed for {name}:\n{traceback.format_exc()}")
 
     def hourlyReportBackground(self):
         while True:

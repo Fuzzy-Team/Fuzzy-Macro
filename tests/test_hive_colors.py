@@ -40,7 +40,7 @@ def test_presets_cover_every_token_and_only_use_their_hives():
         ranking = hive_colors.preset_ranking(color)
         preferred = ranking["preferred_tokens"].split(",")
         assert set(preferred) | set(ranking["ignored_tokens"].split(",")) == names
-        assert all(color in hive_colors.hives_for_token(name) for name in preferred)
+        assert not set(preferred) & set(hive_colors.other_hive_tokens(color))
         assert not set(preferred) & set(hive_colors.NOT_TOKENS)
 
 
@@ -87,15 +87,6 @@ def test_corrupt_color_ranking_falls_back_to_preset_and_normalizes_color(tmp_pat
     assert settingsManager.loadFuzzyAITokenRanking("clover", "red") == saved
 
 
-def test_sprout_default_lists_do_not_overlap():
-    from modules.misc import settings_defaults
-
-    defaults = settings_defaults.DEFAULT_PROFILE_SETTINGS
-    preferred = {t.strip() for t in defaults["sprouts_preferred_tokens"].split(",") if t.strip()}
-    ignored = {t.strip() for t in defaults["sprouts_ignored_tokens"].split(",") if t.strip()}
-    assert not (preferred & ignored)
-
-
 def test_save_token_ranking_refuses_corrupt_or_non_dict_file(tmp_path, monkeypatch):
     import json
     import pytest
@@ -111,3 +102,11 @@ def test_save_token_ranking_refuses_corrupt_or_non_dict_file(tmp_path, monkeypat
         assert path.read_text(encoding="utf-8") == bad
         # Non-strict display reads still fall back to defaults.
         assert isinstance(settingsManager.loadFuzzyAITokenRankings(), dict)
+
+
+def test_no_hive_colour_drops_a_loot_token():
+    script = (GATHER_JS.parents[1] / "ai-tokens.js").read_text(encoding="utf-8")
+    loot = set(re.findall(r'"([^"]+)"', script.split("const LOOT_TOKENS = [")[1].split("];")[0]))
+    assert loot
+    for color in ("all", *hive_colors.HIVE_COLORS):
+        assert not loot & set(hive_colors.ignored_for_hive("", color).split(","))

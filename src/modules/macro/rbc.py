@@ -1,3 +1,4 @@
+import os
 import threading
 from collections import Counter
 from types import SimpleNamespace
@@ -6,6 +7,7 @@ import cv2
 from PIL import Image
 
 import modules.controls.mouse as mouse
+import modules.misc.settingsManager as settingsManager
 import modules.rbc_rules as rules
 import modules.screen.ocr as ocr
 from modules.controls.sleep import is_stopped, pause_aware_time as time
@@ -18,6 +20,12 @@ RETRY_WITHOUT_PASS = 4 * 60 * 60
 PASS_PURCHASE_INTERVAL = 24 * 60 * 60
 PANEL_CHECK_SECONDS = 5
 SETUP_SECONDS = 6 * 60  # reading the window can take 3 seconds on Windows
+SNAPSHOTS_KEPT = 20
+
+# A Yes is only clicked when the box it is in says one of these
+START_QUESTION = ("pass",)
+BUY_QUESTION = ("ticket",)
+QUIT_QUESTION = ("quit", "leave", "giveup", "endthechallenge", "endyourchallenge")
 
 # A round lasts 5 minutes and the hive only has a few bees, so nothing else may cut in
 CHALLENGE_SETTINGS = {
@@ -60,7 +68,7 @@ class RoboBearMixin:
         self.questGatherInterruptMobs = {}
         self.set_task_status("robo_bear_challenge", activity="robo bear challenge")
         try:
-            for _ in range(max(1, int(saved.get("rbc_runs", 1) or 1))):
+            for _ in range(max(1, min(20, int(saved.get("rbc_runs", 1) or 1)))):
                 if is_stopped() or not self._playChallenge():
                     break
         finally:
@@ -68,7 +76,9 @@ class RoboBearMixin:
             self.clear_task_status()
             if self._rbcAltField is not None:
                 self._rbcAltField = None
-                self.tadAltSync.initialize_alts()
+                # After Stop the alts stay where they are
+                if not is_stopped():
+                    self.tadAltSync.initialize_alts()
 
     # Reading the screen
 
@@ -172,6 +182,26 @@ class RoboBearMixin:
         extra = ("screen",) if screen else ()
         self.logger.webhook("Robo Bear Challenge", text, color, *extra, route_category="activities")
 
+    def _rbcSnapshot(self):
+        """Save what is on screen, so an unexpected one can be looked at. The path, or "" when it couldn't be saved."""
+        try:
+            folder = settingsManager.getUserDataPath("rbc_snapshots")
+            os.makedirs(folder, exist_ok=True)
+            window = self.robloxWindow
+            image = self._rbcCapture(0, 0, window.mw, window.mh)[0]
+            path = os.path.join(folder, time.strftime("%Y-%m-%d_%H-%M-%S") + ".png")
+            Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB)).save(path)
+            for old in sorted(name for name in os.listdir(folder) if name.endswith(".png"))[:-SNAPSHOTS_KEPT]:
+                os.remove(os.path.join(folder, old))
+            return path
+        except Exception as error:
+            print(f"Robo Bear Challenge: could not save a screenshot ({error})")
+            return ""
+
+    def _rbcProblem(self, text, color="orange"):
+        path = self._rbcSnapshot()
+        self._rbcLog(f"{text}. Screenshot saved to {path}" if path else text, color, screen=True)
+
     # A whole challenge
 
     def _rbcOptions(self):
@@ -197,7 +227,7 @@ class RoboBearMixin:
         )
 
     def _playChallenge(self):
-        """Play one challenge, or finish the one in progress. False when it couldn't be started."""
+        """Play one challenge, or finish the one in progress. False when no further one should be started."""
         options = self._rbcOptions()
         panel = self.readRoundPanel()
         setupOpen = False
@@ -207,6 +237,9 @@ class RoboBearMixin:
                 self._clearChallengeMobs(options)
             setupOpen = self._openChallenge()
             if not setupOpen:
+                # Not again straight away, or every loop would walk back to the same problem
+                if not is_stopped():
+                    self.saveTiming("robo_bear_challenge")
                 return False
         if self.rbcRecord is None:
             self.rbcRecord = rules.RunRecord(started=time.time())
@@ -215,6 +248,7 @@ class RoboBearMixin:
             record.rounds = max(record.rounds, panel.round - 1)
 
         # Every pass is one round. The spare passes are for reads and walks that failed.
+        done = False
         for _ in range(options.target + 5):
             if is_stopped():
                 return False
@@ -225,6 +259,8 @@ class RoboBearMixin:
                 if status != "complete":
                     record.failed = status == "failed"
                     record.result = "Round failed" if record.failed else "Challenge ended"
+                    if not record.failed:
+                        self._rbcProblem("The round panel is gone or shows something unexpected")
                     break
                 if not self._talkToRoboBear():
                     record.result = "Could not get back to Robo Bear"
@@ -248,8 +284,14 @@ class RoboBearMixin:
                 if options.buyDrives and options.drive in rules.DRIVES:
                     self._buyDrives(record, options)
                 break
+        normal = record.failed or done
+        if not normal:
+            record.result += ". Not starting another challenge for 4 hours"
         self._endChallenge(record, options)
-        return not is_stopped()
+        if not normal and not is_stopped():
+            # Something went wrong, so don't spend another pass on it for a while
+            self.saveTiming("robo_bear_challenge")
+        return normal and not is_stopped()
 
     def _endChallenge(self, record, options):
         if is_stopped():
@@ -284,11 +326,17 @@ class RoboBearMixin:
                 break
         if not is_stopped():
             self._rbcLog("No Robo Pass left", "orange")
-            self.saveTiming("robo_bear_challenge")
         return False
 
     def _talkToRoboBear(self):
         """True once the challenge window is open, False without a Robo Pass, None when it didn't work."""
+        try:
+            return self._visitRoboBear()
+        finally:
+            # Items and Yes boxes are left alone while this is set
+            self.talkingToQuestGiver = False
+
+    def _visitRoboBear(self):
         if not self.goToQuestGiver("robo bear", "Robo Bear Challenge"):
             return None
         deadline = time.time() + 40
@@ -307,14 +355,19 @@ class RoboBearMixin:
             elif step == "continue":
                 self.clickdialog()
             elif step is None:
-                self._rbcConfirm()  # spending a pass can ask for a Yes
+                self._rbcConfirm(START_QUESTION)  # spending a pass can ask for a Yes
             time.sleep(0.7)
-        self._rbcLog("Robo Bear's challenge window did not open", "orange", screen=True)
+        self._rbcProblem("Robo Bear's challenge window did not open")
         return None
 
-    def _rbcConfirm(self):
-        """Click the Yes of a box that asks for one. Found by its text: Robo Bear's stand is as green as the button."""
-        yes = next((line for line in self._rbcMiddle() if rules.compact(line.text) == "yes"), None)
+    def _rbcConfirm(self, about):
+        """Click the Yes of a box that asks about one of these words. Found by its text: Robo Bear's stand is as
+        green as the button."""
+        lines = self._rbcMiddle()
+        text = rules.compact(" ".join(line.text for line in lines))
+        if not any(word in text for word in about):
+            return False
+        yes = next((line for line in lines if rules.compact(line.text) == "yes"), None)
         if yes:
             self._rbcClick(yes.x, yes.y)
         return bool(yes)
@@ -341,20 +394,21 @@ class RoboBearMixin:
             # Never press E without the 50 ticket prompt in front of the player
             if not rules.is_paid_pass_prompt(self.getTextBesideE()):
                 break
+            # Saved before the first press, so a Stop or crash can't lead to buying twice in a day
+            if bought == 0:
+                self.saveTiming("rbc_bought_passes")
             self.keyboard.press("e")
             time.sleep(1)
-            self._rbcConfirm()
+            self._rbcConfirm(BUY_QUESTION)
             time.sleep(0.7)
             if rules.purchase_refused(self.readBlueText()):
                 break
-            if bought == 0:
-                self.saveTiming("rbc_bought_passes")
             bought += 1
         if bought:
             self._rbcLog(f"Asked the dispenser for {bought} Robo Pass{'es' if bought > 1 else ''} at {rules.PASS_TICKETS} "
                          "tickets each", "bright green", screen=True)
         else:
-            self._rbcLog("Could not buy a Robo Pass", "orange", screen=True)
+            self._rbcProblem("Could not buy a Robo Pass")
         return bought
 
     # Between rounds
@@ -435,7 +489,7 @@ class RoboBearMixin:
                 else:
                     self._rbcClick(*rules.START_BUTTON)
             time.sleep(0.8)
-        self._rbcLog("The challenge window is not responding", "red", screen=True)
+        self._rbcProblem("The challenge window shows something unexpected or is not responding", "red")
         return False
 
     def _wantsDigitalReroll(self, screen, record, options):
@@ -516,22 +570,28 @@ class RoboBearMixin:
             return
         self.runPath("quests/robo bear shop")
         if not self.isBesideE(["shop"]):
-            self._rbcLog("Could not reach Robo Bear's shop", "orange", screen=True)
+            self._rbcProblem("Could not reach Robo Bear's shop")
             return
         self.keyboard.press("e")
         time.sleep(1.5)
-        for _ in range(cogs // rules.DRIVE_COST):
+        while cogs >= rules.DRIVE_COST:
             if self.checkPauseAndWait():
                 return
             lines = self._rbcMiddle()
-            button = rules.find_line(lines, "purchase") or rules.find_line(lines, "buy")
-            if not rules.find_line(lines, options.drive, "drive") or button is None:
-                self._rbcLog(f"The shop is not showing the {options.drive.title()} Drive", "orange", screen=True)
+            text = rules.compact(" ".join(line.text for line in lines))
+            # With two buttons there's no telling which item each one buys, and a Robux box has a Buy button too
+            buttons = [line for line in lines if rules.compact(line.text) in ("buy", "purchase")]
+            if len(buttons) != 1 or f"{options.drive}drive" not in text or "cog" not in text or "robux" in text:
+                self._rbcProblem(f"Not buying: the shop screen isn't a clear {options.drive.title()} Drive offer")
                 break
-            self._rbcClick(button.x, button.y)
-            time.sleep(0.8)
-            if rules.purchase_refused(" ".join(line.text for line in self._rbcMiddle())):
+            self._rbcClick(buttons[0].x, buttons[0].y)
+            time.sleep(1.5)
+            panel = self.readRoundPanel()
+            now = panel.cogs if panel else None
+            if now is None or now > cogs - rules.DRIVE_COST:
+                self._rbcProblem("Could not confirm the drive was bought, so not buying more")
                 break
+            cogs = now
             record.drives_bought += 1
         self.keyboard.press("e")
         time.sleep(0.5)
@@ -546,9 +606,11 @@ class RoboBearMixin:
                 return
             self._rbcClick(panel.quit.x, panel.quit.y, panel.origin)
             time.sleep(1)
-            if not self._rbcConfirm():
-                self.clickYes(detect=True)
+            if not self._rbcConfirm(QUIT_QUESTION):
+                self.clickYes(detect=True)  # only ever right after pressing Quit
             time.sleep(2)
+        if self.readRoundPanel() is not None and not is_stopped():
+            self._rbcProblem("Could not quit the challenge", "red")
 
     def _closeRewards(self):
         """Take the rewards and keep the current Cog Amulet."""

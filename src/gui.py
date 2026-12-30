@@ -1,5 +1,6 @@
 import eel
-from modules.gather_session import PATTERN_FIELDS
+from functools import lru_cache
+from modules.gather_session import PATTERN_FIELDS, unused_pattern_settings
 import gevent
 import gevent.lock
 from gevent.exceptions import ConcurrentObjectUseError
@@ -9,15 +10,19 @@ import webbrowser
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
 import modules.macro.planter_bonus_loot as planterBonusLoot
+import modules.misc.planter_clock as planterClock
+import modules.macro.planter_plan as planterPlan
 import modules.server_list as serverList
 from modules.misc.docs import docsUrl
-from modules.macro.game_data import MAIN_GAME_PLACE_ID, stickerNames
+from modules.macro.game_data import MAIN_GAME_PLACE_ID, MOB_LOOT_IGNORED_TOKENS, MOB_LOOT_TOKEN_PRIORITY, stickerNames
 import os
 import modules.misc.update as updateModule
 import modules.misc.diagnostics as diagnostics
 import modules.misc.modelManager as modelManager
 import modules.misc.appBrowser as appBrowser
 import modules.screen.mini_window as mini_window
+from modules.controls.hotbar_input import HotbarInput, press_options
+from modules.misc import hotbar_limit
 import modules.controls.mouse as mouseControl
 import subprocess
 import sys
@@ -27,17 +32,21 @@ import time
 import threading
 from bottle import abort, hook, request, route, static_file
 from modules.submacros.alarms import AlarmClock
+from modules.submacros import boostTracker
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 import modules.controls.keyboard as keyboardModule
+from modules.macro.hotbar import isSprinklerSlot
+from modules.reports import pattern_trips
 from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.screen.robloxWindow import RobloxWindowBounds
 import modules.logging.log as logModule
+from modules.logging import app_log, terminal, terminal_log
 from modules.submacros import tadAltSync
 
 # eel parses every matching file for eel.expose() at launch. Only these scripts expose
 # functions to Python, so list them here when another script starts calling eel.expose().
-eel.init('webapp', allowed_extensions=['script.js', 'home.js', 'mini.js'])
+eel.init('webapp', allowed_extensions=['script.js', 'home.js', 'mini.js', 'boost.js'])
 
 # eel writes each message to the page from whichever greenlet or thread sent it. When the page is
 # busy and Chrome stops reading (the large settings replies at startup), two writes interleave on
@@ -113,8 +122,8 @@ def _refresh_tool_logger_settings():
     _tool_logger.webhookURL = logModule.get_default_delivery_route(settings)
     _tool_logger.routeSettings = logModule.build_route_settings(settings)
     _tool_logger.sendScreenshots = settings.get("send_screenshot", True)
-    _tool_logger.enableDiscordPing = True
     _tool_logger.discordUserID = settings.get("discord_user_id", "")
+    _tool_logger.webhookTimeFormat = settings.get("webhook_time_format", 24)
     _tool_logger.pingSettings = {
         key: value for key, value in settings.items() if str(key).startswith("ping_")
     }
@@ -144,22 +153,55 @@ def _clear_tool_presence(presence_key=None):
         pass
 
 
-def _send_tool_webhook(title, desc, color="light blue", ss=None, image_path=None, route_category=None):
+def _send_tool_webhook(title, desc, color="light blue", ss=None, image_path=None, route_category=None, extra=None):
     if _tool_logger is None:
         return
     _refresh_tool_logger_settings()
     try:
-        _tool_logger.webhook(title, desc, color, ss, imagePath=image_path, route_category=route_category)
+        _tool_logger.webhook(title, desc, color, ss, imagePath=image_path, route_category=route_category, extra=extra)
     except Exception:
         pass
 
 
+def _discord_can_ask(title, desc):
+    """Whether the bot will post this question to Discord instead of opening a local dialog.
+    discord.py 2.x prefix mode keeps the local dialog; discord.py 1.x takes fuzz!bee answers."""
+    _refresh_tool_logger_settings()
+    if _tool_logger is None:
+        return False
+    try:
+        settings = settingsManager.loadAllSettings()
+    except Exception:
+        settings = {}
+    if not str(settings.get("discord_bot_token") or "").strip():
+        return False  # no bot runs without a token, so nothing would post the question
+    style = settings.get("discord_command_style")
+    try:
+        from modules.discord_bot import legacyCommands
+        uses_prefix = legacyCommands.uses_prefix(style)
+        is_legacy = legacyCommands.IS_LEGACY
+    except ImportError:
+        uses_prefix = str(style or "").strip().lower() == "prefix"
+        is_legacy = False
+    if uses_prefix and not is_legacy:
+        return False
+    return bool(_tool_logger.bot_text_route(title, desc, "default"))
+
+
 def _handle_auto_gifted_basic_bee_event(event_name, payload=None):
-    payload = payload or {}
     if event_name == "started":
         _set_tool_presence("tool_auto_gifted_basic_bee")
         _send_tool_webhook("Tool Started", "Auto Gifted Basic Bee started.", "purple")
         return
+
+    if event_name == "question":
+        # True tells the tool that Discord is asking, so it waits for a button instead of opening a dialog.
+        title, desc = "Auto Gifted Basic Bee", f"{payload['detected']}\nPress **Keep the bee** to keep it and stop, or **Reroll** to continue rerolling."
+        if not _discord_can_ask(title, desc):
+            return False
+        # route_category="default": the question's text must not pick the channel
+        _send_tool_webhook(title, desc, "purple", route_category="default", extra={"_beePrompt": payload["prompt_id"]})
+        return True
 
     if event_name != "finished":
         return
@@ -179,7 +221,6 @@ _auto_gifted_basic_bee_runner = AutoGiftedBasicBeeRunner(event_callback=_handle_
 
 
 def _handle_ssa_roller_event(event_name, payload=None):
-    payload = payload or {}
     message = payload.get("message", "")
     if event_name == "waiting":
         _send_tool_webhook("SSA Roller", f"{message}\nNothing has been clicked. Send /ssa go to start rolling or /ssa end to cancel.", "purple", "screen")
@@ -244,7 +285,7 @@ class AutoClickerRunner:
         with self._lock:
             self._status.update(kwargs)
 
-    def start(self, interval_ms=100, start_delay_seconds=3, run_state=3):
+    def start(self, interval_ms=100, start_delay_seconds=3, run_state=3, stopped=lambda: False):
         try:
             interval_ms = int(interval_ms or 100)
         except Exception:
@@ -273,9 +314,9 @@ class AutoClickerRunner:
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return {"ok": False, "message": "The tool is still stopping. Try again in a moment."}
-            if run_state != 3:
-                return {"ok": False, "message": "Stop the macro before starting this tool."}
             self._stop_event.clear()
+            if stopped():  # asked after the clear, which would otherwise erase that stop
+                return {"ok": False, "message": "The tool was stopped before it could start."}
             self._interval_ms = interval_ms
             self._start_delay_seconds = start_delay_seconds
             self._status = self._fresh_status()
@@ -336,22 +377,16 @@ class AutoClickerRunner:
                 if self._stop_event.is_set():
                     return
                 self._update_status(
-                    running=True,
                     state="starting",
                     message=f"Auto clicker starting in {remaining}s. Stop it with the macro's configured stop hotkey.",
-                    interval_ms=self._interval_ms,
-                    start_delay_seconds=self._start_delay_seconds,
                 )
                 if self._stop_event.wait(1):
                     return
 
             interval_seconds = self._interval_ms / 1000.0
             self._update_status(
-                running=True,
                 state="running",
                 message="Auto clicker running. Stop it with the macro's configured stop hotkey.",
-                interval_ms=self._interval_ms,
-                start_delay_seconds=self._start_delay_seconds,
             )
             while not self._stop_event.is_set():
                 mouseControl.fastClick()
@@ -369,14 +404,7 @@ class AutoClickerRunner:
             with self._lock:
                 self._thread = None
                 if self._status.get("state") != "finished" or self._status.get("running"):
-                    self._status.update(
-                        {
-                            "running": False,
-                            "state": "idle",
-                            "message": "Ready. Stop it with the macro's configured stop hotkey.",
-                            "interval_ms": self._interval_ms,
-                        }
-                    )
+                    self._status = self._fresh_status()
             _clear_tool_presence("tool_auto_clicker")
 
 
@@ -390,6 +418,9 @@ class HotbarBuffRunner:
         self._thread = None
         self._status = self._fresh_status()
         # When the tool started, for the slots' start delays, and when it was paused, if it is.
+        self._presses = {}
+        self._waiting_buffs = set()
+        self.input = HotbarInput()
         self._started_at = 0.0
         self._paused_at = None
 
@@ -420,7 +451,28 @@ class HotbarBuffRunner:
 
     def get_status(self):
         with self._lock:
-            return dict(self._status)
+            status = dict(self._status)
+            if not status["running"]:
+                return status
+            started = self._started_at
+            presses = self._presses.copy()
+            waiting = self._waiting_buffs.copy()
+            now = self._paused_at or time.time()
+        timings = self._load_timings()
+        settings = settingsManager.loadAllSettings()
+        status["slots"] = []
+        for slot in range(1, 8):
+            prefix = f"hotbar_buff_tool_slot{slot}_"
+            if not settings.get(prefix + "enabled"):
+                continue
+            due = max(started + self._slot_delay_seconds(settings, slot),
+                      timings[slot] + self._slot_interval_seconds(settings, slot))
+            status["slots"].append({
+                "slot": slot, "item": settings.get(prefix + "item", "none"),
+                "remaining": max(0, due - now), "buffs": slot in waiting,
+                "presses": presses.get(slot, 0),
+            })
+        return status
 
     def is_active(self):
         with self._lock:
@@ -438,7 +490,7 @@ class HotbarBuffRunner:
                 kwargs.pop("message", None)
             self._status.update(kwargs)
 
-    def start(self, run_state=3):
+    def start(self, run_state=3, stopped=lambda: False):
         thread_to_join = None
         with self._lock:
             if self._thread and not self._thread.is_alive():
@@ -456,9 +508,11 @@ class HotbarBuffRunner:
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return {"ok": False, "message": "The tool is still stopping. Try again in a moment."}
-            if run_state != 3:
-                return {"ok": False, "message": "Stop the macro before starting this tool."}
             self._stop_event.clear()
+            if stopped():  # asked after the clear, which would otherwise erase that stop
+                return {"ok": False, "message": "The tool was stopped before it could start."}
+            self._presses.clear()
+            self._waiting_buffs.clear()
             self._started_at = time.time()
             self._paused_at = None
             self._status = self._fresh_status()
@@ -511,7 +565,10 @@ class HotbarBuffRunner:
         except Exception:
             timings = {}
         for slot in range(1, 8):
-            timings.setdefault(slot, 0)
+            try:
+                timings[slot] = float(timings.get(slot) or 0)
+            except (TypeError, ValueError, OverflowError):
+                timings[slot] = 0
         return timings
 
     def _save_timings(self, timings):
@@ -535,6 +592,13 @@ class HotbarBuffRunner:
         except Exception:
             return 0.0
 
+    def _macro_started(self):
+        # Discord starts the macro without asking the app, so the tool has to give way itself
+        return run is not None and run.value in (1, 2, 6)
+
+    def _can_press(self):
+        return not self._macro_started() and not self.input.waiting_for() and not self._stop_event.is_set() and self._paused_at is None
+
     def _buff_conditions_met(self, conditions):
         if self._buff_detector is None:
             self._buff_detector = BuffDetector(RobloxWindowBounds())
@@ -545,46 +609,74 @@ class HotbarBuffRunner:
         self._buff_detector = None
         try:
             while not self._stop_event.is_set():
+                if self._macro_started():
+                    self._update_status(running=False, state="finished", message="Hotbar buff tool stopped because the macro started.")
+                    break
                 if self._paused_at is not None:
                     if self._stop_event.wait(0.2):
                         break
+                    continue
+                reason = self.input.waiting_for()
+                if reason:
+                    self._update_status(state="running", message=reason)
+                    self._stop_event.wait(0.25)
                     continue
                 settings = settingsManager.loadAllSettings()
                 timings = self._load_timings()
                 used_slot = None
                 enabled_count = 0
                 waiting_for_buffs = []
+                limited = []
 
                 for slot in range(1, 8):
                     if self._stop_event.is_set() or self._paused_at is not None:
                         break
-                    if not settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False):
+                    if not settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False) or isSprinklerSlot(settings, slot):
                         continue
                     enabled_count += 1
 
                     if time.time() - self._started_at < self._slot_delay_seconds(settings, slot):
+                        continue
+                    if not hotbar_limit.available(settings, slot):
+                        limited.append(slot)
                         continue
                     interval_seconds = self._slot_interval_seconds(settings, slot)
                     if time.time() - float(timings.get(slot, 0) or 0) < interval_seconds:
                         continue
                     conditions = normalizeHotbarBuffConditions(settings.get(f"hotbar_buff_tool_slot{slot}_buff_conditions"))
                     if conditions and not self._buff_conditions_met(conditions):
+                        with self._lock:
+                            self._waiting_buffs.add(slot)
                         waiting_for_buffs.append(slot)
                         continue
                     if self._stop_event.is_set() or self._paused_at is not None:
                         break # stopped or paused while reading the buff bar: press nothing and leave the timer alone
 
-                    for _ in range(2):
+                    with self._lock:
+                        self._waiting_buffs.discard(slot)
+                    count, gap = press_options(settings, slot)
+                    pressed_at = None
+                    for index in range(count):
                         if self._stop_event.is_set() or self._paused_at is not None:
                             break
-                        keyboardModule.keyboard.pagPress(str(slot))
-                        if self._stop_event.wait(0.4):
+                        if isSprinklerSlot(settingsManager.loadAllSettings(), slot):
+                            break # the sprinkler was moved here since the settings were read
+                        sent = []
+                        send = lambda: sent.append(keyboardModule.keyboard.pagPress(str(slot), allowed=self._can_press)) or sent[0]
+                        if not hotbar_limit.press(settings, slot, send) or not sent[0]:
+                            break
+                        with self._lock:
+                            self._presses[slot] = self._presses.get(slot, 0) + 1
+                        pressed_at = time.time()
+                        if index + 1 < count and self._stop_event.wait(gap):
                             break
 
+                    if pressed_at is None:
+                        break
                     # reload under the lock so a pause that was resumed meanwhile keeps its shift
                     with self._lock:
                         timings = self._load_timings()
-                        timings[slot] = self._paused_at if self._paused_at is not None else time.time()
+                        timings[slot] = pressed_at
                         self._save_timings(timings)
                     used_slot = slot
                     self._update_status(
@@ -607,6 +699,8 @@ class HotbarBuffRunner:
                         message=(
                             f"Hotbar buff tool running. Waiting for the buffs on slot {', '.join(map(str, waiting_for_buffs))} (Roblox must be in front)."
                             if waiting_for_buffs
+                            else f"Hotbar buff tool running. Daily Limit reached on slot {', '.join(map(str, limited))}."
+                            if len(limited) == enabled_count
                             else "Hotbar buff tool running. Waiting for the next configured slot timer."
                         ),
                     )
@@ -631,12 +725,17 @@ class HotbarBuffRunner:
 _hotbar_buff_runner = HotbarBuffRunner()
 
 
-def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None):
+def hotbarChatKey(name):
+    _hotbar_buff_runner.input.key(name)
+
+
+def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None, bee_command=None):
     global _tool_logger, _tool_status, _tool_presence
     _tool_logger = logger
     _tool_status = status
     _tool_presence = presence
     _ssa_roller_runner.command = ssa_command
+    _auto_gifted_basic_bee_runner.command = bee_command
 
 
 _report_stream = None
@@ -645,6 +744,13 @@ _report_stream = None
 def configureInteractiveReport(stream):
     global _report_stream
     _report_stream = stream
+
+
+@eel.expose
+def getSessionSummary():
+    """The Home page's figures for the last session the macro ran."""
+    from modules.reports.interactive import sessionSummary
+    return sessionSummary()
 
 
 @eel.expose
@@ -680,10 +786,17 @@ def openLogFolder():
 
 @eel.expose
 def start():
+    return _requestStart()
+
+def _requestStart(night=False, server=None):
+    global _night_hop_requested, _server_hop_request
     if run.value != 3:
         return {"ok": False, "message": "The macro is not fully stopped yet."}
     if isAnyToolRunning():
         return {"ok": False, "message": "Stop the running tool before starting the macro."}
+    # An ordinary retry keeps a timed-out hop; an explicit selection replaces it, even across modes.
+    if night or server is not None:
+        _night_hop_requested, _server_hop_request = night, server
     run.value = 1
     return {"ok": True}
     
@@ -693,10 +806,7 @@ _night_hop_active = False
 
 @eel.expose
 def startNightHopTool():
-    global _night_hop_requested
-    if run.value == 3 and not isAnyToolRunning():
-        _night_hop_requested = True
-    return start()
+    return _requestStart(night=True)
 
 def takeNightHopRequest():
     global _night_hop_requested, _night_hop_active
@@ -706,7 +816,8 @@ def takeNightHopRequest():
 # Hopping to the emptiest or fullest server works the same way: its options wait here until the macro starts.
 _server_browser = serverList.ServerBrowser(serverList.ServerList(MAIN_GAME_PLACE_ID))
 _server_hop_request = None
-_server_hop_run = None
+_server_hop_run = None  # kept after the run, so its last message can stay up
+_server_hop_active = False
 
 @eel.expose
 def refreshServerList(order, more=False):
@@ -718,11 +829,9 @@ def getServerHopState(order):
     state = _server_browser.state(order)
     # run.value, not the displayed state, which lags a Start by a tick
     busy = run.value != 3
-    current = _server_hop_request or _server_hop_run
     nightSearch = (_night_hop_requested or _night_hop_active) and busy
-    if nightSearch:
-        current = None
-    hopping = nightSearch or (bool(current) and busy)
+    hopping = bool(nightSearch or (busy and (_server_hop_request or _server_hop_active)))
+    current = None if nightSearch or (busy and not hopping) else _server_hop_request or _server_hop_run
     progress = serverList.HopHistory().run
     # a run that was stopped by hand leaves its last step behind, so only a finished one keeps its message
     shown = current and progress.get("id") == current["run"] and (hopping or progress.get("done"))
@@ -736,23 +845,24 @@ def getServerHopState(order):
 
 @eel.expose
 def startServerHopTool(order):
-    global _server_hop_request
     if run.value != 3:
         return {"ok": False, "message": "The macro is running. Stop it before hopping."}
-    if not isAnyToolRunning():
-        _server_hop_request = serverList.hopOptions(settingsManager.loadAllSettings(), order)
-    return start()
+    return _requestStart(server=serverList.hopOptions(settingsManager.loadAllSettings(), order))
 
 def takeServerHopRequest():
-    global _server_hop_request, _server_hop_run
+    global _server_hop_request, _server_hop_run, _server_hop_active
     _server_hop_run, _server_hop_request = _server_hop_request, None
+    _server_hop_active = bool(_server_hop_run)
     return _server_hop_run
 
-@eel.expose
-def stop():
+def cancelHopRequests():
     global _night_hop_requested, _server_hop_request
     _night_hop_requested = False
     _server_hop_request = None
+
+@eel.expose
+def stop():
+    cancelHopRequests()
     try:
         stopAllTools()
     except Exception:
@@ -785,27 +895,28 @@ def getQuestObjectiveTypes():
 
 
 @eel.expose
+def getBeesmasQuestTasks():
+    from modules.quest_planning import beesmas_quest_tasks
+    settings = settingsManager.loadAllSettings()
+    return beesmas_quest_tasks(settings, settingsManager.loadFields())
+
+
+@eel.expose
 def getQuestGatherDefaults(objective, settings):
     from modules.quest_planning import quest_gather_defaults
     return quest_gather_defaults(objective, settings, settingsManager.loadFields())
 
 
+@lru_cache(maxsize=512)
+def _unusedPatternSettings(path, modified, size):
+    """unused_pattern_settings of a file, read again only once the file has changed: reading every pattern is slow."""
+    with open(path, encoding="utf-8") as pattern_file:
+        return unused_pattern_settings(pattern_file.read())
+
+
 @eel.expose
 def getPatterns():
-    pattern_metadata = {
-        "fuzzy_ai_gather": {
-            "ai_backed": True,
-            "requires_models": True,
-            "label": "AI Gathering",
-            "description": "",
-        },
-        "blooms_ai": {
-            "ai_backed": True,
-            "requires_models": True,
-            "label": "BloomsAI",
-            "description": "Chases blooms and circles for petals.",
-        },
-    }
+    labels = {"fuzzy_ai_gather": "AI Gathering", "blooms_ai": "BloomsAI"}
     patterns = []
     try:
         patterns_dir = settingsManager.getPatternsDir()
@@ -818,23 +929,39 @@ def getPatterns():
             # an imported .ahk pattern sits beside the .py it was converted to
             if ext.lower() == ".ahk" and root.lower() in python_patterns:
                 continue
-            metadata = pattern_metadata.get(root, {})
+            unused = []
+            if ext.lower() == ".py":
+                try:
+                    path = os.path.join(patterns_dir, x)
+                    info = os.stat(path)
+                    unused = _unusedPatternSettings(path, info.st_mtime_ns, info.st_size)
+                except (OSError, ValueError):
+                    pass
             patterns.append(
                 {
                     "name": root,
-                    "label": metadata.get("label", root),
+                    "label": labels.get(root, root),
                     "value": root,
                     "type": ext.lstrip(".").lower(),
-                    "ai_backed": metadata.get("ai_backed", False),
-                    "requires_models": metadata.get("requires_models", False),
-                    "description": metadata.get("description", ""),
                     "supported_fields": sorted(PATTERN_FIELDS[root.lower()]) if root.lower() in PATTERN_FIELDS else None,
+                    "unused_settings": unused,
                 }
             )
     except Exception:
         # folder may not exist yet
         pass
     return sorted(patterns, key=lambda pattern: pattern["name"].lower())
+
+
+@eel.expose
+def getPatternResults(field):
+    """Honey per minute of every pattern compared in the field, best first."""
+    return pattern_trips.results(field)
+
+
+@eel.expose
+def clearPatternResults(field):
+    pattern_trips.clear(field)
 
 
 @eel.expose
@@ -864,8 +991,7 @@ def importPatterns(patterns):
     Writes files into ../settings/patterns/ and returns a report dict.
     """
     results = {"saved": [], "errors": []}
-    target_dir = os.path.join(os.path.dirname(__file__), "..", "settings", "patterns")
-    target_dir = os.path.normpath(target_dir)
+    target_dir = settingsManager.getPatternsDir()
     try:
         os.makedirs(target_dir, exist_ok=True)
     except Exception as e:
@@ -925,30 +1051,13 @@ def getManualPlanterData():
 emptyAutoPlanterSlot = settingsManager.emptyAutoPlanterSlot
 
 def emptyAutoPlanterFieldDegradation():
+    from modules.quest_planning import FIELDS
     return {
         field: {
             "hours": 0.0,
             "updated_at": 0.0
         }
-        for field in [
-            "dandelion",
-            "bamboo",
-            "pine tree",
-            "mushroom",
-            "spider",
-            "stump",
-            "rose",
-            "sunflower",
-            "pineapple",
-            "pumpkin",
-            "blue flower",
-            "strawberry",
-            "coconut",
-            "clover",
-            "cactus",
-            "mountain top",
-            "pepper"
-        ]
+        for field in FIELDS
     }
 
 def defaultAutoPlanterData():
@@ -1010,16 +1119,59 @@ def getAutoPlanterData():
         return defaultAutoPlanterData()
 
 @eel.expose
+def getPlanterHeldSeconds():
+    return planterClock.heldSeconds()
+
+@eel.expose
+def readPlanterTimes(text):
+    """How a slot's set times are read, to show under the box"""
+    times, unread = planterPlan.readTimes(text)
+    return {"times": [f"{hour}:{minute:02d}" for hour, minute in times], "unread": unread}
+
+@eel.expose
+def getPlanterDueTimes():
+    """Planter clock harvest time of each slot, as the macro will use it"""
+    try:
+        return planterPlan.savedDueTimes(settingsManager.loadSettings())
+    except Exception:
+        return []
+
+@eel.expose
+def getPlanterForecast():
+    reading = planterPlan.loadNectarReading()
+    if reading is None:
+        return None
+    now = time.time()
+    try:
+        held = planterClock.heldSeconds()
+        planters = [(name, field, due + held - now, gain) for name, field, due, gain in
+                    planterPlan.placedPlanters(settingsManager.loadSettings(), projectGrowth=True)]
+    except Exception as error:
+        terminal.warn(f"Could not forecast nectar: {error}")
+        planters = []
+    current, steps = planterPlan.forecast(reading, planters, now)
+    return {"readAgo": now - reading["time"], "now": current, "steps": steps}
+
+@eel.expose
+def getPlanterDrops():
+    return [{"id": drop, "name": name} for drop, (name, _) in planterBonusLoot.DROPS.items()]
+
+@eel.expose
 def getPlanterDropPlanters():
     return planterBonusLoot.dropPlanters()
 
 @eel.expose
+def getDropCooldowns():
+    return planterBonusLoot.dropCooldowns()
+
+@eel.expose
+def setDropCooldowns(daysLeft):
+    planterBonusLoot.setDropCooldowns(daysLeft)
+
+@eel.expose
 def clearAutoPlanters():
-    try:
-        data = normalizeAutoPlanterData(settingsManager.loadUserJson("auto_planters.json"))
-    except Exception:
-        data = defaultAutoPlanterData()
-    clearedSlots = [dict(slot) if isinstance(slot, dict) else slot for slot in data["planters"]]
+    data = getAutoPlanterData()
+    clearedSlots = data["planters"]
     data["planters"] = [emptyAutoPlanterSlot() for _ in data["planters"]]
     settingsManager.saveUserJson("auto_planters.json", data)
     for slot in clearedSlots:
@@ -1030,14 +1182,7 @@ def clearAutoPlanters():
 def setAutoPlanterGather(val):
     """Set the global 'gather' flag in data/user/auto_planters.json"""
     try:
-        try:
-            current = normalizeAutoPlanterData(settingsManager.loadUserJson("auto_planters.json"))
-        except Exception:
-            current = None
-
-        if not current:
-            current = defaultAutoPlanterData()
-
+        current = getAutoPlanterData()
         current["gather"] = bool(val)
 
         settingsManager.saveUserJson("auto_planters.json", current)
@@ -1059,7 +1204,7 @@ def resetManualPlanterTimer(index):
         if index < 0 or index >= len(planterData.get("planters", [])):
             return False
         
-        if "planters" in planterData and len(planterData["planters"]) > index:
+        if "planters" in planterData:
             planterData["planters"][index] = ""
         if "fields" in planterData and len(planterData["fields"]) > index:
             planterData["fields"][index] = ""
@@ -1072,7 +1217,7 @@ def resetManualPlanterTimer(index):
         
         return True
     except Exception as e:
-        print(f"Error resetting manual planter {index}: {e}")
+        terminal.warn(f"Error resetting manual planter {index}: {e}")
         return False
 
 @eel.expose
@@ -1081,7 +1226,7 @@ def resetAutoPlanterTimer(index):
     try:
         data = normalizeAutoPlanterData(settingsManager.loadUserJson("auto_planters.json"))
         if index == "all":
-            clearedSlots = [dict(slot) if isinstance(slot, dict) else slot for slot in data["planters"]]
+            clearedSlots = data["planters"]
             data["planters"] = [emptyAutoPlanterSlot() for _ in data["planters"]]
             settingsManager.saveUserJson("auto_planters.json", data)
             for slot in clearedSlots:
@@ -1089,20 +1234,18 @@ def resetAutoPlanterTimer(index):
                 planterBonusLoot.trackCollectedSlot(slot)
             return True
 
-        # Check if index is valid
         if isinstance(index, bool) or not isinstance(index, int) or index < 0 or index >= len(data.get("planters", [])):
             return False
 
         # Clear the specific planter before recording its drop so a failed save cannot double-track on retry.
-        slot = data["planters"][index]
-        clearedSlot = dict(slot) if isinstance(slot, dict) else slot
+        clearedSlot = data["planters"][index]
         data["planters"][index] = emptyAutoPlanterSlot()
         settingsManager.saveUserJson("auto_planters.json", data)
         planterBonusLoot.trackCollectedSlot(clearedSlot)
 
         return True
     except Exception as e:
-        print(f"Error resetting auto planter {index}: {e}")
+        terminal.warn(f"Error resetting auto planter {index}: {e}")
         return False
     
 @eel.expose
@@ -1180,10 +1323,10 @@ def resetFieldToDefault(field_name, entry_index=None):
                 settingsManager.resetGatherEntry(entry_index, field_name, default_settings)
             return True
         else:
-            print(f"Warning: Field '{field_name}' not found in default settings")
+            terminal.info(f"Field '{field_name}' not found in default settings")
             return False
     except Exception as e:
-        print(f"Error resetting field to default: {e}")
+        terminal.warn(f"Error resetting field to default: {e}")
         return False
 
 @eel.expose
@@ -1192,7 +1335,7 @@ def exportFieldSettings(field_name, entry_index=None):
     try:
         return settingsManager.exportFieldSettings(field_name, entry_index)
     except Exception as e:
-        print(f"Error exporting field settings: {e}")
+        terminal.warn(f"Error exporting field settings: {e}")
         return None
 
 
@@ -1243,7 +1386,6 @@ def exportDebugZip(profile_name=None):
             except Exception as e:
                 zf.writestr("logs.txt", f"Failed to collect logs: {e}".encode("utf-8"))
 
-            # Add the saved performance diagnostics, if any
             try:
                 performance = diagnostics.savedReport()
                 if performance:
@@ -1251,7 +1393,6 @@ def exportDebugZip(profile_name=None):
             except Exception as e:
                 zf.writestr("performance_diagnostics.txt", f"Failed to include diagnostics: {e}".encode("utf-8"))
 
-            # Add system info
             try:
                 machine = platform.machine() or "unknown"
                 plat = platform.platform() or "unknown"
@@ -1292,7 +1433,7 @@ def startDiagnostics(minutes, capture):
     try:
         diagnostics.start(minutes, capture)
     except Exception as e:
-        print(f"Could not start performance diagnostics: {e}")
+        terminal.warn(f"Could not start performance diagnostics: {e}")
     return diagnostics.status()
 
 @eel.expose
@@ -1315,12 +1456,17 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
     try:
         return settingsManager.importFieldSettings(field_name, json_settings, entry_index)
     except Exception as e:
-        print(f"Error importing field settings: {e}")
+        terminal.warn(f"Error importing field settings: {e}")
         return False
 
 @eel.expose
 def getTokenHiveColors():
     return {"tokens": hive_colors.TOKEN_HIVES, "duped": hive_colors.DUPED_HIVES}
+
+@eel.expose
+def getMobLootDefaults(mob):
+    """The tokens a mob's loot collects by default, in order, and the ones it never does."""
+    return {"preferred": MOB_LOOT_TOKEN_PRIORITY[mob], "never": MOB_LOOT_IGNORED_TOKENS.split(",")}
 
 @eel.expose
 def loadFuzzyAITokenRanking(field_name, color="all"):
@@ -1407,7 +1553,7 @@ def _download_missing_models_worker(model_names):
                 "skipped": skipped,
             }
     except Exception as exc:
-        print(f"[models] Could not download missing models: {exc}")
+        terminal.warn(f"Could not download missing models: {exc}", "models")
         _model_download_result = {"ok": False, "message": f"Could not download models: {exc}"}
     finally:
         _model_download_running = False
@@ -1441,7 +1587,7 @@ def downloadMissingModels(model_names=None):
     except RuntimeError as exc:
         _model_download_running = False
         _model_download_lock.release()
-        print(f"[models] Could not start model download: {exc}")
+        terminal.warn(f"Could not start model download: {exc}", "models")
         return {"ok": False, "message": f"Could not start model download: {exc}"}
     return {"ok": True, "started": True, "message": "Model download started."}
   
@@ -1451,7 +1597,7 @@ def exportPlanterSettings():
     try:
         return settingsManager.exportPlanterSettings()
     except Exception as e:
-        print(f"Error exporting planter settings: {e}")
+        terminal.warn(f"Error exporting planter settings: {e}")
         return None
 
 @eel.expose
@@ -1460,7 +1606,7 @@ def importPlanterSettings(json_settings):
     try:
         return settingsManager.importPlanterSettings(json_settings)
     except Exception as e:
-        print(f"Error importing planter settings: {e}")
+        terminal.warn(f"Error importing planter settings: {e}")
         return False
         
 @eel.expose
@@ -1475,12 +1621,14 @@ def usesLegacyDiscordBot():
 
 @eel.expose
 def startAutoClickerTool(interval_ms=None, start_delay_seconds=None):
+    stopped = _toolStopWatch()
     # a hotkey start has no form, so it uses the settings saved with the profile
     if interval_ms is None or start_delay_seconds is None:
         settings = settingsManager.loadAllSettings()
         interval_ms = settings.get("autoclicker_interval_ms", 100)
         start_delay_seconds = settings.get("autoclicker_start_delay_seconds", 3)
-    result = _auto_clicker_runner.start(interval_ms, start_delay_seconds, getRunState())
+    result = _startToolBesideNoMacro(
+        lambda: _auto_clicker_runner.start(interval_ms, start_delay_seconds, getRunState(), stopped))
     if result.get("ok"):
         _set_tool_presence("tool_auto_clicker")
         _send_tool_webhook("Tool Started", "Auto Clicker started.", "purple")
@@ -1501,6 +1649,7 @@ def getAutoClickerStatus():
 
 @eel.expose
 def startAutoGiftedBasicBeeTool(capture_delay_seconds=None, pause_settings=None):
+    stopped = _toolStopWatch()
     # a hotkey start has no form, so it uses the settings saved with the profile
     if capture_delay_seconds is None:
         settings = settingsManager.loadAllSettings()
@@ -1510,7 +1659,8 @@ def startAutoGiftedBasicBeeTool(capture_delay_seconds=None, pause_settings=None)
             "pause_on_legendary": settings.get("auto_gifted_basic_bee_pause_legendary", False),
             "pause_on_mythic": settings.get("auto_gifted_basic_bee_pause_mythic", True),
         }
-    return _auto_gifted_basic_bee_runner.start(capture_delay_seconds, getRunState(), pause_settings)
+    return _startToolBesideNoMacro(
+        lambda: _auto_gifted_basic_bee_runner.start(capture_delay_seconds, getRunState(), pause_settings, stopped))
 
 @eel.expose
 def stopAutoGiftedBasicBeeTool():
@@ -1522,7 +1672,8 @@ def getAutoGiftedBasicBeeStatus():
 
 @eel.expose
 def startSsaRollerTool(config=None):
-    return _ssa_roller_runner.start(config, getRunState())
+    stopped = _toolStopWatch()
+    return _startToolBesideNoMacro(lambda: _ssa_roller_runner.start(config, getRunState(), stopped))
 
 @eel.expose
 def stopSsaRollerTool():
@@ -1534,7 +1685,8 @@ def getSsaRollerStatus():
 
 @eel.expose
 def startHotbarBuffTool():
-    result = _hotbar_buff_runner.start(getRunState())
+    stopped = _toolStopWatch()
+    result = _startToolBesideNoMacro(lambda: _hotbar_buff_runner.start(getRunState(), stopped))
     if result.get("ok"):
         _set_tool_presence("tool_hotbar_buff")
         _send_tool_webhook("Tool Started", "Hotbar Buff started.", "purple")
@@ -1573,6 +1725,60 @@ def saveAlarmList(profile, alarms):
     """Save the alarms only if they were read from the profile that is active now."""
     return settingsManager.saveProfileSettingIfCurrent(profile, "alarms", alarms)
 
+# The Boost Tracker only reads the screen, so like the alarms it runs beside the macro and is not
+# part of isAnyToolRunning or stopAllTools.
+_boost_tracker = boostTracker.BoostTracker()
+# a hotkey starts the macro from its own thread, which can happen while the window is being opened
+_boost_window_lock = threading.RLock()
+
+@eel.expose
+def startBoostTracker():
+    result = _boost_tracker.start()
+    # opening a window takes the keyboard from Roblox, so the macro keeps it while it runs
+    if getRunState() == 3:
+        opened = openBoostWindow()
+        if not opened["ok"]:
+            return {"ok": False, "message": opened["message"]}
+    return result
+
+@eel.expose
+def stopBoostTracker():
+    return _boost_tracker.stop()
+
+@eel.expose
+def getBoostTracker():
+    return dict(_boost_tracker.status(), macroRunning=getRunState() != 3,
+                onTop=bool(settingsManager.loadAllSettings().get("boost_tracker_on_top", True)),
+                canPin=mini_window.can_pin_tracker())
+
+@eel.expose
+def getBoostTrackerIcons():
+    return boostTracker.iconData()
+
+def _pinBoostWindow():
+    """Keep the tracker window on top if asked, except while the macro runs: it reads the screen under it."""
+    with _boost_window_lock:
+        on_top = settingsManager.loadAllSettings().get("boost_tracker_on_top", True)
+        mini_window.set_tracker_on_top(bool(on_top) and getRunState() == 3)
+
+@eel.expose
+def openBoostWindow():
+    with _boost_window_lock:
+        if getRunState() != 3:
+            return {"ok": False, "message": "Stop the macro to open the window, then start it again."}
+        if not _app_window.get("port_url"):
+            return {"ok": False, "message": "The app isn't ready yet."}
+        on_top = bool(settingsManager.loadAllSettings().get("boost_tracker_on_top", True))
+        if not mini_window.open_tracker(f"{_app_window['port_url']}/boost.html", on_top, _app_window.get("browser"),
+                                        appBrowser.command, _isPageOpen("boost.html")):
+            return {"ok": False, "message": "The window couldn't be opened."}
+    return {"ok": True}
+
+@eel.expose
+def setBoostWindowOnTop(on_top):
+    settingsManager.saveGeneralSetting("boost_tracker_on_top", bool(on_top))
+    _pinBoostWindow()
+
 @eel.expose
 def startAlarm(alarm_id):
     return _alarm_clock.start(alarm_id)
@@ -1610,8 +1816,19 @@ def isKeybindRecording():
 def isAnyToolRunning():
     return _auto_clicker_runner.is_active() or _auto_gifted_basic_bee_runner.is_active() or _ssa_roller_runner.is_active() or _hotbar_buff_runner.is_active()
 
+# A hotkey can still be starting a tool, or waiting for its old worker to restart it, when every tool
+# is told to stop. That start has no worker to stop yet, so it checks this before it makes one.
+_last_tool_stop = None
+
+def _toolStopWatch():
+    """Answers whether every tool was told to stop after this call."""
+    before = _last_tool_stop
+    return lambda: _last_tool_stop is not before
+
 @eel.expose
 def stopAllTools():
+    global _last_tool_stop
+    _last_tool_stop = object()
     results = {
         "auto_clicker": stopAutoClickerTool(),
         "auto_gifted_basic_bee": stopAutoGiftedBasicBeeTool(),
@@ -1619,6 +1836,55 @@ def stopAllTools():
         "hotbar_buff": stopHotbarBuffTool(),
     }
     return {"ok": True, "results": results}
+
+# A stop only asks a tool to stop; its worker finishes the step it is on first, and some steps
+# never check (the Auto Gifted Basic Bee scroll scan reads the screen 40 times in a row).
+TOOL_STOP_WAIT_SECONDS = 15.0
+
+def waitForToolsToStop(timeout=TOOL_STOP_WAIT_SECONDS, service=None):
+    """Wait for the tools that were asked to stop to actually exit, so none of them still owns input.
+    False means a worker is still alive after `timeout` seconds, or `service`, which is called
+    between polls so a command that must not wait behind this one can be handled, answered False.
+    Either way the caller must not take over Roblox."""
+    deadline = time.monotonic() + timeout
+    while isAnyToolRunning():
+        if time.monotonic() >= deadline:
+            return False
+        if service is not None and service() is False:
+            return False
+        gevent.sleep(0.05)  # the app loop calls this, so the window and Discord still get a turn
+    return True
+
+# A tool start checks the displayed run state and only then starts a worker, so a request that
+# passed that check can still start one after the macro's wait has looked at the workers. The macro
+# takes this claim before it asks the tools to stop and keeps it until it owns Roblox; a tool start
+# takes it without blocking, so a hotkey's thread never waits on the macro.
+_tool_start_claim = threading.Lock()
+
+def claimToolStarts(timeout=TOOL_STOP_WAIT_SECONDS, service=None):
+    """Only True transfers the claim. A timeout or cancellation leaves it with the tool."""
+    deadline = time.monotonic() + timeout
+    while not _tool_start_claim.acquire(blocking=False):
+        if time.monotonic() >= deadline:
+            return False
+        if service is not None and service() is False:
+            return False
+        gevent.sleep(0.05)  # the start that is already under way finishes on its own thread
+    return True
+
+def releaseToolStarts():
+    """Let tools start again. Only a caller that holds the claim may call this."""
+    _tool_start_claim.release()
+
+def _startToolBesideNoMacro(start):
+    """Run a tool's start so it cannot overlap a macro start. Refusing answers exactly as the
+    displayed run state does, and a hotkey's thread is never blocked."""
+    if not _tool_start_claim.acquire(blocking=False):
+        return {"ok": False, "message": "Stop the macro before starting this tool."}
+    try:
+        return start()
+    finally:
+        _tool_start_claim.release()
 
 @eel.expose
 def syncToolSession(session_id):
@@ -1667,7 +1933,6 @@ def _run_update(update_fn):
             eel.updateButtonReset()()
         except Exception:
             pass
-    return
 
 
 @eel.expose
@@ -1691,8 +1956,14 @@ def checkForUpdates():
         # The GitHub request blocks, so run it on a worker; on eel's loop it froze the window until GitHub answered.
         return gevent.get_hub().threadpool.apply(updateModule.check_for_updates_silent, (update_channel,))
     except Exception as e:
-        print(f"Error checking for updates: {e}")
+        terminal.warn(f"Error checking for updates: {e}")
         return None
+
+@eel.expose
+def getBeesmasOn():
+    """Whether this version ships with Beesmas on"""
+    from modules.macro.game_data import BEESMAS_ON
+    return BEESMAS_ON
 
 @eel.expose
 def disableAutoUpdateCheck():
@@ -1701,7 +1972,7 @@ def disableAutoUpdateCheck():
         settingsManager.saveGeneralSetting("auto_update_check_disabled", True)
         return True
     except Exception as e:
-        print(f"Error disabling auto update check: {e}")
+        terminal.warn(f"Error disabling auto update check: {e}")
         return False
 
 @eel.expose
@@ -1720,6 +1991,9 @@ eel.expose(settingsManager.saveField)
 eel.expose(settingsManager.loadGatherEntry)
 eel.expose(settingsManager.saveGatherEntry)
 eel.expose(settingsManager.setGatherEntryField)
+eel.expose(settingsManager.addGatherEntry)
+eel.expose(settingsManager.removeGatherEntry)
+eel.expose(settingsManager.moveGatherEntry)
 eel.expose(settingsManager.loadSettings)
 eel.expose(settingsManager.loadAllSettings)
 eel.expose(settingsManager.applyMacroProfileChange)
@@ -1790,13 +2064,20 @@ def closeWindow():
     except Exception:
         pass  # the window is already gone or never connected, so there is nothing to close
 
-# Global variable to store run state
 # 0=stop request, 1=start request, 2=running, 3=stopped, 4=disconnected, 6=paused
 _run_state = 3
 
 def setRunState(state):
-    global _run_state
+    global _run_state, _night_hop_active, _server_hop_active
+    changed = state != _run_state
     _run_state = state
+    if changed:
+        with _boost_window_lock:  # waits for a window that is being opened, then unpins it too
+            if mini_window.tracker_opened():
+                _pinBoostWindow()
+    if state == 3:
+        # Every run ends here, and Discord can start the next one without asking for a hop.
+        _night_hop_active = _server_hop_active = False
     # A launcher that starts the macro names a file here to follow the run state.
     stateFile = os.environ.get("FUZZY_RUN_STATE_FILE")
     if stateFile:
@@ -1822,8 +2103,19 @@ def getRecentLogs():
     return _recent_logs[:]
 
 @eel.expose
+def exportLogs():
+    """Everything the terminal has shown since the app opened or the logs were cleared, as text"""
+    # on a worker for the same reason as checkForUpdates
+    text = gevent.get_hub().threadpool.apply(terminal_log.read)
+    if text.startswith(terminal_log.MISSING):
+        app_log.tell("Export", f"{terminal_log.MISSING}, because it could not be saved. The disk may be full.", "orange")
+    return text
+
+@eel.expose
 def clearRecentLogs():
     global _recent_logs
+    if gevent.get_hub().threadpool.apply(terminal_log.clear):
+        terminal.startup(settingsManager.getMacroVersion())  # support needs it in every export
     try:
         # If it's a multiprocessing.Manager.list, we use del or clear()
         if hasattr(_recent_logs, 'clear'):
@@ -1831,7 +2123,7 @@ def clearRecentLogs():
         else:
             del _recent_logs[:]
     except Exception as e:
-        print(f"Error clearing logs: {e}")
+        terminal.warn(f"Error clearing logs: {e}")
         # Fallback to re-initializing if clear fails
         _recent_logs = []
 
@@ -1874,9 +2166,9 @@ def getMiniStatus():
 
 
 @eel.expose
-def fitMiniWindow(height):
-    """The mini page reports its content height so its window fits it."""
-    mini_window.fit_height(height)
+def fitMiniWindow(height, viewport=None):
+    """The mini page reports its content height and what its window shows, so the window fits it."""
+    mini_window.fit_height(height, viewport)
 
 
 @eel.expose
@@ -1899,7 +2191,7 @@ def openFullWindow():
     try:
         if not browser:
             raise OSError("no app browser")
-        subprocess.Popen(appBrowser.command(browser, start_url))
+        subprocess.Popen(appBrowser.command(browser, start_url), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except OSError:
         webbrowser.open(start_url, new=2)
 
@@ -1945,13 +2237,6 @@ def launch():
         if origin and origin not in allowed_origins:
             abort(403, "Forbidden origin")
 
-    # Ensure important functions are exposed to the frontend before eel starts
-    try:
-        eel.expose(getRecentLogs)
-    except Exception:
-        # ignore if already exposed or if exposure fails at import time
-        pass
-
     def openInDefaultBrowser():
         eel.start('index.html', block=False, mode=None, port=port)
         time.sleep(2)
@@ -1965,7 +2250,7 @@ def launch():
             raise EnvironmentError("no browser found")
         eel.start('index.html', mode="custom", block=False, port=port, cmdline_args=appBrowser.command(browser, start_url))
     except EnvironmentError:
-        print("No Chromium-based browser (Chrome, Ardia, Brave, Edge...) could be started. Opening in default browser...")
+        terminal.warn("No Chromium-based browser (Chrome, Ardia, Brave, Edge...) could be started. Opening in default browser...")
         openInDefaultBrowser()
 
 
@@ -1981,11 +2266,3 @@ def sendTadAltToField(number, field):
 def getTadAltStatus():
     """Last command batch sent to each alt. Alts can't report back, so this only says what was sent."""
     return tadAltSync.read_status()
-
-
-@eel.expose
-def getVicHopStats():
-    """Return the last completed session alongside lifetime Vic Hop totals."""
-    from modules.reports.vicious import rows, saved_stats
-    current, last, total = saved_stats()
-    return rows(last, total)

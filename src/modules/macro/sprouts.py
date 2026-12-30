@@ -1,17 +1,27 @@
 import re
 from datetime import datetime
 import modules.misc.settingsManager as settingsManager
-from modules.controls.sleep import INTERRUPT_STICKER_SPROUT, pause_aware_time as time
+from modules.misc import hotbar_limit
+from modules.controls.sleep import INTERRUPT_STICKER_SPROUT, is_stopped, pause_aware_time as time
 from modules.macro.game_data import (
-    SPROUT_BASE_TOKEN_PRIORITY,
-    SPROUT_FIELD_TOKEN_PRIORITY,
+    LOOT_ALL_TOKENS,
     SPROUT_RARITIES,
     SPROUT_REPLANT_FALLBACK_SECONDS,
+    sprout_token_priority,
     startLocationDimensions,
     STICKER_SPROUT_COLLECTION_WINDOW_SECONDS,
     STICKER_SPROUT_INTERVAL_SECONDS,
     STICKER_SPROUT_SPAWN_MINUTE_OF_DAY,
 )
+
+
+def _clampedInt(setdat, key, default, low, high, blank=None):
+    """A whole number setting kept within low..high. A blank or 0 value reads as blank, or the default."""
+    try:
+        value = int(setdat.get(key, default) or (default if blank is None else blank))
+    except Exception:
+        value = default
+    return max(low, min(high, value))
 
 
 class SproutMixin:
@@ -84,6 +94,10 @@ class SproutMixin:
     def stickerSproutReady(self):
         if not self.setdat.get("sticker_sprout_watch", False):
             return False
+        # The cooldown starts when the trip ends, so a trip in progress would otherwise be ready again
+        # and a second announcement would interrupt or re-enter it.
+        if getattr(self, "stickerSproutTripActive", False):
+            return False
         cooldownReady = self.hasRespawned("sticker_sprout", self.collectCooldowns.get("sticker_sprout", 3*60*60))
         if not cooldownReady:
             return False
@@ -142,46 +156,30 @@ class SproutMixin:
     def sproutReplantFallbackSeconds(self, rarity):
         return SPROUT_REPLANT_FALLBACK_SECONDS.get(rarity or "", 120)
 
-    def buildSproutTokenPriority(self, field):
-        configuredPriority = str(self.setdat.get("sprouts_preferred_tokens", "") or "").strip()
-        if configuredPriority:
-            return configuredPriority
-        normalizedField = str(field or "").replace("_", " ").strip().lower()
-        priority = []
-        for token in SPROUT_FIELD_TOKEN_PRIORITY.get(normalizedField, []):
-            if token not in priority:
-                priority.append(token)
-        for token in SPROUT_BASE_TOKEN_PRIORITY:
-            if token not in priority:
-                priority.append(token)
-        return ",".join(priority)
+    def sproutLootTokens(self, field):
+        """The (preferred, ignored) token lists for a sprout's loot: the saved ones, or the field's default order."""
+        preferred = str(self.setdat.get("sprouts_preferred_tokens", "") or "").strip()
+        ignored = str(self.setdat.get("sprouts_ignored_tokens", "") or "").strip()
+        if not preferred:
+            default = sprout_token_priority(field)
+            preferred = ",".join(default)
+            ignored = ignored or ",".join(name for name in LOOT_ALL_TOKENS if name not in default)
+        return preferred, ignored
 
     def _sproutBeanLimit(self):
-        try:
-            value = int(self.setdat.get("sprouts_max_beans", 500) or 500)
-        except Exception:
-            value = 500
-        return max(1, min(500, value))
+        return _clampedInt(self.setdat, "sprouts_max_beans", 500, 1, 500)
 
     def _sproutGatherBeanLimit(self):
-        try:
-            value = int(self.setdat.get("sprouts_max_beans_per_gather", 500) or 500)
-        except Exception:
-            value = 500
-        return max(1, min(500, value))
+        return _clampedInt(self.setdat, "sprouts_max_beans_per_gather", 500, 1, 500)
 
     def _sproutFinalLootSeconds(self):
-        try:
-            value = int(self.setdat.get("sprouts_final_loot_seconds", 60) or 0)
-        except Exception:
-            value = 60
-        return max(0, min(999, value))
+        return _clampedInt(self.setdat, "sprouts_final_loot_seconds", 60, 0, 999, blank=0)
 
     def logSproutBeanLimitReached(self, message, color="light blue"):
-        now = time.time()
-        if now - getattr(self, "lastSproutBeanLimitLog", 0) < 60:
+        # A cooldown gather asks every few seconds, for as long as the limit stays reached.
+        if self.sproutLimitLoggedAt == self.sproutBeansUsed:
             return
-        self.lastSproutBeanLimitLog = now
+        self.sproutLimitLoggedAt = self.sproutBeansUsed
         self.logger.webhook("Sprouts", message, color, "screen", route_category="activities")
 
     def canUseSproutBeanSlot(self, slot):
@@ -202,38 +200,38 @@ class SproutMixin:
     def unmarkSproutBeanUsed(self):
         self.sproutBeansUsed = max(0, self.sproutBeansUsed - 1)
 
-    def collectSprouts(self):
+    def sproutBeansReady(self):
+        """How many beans a Sprouts gather may plant now, 0 if there is nothing to plant yet."""
         if not self.setdat.get("sprouts_enable", False):
-            return False
+            return 0
         if self.sproutBeansUsed >= self._sproutBeanLimit():
             self.logSproutBeanLimitReached("Sprout bean limit reached", "orange")
-            return False
+            return 0
+        if not hotbar_limit.available(self.setdat, _clampedInt(self.setdat, "sprouts_magic_bean_slot", 1, 1, 7)):
+            return 0
 
         gatherLimit = self._sproutGatherBeanLimit()
         if self.setdat.get("moon_sprouts_enable", False):
             # Moon sprouts only appear at night: wait for the night detector, then plant the chosen amount.
-            try:
-                moonLimit = max(1, min(500, int(self.setdat.get("moon_sprouts_count", 5) or 5)))
-            except Exception:
-                moonLimit = 5
+            moonLimit = _clampedInt(self.setdat, "moon_sprouts_count", 5, 1, 500)
             moonLeft = moonLimit - (self.sproutBeansUsed - self.moonSproutsStart)
-            if not self.night or moonLeft <= 0:
-                return False
-            gatherLimit = min(gatherLimit, moonLeft)
+            if not self.night:
+                return 0
+            gatherLimit = max(0, min(gatherLimit, moonLeft))
+        return gatherLimit
+
+    def collectSprouts(self):
+        gatherLimit = self.sproutBeansReady()
+        if not gatherLimit:
+            return False
 
         field = str(self.setdat.get("sprouts_field", "sunflower") or "sunflower").replace("_", " ").strip().lower()
         if field not in startLocationDimensions:
             field = "sunflower"
-        reuseCurrentPosition = self.location == field
-        try:
-            slot = max(1, min(7, int(self.setdat.get("sprouts_magic_bean_slot", 1) or 1)))
-        except Exception:
-            slot = 1
-        try:
-            sproutPatternWidth = max(1, min(10, int(self.setdat.get("sprouts_pattern_width", 5) or 5)))
-        except Exception:
-            sproutPatternWidth = 5
+        slot = _clampedInt(self.setdat, "sprouts_magic_bean_slot", 1, 1, 7)
+        sproutPatternWidth = _clampedInt(self.setdat, "sprouts_pattern_width", 5, 1, 10)
 
+        preferredTokens, ignoredTokens = self.sproutLootTokens(field)
         sproutOverride = {
             "shape": "fuzzy_ai_gather",
             "shift_lock": False,
@@ -244,13 +242,13 @@ class SproutMixin:
             "turn": "none",
             "turn_times": 0,
             "goo": False,
-            "skip_travel": reuseCurrentPosition or self.location == field,
+            "skip_travel": self.location == field,
             "infinite_gather": True,
             "plant_sprout": True,
             "sprout_magic_bean_slot": slot,
             "sprout_max_beans_per_gather": gatherLimit,
-            "fuzzy_ai_preferred_tokens": self.buildSproutTokenPriority(field),
-            "fuzzy_ai_ignored_tokens": str(self.setdat.get("sprouts_ignored_tokens", "") or ""),
+            "fuzzy_ai_preferred_tokens": preferredTokens,
+            "fuzzy_ai_ignored_tokens": ignoredTokens,
         }
         nextSessionBean = self.sproutBeansUsed + 1
         sessionLimit = self._sproutBeanLimit()
@@ -266,30 +264,47 @@ class SproutMixin:
     def collectStickerSprout(self):
         if not self.stickerSproutReady():
             return False
+        # The trip is decided here, so a second announcement must not interrupt or re-enter it while the
+        # note and the travel message are still going out.
+        self.stickerSproutTripActive = True
+        stopped = False
+        # Replaced below by the schedule or detection anchor; reading that anchor is the only thing that
+        # can fail before the trip, and the cooldown still has to be written when it does.
+        timingAnchor = time.time()
         try:
-            gatherMinutes = max(1, min(30, int(self.setdat.get("sticker_sprout_gather_minutes", 8) or 8)))
-        except Exception:
-            gatherMinutes = 8
-        timingAnchor = self.stickerSproutTimingAnchor()
-        self.stickerSproutDetectedAt = 0
-        self.stickerSproutInterruptRequested = False
-        settingsManager.saveSettingFile("sticker_sprout", timingAnchor, settingsManager.getUserDataPath("timings.txt"))
-        noteWork = getattr(self, "noteWork", None)
-        if callable(noteWork):
-            noteWork("sticker_sprout")
-        self.collectCooldowns["sticker_sprout"] = 3 * 60 * 60
-        self.logger.webhook(
-            "Sticker Sprout",
-            f"Travelling to Hive Hub to collect for {gatherMinutes} minutes",
-            "light green",
-            "screen",
-            ping_category="ping_sticker_events",
-            route_category="activities",
-        )
-        self.gather("hive hub", {
-            "mins": gatherMinutes,
-            "infinite_gather": False,
-            "backpack": 100,
-            "return": "rejoin",
-        })
-        return True
+            gatherMinutes = _clampedInt(self.setdat, "sticker_sprout_gather_minutes", 8, 1, 30)
+            timingAnchor = self.stickerSproutTimingAnchor()
+            self.stickerSproutInterruptRequested = False
+            noteWork = getattr(self, "noteWork", None)
+            if callable(noteWork):
+                noteWork("sticker_sprout")
+            self.logger.webhook(
+                "Sticker Sprout",
+                f"Travelling to Hive Hub to collect for {gatherMinutes} minutes",
+                "light green",
+                "screen",
+                ping_category="ping_sticker_events",
+                route_category="activities",
+            )
+            self.gather("hive hub", {
+                "mins": gatherMinutes,
+                "infinite_gather": False,
+                "backpack": 100,
+                "return": "rejoin",
+            })
+            stopped = is_stopped()
+        finally:
+            # A Stop can also surface as an exception, so the state is read again as the trip ends.
+            stopped = stopped or is_stopped()
+            # Only a Stop leaves the cooldown open: a finished trip, a Skip and an error all start it as
+            # before, so they cannot repeat the trip. A stop ends with the sprout still on the field, and
+            # starting the cooldown would skip it for the next 3 hours.
+            try:
+                if not stopped:
+                    settingsManager.saveSettingFile("sticker_sprout", timingAnchor, settingsManager.getUserDataPath("timings.txt"))
+                    self.stickerSproutDetectedAt = 0
+            finally:
+                # Released even when the cooldown write fails, so a sprout that could not be recorded
+                # can still be read again instead of being locked out for the life of the macro.
+                self.stickerSproutTripActive = False
+        return not stopped

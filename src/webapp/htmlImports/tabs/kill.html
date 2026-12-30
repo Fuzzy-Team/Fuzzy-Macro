@@ -1,102 +1,125 @@
-<div class="page">
-  <div id="kill-nav" class="sub-nav-bar">
-    <div id="kill-regular" class="kill-tab-item">Mobs</div>
-    <div id="kill-boss" class="kill-tab-item">Bosses</div>
+<div class="split-page">
+  <div class="split-list">
+    <h2>Kill</h2>
+    <div class="split-cards"></div>
   </div>
-  <div id="kill-regular-tab" class="sub-tab-panel">
+
     <script>
-      const regularMobsParent = document.getElementById("kill-regular-tab");
+      buildSplitCards("kill", [
+        ["regular", "ladybug", "Mobs"],
+        ["stinger_hunt", "stinger", "Stinger Hunt", { task: "stinger_hunt" }],
+        ["stump_snail", "stump_snail", "Stump Snail", { task: "stump_snail" }],
+        ["coconut_crab", "coconut_crab", "Coconut Crab", { task: "coconut_crab" }],
+        ["king_beetle", "king_beetle", "King Beetle", { task: "king_beetle" }],
+        ["tunnel_bear", "tunnel_bear", "Tunnel Bear", { task: "tunnel_bear" }],
+        ["mondo_buff", "mondo", "Mondo Buff", { task: "mondo_buff" }],
+        ["respawn", "wealth_clock", "Respawn Time", { text: "Mob respawn bonuses" }],
+      ]);
+
+      const regularMobsParent = splitPanel("kill-regular", { docs: "using-the-macro/mobs-and-bosses", sections: ["Ladybugs", ["Rhino Beetles", "Rhinos"], "Scorpions", ["Mantises", "Mantis"], "Spider", "Werewolf", "Loot"] });
       // Enable, fields (bugs found in more than one field), loot and minimum time between kills for each bug.
-      const regularMobSettings = (id, title, desc, fields) => [
-        { id, title, desc, type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction } },
+      const buildRegularMob = (id, title, desc, fields) => buildTaskSection(regularMobsParent, title, settingSwitch(id, title, desc), [
         ...(fields
           ? [{
               id: `${id}_fields`,
-              title: `${title}: Fields`,
-              desc: "Fields the bug run kills them in. Quests ignore this.",
-              type: { name: "multicheck", data: fields, variant: "chips", triggerFunction: saveProfileTriggerFunction },
+              title: "Fields",
+              desc: "Fields the bug run kills them in. Quests ignore this",
+              type: { name: "multicheck", data: fields.map((field) => ({ label: fieldLabel(field), value: field })), variant: "chips", triggerFunction: saveProfileTriggerFunction },
             }]
           : []),
-        {
-          id: `${id}_loot`,
-          title: `${title}: Collect Loot`,
-          desc: "Walk the field for loot after the kill. Off leaves right away.",
-          type: { name: "checkbox", triggerFunction: saveProfileTriggerFunction },
-        },
-        {
-          id: `${id}_min_kill_interval`,
-          title: `${title}: Minimum Time Between Kills (Mins)`,
-          desc: "Minutes to wait after the last kill in any field. 0 kills whenever they respawn.",
-          type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveProfileTriggerFunction },
-        },
-      ];
-      buildStandardContainer(regularMobsParent, "Regular Mobs 🐞", "", [
-        ...regularMobSettings("ladybug", "Ladybugs", "Kill and loot ladybugs", ["Strawberry", "Mushroom", "Clover"]),
-        ...regularMobSettings("rhinobeetle", "Rhino Beetles", "Kill and loot rhino beetles", ["Clover", "Blue Flower", "Bamboo", "Pineapple"]),
-        ...regularMobSettings("scorpion", "Scorpions", "Kill and loot scorpions", null),
-        ...regularMobSettings("mantis", "Mantises", "Kill and loot mantises", ["Pineapple", "Pine Tree"]),
-        ...regularMobSettings("spider", "Spider", "Kill and loot the spider", null),
-        ...regularMobSettings("werewolf", "Werewolf", "Kill and loot the werewolf", null),
+        withSubSettings(settingSwitch(`${id}_loot`, "Collect Loot", "Walk the field for loot after the kill. Off leaves right away"), true, [
+          settingButton(`${id}_loot_priority`, "Loot Priority", "What to collect after the kill, and in what order. Only used with Collect Loot With AI Gathering on", "Customize Loot", `openMobLootPopup('${id}', '${title}')`),
+        ]),
+        settingTextbox(`${id}_min_kill_interval`, "Minimum Time Between Kills", "Minutes to wait after the last kill in any field. 0 kills whenever they respawn", "int", 3),
+      ]);
+      buildRegularMob("ladybug", "Ladybugs", "Kill and loot ladybugs", ["Strawberry", "Mushroom", "Clover"]);
+      buildRegularMob("rhinobeetle", "Rhino Beetles", "Kill and loot rhino beetles", ["Clover", "Blue Flower", "Bamboo", "Pineapple"]);
+      buildRegularMob("scorpion", "Scorpions", "Kill and loot scorpions");
+      buildRegularMob("mantis", "Mantises", "Kill and loot mantises", ["Pineapple", "Pine Tree"]);
+      buildRegularMob("spider", "Spider", "Kill and loot the spider");
+      buildRegularMob("werewolf", "Werewolf", "Kill and loot the werewolf");
+      buildStandardContainer(regularMobsParent, "Loot", "", [
+        settingSwitch("bug_run_ai_loot", "Collect Loot With AI Gathering", "After a kill, walk to drops AI Gathering sees. Off uses the fixed loot walk. Falls back to that walk if AI Gathering isn't available or sees nothing"),
+      ]);
+      // one popup for all the mobs
+      regularMobsParent.insertAdjacentHTML(
+        "beforeend",
+        `
+          <div id="mob-ai-token-modal" class="modal-overlay" style="display:none;">
+            <div class="modal-dialog token-dialog poppins-regular">
+              <h3></h3>
+              <p>Checked tokens are collected, the top ones first even when a lower one is closer. Drag to move. Only used with Collect Loot With AI Gathering on.</p>
+              <div class="profiles-toolbar">
+                <div class="token-presets">
+                  <button type="button" class="token-move" id="default-mob-ai-tokens-button">Default Order</button>
+                </div>
+                <span class="profiles-count"></span>
+              </div>
+              <div id="mob-ai-token-list" class="token-list"></div>
+              <div class="modal-actions">
+                <button id="cancel-mob-ai-tokens-button" class="btn-cancel">Cancel</button>
+                <button id="save-mob-ai-tokens-button" class="btn-confirm">Save Loot Order</button>
+              </div>
+            </div>
+          </div>
+        `
+      );
+
+      const killStingerHuntParent = splitPanel("kill-stinger_hunt", { docs: "using-the-macro/mobs-and-bosses" });
+      buildTaskPage(killStingerHuntParent, "", settingSwitch("stinger_hunt", "Stinger Hunt", "Hunt and kill Vicious Bee at night, in the fields that are on"), [
+        settingSwitch("mob_target_sense", "Target Sense Fight", "Walk to tokens and dodge Vicious Bee's attacks, instead of the fixed pattern"),
+      ], [
+        settingSwitch("stinger_spider", "Spider", "Search for vicious bee in spider field"),
+        settingSwitch("stinger_cactus", "Cactus", "Search for vicious bee in cactus field"),
+        settingSwitch("stinger_rose", "Rose", "Search for vicious bee in rose field"),
+        settingSwitch("stinger_mountain_top", "Mountain Top", "Search for vicious bee in mountain top field"),
+        settingSwitch("stinger_pepper", "Pepper", "Search for vicious bee in pepper field"),
       ]);
 
-      buildStandardContainer(regularMobsParent, "Respawn Time Modifiers", "", [
-        settingCheckbox("gifted_vicious", "Gifted Vicious Bee", "Apply the 15% respawn time bonus from gifted vicious bee", saveGeneralTriggerFunction),
-        settingTextbox("stick_bug_amulet", "Stick Bug Amulet", "Apply the -X% Monster Respawn Time from stick bug amulet", "int", 2, saveGeneralTriggerFunction, { length: 8 }),
-        settingTextbox("icicles_beequip", "Icicles Beequip", "Apply the -X% Monster Respawn Time from the icicles beequip", "int", 2, saveGeneralTriggerFunction, { length: 8 }),
+      const bossAmulet = (id, boss, note = "") => settingDropdown(`${id}_amulet`, "Amulet", `What to do with the ${boss} amulet.${note}<br><br><strong>Keep</strong> - select the 'keep old' option<br><strong>Replace</strong> - select the 'replace' option<br><strong>Stop</strong> - Do not select any option, stop the macro until the amulet is kept/replaced<br><strong>Wait for command</strong> - Do not select any option, stop the macro until it receives a command to keep or replace the amulet. (Requires a discord bot)`, ["Keep", "Replace", "Stop", "Wait for command"]);
+      const killStumpSnailParent = splitPanel("kill-stump_snail", { docs: "using-the-macro/mobs-and-bosses" });
+      buildTaskPage(killStumpSnailParent, "", settingSwitch("stump_snail", "Stump Snail", "Kill the Stump Snail"), [
+        bossAmulet("stump_snail", "Stump Snail"),
+        settingDropdown("stump_snail_pattern", "Pattern", "How to fight the stump snail.<br><br><strong>Click</strong> - stand at the sprinkler and click<br><strong>AI Gather</strong> - gather at the sprinkler with AI Gathering, walking out for the Stump token list's tokens (Focus, Melody and so on) and back to the sprinkler. Needs the AI Gathering models", ["Click", "AI Gather"], saveProfileTriggerFunction, 12),
+        settingTextbox("stump_snail_balloon_interval", "Regain Balloons Every", "Minutes of attacking before going back to the Pine Tree field to regain balloons. 0 never does", "int", 3),
+        settingSwitch("stump_snail_convert", "Convert When Backpack Is Full", "Walk back to the hive to convert when your backpack fills up, then return to the Stump Snail"),
+        settingTextbox("stump_snail_max_kill_time", "Max Fight Time", "Minutes before leaving the Stump Snail and coming back after the other tasks. 0 is no limit", "int", 3),
+      ]);
+
+      const killCoconutCrabParent = splitPanel("kill-coconut_crab", { docs: "using-the-macro/mobs-and-bosses" });
+      buildTaskPage(killCoconutCrabParent, "", settingSwitch("coconut_crab", "Coconut Crab", "Kill the Coconut Crab. The macro's ability to kill it depends on your hive level, attack and lag"), [
+        settingTextbox("coconut_crab_max_kill_time", "Max Fight Time", "Minutes before the macro gives up on the Coconut Crab", "int", 3, saveGeneralTriggerFunction),
+      ]);
+
+      const killKingBeetleParent = splitPanel("kill-king_beetle", { docs: "using-the-macro/mobs-and-bosses" });
+      buildTaskPage(killKingBeetleParent, "", settingSwitch("king_beetle", "King Beetle", "Kill the King Beetle. The macro's ability to kill it depends on your hive level, attack and lag"), [
+        bossAmulet("king_beetle", "King Beetle", " Only some kills drop one."),
+      ]);
+
+      const killTunnelBearParent = splitPanel("kill-tunnel_bear", { docs: "using-the-macro/mobs-and-bosses" });
+      buildTaskPage(killTunnelBearParent, "", settingSwitch("tunnel_bear", "Tunnel Bear", "Kill the Tunnel Bear. The macro's ability to kill it depends on your hive level, attack and lag"), []);
+
+      const killMondoBuffParent = splitPanel("kill-mondo_buff", { docs: "using-the-macro/mobs-and-bosses" });
+      buildTaskPage(killMondoBuffParent, "", settingSwitch("mondo_buff", "Mondo Buff", "Collect the Mondo Chick buff. The macro only goes to Mondo shortly before the hour and in its first 10 minutes"), [
+        settingTextbox("mondo_prep_time", "Prep Time", "Seconds before the hour to walk to Mondo. 0 waits until it has spawned", "int", 3),
+        withSubSettings(settingSwitch("mondo_buff_damage", "Damage Mondo Instead of Waiting", "Attack Mondo for a set time, then leave without its loot"), true, [
+          settingTextbox("mondo_buff_wait", "Damage Time", "Minutes to attack for. Decimals work, so 1.5 is 90 seconds", "float", 5),
+        ]),
+        withSubSettings(withSubSettings(settingSwitch("mondo_buff_loot", "Collect Loot From Mondo", "Wait until Mondo is defeated, then collect its loot"), true, [
+          settingDropdown("mondo_loot_times", "Loops", "How many times to sweep up and down for loot. 1 or 2 is best", [1, 2, 3, 4, 5]),
+          settingSwitch("mondo_buff_hop", "Hop Servers For More Mondos", "After looting, join new public servers and do Mondo again until minute 14.75. Returns to your private server afterwards"),
+        ]), { mondo_buff_damage: false, mondo_buff_loot: false }, [
+          { ...settingTextbox("mondo_stay_time", "Stay Time", "Minutes to stay at Mondo for the buff. Decimals work", "float", 5), settingId: "mondo_buff_wait" },
+          settingSwitch("mondo_collect_token", "Collect Tokens From Bees", "Moves every few seconds to pick up tokens, for players without a Cub Buddy. You may drift away from the wall, so an avatar animation with little movement works best"),
+        ]),
+        settingSwitch("mondo_buff_interrupt_gathering", "Interrupt Gathering", "Stop gathering to collect the buff when Mondo respawns"),
+      ]);
+
+      const killRespawnParent = splitPanel("kill-respawn", { docs: "using-the-macro/mobs-and-bosses" });
+      buildStandardContainer(killRespawnParent, "", "Bonuses that make mobs respawn sooner.", [
+        settingSwitch("gifted_vicious", "Gifted Vicious Bee", "Mobs respawn 15% sooner", saveGeneralTriggerFunction),
+        settingTextbox("stick_bug_amulet", "Stick Bug Amulet", "Its Monster Respawn Time %, without the minus sign", "int", 2, saveGeneralTriggerFunction),
+        settingTextbox("icicles_beequip", "Icicles Beequip", "Its Monster Respawn Time %, without the minus sign", "int", 2, saveGeneralTriggerFunction),
       ]);
     </script>
-  </div>
-
-  <div id="kill-boss-tab" class="sub-tab-panel">
-    <script>
-      const bossMobsParent = document.getElementById("kill-boss-tab");
-      buildStandardContainer(bossMobsParent, "Stinger Hunt 🌙", "", [
-        settingCheckbox("stinger_hunt", "Enable Task", "Hunt and kill vicious bee when it is night"),
-        settingCheckbox("stinger_spider", "Spider", "Search for vicious bee in spider field"),
-        settingCheckbox("stinger_cactus", "Cactus", "Search for vicious bee in cactus field"),
-        settingCheckbox("stinger_rose", "Rose", "Search for vicious bee in rose field"),
-        settingCheckbox("stinger_mountain_top", "Mountain Top", "Search for vicious bee in mountain top field"),
-        settingCheckbox("stinger_pepper", "Pepper", "Search for vicious bee in pepper field"),
-        settingCheckbox("mob_target_sense", "Target Sense Fight", "Fight the vicious bee with target sense: walk to tokens and dodge its attacks instead of the fixed pattern."),
-        settingTextbox("vic_hop_per_night", "Vic Hop: Servers Per Night", "Vic Hop Mode searches at most this many night servers between noon and noon, then waits until noon. Daytime servers it leaves straight away don't count. 0 has no limit", "int", 4),
-        settingTextbox("vic_hop_minutes_per_server", "Vic Hop: Minutes Per Server", "Vic Hop Mode stops checking fields and moves to the next server after this many minutes. A fight is never cut short. 0 has no limit", "int", 3),
-        settingTextbox("vic_hop_loss_backoff_secs", "Vic Hop: Wait After A Lost Fight (secs)", "Vic Hop Mode waits this long before the next server after a fight that ends without a defeat", "int", 4),
-      ]);
-
-      buildStandardContainer(bossMobsParent, "Stump Snail 🐌", "", [
-        settingCheckbox("stump_snail", "Enable Task", "Kill stump snail"),
-        settingDropdown("stump_snail_amulet", "Amulet", "What to do with the stump snail amulet.<br><br><strong>Keep</strong> - select the 'keep old' option<br><strong>Replace</strong> - select the 'replace' option<br><strong>Stop</strong> - Do not select any option, stop the macro until the amulet is kept/replaced<br><strong>Wait for command</strong> - Do not select any option, stop the macro until it receives a command to keep or replace the amulet. (Requires a discord bot)", ["Keep", "Replace", "Stop", "Wait for command"], saveProfileTriggerFunction, 12),
-        settingDropdown("stump_snail_pattern", "Pattern", "How to fight the stump snail.<br><br><strong>Click</strong> - stand at the sprinkler and click<br><strong>AI Gather</strong> - gather at the sprinkler with AI Gathering, walking out for the Stump token list's tokens (Focus, Melody and so on) and back to the sprinkler. Needs the AI Gathering models.", ["Click", "AI Gather"], saveProfileTriggerFunction, 12),
-        settingTextbox("stump_snail_balloon_interval", "Regain Balloons Every (Minutes)", "Return to the Pine Field to regain balloons after this many minutes of attacking. Set to 0 to disable periodic balloon recovery.", "int", 3),
-        settingCheckbox("stump_snail_convert", "Convert When Backpack Is Full", "Walk back to the hive to convert whenever your backpack fills up while attacking, then return to the stump snail."),
-        settingTextbox("stump_snail_max_kill_time", "Max Fight Time (Mins)", "Leave the stump snail after this many minutes and come back to it after the other tasks. Set to 0 for no limit.", "int", 3),
-      ]);
-
-      buildStandardContainer(bossMobsParent, "Coconut Crab", "", [
-        settingCheckbox("coconut_crab", "Enable Task", "Kill coconut crab. The macro's ability to kill it depends on your hive level, attack and lag"),
-        settingTextbox("coconut_crab_max_kill_time", "Coconut Crab Max Kill Time (Mins)", "Maximum minutes to attempt killing Coconut Crab before timing out.", "int", 3, saveGeneralTriggerFunction),
-      ]);
-
-      buildStandardContainer(bossMobsParent, "King Beetle", "", [
-        settingCheckbox("king_beetle", "Enable Task", "Kill king beetle. The macro's ability to kill it depends on your hive level, attack and lag"),
-      ]);
-
-      buildStandardContainer(bossMobsParent, "Tunnel Bear", "", [
-        settingCheckbox("tunnel_bear", "Enable Task", "Kill tunnel bear. The macro's ability to kill it depends on your hive level, attack and lag"),
-      ]);
-
-      buildStandardContainer(bossMobsParent, "Mondo Buff 🐣", "", [
-        settingCheckbox("mondo_buff", "Enable Task", "Collect the Mondo Chick buff. The macro will only go to Mondo shortly before the hour and in the first 10 minutes of the hour."),
-        settingTextbox("mondo_prep_time", "Prep time (seconds)", "How many seconds before the hour to stop and walk to Mondo, so you're in place when it spawns. 0 waits until it has spawned.", "int", 3),
-        settingCheckbox("mondo_buff_damage", "Damage Mondo instead of waiting", "Attack Mondo Chick for the duration below, then leave without waiting for it to be defeated or collecting its loot."),
-        settingTextbox("mondo_buff_wait", "Damage / wait time (minutes)", "Duration for damage mode, or idle time when looting is disabled. Decimals are allowed, e.g. 1.5 minutes = 90 seconds.", "float", 5),
-        settingCheckbox("mondo_buff_loot", "Collect Loot From Mondo", "Collect loot when mondo chick is defeated.<br>Ignores the 'Damage Mondo for X mins' setting "),
-        settingCheckbox("mondo_buff_hop", "Hop Servers For More Mondos", "Requires 'Collect Loot From Mondo' active<br>After looting, join a new public server and do Mondo again until minute 14.75. Returns to your private server afterwards."),
-        settingDropdown("mondo_loot_times", "Loops", "Requires 'Collect Loot From Mondo' active <br>How many loops while collecting loot<br>One loop is going up then down once.<br>1-2 is recommended", [1, 2, 3, 4, 5]),
-        settingCheckbox("mondo_collect_token", "Collect Tokens From Bees", "Only used when 'Collect Loot From Mondo' and 'Damage Mondo' are off.<br>Collect tokens during from bees by moving every few seconds. <br> Recommend if you don't have a Cub Buddy.<br>Note: Your avatar may move slightly and drift away from the wall.<br> It is recommend to have a animation that minimizes slight movement."),
-        settingCheckbox("mondo_buff_interrupt_gathering", "Mondo Buff Interrupts gathering", "If mondo respawns while gathering, stop and collect its buff"),
-      ]);
-    </script>
-  </div>
-
 </div>

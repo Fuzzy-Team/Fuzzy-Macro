@@ -8,8 +8,12 @@ then calls trackHarvest after every successful harvest. Cooldowns and chain prog
 data/user/planter_bonus_loot.json as {key: next eligible epoch time, name_counter: next field index}.
 '''
 import math
+import os
 import time
+from contextlib import contextmanager
 import modules.misc.settingsManager as settingsManager
+from modules.misc.macro_profile import fileLock
+from modules.misc.planter_clock import planterTime
 from modules.macro.game_data import nectarFields
 
 # (planter, field, cooldown key, days)
@@ -52,6 +56,21 @@ REPEATS = [
     ('heat-treated', ['pineapple', 'pineapple', 'pineapple'], 'heat_treated_enzymes', 31),
     ('hydroponic', ['sunflower', 'sunflower', 'sunflower'], 'hydroponic_oil', 31),
 ]
+# The drops a player can rank, each with the cooldown keys that give it
+DROPS = {
+    "caustic_wax": ("Caustic Wax", [row[2] for row in WAXES if "caustic" in row[2]]),
+    "swirled_wax": ("Swirled Wax", [row[2] for row in WAXES if "swirl" in row[2]]),
+    "loaded_dice": ("Loaded Dice", ["tacky_loaded", "heat_treated_loaded", "hydroponic_loaded"]),
+    "super_smoothie": ("Super Smoothie", ["planter_of_plenty_super"]),
+    "neonberry": ("Neonberries", ["pesticide_neons"]),
+    "bitterberry": ("Bitterberries", ["pesticide_bitters1"]),
+    "glue": ("Glue", ["candy_glue"]),
+    "oil": ("Oil", ["hydroponic_oil"]),
+    "enzymes": ("Enzymes", ["heat_treated_enzymes"]),
+    "red_extract": ("Red Extract", ["heat_treated_red_extract"]),
+    "blue_extract": ("Blue Extract", ["hydroponic_blue_extract"]),
+    "stingers": ("Stingers", ["red_clay_stingers"]),
+}
 # (planter, field): (nectar multiplier, full grow hours) for every pair above
 GROWTH = {
     ('blue_clay', 'clover'): (1.085, 5.53),
@@ -121,6 +140,14 @@ def enabled(setdat):
     return bool(setdat.get("planter_monthly_waxes") or setdat.get("planter_bonus_loot"))
 
 
+def dropRanking(setdat):
+    '''The drops the player wants, most wanted first. Empty means all of them, ordered by nectar need.'''
+    ranking = setdat.get("planter_drop_order")
+    if not isinstance(ranking, list):
+        return []
+    return list(dict.fromkeys(drop for drop in ranking if drop in DROPS))
+
+
 def growHours(planter, field, degradationHours=0):
     return GROWTH[(planterKey(planter), fieldKey(field))][1] + degradationHours
 
@@ -148,7 +175,7 @@ def fullyGrown(planter, field, placedTime, growSeconds=None):
     grow = _positiveFinite(growSeconds)
     if grow is None:
         grow = GROWTH[pair][1] * 3600
-    return time.time() - placed >= grow - 60
+    return planterTime() - placed >= grow - 60
 
 
 def loadState():
@@ -159,8 +186,45 @@ def loadState():
     return state if isinstance(state, dict) else {}
 
 
+@contextmanager
+def stateLock():
+    '''Held from loading the state to saving it, so the GUI and a harvest can't undo each other's save.'''
+    path = settingsManager.getUserDataPath(STATE_FILE)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with fileLock(path + ".lock"):
+        yield
+
+
 def saveState(state):
     settingsManager.saveUserJson(STATE_FILE, state)
+
+
+def dropCooldowns():
+    '''Every drop with the days left on its cooldown, for the GUI. 0 means ready.'''
+    names = {key: name for name, keys in DROPS.values() for key in keys}
+    state, now = loadState(), time.time()
+    rows = [("planter_monthly_waxes", p, [f], key, key, days) for p, f, key, days in WAXES]
+    rows += [("planter_bonus_loot", p, [f], key, key, days) for p, f, key, days in SINGLES]
+    rows += [("planter_bonus_loot", p, fields, name, name + "_datetime", days) for p, fields, name, days in SEQUENCES + REPEATS]
+    return [{
+        "id": stateKey, "setting": setting, "planter": p, "fields": fields, "drop": names[key], "days": days,
+        "left": min(days, max(0, math.ceil((float(state.get(stateKey, 0) or 0) - now) / 8640) / 10)),
+    } for setting, p, fields, key, stateKey, days in sorted(rows, key=lambda row: row[:2])]
+
+
+@stateLock()
+def setDropCooldowns(daysLeft):
+    '''Save the days left on drops the player harvested without the macro: {id from dropCooldowns: days}'''
+    limits = {row["id"]: row["days"] for row in dropCooldowns()}
+    state, now = loadState(), time.time()
+    for key, days in daysLeft.items():
+        if not 0 <= days <= limits[key]:
+            raise ValueError(f"{key} takes 0 to {limits[key]} days")
+        state[key] = now + days * 86400 if days else 0
+        if days and key.endswith("_datetime"):
+            # a chain on cooldown isn't partway through
+            state[key.replace("_datetime", "_counter")] = 0
+    saveState(state)
 
 
 def offCooldown(state, key, now):
@@ -218,7 +282,13 @@ def choosePicks(setdat, allowedPlanters, disallowedFields, numberToPlant, nectar
     def free(p, f, key):
         return usable(p, f) and p not in lockedPlanters and offCooldown(state, key, now)
 
-    chains = SEQUENCES + REPEATS if setdat.get("planter_bonus_loot") else []
+    ranking = dropRanking(setdat)
+    rankOf = {key: rank for rank, drop in enumerate(ranking) for key in DROPS[drop][1]}
+
+    def wanted(key):
+        return not ranking or key in rankOf
+
+    chains = [row for row in SEQUENCES + REPEATS if wanted(row[2])] if setdat.get("planter_bonus_loot") else []
     candidates = []
     for p, fields, name, _ in chains:
         count = counter(state, name)
@@ -229,23 +299,30 @@ def choosePicks(setdat, allowedPlanters, disallowedFields, numberToPlant, nectar
             if usable(p, f):
                 candidates.append((p, f))
 
+    # (planter, field, fields left to harvest, cooldown key); some pairs give two drops
     others = []
+
+    def add(p, f, key):
+        others.append((p, f, [f], key))
+
     if setdat.get("planter_monthly_waxes"):
-        others += [(p, f, [f]) for p, f, key, _ in WAXES if free(p, f, key)]
+        for p, f, key, _ in WAXES:
+            if wanted(key) and free(p, f, key):
+                add(p, f, key)
     if setdat.get("planter_bonus_loot"):
         # Daily drops can be planted early enough to finish growing when the 24h cooldown ends.
         # Use base grow time (without degradation): degradation decays 1:1 with real time, so planting
         # early on top of degradation saves no time and can spiral into permanent replanting.
         for p, f, key, days in SINGLES:
-            if not usable(p, f) or p in lockedPlanters:
+            if not wanted(key) or not usable(p, f) or p in lockedPlanters:
                 continue
             leadSeconds = growHours(p, f) * 3600 if days == 1 else 0
             if offCooldown(state, key, now + leadSeconds):
-                others.append((p, f, [f]))
-    chainStarts = [
-        (p, fields[0], fields) for p, fields, name, _ in chains
-        if counter(state, name) == 0 and canFinish(p, fields) and free(p, fields[0], name + "_datetime")
-    ]
+                add(p, f, key)
+    chainStarts = []
+    for p, fields, name, _ in chains:
+        if counter(state, name) == 0 and canFinish(p, fields) and free(p, fields[0], name + "_datetime"):
+            chainStarts.append((p, fields[0], fields, name))
 
     takenPlanters, takenFields = set(), set()
     remainingNectarHours = dict(nectarHours)
@@ -265,7 +342,14 @@ def choosePicks(setdat, allowedPlanters, disallowedFields, numberToPlant, nectar
             break
         if p not in takenPlanters and f not in takenFields:
             take(p, f)
-    for tier in (others, chainStarts):
+    tiers = [[row[:3] for row in rows] for rows in (others, chainStarts)]
+    if ranking:
+        # each pair is listed once, at the best rank of the drops it gives
+        unique = {}
+        for row in sorted(others + chainStarts, key=lambda row: rankOf[row[3]]):
+            unique.setdefault(row[:2], row)
+        tiers = [[row[:3] for row in unique.values() if rankOf[row[3]] == rank] for rank in range(len(ranking))]
+    for tier in tiers:
         if len(picks) == numberToPlant:
             break
         tier = [row for row in tier if row[0] not in takenPlanters and row[1] not in takenFields]
@@ -328,6 +412,7 @@ def orderPicks(setdat, others, nectarHours, degradationHours):
     return [(row["planter"], row["field"]) for row in ordered]
 
 
+@stateLock()
 def trackHarvest(planter, field, isFullyGrown, placedTime=None):
     '''
     Call after a successful harvest. isFullyGrown is None when the placement time is unknown,
@@ -386,7 +471,7 @@ def trackCollectedSlot(slot):
         return
     try:
         harvestTime = float(slot.get("harvest_time", 0) or 0)
-        if not (0 < harvestTime <= time.time()):
+        if not (0 < harvestTime <= planterTime()):
             return
         placed = _positiveFinite(slot.get("placed_time", 0))
         if placed is None:

@@ -341,8 +341,6 @@ def test_a_shape_change_while_comparing_is_retried_not_permanent(desktop, monkey
     now[0] += dd.RETRY_SECONDS[0]
     desktop.changed = True
     assert grabAfterOpening(0, 0, 4, 4) is not None
-    dd._capture.close()
-    dd._capture = None
 
 
 def test_a_single_mismatched_validation_sample_is_not_permanent(desktop, monkeypatch):
@@ -358,8 +356,6 @@ def test_a_single_mismatched_validation_sample_is_not_permanent(desktop, monkeyp
     monkeypatch.setattr(dd, "_mss_grab", flaky)
     assert dd.start()
     assert dd._capture is not None
-    dd._capture.close()
-    dd._capture = None
 
 
 @pytest.mark.parametrize("failure", ["missing", "entry point"])

@@ -354,7 +354,15 @@
       "small_image": null,
       "small_text": "Blender"
     },
-    "ant": {
+    "robo bear challenge": {
+      "state": "Robo Bear Challenge",
+      "details": "Completing challenge",
+      "large_image": "fuzzy_macro",
+      "large_text": "Fuzzy Macro",
+      "small_image": null,
+      "small_text": "Robo Bear Challenge"
+    },
+    "ant_challenge": {
       "state": "Ant Challenge",
       "details": "Completing challenge",
       "large_image": "fuzzy_macro",

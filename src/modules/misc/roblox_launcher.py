@@ -5,11 +5,11 @@ So links go straight to the version that was open last, or to the one chosen in 
 bootstrapper such as Bloxstrap) registers itself under roblox-player, and the Store version in Windows' app list.
 """
 
-import glob
 import os
 import re
 import subprocess
 
+from modules.logging import terminal
 from modules.misc import settingsManager
 
 # the last two are the older Store app and the Windows program that owns its window
@@ -46,18 +46,6 @@ def website_player():
         if program and os.path.isfile(program) and not is_store_path(program):
             return program
     return None
-
-
-def performance_stats_visible(folder=None):
-    """True when Roblox's Performance Stats strip is on. It covers prompts at the top of the game, such as Claim Hive."""
-    folder = folder or os.path.join(os.environ.get("LOCALAPPDATA", ""), "Roblox")
-    files = glob.glob(os.path.join(folder, "GlobalBasicSettings_*.xml"))
-    try:
-        # old versions leave their files behind, so only the last one written counts
-        with open(max(files, key=os.path.getmtime), encoding="utf-8", errors="ignore") as f:
-            return re.search(r'name="PerformanceStatsVisible">\s*true', f.read(), re.IGNORECASE) is not None
-    except (OSError, ValueError):
-        return False
 
 
 def store_link_class():
@@ -114,7 +102,8 @@ def open_link(link):
         if version == "website":
             program = website_player()
             if program:
-                subprocess.Popen([program, link], cwd=os.path.dirname(program), close_fds=True)
+                subprocess.Popen([program, link], cwd=os.path.dirname(program), close_fds=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return
         elif version == "store":
             name = store_link_class()
@@ -122,7 +111,7 @@ def open_link(link):
                 _open_with_class(link, name)
                 return
         if version in ("website", "store"):
-            print(f"The {version} version of Roblox isn't installed. Using the Windows default")
+            terminal.warn(f"The {version} version of Roblox isn't installed. Using the Windows default")
     except OSError as exc:
-        print(f"Could not open the {version} version of Roblox: {exc}. Using the Windows default")
+        terminal.warn(f"Could not open the {version} version of Roblox: {exc}. Using the Windows default")
     os.startfile(link)

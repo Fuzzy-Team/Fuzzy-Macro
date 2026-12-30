@@ -5,10 +5,13 @@ import sys
 import time as timeModule
 import threading
 import traceback
+import weakref
 import shutil
 import tempfile
 import queue
+from collections import deque
 from datetime import datetime
+from modules.logging import app_log, terminal, terminal_log
 import modules.misc.settingsManager as settingsManager
 from modules.screen.screenshot import mssScreenshot
 import modules.logging.webhook as logWebhook
@@ -41,6 +44,7 @@ PING_CATEGORY_ROUTES = {
     "ping_mondo_buff": "activities",
     "ping_ant_challenge": "activities",
     "ping_sticker_events": "activities",
+    "ping_sticker_pickup": "sticker_events",
     "ping_mob_events": "combat",
     "ping_conversion_events": "activities",
     "ping_emergency_balloon": "activities",
@@ -63,6 +67,7 @@ ALLOWED_PING_KEYS = {
     "ping_gummyball",
     "ping_guiding_star",
     "ping_night",
+    "ping_sticker_pickup",
 }
 
 ROUTE_FALLBACKS = {
@@ -267,7 +272,7 @@ def resolve_bot_route(route_settings, category, legacy_route=""):
 
 
 def getLogDir():
-    """Hidden folder holding errors.log; the Config tab's Open Log Folder button opens it."""
+    """Hidden folder holding errors.log and the terminal's logs; the Config tab's Open Log Folder button opens it."""
     path = settingsManager.getUserDataPath(".logs")
     os.makedirs(path, exist_ok=True)
     return path
@@ -279,6 +284,7 @@ def logException(excType, exc, tb):
         header = f"#### {datetime.now():%Y-%m-%d %H:%M:%S} (pid {os.getpid()}) ####\n"
         with open(os.path.join(getLogDir(), "errors.log"), "a", encoding="utf-8") as f:
             f.write(header + "".join(traceback.format_exception(excType, exc, tb)) + "\n")
+        terminal.error(f"Crashed: {excType.__name__}: {exc}. Saved to errors.log (Config tab, Open Log Folder)", where=terminal.raisedAt(tb))
     except Exception:
         pass  # if the log can't be written there is nothing more to do
 
@@ -313,8 +319,15 @@ def installCrashLog():
     threading.excepthook = onThreadException
 
 
-def runLogged(target, *args):
+_stoppingPid = None  # shared with the app, see finishMessages
+
+
+def runLogged(target, *args, stoppingPid=None):
     """Process target wrapper. multiprocessing prints a child's crash without calling sys.excepthook."""
+    global _stoppingPid
+    _stoppingPid = stoppingPid
+    terminal.setSource("macro")
+    terminal_log.join()
     installCrashLog()
     if sys.platform == "win32":
         # Ctrl+C reaches every process on the console. The app stops the macro itself, so it isn't reported as a crash.
@@ -326,8 +339,95 @@ def runLogged(target, *args):
         raise
 
 
+def _attach_image(data, image):
+    """Write a captured frame to a temp PNG for this message. If that fails, the message goes without it."""
+    path = None
+    try:
+        fd, path = tempfile.mkstemp(prefix="fuzzy-webhook-", suffix=".png")
+        os.close(fd)
+        image.save(path, "PNG")
+        data["imagePath"] = data["_temporaryImage"] = path
+    except Exception as exc:
+        terminal.warn(f"Could not save webhook screenshot: {exc}")
+        log._cleanup_temp_image(path)
+
+
+class _Outbox:
+    """Encodes screenshots off the caller's thread, then hands messages on in the order they were logged.
+
+    Messages logged while a screenshot is still encoding line up behind it.
+    """
+    MAX_PENDING_IMAGES = 2  # raw frames are 8 to 30+ MB each; past this the caller encodes its own
+
+    def __init__(self):
+        self._jobs = deque()  # a job stays here until it has been handed on
+        self._lock = threading.Lock()
+        self._running = False
+
+    def busy(self):
+        return bool(self._jobs)
+
+    def wait(self, timeout):
+        """Block until every message has been handed on, or the timeout passes."""
+        deadline = timeModule.monotonic() + timeout
+        while self.busy() and timeModule.monotonic() < deadline:
+            timeModule.sleep(0.01)
+
+    def send(self, put, data, image=None):
+        if image is not None and sum(job[2] is not None for job in list(self._jobs)) >= self.MAX_PENDING_IMAGES:
+            _attach_image(data, image)
+            image = None
+        with self._lock:
+            if image is not None or self._jobs:
+                self._jobs.append((put, data, image))
+                if not self._running:
+                    self._running = True
+                    # not a daemon: a process that is exiting finishes these first
+                    threading.Thread(target=self._run, daemon=False).start()
+                return
+        put(data)
+
+    def _run(self):
+        while True:
+            with self._lock:
+                if not self._jobs:
+                    self._running = False
+                    return
+                put, data, image = self._jobs[0]
+            try:
+                if image is not None:
+                    _attach_image(data, image)
+                put(data)
+            except Exception as exc:
+                terminal.warn(f"Webhook queue error: {exc}")
+            with self._lock:
+                self._jobs.popleft()
+
+
+# one per process, so messages from different loggers stay in order too
+_outbox = _Outbox()
+
+
+_webhookQueues = weakref.WeakSet()  # every logger's queue in this process
+
+
+def finishMessages(timeout=15):
+    """Wait until webhooks are sent and bot messages are with the bot, or the timeout passes. Release input
+    first, and call it only right before the macro stops itself: unsent webhooks are lost when this process
+    ends. The app is told first, so a disconnect pop-up can't restart the macro during the wait.
+    Returns whether everything went out."""
+    if _stoppingPid is not None:
+        _stoppingPid.value = os.getpid()
+    deadline = timeModule.monotonic() + timeout
+    _outbox.wait(timeout)
+    for pending in list(_webhookQueues):
+        pending.wait(deadline - timeModule.monotonic())
+    return not (_outbox.busy() or any(pending.queue.unfinished_tasks for pending in list(_webhookQueues)))
+
+
 class webhookQueue:
     def __init__(self):
+        _webhookQueues.add(self)
         self.queue = queue.Queue()
         self._lock = threading.Lock()
         self.worker_thread = None
@@ -340,17 +440,17 @@ class webhookQueue:
                 except queue.Empty:
                     self.worker_thread = None
                     break
-                if data is None:
-                    self.queue.task_done()
-                    self.worker_thread = None
-                    print("Webhook queue stopped.")
-                    break
             cleanupImage = None
             try:
                 cleanupImage = data.pop("_temporaryImage", None)
-                logWebhook.webhook(**data)
+                streamPin = data.pop("_streamPin", None)
+                response = logWebhook.webhook(**data)
+                if streamPin and response is not None and response.ok:
+                    slot, generation = streamPin
+                    message = response.json()
+                    slot.confirm(generation, message.get("channel_id"), message.get("id"))
             except Exception as exc:
-                print(f"Webhook queue error: {exc}")
+                terminal.warn(f"Webhook queue error: {exc}")
             finally:
                 if cleanupImage:
                     try:
@@ -362,7 +462,8 @@ class webhookQueue:
     def wait(self, timeout):
         """Block until queued webhooks are sent, or the timeout passes."""
         deadline = timeModule.time() + timeout
-        while self.queue.unfinished_tasks and timeModule.time() < deadline:
+        # the outbox first: it queues a message here before it stops being busy
+        while (_outbox.busy() or self.queue.unfinished_tasks) and timeModule.time() < deadline:
             timeModule.sleep(0.1)
 
     def add_to_queue(self, data):
@@ -378,7 +479,7 @@ class log:
     # backlog instead of letting a long unattended session grow it without bound.
     MAX_BOT_QUEUE_BACKLOG = 500
 
-    def __init__(self, logQueue, enableWebhook, webhookURL, sendScreenshots, hourlyReportOnly=False, robloxWindow: RobloxWindowBounds = None, enableDiscordPing=False, discordUserID=None, pingSettings=None, webhookTimeFormat=24, enableDiscordBot=False, discordMessageQueue=None, routeSettings=None):
+    def __init__(self, logQueue, enableWebhook, webhookURL, sendScreenshots, hourlyReportOnly=False, robloxWindow: RobloxWindowBounds = None, discordUserID=None, pingSettings=None, webhookTimeFormat=24, enableDiscordBot=False, discordMessageQueue=None, routeSettings=None):
         self.logQueue = logQueue
         self.webhookURL = webhookURL
         self.enableWebhook = enableWebhook
@@ -388,7 +489,6 @@ class log:
         self.hourlyReportOnly = hourlyReportOnly
         self.robloxWindow = robloxWindow
         self.sendScreenshots = sendScreenshots
-        self.enableDiscordPing = enableDiscordPing
         self.discordUserID = discordUserID
         self.pingSettings = pingSettings or {}
         self.webhookTimeFormat = webhookTimeFormat
@@ -396,8 +496,8 @@ class log:
         self.webhookQueue = webhookQueue()
 
     def log(self, msg):
-        # Display in GUI or macro logs (to be implemented)
-        pass
+        """Print a message without adding it to the app's log or Discord."""
+        terminal.info(msg)
 
     def _capture_image(self, ss=None, imagePath=None):
         if not self.sendScreenshots:
@@ -410,7 +510,6 @@ class log:
         if self.robloxWindow:
             robloxWindow = self.robloxWindow
         else:
-            print("new window bounds")
             robloxWindow = RobloxWindowBounds()
             try:
                 robloxWindow.setRobloxWindowBounds()
@@ -426,23 +525,19 @@ class log:
         if ss not in screenshotRegions:
             return None
 
-        fd, webhookImgPath = tempfile.mkstemp(prefix="fuzzy-webhook-capture-", suffix=".png")
-        os.close(fd)
-        try:
-            for _ in range(2):
-                try:
-                    mssScreenshot(*screenshotRegions[ss], save=True, filename=webhookImgPath, hide_notifications=True)
-                    return webhookImgPath
-                except mss.exception.ScreenShotError:
-                    timeModule.sleep(0.5)
-        except BaseException:
-            self._cleanup_temp_image(webhookImgPath)
-            raise
-        self._cleanup_temp_image(webhookImgPath)
+        # only the grab happens here, so the picture shows the moment of the message
+        for _ in range(2):
+            try:
+                return mssScreenshot(*screenshotRegions[ss], hide_notifications=True)
+            except mss.exception.ScreenShotError:
+                timeModule.sleep(0.5)
+            except virtual_display.DisplayError:
+                # Roblox has no window here, or the display failed and the next input or check reports it.
+                break
         return None
 
     @staticmethod
-    def _snapshot_image(imagePath, fallback=True):
+    def _snapshot_image(imagePath):
         if not imagePath or not os.path.exists(imagePath):
             return imagePath
         suffix = os.path.splitext(imagePath)[1] or ".png"
@@ -452,12 +547,12 @@ class log:
             shutil.copyfile(imagePath, snapshotPath)
             return snapshotPath
         except Exception as exc:
-            print(f"Warning: Could not snapshot webhook image: {exc}")
+            terminal.warn(f"Could not snapshot webhook image: {exc}")
             try:
                 os.remove(snapshotPath)
             except OSError:
                 pass
-            return imagePath if fallback else None
+            return imagePath
 
     @staticmethod
     def _cleanup_temp_image(imagePath):
@@ -497,15 +592,22 @@ class log:
 
     @staticmethod
     def _warn_bot_unavailable(title, desc):
-        print(f"Warning: Discord bot is off or its queue is full. Skipping message: {title} {desc}")
+        terminal.warn(f"Discord bot is off or its queue is full. Skipping message: {title} {desc}", key="bot-unavailable")
+        app_log.tell("Discord", "The bot isn't running, so some messages were not sent. Check the bot token in Config.", "orange", every=3600)
 
-    def _send_discord_bot(self, channel_id, title, desc, time, color, imagePath=None, ping_user_id=None, time_format=None, fields=None, temporaryImage=False, fallbackWebhook=""):
+    def _warn_no_route(self, title, desc):
+        # Without Discord set up this is true of every message, and each is already on its own line.
+        if self.enableDiscordBot or self.webhookURL or any(value for key, value in self.routeSettings.items() if key != "_delivery_mode"):
+            terminal.warn(f"No Discord channel is set for this message. Skipping message: {title} {desc}", key="no-route", every=3600)
+            app_log.tell("Discord", "Some messages have no channel, so they were not sent. Pick one for them in Config.", "orange", every=3600)
+
+    def _send_discord_bot(self, channel_id, title, desc, time, color, imagePath=None, ping_user_id=None, time_format=None, fields=None, fallbackWebhook="", image=None, streamPin=None, extra=None):
         # Checked before the snapshot so a dropped message does not leak its temp copy.
         if not self._bot_queue_ready():
             self._warn_bot_unavailable(title, desc)
             return None
         # the bot reads the file after the macro has moved on, so give it its own copy
-        imageCopy = self._snapshot_image(imagePath, fallback=not temporaryImage)
+        imageCopy = self._snapshot_image(imagePath)
         data = {
             "channel_id": str(channel_id),
             "title": title,
@@ -518,15 +620,26 @@ class log:
             "fields": fields,
             "fallback_webhook": fallbackWebhook,
         }
+        # keys starting with "_" are read by the bot only: they say which buttons a message carries
+        data.update(extra or {})
+        if streamPin:
+            data["_streamGeneration"] = streamPin[1]
         if imageCopy != imagePath:
             data["_temporaryImage"] = imageCopy
+        _outbox.send(self._put_bot, data, image)
+        return None
+
+    def _put_bot(self, data):
+        # messages that waited behind a screenshot may have filled the queue since the first check
+        if not self._bot_queue_ready():
+            self._warn_bot_unavailable(data["title"], data["desc"])
+            self._cleanup_temp_image(data.get("_temporaryImage"))
+            return
         try:
             self.discordMessageQueue.put(data)
         except Exception as e:
-            print(f"Discord bot queue error: {e}")
-            if imageCopy != imagePath:
-                self._cleanup_temp_image(imageCopy)
-        return None
+            terminal.warn(f"Discord bot queue error: {e}")
+            self._cleanup_temp_image(data.get("_temporaryImage"))
 
     def _can_deliver_route(self, route, resolved_type):
         if not route:
@@ -536,6 +649,24 @@ class log:
         if resolved_type == "bot":
             return self._bot_queue_ready()
         return False
+
+    def bot_text_route(self, title, desc, route_category=None):
+        """The channel the bot posts this text to, or "" when it would not go out by bot.
+        A tool that waits for buttons on the message asks this first, so it does not wait for a message
+        that is never sent."""
+        if self.hourlyReportOnly:
+            return ""
+        route, _, resolved_type = self._resolve_delivery(title, desc, None, route_category)
+        if resolved_type == "bot" and self._can_deliver_route(route, resolved_type):
+            return route
+        return ""
+
+    def can_send(self, title, ping_category):
+        """Whether a message of this kind would go out, to skip work done only to send it."""
+        if self.hourlyReportOnly:
+            return False
+        route, _, resolved_type = self._resolve_delivery(title, "", ping_category)
+        return self._can_deliver_route(route, resolved_type)
 
     def _resolve_delivery(self, title, desc, ping_category=None, route_category=None):
         category = normalize_route_category(route_category) or normalize_route_category(ping_category) or infer_route_category(title, desc)
@@ -570,7 +701,7 @@ class log:
                 return picked
         return route, resolved_category, resolved_type
 
-    def _deliver(self, title, desc, color, imagePath=None, ping_category=None, route_category=None, time_format=None, allow_hourly_only_filter=True, fields=None, temporaryImage=False):
+    def _deliver(self, title, desc, color, imagePath=None, ping_category=None, route_category=None, time_format=None, allow_hourly_only_filter=True, fields=None, image=None, streamPin=None, extra=None):
         if allow_hourly_only_filter and self.hourlyReportOnly:
             return
 
@@ -580,12 +711,12 @@ class log:
         time_format = time_format if time_format is not None else self.webhookTimeFormat
 
         if not route:
-            print(f"Warning: No Discord route configured. Skipping message: {title} {desc}")
+            self._warn_no_route(title, desc)
             return
         if resolved_type == "webhook":
             if not self.enableWebhook:
                 return
-            webhookImagePath = self._snapshot_image(imagePath, fallback=not temporaryImage)
+            webhookImagePath = self._snapshot_image(imagePath)
             webhookData = {
                 "url": route,
                 "title": title,
@@ -597,9 +728,11 @@ class log:
                 "time_format": time_format,
                 "fields": fields,
             }
+            if streamPin:
+                webhookData["_streamPin"] = streamPin
             if webhookImagePath != imagePath:
                 webhookData["_temporaryImage"] = webhookImagePath
-            self.webhookQueue.add_to_queue(webhookData)
+            _outbox.send(self.webhookQueue.add_to_queue, webhookData, image)
             return
         if resolved_type == "bot":
             # The bot process sends the message here if Discord refuses the bot in its channel. The stream
@@ -608,26 +741,26 @@ class log:
             fallbackWebhook = ""
             if self.enableWebhook and category != "stream":
                 fallbackWebhook = resolve_webhook_route(self.routeSettings, category, self.webhookURL)[0]
-            self._send_discord_bot(route, title, desc, time, colors.get(color, colors["light blue"]), imagePath, ping_user_id, time_format, fields, temporaryImage=temporaryImage, fallbackWebhook=fallbackWebhook)
+            self._send_discord_bot(route, title, desc, time, colors.get(color, colors["light blue"]), imagePath, ping_user_id, time_format, fields, fallbackWebhook=fallbackWebhook, image=image, streamPin=streamPin, extra=extra)
             return
-        print(f"Warning: Invalid Discord route '{route}'. Expected https:// webhook or numeric channel ID.")
+        terminal.warn(f"Invalid Discord route '{route}'. Expected https:// webhook or numeric channel ID.")
 
-    def webhook(self, title, desc, color, ss=None, imagePath=None, ping_category=None, route_category=None):
-        # Update logs
+    def webhook(self, title, desc, color, ss=None, imagePath=None, ping_category=None, route_category=None, appLog=None, streamPin=None, extra=None):
+        """appLog: (title, desc) for the app's log, when Discord's text is too technical for it.
+        extra: bot-only keys (starting with "_") to add to the message the bot process receives."""
+        appTitle, appDesc = appLog or (title, desc)
         time = timeModule.strftime("%H:%M:%S", timeModule.localtime())
         logData = {
             "type": "webhook",
             "time": time,
-            "title": title,
-            "desc": desc,
-            "color": colors.get(color, colors["light blue"])
+            "title": appTitle,
+            "desc": appDesc,
+            "color": colors.get(color, colors["light blue"]),
+            "onlyInApp": appLog is not None
         }
-        try:
-            self.logQueue.put(logData)
-        except (EOFError, OSError):
-            pass  # the app's manager is gone; stdout and Discord delivery still work
+        app_log.put(logData, self.logQueue)
 
-        print(f"[{time}] {title} {desc}")
+        terminal.activity(title, desc, color)
 
         if self.hourlyReportOnly:
             return
@@ -635,25 +768,50 @@ class log:
             route, _, resolved_type = self._resolve_delivery(title, desc, ping_category, route_category)
             if not self._can_deliver_route(route, resolved_type):
                 if not route:
-                    print(f"Warning: No Discord route configured. Skipping message: {title} {desc}")
+                    self._warn_no_route(title, desc)
                 elif resolved_type == "bot":
                     self._warn_bot_unavailable(title, desc)
                 return
 
-        webhookImgPath = self._capture_image(ss, imagePath)
-        temporaryImage = bool(webhookImgPath and webhookImgPath != imagePath)
-        try:
-            # Settings and queue capacity can change during a slow capture.
-            self._deliver(title, desc, color, webhookImgPath, ping_category, route_category, self.webhookTimeFormat, temporaryImage=temporaryImage)
-        finally:
-            if temporaryImage:
-                self._cleanup_temp_image(webhookImgPath)
+        capture = self._capture_image(ss, imagePath)
+        image = None
+        if capture is not None and not isinstance(capture, str):
+            capture, image = None, capture
+        # Settings and queue capacity can change during a slow capture.
+        self._deliver(title, desc, color, capture, ping_category, route_category, self.webhookTimeFormat, image=image, streamPin=streamPin, extra=extra)
 
     def hourlyReport(self, title, desc, color, time_format=None, fields=None):
         self._deliver(title, desc, color, "hourlyReport.png", "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)
     
     def finalReport(self, title, desc, color, time_format=None, fields=None):
-        self._deliver(title, desc, color, "finalReport.png", "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)
+        app_log.tell(title, desc, color)
+        # the sections already have the runtime and honey
+        self._deliver(title, "" if fields else desc, color, "finalReport.png", "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)
+
+    def replyToChannel(self, channel_id, desc, color, imagePath=None):
+        """Answer a Discord command in the channel it was used in. The bot took the command, so this
+        skips the notification routes and their settings."""
+        app_log.tell("Discord", desc or "Sent a picture", color)
+        data = {
+            "channel_id": str(channel_id),
+            "title": "",
+            "desc": desc,
+            "time": timeModule.strftime("%H:%M:%S", timeModule.localtime()),
+            "color": colors[color],
+            "imagePath": imagePath,
+            "time_format": self.webhookTimeFormat,
+        }
+        # not _put_bot: it drops messages when notifications only use webhooks
+        try:
+            imageCopy = self._snapshot_image(imagePath)
+            if imageCopy != imagePath:
+                data["imagePath"] = data["_temporaryImage"] = imageCopy
+            elif imagePath: # the copy failed, and a later request can overwrite the original before it is sent
+                data.update(imagePath=None, desc="Could not attach the picture. Use the command again.", color=colors["red"])
+            self.discordMessageQueue.put(data)
+        except Exception as e:
+            terminal.warn(f"Could not send a command reply to Discord: {e}")
+            self._cleanup_temp_image(data.get("_temporaryImage"))
 
     def itemReport(self, title, desc, color, time_format=None, fields=None, imagePath="itemReport.png"):
         self._deliver(title, desc, color, imagePath, "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)

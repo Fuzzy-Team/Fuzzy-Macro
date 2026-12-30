@@ -8,7 +8,8 @@ from PIL import Image, ImageDraw, ImageFilter
 
 from modules.misc.formatting import millify
 from modules.misc.settingsManager import getCurrentProfile, getMacroVersion
-from modules.reports.buffs import BUFF_LABELS, BUFF_RENDER_CONFIG, DEFAULT_HOURLY_BUFFS, HOURLY_BUFF_ASSETS, MAX_HOURLY_BUFF_OPTIONS, normalizeHourlyBuffSelection, uptimeChartMax
+from modules.reports.buffs import BUFF_LABELS, BUFF_RENDER_CONFIG, DEFAULT_HOURLY_BUFFS, HOURLY_BUFF_ASSETS, MAX_HOURLY_BUFF_OPTIONS, normalizeHourlyBuffSelection, normalizeUptimeBuffSelection, uptimeChartMax
+from modules.reports.theme import mixColor
 
 # Everything is laid out in units on a 1920-wide page and drawn SCALE pixels per unit.
 SCALE = 3
@@ -39,12 +40,8 @@ def _loadIcon(path, size):
         return None
 
 
-def _mix(a, b, ratio):
-    return tuple(int(round(x * (1 - ratio) + y * ratio)) for x, y in zip(a, b))
-
-
 def _lighten(color):
-    return _mix(color, (255, 255, 255), 0.35)
+    return mixColor(color, (255, 255, 255), 0.35)
 
 
 def _axisNumber(value):
@@ -83,14 +80,9 @@ class CardLayoutMixin:
     """Drawing for the card layout. Expects the host drawer's canvas, fonts and theme colours."""
 
     def releaseCanvas(self):
-        canvas = getattr(self, "canvas", None)
-        self.draw = None
-        self.canvas = None
-        if canvas is not None:
-            try:
-                canvas.close()
-            except (AttributeError, OSError):
-                pass
+        if self.canvas is not None:
+            self.canvas.close()
+        self.canvas = self.draw = None
 
     # ---- drawing primitives (all coordinates in layout units) ----
     def _u(self, value):
@@ -174,7 +166,7 @@ class CardLayoutMixin:
         local = [(a - x0, b - y0) for a, b in px]
         mask = Image.new("L", (size, size), 0)
         ImageDraw.Draw(mask).polygon(local, fill=255)
-        layer = Image.new("RGBA", (size, size), (*_mix(color, self.baseBackgroundColor, 0.82), 255))
+        layer = Image.new("RGBA", (size, size), (*mixColor(color, self.baseBackgroundColor, 0.82), 255))
         level = int(size * (1 - min(max(value, 0), 1)))
         if level < size:
             layer.paste(Image.new("RGBA", (size, size - level), (*color, 255)), (0, level))
@@ -203,10 +195,21 @@ class CardLayoutMixin:
         small = big.resize((size, size), Image.LANCZOS)
         self._compositeRGBA(small, (self._u(cx - r), self._u(cy - r), self._u(cx - r) + size, self._u(cy - r) + size))
 
+    def _donutLegend(self, x, cy, lx, pctX, rows):
+        """A donut starting at x, centred on cy, with each row's time and share listed from lx."""
+        self._donut(x + 64, cy, 64, rows)
+        total = max(1, sum(row["seconds"] for row in rows))
+        for i, row in enumerate(rows):
+            ly = cy - 26 + i * 40
+            self._rect(lx, ly - 15, 16, 16, row["color"], radius=3)
+            self._text(lx + 28, ly, row["label"], 20, "bold", self.bodyColor)
+            self._text(lx + 215, ly, _duration(row["seconds"]), 19, "medium", self.subtleColor, "r")
+            self._text(pctX, ly, f"{round(row['seconds'] / total * 100)}%", 20, "bold", self.bodyColor, "r")
+
     def _backpackColor(self, ratio):
         for (r0, c0), (r1, c1) in zip(BACKPACK_RAMP, BACKPACK_RAMP[1:]):
             if ratio <= r1:
-                return _mix(c0, c1, (ratio - r0) / (r1 - r0))
+                return mixColor(c0, c1, (ratio - r0) / (r1 - r0))
         return BACKPACK_RAMP[-1][1]
 
     # ---- time ----
@@ -244,7 +247,7 @@ class CardLayoutMixin:
         isSession = reportTitle == "Session Report"
         source = sessionStats or {}
         labels, rangeText, dateText = self._cardTimeInfo(isSession, sessionTime, hourlyReportStats.get("start_time"), getattr(self, "sessionEndKnown", False))
-        buffKeys = self.normalizeUptimeBuffList(configuredUptimeBuffs)[:MAX_CARDS]
+        buffKeys = normalizeUptimeBuffSelection(configuredUptimeBuffs)[:MAX_CARDS]
         rows = (len(buffKeys) + 2) // 3
         # the honey chart keeps its two-row size; rows past that make the page taller
         baseRows = min(rows, BASE_ROWS)
@@ -261,9 +264,7 @@ class CardLayoutMixin:
         honeyH = pageH - MARGIN * 2 - GAP - stripH - cardsH
         pageH += (rows - baseRows) * (CARD_H + GAP)
 
-        self.canvasW, self.canvasMaxH = PAGE_W * SCALE, pageH * SCALE
-        self.canvasSize = (self.canvasW, self.canvasMaxH)
-        self.canvas = Image.new("RGBA", self.canvasSize, (*self.baseBackgroundColor, 255))
+        self.canvas = Image.new("RGBA", (PAGE_W * SCALE, pageH * SCALE), (*self.baseBackgroundColor, 255))
         try:
             self.draw = ImageDraw.Draw(self.canvas)
             self._drawHoneyPanel(honeyH, labels, honeyPerSec, hourlyReportStats, buffGatherIntervals)
@@ -272,9 +273,11 @@ class CardLayoutMixin:
                 honey, honeyLabels = self._sessionHoneySeries(source, startHoney, onlyValidHourlyHoney, sessionTime, labels)
                 self._drawSessionStrip(belowHoney, self._activityRows(source, hourlyReportStats), honey, honeyLabels)
             gather = buffGatherIntervals or []
+            # Slots outside the sample range don't count as time without the buff.
+            sampled = slice(None) if isSession else slice(*self._hourSlots(hourlyReportStats.get("start_time"), 600))
             for i, key in enumerate(buffKeys):
                 self._drawBuffCard(key, MARGIN + (i % 3) * (CARD_W + GAP), belowHoney + stripH + (i // 3) * (CARD_H + GAP),
-                                   uptimeBuffsValues or {}, gather, labels, 44 if isSession else 90)
+                                   uptimeBuffsValues or {}, gather, labels, 44 if isSession else 90, sampled)
 
             gap = min(SIDE_MAX_GAP, (pageH - SIDE_TOP - SIDE_BOTTOM - sideNatural) / (len(sidebar) - 1))
             y = SIDE_TOP
@@ -310,14 +313,14 @@ class CardLayoutMixin:
         pill = f"peak {millify(max(data), 'report')}/s"
         pillW = self._font("bold", 18).getlength(pill) / SCALE + 28
         pillX = px - 16 - pillW if px > gx + gw / 2 else px + 16
-        self._rect(pillX, py - 14, pillW, 30, _mix(self.panelColor, self.bodyColor, 0.12), radius=15)
+        self._rect(pillX, py - 14, pillW, 30, mixColor(self.panelColor, self.bodyColor, 0.12), radius=15)
         self._text(pillX + pillW / 2, py + 7, pill, 18, "bold", self.bodyColor, "m")
         r = 7
         self.draw.ellipse((self._u(px - r), self._u(py - r), self._u(px + r), self._u(py + r)), fill=self.honeyColor, outline=self.graphBgColor, width=self._u(2))
 
         # gathering ribbon
         ry = gy + gh + 16
-        self._rect(gx, ry, gw, 16, _mix(self.graphBgColor, self.bodyColor, 0.10), radius=2)
+        self._rect(gx, ry, gw, 16, mixColor(self.graphBgColor, self.bodyColor, 0.10), radius=2)
         flags = list(buffGatherIntervals or [])
         i = 0
         while i < len(flags):
@@ -353,16 +356,7 @@ class CardLayoutMixin:
         x = MARGIN
         self._panel(x, y, LEFT_W, SESSION_H)
         self._heading(x + 24, y + 34, "Session")
-        r = 64
-        self._donut(x + 24 + r, y + 108, r, rows)
-        total = max(1, sum(row["seconds"] for row in rows))
-        lx = x + 24 + 2 * r + 30
-        for i, row in enumerate(rows):
-            ly = y + 108 - 40 + 14 + i * 40
-            self._rect(lx, ly - 15, 16, 16, row["color"], radius=3)
-            self._text(lx + 28, ly, row["label"], 20, "bold", self.bodyColor)
-            self._text(lx + 215, ly, _duration(row["seconds"]), 19, "medium", self.subtleColor, "r")
-            self._text(lx + 275, ly, f"{round(row['seconds'] / total * 100)}%", 20, "bold", self.bodyColor, "r")
+        self._donutLegend(x + 24, y + 108, x + 182, x + 457, rows)
 
         gx, gy, gw, gh = x + 600, y + 56, LEFT_W - 600 - 28, 96
         self._text(gx, y + 34, "honey this session", 15, "bold", self.subtleColor)
@@ -378,13 +372,13 @@ class CardLayoutMixin:
         self._lineChart(_bucket([v - low for v in honey], 120), (gx, gy, gw, gh), span, self.gatherColor)
         self._drawTimeAxis(gx, gw, gy + gh + 28, labels[::2])
 
-    def _drawBuffCard(self, key, x, y, values, gather, labels, points):
+    def _drawBuffCard(self, key, x, y, values, gather, labels, points, sampled):
         chartType, _, colorInfo, asset = BUFF_RENDER_CONFIG[key]
         layers = [(values.get(k) or [], c) for k, c in colorInfo] if chartType == "multi" else [(values.get(key) or [], colorInfo)]
         maxY = uptimeChartMax(key, [series for series, _ in layers])
         length = max((len(s) for s, _ in layers), default=0)
         combined = [max((s[i] if i < len(s) else 0) or 0 for s, _ in layers) for i in range(length)]
-        up = sum(1 for v in combined if v > 0) / max(length, 1)
+        up = sum(1 for v in combined[sampled] if v > 0) / max(len(combined[sampled]), 1)
         # a buff turned on mid-session has fewer samples than gather; its samples are the latest ones
         offset = max(0, len(gather) - length)
         gathering = [combined[i - offset] for i, g in enumerate(gather) if g and offset <= i < length + offset]
@@ -449,7 +443,7 @@ class CardLayoutMixin:
                 # None means no history; 0 is a real hour with no honey, which has no percentage to show
                 chip, color = ("no previous hour yet" if previousHour is None else "no honey last hour"), self.subtleColor
             chipW = self._font("bold", 17).getlength(chip) / SCALE + 44
-            self._rect(x, y + 159, chipW, 32, _mix(self.baseBackgroundColor, color, 0.22), radius=16)
+            self._rect(x, y + 159, chipW, 32, mixColor(self.baseBackgroundColor, color, 0.22), radius=16)
             if previousHour:
                 tip = (y + 169, y + 181) if delta >= 0 else (y + 181, y + 169)
                 self.draw.polygon([(self._u(x + 15), self._u(tip[0])), (self._u(x + 9), self._u(tip[1])), (self._u(x + 21), self._u(tip[1]))], fill=color)
@@ -462,16 +456,7 @@ class CardLayoutMixin:
                 self._text(cx, cy + 64, value, 40, "bold", self.bodyColor)
 
         def timeSplit(y):
-            r = 64
-            self._donut(x + r, y + r, r, actRows)
-            total = max(1, sum(row["seconds"] for row in actRows))
-            lx = x + 2 * r + 34
-            for i, row in enumerate(actRows):
-                ly = y + r - 40 + 14 + i * 40
-                self._rect(lx, ly - 15, 16, 16, row["color"], radius=3)
-                self._text(lx + 28, ly, row["label"], 20, "bold", self.bodyColor)
-                self._text(lx + 215, ly, _duration(row["seconds"]), 19, "medium", self.subtleColor, "r")
-                self._text(x + SIDE_W, ly, f"{round(row['seconds'] / total * 100)}%", 20, "bold", self.bodyColor, "r")
+            self._donutLegend(x, y + 64, x + 162, x + SIDE_W, actRows)
 
         def nectar(y):
             self._heading(x, y + 16, "Nectar")
@@ -511,15 +496,7 @@ class CardLayoutMixin:
                 self._text(cx, y + 84, label, 17, "medium", self.subtleColor, "m")
 
         def footer(y):
-            try:
-                version = f"v{getMacroVersion()}"
-            except Exception:
-                version = ""
-            try:
-                profile = getCurrentProfile()
-            except Exception:
-                profile = "unknown"
-            line = f"Fuzzy Macro {version} · Profile: {profile}".replace("  ", " ")
+            line = f"Fuzzy Macro v{getMacroVersion()} · Profile: {getCurrentProfile()}"
             self._text(x, y + 16, line, self._fitSize(line, SIDE_W, "medium", 17, 9), "medium", self.subtleColor)
             self._text(x, y + 40, "Made by Logan :)", 17, "medium", self.subtleColor)
 

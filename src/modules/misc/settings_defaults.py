@@ -1,6 +1,6 @@
 """Hardcoded default settings used to seed missing runtime/profile files."""
 
-import copy
+from modules.misc import hive_colors
 from modules.quest_planning import OBJECTIVE_SETTING_CHOICES, gather_objective_types, load_quest_catalog
 
 # the most blender_item_N slots a profile can hold (one per recipe); blender_slots is how many are in use
@@ -10,6 +10,9 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'fields': ['pine tree', 'sunflower', 'dandelion', 'pine tree', 'sunflower'],
  # each gather-list entry's own field settings, by index. Filled from the field settings when an entry is added
  'fields_settings': [],
+ # the settings each entry had in the other fields it was set to, by index and then field name.
+ # {} marks a field whose settings were edited and are still in fields_settings
+ 'fields_remembered': [],
  'wealth_clock': False,
  'honey_dispenser': False,
  'blueberry_dispenser': False,
@@ -48,14 +51,20 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'honey_bee_quest_gather_interrupt': False,
  'bucko_bee_quest_gather_interrupt': False,
  'riley_bee_quest_gather_interrupt': False,
+ 'quest_beesmas': True,
+ 'quest_only_beesmas': False,
+ 'quest_beesmas_off_tasks': [],
+ 'quest_goo': True,
+ 'quest_feed_bees': True,
  'quest_use_jelly_beans': False,
  'quest_use_magic_beans': False,
  'quest_use_field_dice': False,
  'quest_use_cloud_vials': False,
  'quest_use_extracts': False,
  'quest_donate_wind_shrine': False,
+ 'quest_give_items': False,
  'quest_play_memory_match': False,
- 'quest_hunt_vicious': False,
+ 'quest_stinger_hunt': True,
  'quest_blender_item': 'none',
  'panda_bear_quest_gather_interrupt': False,
  'science_bear_quest_gather_interrupt': False,
@@ -97,17 +106,30 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'ladybug_fields': ['strawberry', 'mushroom', 'clover'],
  'rhinobeetle_fields': ['clover', 'blue flower', 'bamboo', 'pineapple'],
  'mantis_fields': ['pineapple', 'pine tree'],
+ 'bug_run_ai_loot': True,
  'ladybug_loot': True,
+ 'ladybug_loot_preferred_tokens': '',
+ 'ladybug_loot_ignored_tokens': '',
  'ladybug_min_kill_interval': 0,
  'rhinobeetle_loot': True,
+ 'rhinobeetle_loot_preferred_tokens': '',
+ 'rhinobeetle_loot_ignored_tokens': '',
  'rhinobeetle_min_kill_interval': 0,
  'scorpion_loot': True,
+ 'scorpion_loot_preferred_tokens': '',
+ 'scorpion_loot_ignored_tokens': '',
  'scorpion_min_kill_interval': 0,
  'mantis_loot': True,
+ 'mantis_loot_preferred_tokens': '',
+ 'mantis_loot_ignored_tokens': '',
  'mantis_min_kill_interval': 0,
  'spider_loot': True,
+ 'spider_loot_preferred_tokens': '',
+ 'spider_loot_ignored_tokens': '',
  'spider_min_kill_interval': 0,
  'werewolf_loot': True,
+ 'werewolf_loot_preferred_tokens': '',
+ 'werewolf_loot_ignored_tokens': '',
  'werewolf_min_kill_interval': 0,
  'stinger_spider': True,
  'stinger_cactus': True,
@@ -117,6 +139,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'mob_target_sense': False,
  'coconut_crab': False,
  'king_beetle': False,
+ 'king_beetle_amulet': 'keep',
  'tunnel_bear': False,
  'planters_mode': 0,
  'manual_planters_collect_every': 1,
@@ -124,6 +147,22 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'manual_planters_check': False,
  'planters_collect_loot': True,
  'planters_fast_paths': False,
+ 'planter_timers_hold': False,
+ 'planter_slot1_rule': 'always',
+ 'planter_slot1_schedule': 'default',
+ 'planter_slot1_hours': 4,
+ 'planter_slot1_times': '',
+ 'planter_slot2_rule': 'always',
+ 'planter_slot2_schedule': 'default',
+ 'planter_slot2_hours': 4,
+ 'planter_slot2_times': '',
+ 'planter_slot3_rule': 'always',
+ 'planter_slot3_schedule': 'default',
+ 'planter_slot3_hours': 4,
+ 'planter_slot3_times': '',
+ 'planter_rule_nectar': 70,
+ 'planter_schedule_restart': True,
+ 'planter_drop_order': [],
  'planter_monthly_waxes': False,
  'planter_bonus_loot': False,
  'memory_match': False,
@@ -164,6 +203,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'pine_tap_duration_mult': 1.0,
  'tad_alt_sync_enabled': False,
  'tad_alt_1_enabled': False,
+ 'alt_material_webhook_id': '',
  'tad_alt_1_webhook': '',
  'tad_alt_2_enabled': False,
  'tad_alt_2_webhook': '',
@@ -261,31 +301,9 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'moon_sprouts_count': 5,
  'fireflies': False,
  'ai_token_hive_color': 'all',
- 'sprouts_preferred_tokens': 'Festive Blessing Token,Beesmas Cheer Token,Treat,Sunflower Seed,Pineapple,Strawberry,Blueberry,Jelly '
-                             'Bean,Snowflake,Coconut,Honey Token,Token Link',
- 'sprouts_ignored_tokens': 'Activated Target,Baby Love,Beamstorm,Black Bear Morph,Bloom,Blue Bomb Sync,Blue '
-                           'Boost,Bomb,Brown Bear Morph,ComboCoconut,Duped Baby Love,Duped Beamstorm,Duped Beesmas '
-                           'Cheer Token,Duped Black Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped '
-                           'Blueberry,Duped Bomb,Duped Brown Bear Morph,Duped Festive Blessing Token,Duped Festive '
-                           'Gift Token,Duped Festive Mark Token,Duped Fetch,Duped Flame Fuel,Duped Focus,Duped Fuzz '
-                           'Bombs Token,Duped Glitch Token,Duped Glob,Duped Gumdrop Barrage,Duped Haste,Duped Honey '
-                           'Mark Token,Duped Honey Token,Duped Impale,Duped Inferno Token,Duped Inflate Balloons,Duped '
-                           'Inspire Token,Duped Jelly Bean,Duped Map Corruption,Duped Mark Surge Token,Duped '
-                           'Melody,Duped Mind Hack,Duped Mother Bear Morph,Duped Panda Bear Morph,Duped '
-                           'Pineapple,Duped Polar Bear Morph,Duped Pollen Haze,Duped Pollen Mark Token,Duped '
-                           'Pulse,Duped Puppy Love,Duped Rage Token,Duped Rain Cloud,Duped Red Bomb Sync,Duped Red '
-                           'Boost,Duped Science Bear Morph,Duped Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped '
-                           'Strawberry,Duped Summon Frog Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby '
-                           'Love,Duped Target Practice Token,Duped Token Link,Duped Tornado,Duped Treat,Duped '
-                           'Triangulate Token,Duped White Boost,Falling Star,Festive Gift Token,Festive Mark '
-                           'Station,Festive Mark Token,Fetch,Flame Fuel,Focus,Fully Collected Target,Fuzz Bombs '
-                           'Token,Glitch Token,Glob,Gumdrop Barrage,Haste,Honey Mark Station,Honey Mark '
-                           'Token,Impale,Inferno Token,Inflate Balloons,Inspire Token,Map Corruption,Mark Surge '
-                           'Token,Melody,Mind Hack,Mother Bear Morph,Panda Bear Morph,Pollen Haze,Pollen Mark '
-                           'Station,Pollen Mark Token,Precise Mark Station,Precise Mark Target,Pulse,Puppy Love,Rage '
-                           'Token,Rain Cloud,Red Bomb Sync,Red Boost,Science Bear Morph,Scratch,Smiley,Snowglobe '
-                           'Shake,Summon Frog Token,Surprise Party,Tabby Love,Target Practice Token,TennisBall,'
-                           'Polar Bear Morph,Tornado,Triangulate Token,Unactivated Target,White Boost',
+ # empty lists mean the default loot order for the field
+ 'sprouts_preferred_tokens': '',
+ 'sprouts_ignored_tokens': '',
  'sticker_sprout_watch': False,
  'sticker_sprout_gather_minutes': 8,
  'bucko_bee_quest': False,
@@ -346,12 +364,12 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'auto_degradation_weight': 1.0,
  'auto_upkeep_nectars': 5,
  'auto_preset': 'blue',
- 'auto_priority_0_nectar': 'comforting',
- 'auto_priority_1_nectar': 'motivating',
+ 'auto_priority_0_nectar': 'motivating',
+ 'auto_priority_1_nectar': 'comforting',
  'auto_priority_2_nectar': 'satisfying',
  'auto_priority_3_nectar': 'refreshing',
  'auto_priority_4_nectar': 'invigorating',
- 'auto_priority_0_min': 70,
+ 'auto_priority_0_min': 80,
  'auto_priority_1_min': 80,
  'auto_priority_2_min': 80,
  'auto_priority_3_min': 80,
@@ -520,17 +538,23 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'hive_exclude_slot': [],
  'hidden_patterns': [],
  'show_disabled_patterns': False,
+ 'compare_patterns': False,
+ 'compare_patterns_mode': 'record',
+ 'compare_patterns_candidates': [],
  'preferred_hive_slot': 1,
  'hive_claim_method': 'detect',
  'disable_tool_at_hive': False,
  'sprinkler_slot': 1,
  'movespeed': 29,
  'sprinkler_type': 'saturator',
- 'spread_sprinklers': True,
- 'sprinkler_spacing': 0,
+ 'buff_sound': 'off',
+ 'buff_sound_gummyball': '8x',
+ 'buff_sound_tone': 'chime',
+ 'buff_sound_volume': 50,
  'use_sprinkler_model_for_drift_compensation': True,
  'blooms_ai_model': 'Standard',
  'convert_wait': 5,
+ 'convert_exact_honey': False,
  'private_server_link': '',
  'hive_hub_private_server': False,
  'fallback_private_server_link_1': '',
@@ -545,6 +569,10 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'inactive_honey_reset': True,
  'inactive_honey_timeout': 30,
  'full_bag_timeout': 0,
+ 'full_bag_wait': 0,
+ 'blocked_walk_check': False,
+ 'pause_when_unfocused': False,
+ 'pause_when_unfocused_limit': 10,
  'cannon_hive_resync_attempts': 0,
  'webhook_link': '',
  'discord_channel_id': '',
@@ -600,12 +628,6 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'ping_critical_errors': False,
  'ping_disconnects': False,
  'ping_character_deaths': False,
- 'ping_vicious_bee': False,
- 'ping_mondo_buff': False,
- 'ping_ant_challenge': False,
- 'ping_sticker_events': False,
- 'ping_mob_events': False,
- 'ping_conversion_events': False,
  'ping_emergency_balloon': False,
  'emergency_balloon_mins': 60,
  'ping_hourly_reports': False,
@@ -614,22 +636,18 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'ping_windy_bee': False,
  'ping_gummyball': False,
  'ping_night': False,
- 'ping_macro_status': False,
- 'ping_gathering': False,
- 'ping_live_gather_report': False,
- 'ping_final_reports': False,
- 'ping_planters': False,
- 'ping_collectibles': False,
- 'ping_quests': False,
- 'ping_badges': False,
- 'ping_boosts': False,
- 'ping_crafting': False,
- 'ping_stream': False,
+ 'ping_sticker_pickup': False,
  'stream_resolution': 0.75,
+ 'stream_fps': 15,
+ 'stream_max_width': 1280,
+ 'stream_quality': 60,
  'enable_stream': False,
  'pin_stream_url': True,
+ 'stream_ai_detections': False,
  'only_send_hourly_report': False,
  'hourly_report_time_format': 24,
+ 'report_history_sessions': 10,
+ 'report_history_hours': 24,
  'hourly_report_uptime_buffs': ['boost',
                                 'haste',
                                 'focus',
@@ -647,6 +665,7 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'start_keybind': 'F1',
  'stop_keybind': 'F3',
  'pause_keybind': 'F2',
+ 'alt_material_keybind': '',
  'hotbar_buff_start_keybind': 'F4',
  'autoclicker_keybind': '',
  'auto_gifted_basic_bee_start_keybind': '',
@@ -654,9 +673,6 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'server_hop_keep_hopping': False,
  'server_hop_limit': 10,
  'server_hop_stop_at_night': False,
- 'vic_hop_per_night': 0,
- 'vic_hop_minutes_per_server': 10,
- 'vic_hop_loss_backoff_secs': 60,
  'ignore_petal_quests': False,
  # values below match the fallbacks the macro already used for these settings
  'max_cannon_attempts': 3,
@@ -665,6 +681,8 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'top_nav': False,
  # the mini window stays above other windows
  'mini_window_on_top': False,
+ # the Boost Tracker window stays above Roblox, except while the macro runs
+ 'boost_tracker_on_top': True,
  # starting the macro opens the mini window and minimizes the main one
  'hide_on_run': False,
  # 'default' keeps the bundled font; otherwise the name of an installed font family
@@ -717,10 +735,14 @@ for _slot in range(1, 8):
         f"hotbar{_slot}_buff_conditions": [],
         f"hotbar{_slot}_activity_timers": {},
         f"hotbar{_slot}_from_inventory": False,
+        f"hotbar{_slot}_daily_limit": 0,
+        f"hotbar_buff_tool_slot{_slot}_item": "none",
         f"hotbar_buff_tool_slot{_slot}_enabled": False,
         f"hotbar_buff_tool_slot{_slot}_use_every_value": 30,
         f"hotbar_buff_tool_slot{_slot}_use_every_format": "secs",
         f"hotbar_buff_tool_slot{_slot}_delay": 0,
+        f"hotbar_buff_tool_slot{_slot}_presses": 2,
+        f"hotbar_buff_tool_slot{_slot}_gap_ms": 400,
         f"hotbar_buff_tool_slot{_slot}_buff_conditions": [],
     })
 
@@ -779,7 +801,7 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
         extra.setdefault('return_to', return_to)
     field['pattern_presets'] = {
         'fuzzy_ai_gather': _ai_pattern_preset('fuzzy_ai_gather', preset_turn_times, mins, backpack, **extra),
-        'blooms_ai': _ai_pattern_preset('blooms_ai', preset_turn_times, mins, backpack, **extra),
+        'blooms_ai': _ai_pattern_preset('blooms_ai', preset_turn_times, mins, 100, **extra),
     }
     for key, value in (
         ('infinite_gather', False),
@@ -789,6 +811,8 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
         ('pine_dupe_detection', 'Pixel'),
         ('sprinkler_offset_x', 0),
         ('sprinkler_offset_y', 0),
+        ('spread_sprinklers', True),
+        ('sprinkler_spacing', 0),
         ('alignment', 0),
         ('repetitions', 1),
         ('camera_tilt', 0),
@@ -896,30 +920,10 @@ DEFAULT_CURRENT_PROFILE = 'default'
 
 DEFAULT_HOURLY_REPORT_HISTORY = []
 
-DEFAULT_HOURLY_REPORT_MAIN = {'bugs': 0,
- 'quests_completed': 0,
- 'vicious_bees': 0,
- 'gathering_time': 0,
- 'converting_time': 0,
- 'bug_run_time': 0,
- 'misc_time': 0}
-
-DEFAULT_HOURLY_REPORT_BG = {'start_honey': 0, 'start_time': 0, 'honey_per_min': [], 'backpack_per_min': []}
-
 DEFAULT_FUZZY_AI_TOKEN_RANKING = {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
                      'Station,Pollen Mark Token,Haste',
- 'ignored_tokens': 'Honey Token,Blueberry,Bloom,Duped Baby Love,Duped Beamstorm,Duped Beesmas Cheer Token,Duped Black '
-                   'Bear Morph,Duped Blue Bomb Sync,Duped Blue Boost,Duped Blueberry,Duped Bomb,Duped Brown Bear '
-                   'Morph,Duped Festive Blessing Token,Duped Festive Gift Token,Duped Festive Mark Token,Duped '
-                   'Fetch,Duped Flame Fuel,Duped Focus,Duped Fuzz Bombs Token,Duped Glitch Token,Duped Glob,Duped '
-                   'Gumdrop Barrage,Duped Haste,Duped Honey Mark Token,Duped Honey Token,Duped Impale,Duped Inferno '
-                   'Token,Duped Inflate Balloons,Duped Inspire Token,Duped Jelly Bean,Duped Map Corruption,Duped Mark '
-                   'Surge Token,Duped Melody,Duped Mind Hack,Duped Mother Bear Morph,Duped Panda Bear Morph,Duped '
-                   'Pineapple,Duped Polar Bear Morph,Duped Pollen Haze,Duped Pollen Mark Token,Duped Pulse,Duped Puppy '
-                   'Love,Duped Rage Token,Duped Rain Cloud,Duped Red Bomb Sync,Duped Red Boost,Duped Science Bear '
-                   'Morph,Duped Scratch,Duped Snowflake,Duped Snowglobe Shake,Duped Strawberry,Duped Summon Frog '
-                   'Token,Duped Sunflower Seed,Duped Surprise Party,Duped Tabby Love,Duped Target Practice Token,Duped '
-                   'Token Link,Duped Tornado,Duped Treat,Duped Triangulate Token,Duped White Boost'}
+ 'ignored_tokens': ','.join(['Honey Token', 'Blueberry', 'Bloom']
+                            + [f'Duped {name}' for name in hive_colors.DUPEABLE_TOKENS])}
 
 
 DEFAULT_FUZZY_AI_TOKEN_RANKINGS = {
@@ -956,29 +960,26 @@ DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
     "invert_fb": False,
     "turn": "none",
 }
-DEFAULT_FUZZY_AI_GATHER_PATTERN_PRESET = {
-    **DEFAULT_AI_PATTERN_GATHER_SETTINGS,
-    "shape": "fuzzy_ai_gather",
-}
-DEFAULT_BLOOMS_AI_PATTERN_PRESET = {
-    **DEFAULT_AI_PATTERN_GATHER_SETTINGS,
-    "shape": "blooms_ai",
-}
 FIELD_PATTERN_PRESETS_KEY = "pattern_presets"
-FUZZY_AI_GATHER_PATTERN = "fuzzy_ai_gather"
-BLOOMS_AI_PATTERN = "blooms_ai"
 DEFAULT_AI_PATTERN_PRESETS = {
-    FUZZY_AI_GATHER_PATTERN: DEFAULT_FUZZY_AI_GATHER_PATTERN_PRESET,
-    BLOOMS_AI_PATTERN: DEFAULT_BLOOMS_AI_PATTERN_PRESET,
+    shape: {**DEFAULT_AI_PATTERN_GATHER_SETTINGS, "shape": shape}
+    for shape in ("fuzzy_ai_gather", "blooms_ai")
 }
 
 
-def deepcopy_default(value):
-    return copy.deepcopy(value)
+def hotbar_slot_for(settings, item):
+    """The hotbar slot (1-7) the user set this item in on the Hotbar tab, or 0 if there is none.
+    The sprinkler's slot never counts, because gathering places the sprinkler from it."""
+    for slot in range(1, 8):
+        if str(settings.get("sprinkler_slot", 1)) == str(slot):
+            continue
+        if settings.get(f"hotbar{slot}_item") == str(item).lower() and not settings.get(f"hotbar{slot}_from_inventory"):
+            return slot
+    return 0
 
 
 def glitter_slot(settings, key="glitter_slot"):
-    """Glitter's hotbar slot (1-7), or 0 to find Glitter in the inventory."""
+    """Glitter's hotbar slot (1-7), or 0 for the hotbar slot Glitter is set in, else the inventory."""
     try:
         slot = int(settings.get(key, 1))
     except (TypeError, ValueError):

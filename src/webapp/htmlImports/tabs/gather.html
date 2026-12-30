@@ -1,23 +1,55 @@
-<div class="page">
-  <div class="sub-nav-bar">
-    <button id="add-field-button" class="gather-add-field"><span>+</span><span>Add</span><span>Field</span></button>
-    <button id="import-patterns-button" class="import-export-button sub-nav-action">Import Patterns</button>
+<div class="split-page">
+  <div class="split-list">
+    <h2>Fields</h2>
+    <div id="gather-field-list" class="split-cards"></div>
+    <button id="add-field-button" class="gather-add-field" title="Add Field" aria-label="Add Field"><span>+</span><span class="split-wide">Add Field</span></button>
+    <button id="import-patterns-button" class="bar-button" title="Import Patterns" aria-label="Import Patterns"><span>Import</span><span class="split-wide">Patterns</span></button>
   </div>
-  <div id="gather" class="sub-tab-panel active">
+  <div id="gather" class="split-panel">
+    <div class="split-header">
+      <h2 id="gather-title">Gather Field 1</h2>
+      <form class="task-enable" title="Enable gathering in this field" onsubmit="return false">
+        <label for="field_enable">Enable Task</label>
+        <p>Enable gathering in this field</p>
+        <label class="checkbox-container switch">
+          <input type="checkbox" role="switch" id="field_enable" onchange="updateFieldEnable(this)">
+          <span class="checkmark"></span>
+        </label>
+      </form>
+      <button id="remove-field-button" class="bar-button">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13" /></svg>
+      </button>
+    </div>
+    <div id="gather-sections" class="log-filters split-sections" role="group" aria-label="Jump to a section">
+      <button data-section="gather-field" aria-current="true">Field</button>
+      <button data-section="pattern">Pattern</button>
+      <button data-section="camera">Camera</button>
+      <button data-section="gather-until">Gather Until</button>
+      <button data-section="goo-settings" title="Goo Settings">Goo</button>
+      <button data-section="start-location" title="Start Location"><span class="long-label">Start Location</span><span class="short-label">Start</span></button>
+      <button data-section="ai-gathering" title="AI Gathering" hidden><span class="long-label">AI Gathering</span><span class="short-label">AI</span></button>
+      <button data-section="pinedupe" hidden>PineDupe</button>
+    </div>
+    <div id="gather-settings" class="split-settings"></div>
+    <div class="gather-actions">
+      <button id="export-field-button" class="bar-button" title="Export Settings"><span class="long-label">Export Settings</span><span class="short-label">Export</span></button>
+      <button id="import-field-button" class="bar-button" title="Import Settings"><span class="long-label">Import Settings</span><span class="short-label">Import</span></button>
+      <button id="save-field-defaults-button" class="bar-button" title="Save as Field Defaults"><span class="long-label">Save as Field Defaults</span><span class="short-label">Save Defaults</span></button>
+      <button id="reset-field-button" class="bar-button" title="Reset to Default"><span class="long-label">Reset to Default</span><span class="short-label">Reset</span></button>
+    </div>
     <script>
-      const parentElement = document.getElementById("gather");
+      const parentElement = document.getElementById("gather-settings");
       const triggerFunction = "saveField()";
       const patternTriggerFunction = "saveFieldPatternChange()";
-      const fieldData = toEmojiArray(fieldEmojis);
+      const fieldData = gatherFields.map(fieldLabel);
       const patternMetadata = document.createElement("div");
       patternMetadata.id = "gather-pattern-metadata";
       patternMetadata.className = "poppins-regular gather-pattern-notice";
       parentElement.appendChild(patternMetadata);
       buildStandardContainer(parentElement, "Gather Field", "", [
-        settingCheckbox("field_enable", "Enable Task", "Enable gathering in this field", "updateFieldEnable(this)"),
         settingDropdown("field", "Field", "Which field to gather in", fieldData, "loadAndSaveField(this)", 13),
-        settingCheckbox("shift_lock", "Use Shift Lock", "Enable shift lock switch when gathering", triggerFunction),
-        settingCheckbox("field_drift_compensation", "Field Drift Compensation", "Move the player to the supreme saturator (non-AI) or sprinkler of choice (AI) between gather patterns", triggerFunction),
+        settingSwitch("shift_lock", "Use Shift Lock", "Turn shift lock on while gathering", triggerFunction),
+        settingSwitch("field_drift_compensation", "Field Drift Compensation", "Move the player to the supreme saturator (non-AI) or sprinkler of choice (AI) between gather patterns", triggerFunction),
       ]);
       buildStandardContainer(parentElement, "Pattern", "", [
         settingDropdown("shape", "Shape", "The movement pattern", [], patternTriggerFunction),
@@ -25,16 +57,17 @@
         settingDropdown("width", "Width", "Affects each pattern differently. Generally affects the number of repetitions of each loop. For cornerx patterns, also affects the distance the macro travels to the corner", [1, 2, 3, 4, 5, 6, 7, 8], triggerFunction),
         settingTextbox("alignment", "Alignment", "Studs the pattern moves to line itself back up after its repetitions. Only for patterns that align", "int", 3, triggerFunction),
         settingTextbox("repetitions", "Repetitions", "Times the pattern repeats before it aligns. Only for patterns that align", "int", 2, triggerFunction),
-        settingCheckbox("invert_lr", "Invert Left/Right", "Invert left and right of the pattern. Instead of going left, it will go right and vice versa", triggerFunction),
-        settingCheckbox("invert_fb", "Invert Forward/Back", "Invert forwards and backwards of the pattern. Instead of going forwards, it will go backwards and vice versa", triggerFunction),
+        settingSwitch("invert_lr", "Invert Left/Right", "Invert left and right of the pattern. Instead of going left, it will go right and vice versa", triggerFunction),
+        settingSwitch("invert_fb", "Invert Forward/Back", "Invert forwards and backwards of the pattern. Instead of going forwards, it will go backwards and vice versa", triggerFunction),
       ]);
       buildStandardContainer(
         parentElement,
         "Camera",
-        "How to set the camera before gathering. Tilt and zoom are undone when the gather ends",
+        "How to set the camera before gathering. Tilt and zoom are undone when the gather ends.",
         [
-          settingDropdown("turn", "Direction", "Direction to turn the camera in. The starting direction varies from field to field", ["None", "Left", "Right"], triggerFunction),
-          settingDropdown("turn_times", "Turn X times", "Number of times to turn in a direction. Does nothing if direction is set to 'none'", [1, 2, 3, 4], triggerFunction),
+          withSubSettings(settingDropdown("turn", "Turn Direction", "Direction to turn the camera in. The starting direction varies from field to field", ["None", "Left", "Right"], triggerFunction), "!none", [
+            settingDropdown("turn_times", "Turns", "Number of times to turn in that direction", [1, 2, 3, 4], triggerFunction),
+          ]),
           settingDropdown("camera_tilt", "Tilt", "Steps to tilt the camera up or down from where it is", [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3].map((step) => ({
             value: step,
             label: step === 0 ? "None" : step < 0 ? `Down ${-step}` : `Up ${step}`,
@@ -43,40 +76,35 @@
         ]
       );
       buildStandardContainer(parentElement, "Gather Until", "", [
-        settingCheckbox("infinite_gather", "Infinite Gathering", "Ignore the time and backpack limits and keep gathering until interrupted", triggerFunction),
-        settingTextbox("mins", "Mins", "Maximum number of minutes to gather for", "float", 4, triggerFunction),
-        settingTextbox("backpack", "Backpack%", "Maximum backpack capacity to gather until. It is recommended not to set it to 100, use 95 instead", "int", 3, triggerFunction),
-        settingDropdown("return", "Return To Hive", "The method used to return to hive", ["💀 Reset", "👟 Walk", "🔄 Rejoin", "🌱 Whirligig"], triggerFunction),
-        settingCheckbox("use_whirlwig_fallback", "Use Whirlwig Fallback", "If walking fails to find the hive, attempt a whirligig before resetting", triggerFunction),
+        withSubSettings(settingSwitch("infinite_gather", "Infinite Gathering", "Keep gathering until interrupted, with no time or backpack limit", triggerFunction), false, [
+          settingTextbox("mins", "Time Limit", "Most minutes to gather for", "float", 4, triggerFunction),
+          settingTextbox("backpack", "Backpack Limit", "Backpack % to stop at. 95 works better than 100", "int", 3, triggerFunction),
+        ]),
+        withSubSettings(settingCards("return", "Return To Hive", "How to get back to the hive", returnCards, triggerFunction), "walk", [
+          settingSwitch("use_whirlwig_fallback", "Use Whirligig Fallback", "If walking fails to find the hive, try a whirligig before resetting", triggerFunction),
+        ]),
       ]);
       buildStandardContainer(
         parentElement,
         "Goo Settings",
-        "Use goo when gathering in this field",
+        "",
         [
-          settingCheckbox("goo", "Use Goo", "Use goo to increase pollen collection rate when gathering in this field", triggerFunction),
-          settingTextbox("goo_interval", "Goo Interval (seconds)", "How often to use goo while gathering (minimum: 3 seconds, default: 3 seconds)", "int", 3, triggerFunction),
+          withSubSettings(settingSwitch("goo", "Use Goo", "Use goo to collect more pollen while gathering in this field", triggerFunction), true, [
+            settingTextbox("goo_interval", "Goo Interval", "Seconds between goo uses. The lowest is 3", "int", 3, triggerFunction),
+          ]),
         ]
       );
       buildStandardContainer(
         parentElement,
-        "Start location",
-        "Which part of the field the macro should start gathering in",
+        "Start Location",
+        "",
         [
-          settingDropdown("start_location", "Start Location", "Area of the field to farm in", [
-            "Center",
-            "Upper Right",
-            "Right",
-            "Lower Right",
-            "Bottom",
-            "Lower Left",
-            "Left",
-            "Upper Left",
-            "Top",
-          ], triggerFunction),
-          settingDropdown("distance", "Distance", "Distance to travel in the direction of the start location. Does nothing if start location is set to center", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], triggerFunction),
+          settingStartLocation("start_location", "distance", "field", triggerFunction),
           settingTextbox("sprinkler_offset_x", "Sprinkler Offset X", "Flowers to move the sprinkler right of the start location before placing it (negative moves it left). Leave at 0 unless lag makes the sprinkler land off center", "float", 6, triggerFunction, { allowNegative: true }),
           settingTextbox("sprinkler_offset_y", "Sprinkler Offset Y", "Flowers to move the sprinkler up from the start location before placing it (negative moves it down)", "float", 6, triggerFunction, { allowNegative: true }),
+          withSubSettings(settingSwitch("spread_sprinklers", "Spread Out Sprinklers", "Place Silver, Golden and Diamond sprinklers across this field. When off, they are all placed in one spot", triggerFunction), true, [
+            settingTextbox("sprinkler_spacing", "Sprinkler Spacing", "Studs between sprinklers, placed around the start location. 0 spreads them across the whole field", "int", 3, triggerFunction),
+          ]),
         ]
       );
 
@@ -89,17 +117,7 @@
         "AI Gathering",
         "",
         [
-          {
-            id: "configure-fuzzy-ai-tokens-button",
-            title: "Preferred Tokens",
-            desc: "Choose which tokens AI Gathering should chase and sort them by priority.",
-            type: {
-              name: "button",
-              text: "Customize Tokens",
-              length: 10,
-              triggerFunction: "openFuzzyAITokenPopup()",
-            },
-          },
+          settingButton("configure-fuzzy-ai-tokens-button", "Preferred Tokens", "Choose which tokens AI Gathering should chase and sort them by priority", "Customize Tokens", "openFuzzyAITokenPopup()"),
         ]
       );
       fuzzyAIContainer.insertAdjacentHTML(
@@ -120,6 +138,7 @@
               </div>
               <div class="profiles-toolbar">
                 <div class="token-presets">
+                  <button type="button" id="loot-only-fuzzy-ai-tokens-button" class="token-move">Loot Only</button>
                   <button type="button" id="select-all-fuzzy-ai-tokens-button" class="token-move">Select all</button>
                   <button type="button" id="select-none-fuzzy-ai-tokens-button" class="token-move">Select none</button>
                 </div>
@@ -144,30 +163,10 @@
         "PineDupe",
         "",
         [
-          settingDropdown("pine_dupe_detection", "Dupe Detection", "Pixel looks for black pixels where duped tokens appear. AI uses the Standard token model to find duped tokens instead.", ["Pixel", "AI"], triggerFunction),
+          settingDropdown("pine_dupe_detection", "Dupe Detection", "Pixel looks for black pixels where duped tokens appear. AI uses the Standard token model to find duped tokens instead", ["Pixel", "AI"], triggerFunction),
         ]
       );
 
-      // Add control buttons at the bottom
-      const buttonContainer = document.createElement('div');
-      buttonContainer.style.cssText = 'display: flex; justify-content: center; gap: 10px; margin-top: 20px; margin-bottom: 20px;';
-      buttonContainer.innerHTML = `
-        <button id="export-field-button" class="import-export-button">
-          Export Settings
-        </button>
-        <button id="import-field-button" class="import-export-button">
-          Import Settings
-        </button>
-        <button id="save-field-defaults-button" class="import-export-button">
-          Save as Field Defaults
-        </button>
-        <button id="reset-field-button" class="import-export-button">
-          Reset to Default
-        </button>
-      `;
-      parentElement.appendChild(buttonContainer);
-
-      // Add import modal (hidden by default)
       const importModal = document.createElement('div');
       importModal.id = 'import-modal';
       importModal.className = 'modal-overlay';
@@ -182,7 +181,7 @@
           </div>
         </div>
       `;
-      parentElement.appendChild(importModal);
+      document.getElementById("gather").appendChild(importModal);
     </script>
   </div>
 </div>
