@@ -918,7 +918,27 @@ def delete_model_path(model_path, debug_log_fn=None):
             )
 
 
+# A model this slow keeps the processor busy, and Roblox needs it too.
+SLOW_SCAN_SECONDS = 0.06
+
+
 def run_model(runtime, prefix, image):
+    """Run a model. A pattern with "scan_rests" also rests that many times as long as a slow scan took."""
+    started = time.monotonic()
+    output = _run_model(runtime, prefix, image)
+    ended = time.monotonic()
+    slow = ended - started > SLOW_SCAN_SECONDS
+    rest = (ended - started) * runtime.get("scan_rests", {}).get(prefix, 0) if slow else 0
+    runtime[f"{prefix}_rest_until"] = ended + rest
+    return output
+
+
+def rest_left(runtime, prefix):
+    """Seconds left of the rest after the last scan with this model."""
+    return max(0.0, runtime.get(f"{prefix}_rest_until", 0.0) - time.monotonic())
+
+
+def _run_model(runtime, prefix, image):
     if runtime.get(f"{prefix}_model_kind") == "opencv_onnx":
         session = runtime[f"{prefix}_session"]
         session.setInput(image)
@@ -1690,7 +1710,7 @@ def scanner_loop(runtime, scan_fn, interval, debug_log_fn=None, on_error=None):
                 debug_log_fn(f"scanner error: {exc}", min_interval=1.0, key="scanner_error")
             return
         remaining = interval - (time.time() - scan_started)
-        time.sleep(max(remaining, 0.01))
+        stop_event.wait(max(remaining, 0.01, rest_left(runtime, "bloom")))
 
 
 def ensure_scanner_thread(runtime, scan_fn, interval, debug_log_fn=None, on_error=None):
@@ -1743,6 +1763,12 @@ def sprinkler_scanner_loop(
                 anchor_refresh_interval=anchor_kwargs["anchor_refresh_interval"],
             ):
                 time.sleep(max(interval, 0.05))
+                continue
+
+            # The pattern also scans for the sprinkler itself, so look again after waiting.
+            rest = rest_left(runtime, "sprinkler")
+            if rest:
+                stop_event.wait(rest)
                 continue
 
             ort_backend.wait_turn(runtime["sprinkler_session"])
