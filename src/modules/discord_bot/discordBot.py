@@ -4417,7 +4417,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Current Task**", value="`/skip` - Skip the current task\n`/reset` - Reset the character, convert and try the current task again\n`/finditem <item>` - Send a screenshot of an item in the inventory\n`/usehotbar <1-7>` - Use a hotbar slot", inline=False)
 
-        embed.add_field(name="**More**", value="`/nectar` - Show nectar percentages\n`/goostatus` - Show which fields use goo\n`/enablegoo <field>` / `/disablegoo <field>` - Turn goo on or off for a field\n`/privateserver [link]` - Show or set the private server\n`/ssa` - Control the SSA Roller\n`/mute` / `/unmute` - Mute or unmute the Mac", inline=False)
+        embed.add_field(name="**More**", value="`/nectar` - Show nectar percentages\n`/goostatus` - Show which fields use goo\n`/enablegoo <field>` / `/disablegoo <field>` - Turn goo on or off for a field\n`/privateserver [link]` - Show or set the private server\n`/ssa <go/approve/deny/end>` - Answer or end the SSA Roller\n`/mute` / `/unmute` - Mute or unmute the Mac", inline=False)
 
         permission_lines = [
             f"**{data['label']}**: `{data['setting']}`"
