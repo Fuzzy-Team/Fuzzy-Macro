@@ -44,6 +44,7 @@ def rejoining(monkeypatch, online, joins=None):
         stuckPlayers=set(),
         robloxWindow=SimpleNamespace(mx=0, my=0, mw=800, mh=600),
     )
+    macro.checkPauseAndWait.return_value = False
     rejoin.appManager.robloxPlayers.return_value = {(42, 1.0)}
     # Plain bools stop MagicMock from recording a child .__bool__() call on every loop tick.
     rejoin.appManager.isAppOpen.return_value = True
