@@ -668,6 +668,7 @@ def runApp(macroTarget):
 
     def processStreamControlCommands(settings):
         stream.expireReport()
+        stream.configure(settings)
         while not streamControlQueue.empty():
             try:
                 command = streamControlQueue.get_nowait()

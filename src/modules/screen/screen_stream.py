@@ -22,6 +22,7 @@ from modules.screen import capture_timing
 
 _lock = threading.Lock()
 _enabled = False
+_max_fps = 60
 _displays = None  # [(bounds, SCDisplay)] from one ScreenCaptureKit content query
 _hiddenApps = []  # SCRunningApplications the streams leave out
 # Apps whose windows the streams leave out: macOS notification banners.
@@ -62,15 +63,16 @@ def problem():
     return _problem if supported() else None
 
 
-def start():
+def start(max_fps=60):
     """Let grab() serve fast captures. Returns False where only mss is available."""
-    global _enabled, _displays, _problem
+    global _enabled, _displays, _problem, _max_fps
     if sys.platform == "win32":
         from modules.screen import desktop_duplication
         return desktop_duplication.start()
     if sys.platform != "darwin":
         return False
     with _lock:
+        _max_fps = max_fps
         if _displays is None:
             try:
                 _displays = _queryDisplays()
@@ -329,7 +331,7 @@ class _Stream:
         config.setWidth_(self.width)
         config.setHeight_(self.height)
         config.setPixelFormat_(Quartz.kCVPixelFormatType_32BGRA)
-        config.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, 60))
+        config.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, _max_fps))
         config.setQueueDepth_(4)
         config.setShowsCursor_(False)
         contentFilter = ScreenCaptureKit.SCContentFilter.alloc().initWithDisplay_excludingApplications_exceptingWindows_(
