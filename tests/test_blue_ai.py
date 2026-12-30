@@ -1,5 +1,6 @@
 import math
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import cv2
@@ -7,6 +8,7 @@ import numpy as np
 import pytest
 
 from modules.misc import ai_gather_common as agc, balloons, bubbles
+from modules.reports.buffs import BuffDetector
 from test_ai_gather_tracking import _load_fuzzy_pattern
 
 EMPTY, FILLED, FULL, GRASS = (31, 109, 14), (134, 255, 65), (32, 23, 232), (70, 150, 50)
@@ -218,14 +220,87 @@ def put_bubbles(runtime, *spots):
     runtime["bubbles"] = {**runtime["balloons"], "spots": [(x, y, now, gold) for x, y, gold in spots]}
 
 
+def start_star(runtime):
+    runtime.update(star_history=runtime["_walk_history"], pop_star={"started": 0.0, "seen": 0.0, "steps": 0, "reached": 0})
+
+
 def test_blue_ai_pops_the_bubbles_by_the_balloons_gold_ones_first(monkeypatch):
     ns, runtime = pattern(monkeypatch, [(3.0, 0.0)])
     put_bubbles(runtime, (1.0, 0.0, False), (2.0, 3.0, True), (-9.0, 0.0, True), (3.0, 60.0, True))
+    start_star(runtime)
     places = walk_without_tokens(ns, runtime, 3)
     # the gold one, then the blue one. Not the one away from the balloons, nor the one outside the field
     assert places[0] == pytest.approx((2.0, 3.0)) and places[1] == pytest.approx((1.0, 0.0))
     # each only once, although the last look still has them, and then it circles again
     assert math.dist(places[2], (3.0, 0.0)) == pytest.approx(balloons.CIRCLE_RADIUS)
+    assert (runtime["pop_star"]["steps"], runtime["pop_star"]["reached"]) == (2, 2)
+
+
+def test_without_a_pop_star_blue_ai_stays_under_the_balloons(monkeypatch):
+    ns, runtime = pattern(monkeypatch, [(3.0, 0.0)])
+    without_bubbles = walk_without_tokens(ns, runtime, 4)
+    ns, runtime = pattern(monkeypatch, [(3.0, 0.0)])
+    put_bubbles(runtime, (1.0, 0.0, False), (2.0, 3.0, True))
+    assert walk_without_tokens(ns, runtime, 4) == without_bubbles
+
+
+def star_frame(star):
+    """A gather frame with a real buff bar, on which the Pop Star is active or not."""
+    name = "buff-bar-retina" if star else "buff-bar-puppy-retina"
+    bar = cv2.resize(cv2.imread(str(Path(__file__).parent / f"{name}.png")), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    frame = np.zeros((1080, 1920, 4), np.uint8)
+    frame[54:54 + bar.shape[0], :bar.shape[1], :3] = bar[:, :1920]
+    return frame
+
+
+def star_macro():
+    window = SimpleNamespace(multi=2, isRetina=True, yOffset=21)
+    return SimpleNamespace(robloxWindow=window, buffDetector=BuffDetector(window))
+
+
+def test_a_pop_star_is_followed_on_the_buff_bar(monkeypatch):
+    clock, logs, reads = [100.0], [], []
+    monkeypatch.setattr(bubbles, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    runtime, macro = runtime_at(), star_macro()
+    find = macro.buffDetector.findDrainedPopStar
+    macro.buffDetector.findDrainedPopStar = lambda strip: reads.append(1) or find(strip)
+
+    def look(star, seconds):
+        clock[0] += seconds
+        return bubbles.watch_pop_star(runtime, star_frame(star), macro, lambda message, **_: logs.append(message))
+
+    assert not look(False, 0)
+    assert not look(True, 0.5) and len(reads) == 1      # not read again yet
+    assert look(True, 0.5) and len(reads) == 2
+    assert look(False, 2) and look(True, 2)             # one unreadable icon doesn't end it
+    bubbles.count_walk(runtime, False)
+    bubbles.count_walk(runtime, True)
+    assert not look(False, bubbles.STAR_GRACE + 1)
+    assert logs == ["Pop Star started", "Pop Star ended after 4s: 2 walks to bubbles, 1 of them reached one"]
+    # a star doesn't carry over into the next gather
+    assert look(True, 1)
+    runtime["_walk_history"] = None
+    agc.enable_pose_tracking(runtime)
+    assert not bubbles.pop_star_active(runtime)
+    assert not look(False, 0)
+    assert not bubbles.watch_pop_star({}, star_frame(False), macro, print)     # a scan before the gather tracks its position
+
+
+def test_a_buff_bar_that_cannot_be_read_means_no_pop_star():
+    runtime = runtime_at()
+    assert not bubbles.watch_pop_star(runtime, star_frame(True), SimpleNamespace(), lambda *_a, **_k: None)
+
+
+@pytest.mark.parametrize("blue, star, model_runs", [(True, True, 1), (True, False, 0), (False, True, 0)])
+def test_the_bubble_model_only_runs_for_blue_ai_during_a_pop_star(monkeypatch, blue, star, model_runs):
+    ns, runtime = pattern(monkeypatch, [], blue=blue)
+    macro, looks = star_macro(), []
+    vars(ns["self"]).update(vars(macro))
+    monkeypatch.setattr(agc, "scan_token_frame", lambda *_: (star_frame(star), [], (0, 0, 0, 0)))
+    monkeypatch.setattr(agc, "record_scan_timing", lambda *_: None)
+    monkeypatch.setattr(bubbles, "look", lambda *_: looks.append(1))
+    ns["_scan_tokens_once"](runtime)
+    assert len(looks) == model_runs
 
 
 def test_a_popped_bubble_follows_position_corrections(monkeypatch):
@@ -266,6 +341,7 @@ def test_a_bubble_model_that_fails_is_not_run_again(monkeypatch):
 def test_bubbles_in_reach_come_before_a_gold_one_farther_away(monkeypatch):
     ns, runtime = pattern(monkeypatch, [(3.0, 0.0)])
     put_bubbles(runtime, (-1.0, 0.0, False), (8.0, 0.0, True), (0.0, 7.0, False))
+    start_star(runtime)
     places = walk_without_tokens(ns, runtime, 4)
     assert places[0] == pytest.approx((-1.0, 0.0))
     # then it keeps going to the gold one until it is there

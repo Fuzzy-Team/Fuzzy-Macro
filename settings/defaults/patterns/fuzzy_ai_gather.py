@@ -2,8 +2,8 @@
 Pattern: General AI and Blue AI
 Description: Uses CoreML models for token targeting and sprinkler returns.
 Best for: Gathering where you want token chasing instead of a fixed path.
-Blue AI also stays under your balloons: it takes the tokens by them first, and without a token it pops the
-bubbles by them, the gold ones first, or circles under the most balloons.
+Blue AI also stays under your balloons: it takes the tokens by them first, and without a token it circles
+under the most balloons. While a Pop Star is active it pops the bubbles by them instead, the gold ones first.
 Width: How far from the start it goes, from close by at 1 to the whole field at 8, and the target clustering range.
 Size: Scales each movement step so the pattern still respects the GUI controls.
 
@@ -16,7 +16,7 @@ Requirements:
 - sprinkler_detection_standard.mlmodelc or sprinkler_detection_standard.onnx
 - bubble_detection.mlmodelc or bubble_detection.onnx, only for the bubbles
 
-- Version 2.6
+- Version 2.7
 """
 
 import heapq
@@ -51,6 +51,7 @@ TOKEN_AREA = ai.token_area()
 
 def onGatherEnd():
     ai.finish()
+    bubbles.end_pop_star(ai.runtime, ai.log)
 
 
 def _token_labels(runtime):
@@ -110,7 +111,8 @@ def _scan_tokens_once(runtime):
         return _discard_stale_scan(runtime, stop_event)
     if UNDER_BALLOONS:
         balloons.look(runtime, full_frame)
-        bubbles.look(runtime, full_frame)
+        if bubbles.watch_pop_star(runtime, full_frame, self, ai.log):
+            bubbles.look(runtime, full_frame)
     scoring_start = time.time()
     target = ai.best_target(runtime, detections, _find_best_token)
     scoring_elapsed = time.time() - scoring_start
@@ -280,14 +282,17 @@ def _execute_movement(runtime, tx, ty, update_token_time=True):
 
 
 def _walk_under_balloons(runtime, metrics, step_index):
-    """A step toward a bubble by the balloons, toward the most balloons, or around under them. Returns whether it walked."""
+    """A step toward the most balloons or around under them, or during a Pop Star toward a bubble by them. Returns whether
+    it walked."""
     x, y = runtime["current_x"], runtime["current_y"]
     over_field = balloons.known(runtime)
 
     def allowed(px, py):
         return not _beyond_leash(metrics, px, py, math.inf)
 
-    bubble = bubbles.next_bubble(runtime, over_field, x, y, allowed, BALLOON_WALK_STEP)
+    bubble = None
+    if bubbles.pop_star_active(runtime):
+        bubble = bubbles.next_bubble(runtime, over_field, x, y, allowed, BALLOON_WALK_STEP)
     point = bubble or balloons.next_step(over_field, x, y, step_index, allowed)
     if point is None:
         return False
@@ -296,8 +301,10 @@ def _walk_under_balloons(runtime, metrics, step_index):
     ai.log(
         f"walking {'to a bubble' if bubble else 'under balloons'} move=({tx * scale:.2f},{ty * scale:.2f})",
         min_interval=0.5, key="under_balloons")
-    if bubble and scale == 1.0:
-        bubbles.pop(runtime, *bubble)
+    if bubble:
+        bubbles.count_walk(runtime, scale == 1.0)
+        if scale == 1.0:
+            bubbles.pop(runtime, *bubble)
     return _execute_movement(runtime, tx * scale, ty * scale)
 
 
