@@ -1537,6 +1537,54 @@ function finderElement(tag, className, text) {
 
 const FINDER_SPRINKLERS = ["Basic Sprinkler", "Silver Soakers", "Golden Gushers", "Diamond Drenchers", "Supreme Saturator"];
 const FINDER_BEE_KINDS = ["buoyant", "tadpole", "fuzzy"];
+// each hive colour is shown by its endgame tool. Mixed hives have none, so they get the Petal Wand
+const FINDER_HIVE_ICONS = { Blue: "stickers/tide-popper", Red: "stickers/dark-scythe", White: "stickers/gummyballer", Mixed: "stickers/petal-wand" };
+const FINDER_PASSIVE_ICONS = {
+  "Pop Star": "icons/pop_star", "Gummy Star": "icons/gummy_star", "Scorching Star": "icons/scorching_star",
+  "Guiding Star": "icons/guiding_star", "Star Shower": "items/star_shower", "Star Saw": "icons/star_saw",
+};
+
+function finderOption(icon, name, value = name) {
+  return { value, label: `<img src="./assets/${icon}.png" class="icon-img" alt="">${escapeHtml(name)}` };
+}
+
+function buildFinderDropdowns() {
+  const options = (icons) => Object.entries(icons).map(([name, icon]) => finderOption(icon, name));
+  const passives = [{ value: "", label: "None" }, ...options(FINDER_PASSIVE_ICONS)];
+  const picks = {
+    server_finder_hive_color: { length: 8, data: [{ value: "any", label: "Any" }, ...options(FINDER_HIVE_ICONS)], triggerFunction: "saveServerFinderFilter(this)" },
+    "server-finder-field": { length: 10.5, data: [{ value: "", label: "Any" }], triggerFunction: "renderServerFinder()" },
+    "server-finder-profile-color": { length: 8, data: [{ value: "any", label: "Not set" }, ...options(FINDER_HIVE_ICONS)] },
+    "server-finder-sprinkler": {
+      length: 13.5,
+      data: [{ value: "", label: "Not set" }, ...FINDER_SPRINKLERS.map((name, i) => finderOption(`icons/${name.toLowerCase().replace(" ", "_")}`, name, String(i + 1)))],
+    },
+    "server-finder-ssa": { length: 10, data: [{ value: "", label: "Not set" }, finderOption("icons/supreme_star_amulet", "I have one", "yes"), { value: "no", label: "I don't" }] },
+    "server-finder-passive-1": { length: 11, data: passives },
+    "server-finder-passive-2": { length: 11, data: passives },
+  };
+  for (const [id, type] of Object.entries(picks)) {
+    const box = document.querySelector(`[data-pick="${id}"]`);
+    const label = box.textContent;
+    box.innerHTML = `<span>${label}</span>${buildInput(id, { name: "dropdown", triggerFunction: "", label, ...type })}`;
+    setDropdownValue(document.getElementById(id), "");
+  }
+}
+
+// dropdowns keep their values in lower case, so a name is read from its label ("Pop Star")
+function finderValue(id) {
+  const element = document.getElementById(id);
+  if (!element.classList.contains("custom-select")) return element.value;
+  const value = getDropdownValue(element);
+  const label = element.querySelector(".value").textContent.trim();
+  return value !== "any" && label.toLowerCase() === value ? label : value;
+}
+
+function setFinderValue(id, value) {
+  const element = document.getElementById(id);
+  if (element.classList.contains("custom-select")) setDropdownValue(element, value);
+  else element.value = value;
+}
 
 function finderGearInputs() {
   return ["sprinkler", "ssa", "passive-1", "passive-2", "windy",
@@ -1545,7 +1593,7 @@ function finderGearInputs() {
 
 // blank, or 0 for bees and level, means the player hasn't said
 function finderProfile() {
-  const value = (id) => document.getElementById(id).value;
+  const value = finderValue;
   const gear = cachedSettings.server_finder_gear || {};
   const amount = (name) => (gear[name] === undefined ? null : Number(gear[name]));
   const bees = {};
@@ -1618,7 +1666,7 @@ function finderVerdict({ missing, unknown }) {
 }
 
 function finderMatches() {
-  const value = (id) => document.getElementById(id).value;
+  const value = finderValue;
   const color = value("server_finder_hive_color");
   const field = value("server-finder-field");
   const region = value("server-finder-region");
@@ -1711,8 +1759,30 @@ function finderFilterKey() {
   return ["server_finder_hive_color", "server-finder-field", "server-finder-region",
     "server_finder_bees", "server_finder_level", "server-finder-no-ssa", "server-finder-qualify"].map((id) => {
       const element = document.getElementById(id);
-      return element ? (element.type === "checkbox" ? element.checked : element.value) : "";
+      return element ? (element.type === "checkbox" ? element.checked : finderValue(id)) : "";
     }).concat(JSON.stringify(cachedSettings.server_finder_gear || {})).join("\u001f");
+}
+
+// the field comes from the listing, so only names that have art count
+function finderFieldKey(field) {
+  const key = field.toLowerCase().replaceAll(" ", "_");
+  return Object.prototype.hasOwnProperty.call(FIELD_ICONS, key) ? key : "";
+}
+
+function finderFieldCell(field) {
+  const name = field === "Any" ? "Any field" : field;
+  const cell = finderElement("span", "server-finder-cell", name);
+  cell.insertAdjacentHTML("afterbegin", itemIcon(FIELD_ICONS, finderFieldKey(field), name));
+  return cell;
+}
+
+function finderHiveCell(color) {
+  const cell = finderElement("span", "server-finder-cell", color === "Any" ? "Any hive" : color);
+  const icon = finderElement(FINDER_HIVE_ICONS[color] ? "img" : "span", FINDER_HIVE_ICONS[color] ? "item-icon" : "quest-color any server-finder-colour");
+  if (FINDER_HIVE_ICONS[color]) Object.assign(icon, { src: `assets/${FINDER_HIVE_ICONS[color]}.png`, alt: "", draggable: false });
+  else icon.setAttribute("aria-hidden", "true");
+  cell.prepend(icon);
+  return cell;
 }
 
 function renderServerFinder() {
@@ -1734,11 +1804,11 @@ function renderServerFinder() {
     summary.dataset.serverId = server.id;
     summary.setAttribute("aria-expanded", String(open));
     summary.append(
-      finderElement("span", "", server.field === "Any" ? "Any field" : server.field),
-      finderElement("span", "", server.hiveColor === "Any" ? "Any hive" : `${server.hiveColor} hive`),
+      finderFieldCell(server.field),
+      finderHiveCell(server.hiveColor),
       finderElement("span", "", server.region),
       finderElement("span", "", finderNeeds(server)),
-      finderElement("span", "server-detail", server.hives === null ? "" : `${server.hives} of 6 hives open`),
+      finderElement("span", "server-detail", server.hives === null ? "" : `${server.hives} ${server.hives === 1 ? "hive" : "hives"} open`),
     );
     if (hasProfile) {
       const { kind, text } = finderVerdict(finderCheck(server, profile));
@@ -1767,10 +1837,24 @@ function renderServerFinder() {
   if (element.textContent !== status) element.textContent = status;
 }
 
+function finderOptions(values) {
+  return [...new Set(values)].filter((value) => value && value !== "Any").sort();
+}
+
+function fillFinderFields(values) {
+  const chosen = finderValue("server-finder-field");
+  const options = finderOptions(values);
+  setDropdownData("server-finder-field", [{ value: "", label: "Any" }, ...options.map((name) => {
+    const key = finderFieldKey(name);
+    return key ? finderOption(`items/${FIELD_ICONS[key]}`, name) : { value: escapeHtml(name), label: escapeHtml(name) };
+  })]);
+  setFinderValue("server-finder-field", options.includes(chosen) ? chosen : "");
+}
+
 function fillFinderOptions(id, values) {
   const select = document.getElementById(id);
   const chosen = select.value;
-  const options = [...new Set(values)].filter((value) => value && value !== "Any").sort();
+  const options = finderOptions(values);
   select.replaceChildren(new Option("Any", ""), ...options.map((value) => new Option(value, value)));
   select.value = options.includes(chosen) ? chosen : "";
 }
@@ -1780,7 +1864,7 @@ function applyFinderState(state) {
   Object.assign(serverFinder, { busy: state.busy, loading: state.loading, error: state.error, version: state.version });
   if (state.servers) {
     serverFinder.servers = state.servers;
-    fillFinderOptions("server-finder-field", state.servers.map((server) => server.field));
+    fillFinderFields(state.servers.map((server) => server.field));
     fillFinderOptions("server-finder-region", state.servers.map((server) => server.region));
     changed = true;
   }
@@ -1793,9 +1877,9 @@ const FINDER_PROFILE_FILTERS = { "profile-color": "server_finder_hive_color", "p
 async function openFinderProfile() {
   const settings = await loadAllSettings();
   const gear = settings.server_finder_gear || {};
-  for (const name of finderGearInputs()) document.getElementById(`server-finder-${name}`).value = gear[name] ?? "";
+  for (const name of finderGearInputs()) setFinderValue(`server-finder-${name}`, gear[name] ?? "");
   for (const [name, key] of Object.entries(FINDER_PROFILE_FILTERS)) {
-    document.getElementById(`server-finder-${name}`).value = settings[key] || "";
+    setFinderValue(`server-finder-${name}`, settings[key] || "");
   }
   document.getElementById("server-finder-profile").style.display = "flex";
 }
@@ -1807,7 +1891,7 @@ function closeFinderProfile() {
 async function saveFinderProfile() {
   const read = (name) => {
     const element = document.getElementById(`server-finder-${name}`);
-    if (element.type !== "number" || element.value === "") return element.value;
+    if (element.type !== "number" || element.value === "") return finderValue(element.id);
     return String(Math.min(Number(element.max), Math.max(0, parseInt(element.value, 10) || 0)));
   };
   const gear = Object.fromEntries(finderGearInputs().map((name) => [name, read(name)]).filter(([, value]) => value !== ""));
@@ -1815,7 +1899,7 @@ async function saveFinderProfile() {
   closeFinderProfile();
   for (const [name, key] of Object.entries(FINDER_PROFILE_FILTERS)) {
     const filter = document.getElementById(key);
-    filter.value = filter.type === "number" ? read(name) || 0 : read(name);
+    setFinderValue(key, filter.type === "number" ? read(name) || 0 : read(name));
     await saveServerFinderFilter(filter);
   }
   await loadAllSettings();
@@ -1854,7 +1938,7 @@ async function saveServerFinderFilter(element) {
   }
   serverFinder.shown = FINDER_PAGE_SIZE;
   renderServerFinder();
-  await saveSettingValue("general", element.id, element.type === "number" ? Number(element.value) : element.value);
+  await saveSettingValue("general", element.id, element.type === "number" ? Number(element.value) : finderValue(element.id));
 }
 
 function showMoreFinderServers() {

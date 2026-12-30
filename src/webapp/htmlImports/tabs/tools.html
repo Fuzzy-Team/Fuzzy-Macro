@@ -421,20 +421,8 @@
       <div class="poppins-medium standard-container">
         <p>Private servers that players share on Fuzzy Servers. Open one to read its rules, then use it for rejoining or join it now.</p>
       <div class="server-finder-filters">
-        <label>Hive colour
-          <select id="server_finder_hive_color" class="textbox" onchange="saveServerFinderFilter(this)">
-            <option value="any">Any</option>
-            <option value="Blue">Blue</option>
-            <option value="Red">Red</option>
-            <option value="White">White</option>
-            <option value="Mixed">Mixed</option>
-          </select>
-        </label>
-        <label>Field
-          <select id="server-finder-field" class="textbox" onchange="renderServerFinder()">
-            <option value="">Any</option>
-          </select>
-        </label>
+        <div class="server-finder-pick" data-pick="server_finder_hive_color">Hive colour</div>
+        <div class="server-finder-pick" data-pick="server-finder-field">Field</div>
         <label>My bees
           <input type="number" id="server_finder_bees" class="textbox" min="0" max="50" onchange="saveServerFinderFilter(this)" />
         </label>
@@ -493,81 +481,38 @@
           <h3 id="server-finder-profile-title">Game profile</h3>
           <p>Each server is checked against this, so you can see which ones you qualify for. Leave anything blank to skip it.</p>
           <div class="server-finder-filters">
-            <label>Hive colour
-              <select id="server-finder-profile-color" class="textbox">
-                <option value="any">Not set</option>
-                <option value="Blue">Blue</option>
-                <option value="Red">Red</option>
-                <option value="White">White</option>
-                <option value="Mixed">Mixed</option>
-              </select>
-            </label>
+            <div class="server-finder-pick" data-pick="server-finder-profile-color">Hive colour</div>
             <label>Bees
               <input type="number" id="server-finder-profile-bees" class="textbox" min="0" max="50" placeholder="?" />
             </label>
             <label>Level
               <input type="number" id="server-finder-profile-level" class="textbox" min="0" max="30" placeholder="?" />
             </label>
-            <label>Sprinkler
-              <select id="server-finder-sprinkler" class="textbox">
-                <option value="">Not set</option>
-                <option value="1">Basic Sprinkler</option>
-                <option value="2">Silver Soakers</option>
-                <option value="3">Golden Gushers</option>
-                <option value="4">Diamond Drenchers</option>
-                <option value="5">The Supreme Saturator</option>
-              </select>
-            </label>
-            <label>Supreme Star Amulet
-              <select id="server-finder-ssa" class="textbox">
-                <option value="">Not set</option>
-                <option value="yes">I have one</option>
-                <option value="no">I don't</option>
-              </select>
-            </label>
-            <label>Passive
-              <select id="server-finder-passive-1" class="textbox">
-                <option value="">None</option>
-                <option value="Pop Star">Pop Star</option>
-                <option value="Gummy Star">Gummy Star</option>
-                <option value="Scorching Star">Scorching Star</option>
-                <option value="Guiding Star">Guiding Star</option>
-                <option value="Star Shower">Star Shower</option>
-                <option value="Star Saw">Star Saw</option>
-              </select>
-            </label>
-            <label>Second passive
-              <select id="server-finder-passive-2" class="textbox">
-                <option value="">None</option>
-                <option value="Pop Star">Pop Star</option>
-                <option value="Gummy Star">Gummy Star</option>
-                <option value="Scorching Star">Scorching Star</option>
-                <option value="Guiding Star">Guiding Star</option>
-                <option value="Star Shower">Star Shower</option>
-                <option value="Star Saw">Star Saw</option>
-              </select>
-            </label>
+            <div class="server-finder-pick" data-pick="server-finder-sprinkler">Sprinkler</div>
+            <div class="server-finder-pick" data-pick="server-finder-ssa">Supreme Star Amulet</div>
+            <div class="server-finder-pick" data-pick="server-finder-passive-1">Passive</div>
+            <div class="server-finder-pick" data-pick="server-finder-passive-2">Second passive</div>
           </div>
           <div class="server-finder-filters server-finder-bees">
-            <label>Buoyant Bees
+            <label><span><img class="icon-img" src="assets/icons/buoyant_bee.png" alt="">Buoyant Bees</span>
               <input type="number" id="server-finder-buoyant" class="textbox" min="0" max="50" placeholder="?" />
             </label>
             <label>of them gifted
               <input type="number" id="server-finder-buoyant-gifted" class="textbox" min="0" max="50" placeholder="?" />
             </label>
-            <label>Tadpole Bees
+            <label><span><img class="icon-img" src="assets/icons/tadpole_bee.png" alt="">Tadpole Bees</span>
               <input type="number" id="server-finder-tadpole" class="textbox" min="0" max="50" placeholder="?" />
             </label>
             <label>of them gifted
               <input type="number" id="server-finder-tadpole-gifted" class="textbox" min="0" max="50" placeholder="?" />
             </label>
-            <label>Fuzzy Bees
+            <label><span><img class="icon-img" src="assets/icons/fuzzy_bee.png" alt="">Fuzzy Bees</span>
               <input type="number" id="server-finder-fuzzy" class="textbox" min="0" max="50" placeholder="?" />
             </label>
             <label>of them gifted
               <input type="number" id="server-finder-fuzzy-gifted" class="textbox" min="0" max="50" placeholder="?" />
             </label>
-            <label>Windy Bees
+            <label><span><img class="icon-img" src="assets/icons/windy_bee.png" alt="">Windy Bees</span>
               <input type="number" id="server-finder-windy" class="textbox" min="0" max="50" placeholder="?" />
             </label>
           </div>
@@ -578,6 +523,9 @@
         </div>
       </div>
   </div>
+  <script>
+    buildFinderDropdowns();
+  </script>
 
   <div id="tools-bond-calculator-tab" class="split-panel sub-tab-panel">
     <div class="split-header">
