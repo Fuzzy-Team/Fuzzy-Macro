@@ -1,4 +1,5 @@
 import asyncio
+import re
 import time
 from queue import Queue
 from types import SimpleNamespace
@@ -1352,6 +1353,13 @@ def test_backup_servers_can_be_shown_set_and_cleared_privately(discord_app):
 def test_help_lists_the_backup_server_command(discord_app):
     embed = discord_app.command("help").send_message.await_args.kwargs["embed"]
     assert any("`/backupserver" in field.value for field in embed.fields)
+
+
+def test_help_lists_every_command(discord_app):
+    embed = discord_app.command("help").send_message.await_args.kwargs["embed"]
+    listed = "".join(field.value for field in embed.fields)
+    missing = {command.name for command in discord_app.tree.get_commands()} - set(re.findall(r"`/(\w+)", listed))
+    assert missing <= {"help", "bee"}  # /bee is only needed, and then listed, in prefix mode: slash mode has buttons
 
 
 @pytest.mark.parametrize("command,key,updated,confirmation", [
