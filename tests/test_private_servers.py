@@ -216,6 +216,80 @@ def test_a_saved_link_is_recognised_however_it_was_written():
     assert targets == ["place 12345678"] * 2 + ["share abc123"] * 2 + ["junk", ""]
 
 
+FINDER_SAVES = """
+const saves = [], alerts = [], messages = [];
+let current = "A", cachedSettings = {}, tracked = 0;
+const FINDER_PAGE_SIZE = 5, serverFinder = {};
+const eel = {
+  getCurrentProfile: () => async () => current,
+  saveDictProfileSettings: (changes, profile) => async () => {
+    if (profile !== current) throw new Error("The profile changed.");
+    saves.push([profile, changes]);
+    Object.assign(profiles[profile], changes);
+  },
+};
+const loadAllSettings = async () => (cachedSettings = {...profiles[current]});
+const trackSave = (save) => { tracked++; return save; };
+const alert = (text) => alerts.push(text), confirm = () => true, loadInputs = () => {}, renderServerFinder = () => {};
+const run = async (work) => {
+  await work();
+  console.log(JSON.stringify({saves, alerts, tracked, message: serverFinder.message || ""}));
+};
+"""
+
+
+def finderSaves(profiles, work):
+    source = (Path(__file__).parents[1] / "src/webapp/scripts/tabs/tools.js").read_text(encoding="utf-8")
+    parts = [("function finderLinkKeys", "function finderDetails"),
+             ("const FINDER_PROFILE_FILTERS", "async function refreshServerFinderStatus"),
+             ("async function saveFinderLink", "async function joinFinderServer")]
+    code = "".join(source[source.index(start):source.index(end)] for start, end in parts)
+    script = f"const profiles = {json.dumps(profiles)};" + FINDER_SAVES + code + f"run(async () => {{ {work} }});"
+    return json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_a_server_saved_in_config_since_is_not_added_as_a_backup_again():
+    server = json.dumps({"link": canonicalLink(LINK)})
+    for key in ("private_server_link", "fallback_private_server_link_2"):
+        assert finderSaves({"A": {key: LINK}}, f"await backUpFinderServer({server});")["saves"] == []
+    added = finderSaves({"A": {"private_server_link": SHARE}}, f"await backUpFinderServer({server});")
+    assert added["saves"] == [["A", {"fallback_private_server_link_1": canonicalLink(LINK)}]]
+    assert added["tracked"] == 1
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_a_backup_that_becomes_the_main_server_leaves_its_slot():
+    result = finderSaves({"A": {"private_server_link": SHARE, "fallback_private_server_link_2": LINK}},
+                         f"await useFinderServer({json.dumps({'link': canonicalLink(LINK)})});")
+    assert result["saves"] == [["A", {"private_server_link": canonicalLink(LINK), "fallback_private_server_link_2": ""}]]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_nothing_is_saved_to_a_profile_switched_to_in_between():
+    link = finderSaves({"A": {}, "B": {}}, f"""
+        const load = eel.getCurrentProfile;
+        eel.getCurrentProfile = () => async () => {{ const name = await load()(); current = "B"; return name; }};
+        await backUpFinderServer({json.dumps({"link": LINK})});""")
+    assert link["saves"] == [] and "The profile changed." in link["alerts"][0]
+    profile = """
+        const values = {"server-finder-profile-color": "Blue", "server-finder-profile-bees": "45",
+          "server-finder-profile-level": "", "server-finder-ssa": "yes"};
+        const box = {style: {}};
+        const document = {getElementById: (id) => id === "server-finder-profile" ? box
+          : {id, max: "50", value: values[id], type: /bees|level/.test(id) ? "number" : "div"}};
+        const finderValue = (id) => values[id], finderGearInputs = () => ["ssa"];
+        const setFinderValue = () => {};
+        Object.assign(globalThis, {document, finderValue, finderGearInputs, setFinderValue});
+        serverFinder.profile = "A";
+        """
+    saved = finderSaves({"A": {}, "B": {}}, profile + "await saveFinderProfile();")
+    assert saved["saves"] == [["A", {"server_finder_gear": {"ssa": "yes"}, "server_finder_hive_color": "Blue",
+                                     "server_finder_bees": 45, "server_finder_level": 0}]]
+    switched = finderSaves({"A": {}, "B": {}}, profile + 'current = "B"; await saveFinderProfile();')
+    assert switched["saves"] == [] and switched["alerts"]
+
+
 @pytest.mark.parametrize("link", [
     LINK,
     SHARE,

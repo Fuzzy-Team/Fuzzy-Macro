@@ -875,7 +875,6 @@ def getServerFinderState(version=None):
 
 @eel.expose
 def joinFinderServer(serverId):
-    global _finder_join
     if run.value != 3 or isAnyToolRunning():
         return {"ok": False, "message": "Stop the macro and any running tool before joining."}
     if isFinderJoining():
@@ -885,10 +884,13 @@ def joinFinderServer(serverId):
         return {"ok": False, "message": "That server is no longer listed."}
     from modules.misc import appManager
     link = privateServers.deeplink(server["link"])
-    # opening retries for a while, so another join waits until this one is done
-    _finder_join = threading.Thread(target=appManager.openDeeplink, args=(link,), daemon=True)
-    _finder_join.start()
-    return {"ok": True, "message": "Opening Roblox"}
+    def join():
+        global _finder_join
+        # opening retries for a while, so another join waits until this one is done, and a macro start ends it
+        _finder_join = threading.Thread(target=appManager.openDeeplink, args=(link, _toolStopWatch()), daemon=True)
+        _finder_join.start()
+        return {"ok": True, "message": "Opening Roblox"}
+    return _startToolBesideNoMacro(join)
 
 # Reporting and submitting need a Discord sign-in, so they happen on the website.
 @eel.expose
@@ -1888,7 +1890,7 @@ def waitForToolsToStop(timeout=TOOL_STOP_WAIT_SECONDS, service=None):
     between polls so a command that must not wait behind this one can be handled, answered False.
     Either way the caller must not take over Roblox."""
     deadline = time.monotonic() + timeout
-    while isAnyToolRunning():
+    while isAnyToolRunning() or isFinderJoining():
         if time.monotonic() >= deadline:
             return False
         if service is not None and service() is False:

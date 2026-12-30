@@ -1526,7 +1526,7 @@ async function clearPatternResults() {
 }
 
 const FINDER_PAGE_SIZE = 25;
-const serverFinder = { servers: [], version: null, started: false, starting: false, joining: false, open: "", shown: FINDER_PAGE_SIZE, busy: false, loading: false, error: "", message: "", filterKey: null };
+const serverFinder = { servers: [], version: null, started: false, starting: false, joining: false, open: "", shown: FINDER_PAGE_SIZE, busy: false, loading: false, error: "", message: "", filterKey: null, linkKey: "", profile: "" };
 
 function finderElement(tag, className, text) {
   const element = document.createElement(tag);
@@ -1702,6 +1702,10 @@ function finderLinkKeys() {
   return ["private_server_link", "fallback_private_server_link_1", "fallback_private_server_link_2", "fallback_private_server_link_3"];
 }
 
+function finderLinkKey() {
+  return finderLinkKeys().map((key) => cachedSettings[key] || "").join("\n");
+}
+
 // where rejoining goes with a link, so a server saved from the website's longer link is recognised
 function finderLinkTarget(link) {
   try {
@@ -1806,6 +1810,7 @@ function renderServerFinder() {
   const filterKey = finderFilterKey();
   if (serverFinder.filterKey !== null && serverFinder.filterKey !== filterKey) serverFinder.shown = FINDER_PAGE_SIZE;
   serverFinder.filterKey = filterKey;
+  serverFinder.linkKey = finderLinkKey();
   const matches = finderMatches();
   const profile = finderProfile();
   const hasProfile = finderProfileIsSet(profile);
@@ -1883,13 +1888,14 @@ function applyFinderState(state) {
     fillFinderOptions("server-finder-region", state.servers.map((server) => server.region));
     changed = true;
   }
-  if (changed || finderFilterKey() !== serverFinder.filterKey) renderServerFinder();
+  if (changed || finderFilterKey() !== serverFinder.filterKey || finderLinkKey() !== serverFinder.linkKey) renderServerFinder();
 }
 
 // hive colour, bees and level are the same settings as the filters on the page
 const FINDER_PROFILE_FILTERS = { "profile-color": "server_finder_hive_color", "profile-bees": "server_finder_bees", "profile-level": "server_finder_level" };
 
 async function openFinderProfile() {
+  serverFinder.profile = await eel.getCurrentProfile()();
   const settings = await loadAllSettings();
   const gear = settings.server_finder_gear || {};
   for (const name of finderGearInputs()) setFinderValue(`server-finder-${name}`, gear[name] ?? "");
@@ -1903,7 +1909,18 @@ function closeFinderProfile() {
   document.getElementById("server-finder-profile").style.display = "none";
 }
 
-//all four settings are one save, so switching profiles waits for the last of them
+//saves everything at once to the profile it was read from, so a profile switched from Discord can't get part of it
+async function saveFinderSettings(what, changes, profile) {
+  try {
+    await eel.saveDictProfileSettings(changes, profile)();
+  } catch (error) {
+    alert(`${what} was not saved: ${error?.errorText || error}`);
+    return false;
+  }
+  await loadAllSettings();
+  return true;
+}
+
 function saveFinderProfile() {
   return trackSave(saveFinderProfileNow());
 }
@@ -1915,14 +1932,12 @@ async function saveFinderProfileNow() {
     return String(Math.min(Number(element.max), Math.max(0, parseInt(element.value, 10) || 0)));
   };
   const gear = Object.fromEntries(finderGearInputs().map((name) => [name, read(name)]).filter(([, value]) => value !== ""));
-  if (!(await saveSettingValue("general", "server_finder_gear", gear))) return;
+  const filters = Object.fromEntries(Object.entries(FINDER_PROFILE_FILTERS).map(([name, key]) =>
+    [key, document.getElementById(key).type === "number" ? Number(read(name)) : read(name)]));
+  if (!(await saveFinderSettings("Your game profile", { server_finder_gear: gear, ...filters }, serverFinder.profile))) return;
   closeFinderProfile();
-  for (const [name, key] of Object.entries(FINDER_PROFILE_FILTERS)) {
-    const filter = document.getElementById(key);
-    setFinderValue(key, filter.type === "number" ? read(name) || 0 : read(name));
-    await saveServerFinderFilter(filter);
-  }
-  await loadAllSettings();
+  for (const [key, value] of Object.entries(filters)) setFinderValue(key, value);
+  serverFinder.shown = FINDER_PAGE_SIZE;
   renderServerFinder();
 }
 
@@ -1973,29 +1988,41 @@ async function toggleFinderServer(serverId) {
   renderServerFinder();
 }
 
-async function saveFinderLink(key, link, message) {
-  if (!(await trackSave(saveSettingValue("general", key, link)))) return;
-  loadInputs({ [key]: link });
-  await loadAllSettings();
+async function saveFinderLink(changes, profile, message) {
+  if (!(await saveFinderSettings("The server link", changes, profile))) return;
+  loadInputs(changes);
   serverFinder.message = message;
   renderServerFinder();
 }
 
-async function useFinderServer(server) {
-  await loadAllSettings();
-  if (cachedSettings.private_server_link && !confirm("Replace your current private server link with this one?")) return;
-  await saveFinderLink("private_server_link", server.link, "Saved. The macro rejoins this server from now on.");
+// the links are read again first, because Config or Discord may have changed them since the row was drawn
+function useFinderServer(server) {
+  return trackSave((async () => {
+    const profile = await eel.getCurrentProfile()();
+    const settings = await loadAllSettings();
+    const target = finderLinkTarget(server.link);
+    if (finderLinkTarget(settings.private_server_link || "") === target) return renderServerFinder();
+    if (settings.private_server_link && !confirm("Replace your current private server link with this one?")) return;
+    const changes = { private_server_link: server.link };
+    // a backup that becomes the main server isn't its own backup
+    for (const key of finderLinkKeys().slice(1)) if (finderLinkTarget(settings[key] || "") === target) changes[key] = "";
+    await saveFinderLink(changes, profile, "Saved. The macro rejoins this server from now on.");
+  })());
 }
 
-async function backUpFinderServer(server) {
-  await loadAllSettings();
-  const key = finderLinkKeys().slice(1).find((name) => !cachedSettings[name]);
-  if (!key) {
-    serverFinder.message = "All three backup slots are full. Clear one in Config, under Rejoin.";
-    renderServerFinder();
-    return;
-  }
-  await saveFinderLink(key, server.link, "Added to your backup servers.");
+function backUpFinderServer(server) {
+  return trackSave((async () => {
+    const profile = await eel.getCurrentProfile()();
+    const settings = await loadAllSettings();
+    const target = finderLinkTarget(server.link);
+    if (finderLinkKeys().some((key) => finderLinkTarget(settings[key] || "") === target)) return renderServerFinder();
+    const key = finderLinkKeys().slice(1).find((name) => !settings[name]);
+    if (!key) {
+      serverFinder.message = "All three backup slots are full. Clear one in Config, under Rejoin.";
+      return renderServerFinder();
+    }
+    await saveFinderLink({ [key]: server.link }, profile, "Added to your backup servers.");
+  })());
 }
 
 async function joinFinderServer(server) {
