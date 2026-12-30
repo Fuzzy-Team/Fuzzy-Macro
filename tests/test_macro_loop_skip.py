@@ -8,6 +8,7 @@ from modules.controls.sleep import (
     INTERRUPT_FIND_ITEM,
     INTERRUPT_NONE,
     INTERRUPT_RESET,
+    INTERRUPT_RUN_TASK,
     INTERRUPT_SKIP,
     InterruptRequested,
 )
@@ -473,3 +474,137 @@ def test_players_requests_wait_for_the_task_and_survive_a_finditem_and_startup(m
     except _StopAfterPasses:
         pass  # the stub raised it to stop the loop once the passes under test have run
     assert events == ["captured", "task", "searched", "captured"] and players.empty()
+
+
+def _run_requests(monkeypatch, commands, hooks, settings=None, left_over=(), macro_attributes=None):
+    """Interrupt the first task with `commands` queued, as /runtask and /gather do, and return the calls after it."""
+    requests = queue.Queue()
+    for command in left_over:
+        requests.put(command)
+    asked = []
+
+    def collect(self, name, slot, clock, calls):
+        if not asked:
+            asked.append(len(calls))
+            self.completedQuestWatchTasks.add("collect_wealth_clock")  # a quest that needed it is done
+            for command in commands:
+                requests.put(command)
+            slot.value = INTERRUPT_RUN_TASK
+            raise InterruptRequested(INTERRUPT_RUN_TASK)
+        return hooks.get("collect", lambda *_a: None)(self, name, slot, clock, calls)
+
+    passes = [0]
+
+    def on_pass():
+        passes[0] += 1
+        if passes[0] > 1:
+            raise _StopAfterPasses()
+
+    settings = {**_booster_settings(), "gather_boosted": False, **(settings or {})}
+    run, skip_task, status, update_gui, calls, webhooks = _make_stub_macro(
+        monkeypatch, settings, {**hooks, "collect": collect, "on_pass": on_pass})
+    import modules.macro as real_macro_module
+    for name, value in (macro_attributes or {}).items():
+        monkeypatch.setattr(real_macro_module.macro, name, value, raising=False)
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task, planterCommandQueue=requests)
+    except _StopAfterPasses:
+        pass  # the stub raised it to stop the loop once the passes under test have run
+    return [call for call in calls[asked[0]:] if call[0] != "reset"], webhooks, requests
+
+
+def test_a_requested_task_runs_once_even_if_it_is_off(monkeypatch):
+    """A quest that is done with the task does not hold it back either."""
+    calls, webhooks, _ = _run_requests(monkeypatch, [{"action": "task", "task": "collect_wealth_clock"}], {})
+    assert calls == [("collect", "wealth_clock")]
+    assert ("Requested Task", "Starting: Collect Wealth Clock") in webhooks
+
+
+def test_a_requested_booster_is_followed_by_the_boosted_gather(monkeypatch):
+    calls, _webhooks, _ = _run_requests(
+        monkeypatch, [{"action": "task", "task": "collect_blue_booster"}],
+        {"collect": lambda *_a: "pine tree"}, {"gather_boosted": True})
+    assert calls == [("collect", "blue_booster"), ("gather", "pine tree"), ("gather", "pine tree")]
+
+
+def test_a_requested_bug_is_killed_in_the_chosen_fields_where_it_is_back(monkeypatch):
+    settings = {"ladybug_fields": ["mushroom", "strawberry"]}
+    request = [{"action": "task", "task": "kill_ladybug"}]
+    calls, _webhooks, _ = _run_requests(monkeypatch, request, {}, settings)
+    assert sorted(calls) == [("killMob", "ladybug", "mushroom"), ("killMob", "ladybug", "strawberry")]
+    calls, _webhooks, _ = _run_requests(monkeypatch, request, {}, settings,
+                                        macro_attributes={"hasMobRespawned": lambda _self, _mob, field: field == "mushroom"})
+    assert calls == [("killMob", "ladybug", "mushroom")]
+
+
+def test_a_skip_ends_all_fields_of_a_requested_bug(monkeypatch):
+    def skip(*_args):
+        raise InterruptRequested(INTERRUPT_SKIP)
+
+    calls, _webhooks, _ = _run_requests(monkeypatch, [{"action": "task", "task": "kill_ladybug"}], {"killMob": skip})
+    assert len(calls) == 1
+
+
+def test_a_requested_gather_repeats_until_its_minutes_are_over(monkeypatch):
+    minutes = []
+
+    def gather(_self, _field, settings):
+        minutes.append(settings["mins"])
+        now = macro_loop.time.time() + 600.0
+        monkeypatch.setattr(macro_loop, "time", SimpleNamespace(time=lambda: now, sleep=lambda _s: None))
+
+    _run_requests(monkeypatch, [{"action": "gather", "field": "rose", "minutes": 25}], {}, macro_attributes={"gather": gather})
+    assert minutes == [25, 15, 5]
+
+
+def test_a_skip_or_a_newer_gather_ends_a_requested_one(monkeypatch):
+    def skip(*_args):
+        raise InterruptRequested(INTERRUPT_SKIP)
+
+    asked = [{"action": "gather", "field": "rose", "minutes": 60}]
+    calls, _webhooks, _ = _run_requests(monkeypatch, asked, {"gather": skip})
+    assert calls == [("gather", "rose")]
+
+    requests = []
+
+    def newer(_self, field, slot, clock, _calls):
+        clock[0] += 600.0
+        if field == "rose":
+            requests[0].put({"action": "gather", "field": "clover", "minutes": None})
+            raise InterruptRequested(INTERRUPT_RUN_TASK)
+
+    real_queue = queue.Queue
+    monkeypatch.setattr(queue, "Queue", lambda: requests.append(real_queue()) or requests[-1])
+    calls, _webhooks, _ = _run_requests(monkeypatch, asked, {"gather": newer})
+    assert calls == [("gather", "rose"), ("gather", "clover")]
+
+
+def test_a_request_left_by_an_earlier_session_is_dropped(monkeypatch):
+    calls, _webhooks, requests = _run_requests(
+        monkeypatch, [{"action": "task", "task": "collect_wealth_clock"}], {},
+        left_over=[{"action": "task", "task": "collect_treat_dispenser"}])
+    assert calls == [("collect", "wealth_clock")] and requests.empty()
+
+
+def test_a_request_is_refused_while_hopping_servers(monkeypatch):
+    commands = queue.Queue()
+    commands.put({"action": "task", "task": "collect_wealth_clock"})
+    hopped = []
+
+    def night_hop(self):
+        if hopped:
+            raise _StopAfterPasses()
+        hopped.append(True)
+        commands.put({"action": "task", "task": "collect_wealth_clock"})
+        raise InterruptRequested(INTERRUPT_RUN_TASK)
+
+    run, skip_task, status, update_gui, calls, webhooks = _make_stub_macro(
+        monkeypatch, {**_booster_settings(), "macro_mode": "night"}, {})
+    import modules.macro as real_macro_module
+    monkeypatch.setattr(real_macro_module.macro, "nightHop", night_hop, raising=False)
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task, planterCommandQueue=commands)
+    except _StopAfterPasses:
+        pass
+    assert not [call for call in calls if call[0] == "collect"]
+    assert ("Requested Task", "Collect Wealth Clock can't run in this macro mode") in webhooks

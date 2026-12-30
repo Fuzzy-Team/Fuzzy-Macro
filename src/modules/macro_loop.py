@@ -12,6 +12,7 @@ import modules.macro.planter_bonus_loot as bonusLoot
 import modules.macro.planter_plan as planterPlan
 from modules.misc.planter_clock import planterTime, start as startPlanterClock
 from modules.misc.formatting import formatHMS
+from modules.misc.task_requests import mob_fields
 from modules.macro.game_data import HAND_IN_DECLINED, quest_data, MAIN_GAME_PLACE_ID, planterNectarPercent
 from modules.gather_session import gather_entries, gather_task_id
 from modules.task_rules import TaskRuleTracker, effective_rules
@@ -32,6 +33,7 @@ from modules.controls.sleep import (
     INTERRUPT_COLLECT_PLANTER,
     INTERRUPT_STICKER_SPROUT,
     INTERRUPT_FIND_ITEM,
+    INTERRUPT_RUN_TASK,
     take_interrupt,
     interrupt_reset_owner,
     HANG_FILE,
@@ -258,6 +260,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     # An interrupt belongs to the task that was running when it was requested.
     # This is a fresh process, so any value left by a previous one is stale.
     take_interrupt(skipTask)
+    # The same goes for a command one of them left in the queue: a later one would run it too.
+    while planterCommandQueue is not None and not planterCommandQueue.empty():
+        planterCommandQueue.get()
     startPlanterClock(run)
 
     # imported here so the GUI process, which only passes this function to the macro
@@ -310,8 +315,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     regularMobData["werewolf"] = ["pumpkin"]
     # Selected planters a drop could not find in the inventory, left out of drops until the macro restarts
     missingDropPlanters = set()
-    bossCooldowns = {"coconut_crab": 36*60*60, "king_beetle": 24*60*60,
-                     "tunnel_bear": 48*60*60, "stump_snail": 96*60*60}
+    bossCooldowns = macroModule.bossRespawnTimes
     
     taskCompleted = True
     questCache = {}
@@ -548,6 +552,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     macro.logger.webhook("", message, "bright green", imagePath="findItem.png")
                 handled = True
                 continue
+            if command.get("action") in ("task", "gather"):
+                runRequestedTask(command)
+                handled = True
+                continue
             if command.get("action") != "collect":
                 continue
             planter = command.get("planter", "")
@@ -560,6 +568,85 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.logger.webhook("", f"Collected {planter.title()} planter from {field.title()} and cleared its timer.", "bright green")
             handled = True
         return handled
+
+    gatherRequests = 0 # /gather requests so far; a newer one ends the one still gathering
+
+    def runBooster(name):
+        """Use a field booster, then gather in the field it boosted when that is on."""
+        boostedField = runTask(macro.collect, args=(name,))
+        # Field alts never gather their own boosted field, only the main's.
+        if macro.setdat["gather_boosted"] and boostedField and not is_field_alt(macro.setdat):
+            if macro.pineTapDue(boostedField):
+                runTask(macro.tapField, args=("pine tree",), convertAfter=False)
+            # Gather in boosted field for 15 minutes
+            st = time.time()
+            pausedAtStart = paused_seconds()
+            boostedGather = ("gather", (boostedField,))
+            skipsAtStart = skippedCalls.count(boostedGather)
+            while run.value != 0 and skippedCalls.count(boostedGather) == skipsAtStart and time.time() - st - (paused_seconds() - pausedAtStart) < 15*60:
+                runTask(macro.gather, args=(boostedField,), resetAfter=False)
+
+    def runRequestedTask(command):
+        """Do what /runtask or /gather asked for, whatever its switch, timer and rules say."""
+        nonlocal runningTask, gatherRequests
+        if is_stopped():
+            return
+        name = command["field" if command["action"] == "gather" else "task"].replace("_", " ").title()
+        if macro.setdat.get("macro_mode", "normal") in ("alt", "night"):
+            macro.logger.webhook("Requested Task", f"{name} can't run in this macro mode", "orange")
+            return
+        macro.logger.webhook("Requested Task", f"Starting: {name}", "orange")
+        # Asked for by hand, so it does not use up a limit set in the task's rules and no quest holds it back.
+        outerTask, runningTask = runningTask, None
+        watchers, macro.questTaskWatchers = macro.questTaskWatchers, {}
+        watched, macro.completedQuestWatchTasks = macro.completedQuestWatchTasks, set()
+        try:
+            if command["action"] == "gather":
+                gatherRequests += 1
+                gatherInField(command["field"], command.get("minutes"), gatherRequests)
+            else:
+                runTaskNow(command["task"])
+        finally:
+            runningTask = outerTask
+            macro.questTaskWatchers = watchers
+            macro.completedQuestWatchTasks = watched
+
+    def gatherInField(field, minutes, request):
+        """Gather until the minutes are over, a Skip or a newer request. Without minutes, gather once with the field's own settings."""
+        if not minutes:
+            runTask(macro.gather, args=(field,), resetAfter=False)
+            return
+        startedAt, pausedAtStart = time.time(), paused_seconds()
+        while run.value != 0 and request == gatherRequests:
+            left = minutes * 60 - (time.time() - startedAt - (paused_seconds() - pausedAtStart))
+            if left <= 0:
+                return
+            args = (field, {"mins": left / 60, "infinite_gather": False})
+            runTask(macro.gather, args=args, resetAfter=False)
+            if ("gather", args) in skippedCalls:
+                return
+
+    def runTaskNow(taskId):
+        kind, _, name = taskId.partition("_")
+        bosses = {"coconut_crab": "coconutCrab", "king_beetle": "kingBeetle", "tunnel_bear": "tunnelBear", "stump_snail": "stumpSnail"}
+        if taskId == "ant_challenge":
+            runTask(macro.antChallenge)
+        elif name in bosses:
+            runTask(getattr(macro, bosses[name]))
+        elif kind == "kill":
+            skipsAtStart = len(skippedCalls)
+            for field in mob_fields(name, macro.setdat):
+                if len(skippedCalls) == skipsAtStart and macro.hasMobRespawned(name, field):
+                    runTask(macro.killMob, args=(name, field), convertAfter=False)
+        elif name in macroModule.fieldBoosterData:
+            runBooster(name)
+        elif name == "sticker_printer":
+            runTask(macro.collectStickerPrinter)
+        elif not macro.hasRespawned(name, 0):
+            # no cooldown at all is only refused when the hotbar slot it needs is used up
+            macro.logger.webhook("", f"{name.replace('_', ' ').title()} needs a hotbar slot that has no uses left", "orange")
+        else:
+            runTask(macro.collect, args=(name,))
 
     # Consecutive failures per task (keyed by function and its first two args), cleared when a gather finishes
     MAX_TASK_FAILURES = 3
@@ -645,6 +732,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.logger.webhook("Sticker Sprout", f"Interrupting {interrupted_status} to collect in Hive Hub", "orange")
             elif action == INTERRUPT_FIND_ITEM:
                 macro.logger.webhook("Find Item", f"Inventory search requested during: {interrupted_status}", "orange")
+            elif action == INTERRUPT_RUN_TASK:
+                macro.logger.webhook("Requested Task", f"Interrupting: {interrupted_status}", "orange")
             if (getattr(func, "__name__", "") == "shareJellyBeans" or macro.location == "hive hub") and not is_stopped():
                 # The Hive Hub has no hive to reset in and only its own field to gather; go back to the main game first.
                 macro.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
@@ -658,7 +747,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     macro.afb = False
             else:
                 macro.reset(convert=True)
-            if action in (INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM):
+            if action in (INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM, INTERRUPT_RUN_TASK):
                 processPlanterCommandQueue()
                 return None
             if action == INTERRUPT_STICKER_SPROUT:
@@ -2005,18 +2094,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if collectName in ["blue_booster", "red_booster", "mountain_booster"]:
                     if collectName in macroModule.fieldBoosterData:
                         if macro.setdat[collectName] and macro.hasRespawned(collectName, macro.collectCooldowns[collectName]) and macro.hasRespawned("last_booster", macro.setdat["boost_seperate"]*60):
-                            boostedField = runTask(macro.collect, args=(collectName,))
-                            # Field alts never gather their own boosted field, only the main's.
-                            if macro.setdat["gather_boosted"] and boostedField and not is_field_alt(macro.setdat):
-                                if macro.pineTapDue(boostedField):
-                                    runTask(macro.tapField, args=("pine tree",), convertAfter=False)
-                                # Gather in boosted field for 15 minutes
-                                st = time.time()
-                                pausedAtStart = paused_seconds()
-                                boostedGather = ("gather", (boostedField,))
-                                skipsAtStart = skippedCalls.count(boostedGather)
-                                while run.value != 0 and skippedCalls.count(boostedGather) == skipsAtStart and time.time() - st - (paused_seconds() - pausedAtStart) < 15*60:
-                                    runTask(macro.gather, args=(boostedField,), resetAfter=False)
+                            runBooster(collectName)
                             executedTasks.add(taskId)
                             return True
                     return False
