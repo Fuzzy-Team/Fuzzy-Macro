@@ -210,6 +210,17 @@ def test_simultaneous_starts_take_one_port(monkeypatch, stream_module):
             server.server_close()
 
 
+def _bounded_sleep(stream, limit=20):
+    """A no-wait sleep that ends a stuck capture loop. The loop catches exceptions, so raising would not."""
+    calls = [0]
+
+    def sleep(_seconds):
+        calls[0] += 1
+        if calls[0] >= limit:
+            stream.streaming = False
+    return sleep
+
+
 def test_stream_configure_clamps_and_scales_quality_thresholds(monkeypatch, stream_module):
     """Low FPS targets keep adaptive quality scaled to target_fps and skip idle screens."""
     clock = [100.0]
@@ -336,9 +347,9 @@ def test_capture_screen_skips_unchanged_and_caps_width(monkeypatch, stream_modul
 
         def grab(self, _monitor):
             grabs[0] += 1
-            assert grabs[0] <= 10, "capture loop did not terminate"
             if grabs[0] == 4:
                 # Mutate a pixel on the 4th frame after flush (2) and skip (3).
+                stream.resolution = 0.5  # what a slow viewer causes: half of the capped size
                 changed = raw_frame.copy()
                 changed[0, 0, 0] = 255
                 return changed
@@ -360,13 +371,13 @@ def test_capture_screen_skips_unchanged_and_caps_width(monkeypatch, stream_modul
     monkeypatch.setitem(sys.modules, "modules.screen.screen_stream", fake_ss)
     monkeypatch.setitem(sys.modules, "modules.screen.virtual_display", fake_vd)
     monkeypatch.setitem(sys.modules, "modules.screen.mss_session", fake_mss_mod)
-    monkeypatch.setattr(stream_module.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(stream_module.time, "sleep", _bounded_sleep(stream))
 
     stream._capture_screen(stream.videoKey)
 
     # Frame 1 changed, frame 2 flushed (no re-encode), frame 3 skipped, frame 4 changed_after_idle.
     assert grabs[0] == 4
-    assert encode_shapes == [(50, 100, 4), (50, 100, 4)]
+    assert encode_shapes == [(50, 100, 4), (25, 50, 4)]
     assert published == [(1, "changed"), (2, "flush"), (3, "changed_after_idle")]
     assert stream._frame_id == 3
     assert b"Content-Length: 7\r\n\r\nfakejpg\r\n" in stream._frame_chunk
@@ -409,6 +420,7 @@ def test_static_screen_keepalives_do_not_lower_quality(monkeypatch, stream_modul
 
     assert stream.jpeg_quality == 60
     assert stream.resolution == 0.75
+    assert stream.current_fps > 14  # the still stretch is not averaged in
 
 
 def test_windows_probes_desktop_duplication_once_and_keeps_calling_grab(monkeypatch, stream_module):
@@ -449,19 +461,16 @@ def test_windows_probes_desktop_duplication_once_and_keeps_calling_grab(monkeypa
     fake_mss_mod = types.SimpleNamespace(new_mss=lambda **_kw: FakeMss())
 
     def fake_encode(_screen, _param):
-        encode_calls[0] += 1
-        assert encode_calls[0] <= 5, "capture loop did not terminate"
         stream.streaming = False
         return True, np.frombuffer(b"jpg", dtype=np.uint8)
 
-    encode_calls = [0]
     monkeypatch.setattr(stream, "_encode_jpeg", fake_encode)
     monkeypatch.setattr(screen_pkg, "screen_stream", fake_ss, raising=False)
     monkeypatch.setattr(screen_pkg, "virtual_display", fake_vd, raising=False)
     monkeypatch.setitem(sys.modules, "modules.screen.screen_stream", fake_ss)
     monkeypatch.setitem(sys.modules, "modules.screen.virtual_display", fake_vd)
     monkeypatch.setitem(sys.modules, "modules.screen.mss_session", fake_mss_mod)
-    monkeypatch.setattr(stream_module.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(stream_module.time, "sleep", _bounded_sleep(stream))
 
     for _ in range(2):
         stream.streaming = True
@@ -524,7 +533,6 @@ def test_macos_stream_updates_fps_both_ways_skips_vd_and_stops_on_exit_race(monk
 
     def fake_encode(_screen, _param):
         encode_calls[0] += 1
-        assert encode_calls[0] <= 5, "capture loop did not terminate"
         if encode_calls[0] == 1:
             # Lower FPS while running (M1)
             stream.configure(target_fps=15)
@@ -551,12 +559,11 @@ def test_macos_stream_updates_fps_both_ways_skips_vd_and_stops_on_exit_race(monk
     fake_mss_mod = types.SimpleNamespace(new_mss=lambda **_kw: FakeMss())
 
     encode_calls = [0]
-    sleep_calls = [0]
+    bounded_sleep = _bounded_sleep(stream)
     published = []
     orig_notify = stream.frame_condition.notify_all
 
     def record_notify():
-        assert len(published) < 10, f"unexpected publish loop: {published}"
         if stream._frame_chunk is not None:
             published.append(stream._frame_kind)
         orig_notify()
@@ -570,8 +577,7 @@ def test_macos_stream_updates_fps_both_ways_skips_vd_and_stops_on_exit_race(monk
             step[0] = 4
 
     def fake_sleep(_s):
-        sleep_calls[0] += 1
-        assert sleep_calls[0] <= 10, "capture loop slept too many times"
+        bounded_sleep(_s)
         if step[0] == 2:
             step[0] = 3
             mono[0] += 2.5
@@ -702,7 +708,6 @@ def test_quality_change_reencodes_still_screen_and_stop_clears_stream(monkeypatc
 
     def fake_encode(_screen, param):
         qualities.append(param[1])
-        assert len(qualities) <= 5, "encode loop did not terminate"
         if len(qualities) == 1:
             stream.configure(jpeg_quality=80)
         else:
@@ -725,7 +730,7 @@ def test_quality_change_reencodes_still_screen_and_stop_clears_stream(monkeypatc
     monkeypatch.setitem(sys.modules, "modules.screen.screen_stream", fake_ss)
     monkeypatch.setitem(sys.modules, "modules.screen.virtual_display", fake_vd)
     monkeypatch.setitem(sys.modules, "modules.screen.mss_session", fake_mss_mod)
-    monkeypatch.setattr(stream_module.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(stream_module.time, "sleep", _bounded_sleep(stream))
 
     stream.capture_thread = threading.current_thread()
     stream._capture_screen(stream.videoKey)

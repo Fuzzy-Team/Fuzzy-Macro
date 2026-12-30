@@ -48,7 +48,6 @@ class _TunnelLaunch:
 class _StreamServer(ThreadingHTTPServer):
     # Lets a restart take its port back at once. On Windows it would also let two servers share a port.
     allow_reuse_address = sys.platform != "win32"
-    daemon_threads = True
 
 
 class cloudflaredStream:
@@ -79,7 +78,6 @@ class cloudflaredStream:
         self._cfLock = threading.Lock()
         # Default to 15 FPS and a 1280px width cap so streaming stays light on CPU and bandwidth.
         self.target_fps = 15
-        self._configured_fps = 15
         self._configured_quality = 60
         self._configured_max_width = 1280
         self._configured_resolution = None
@@ -395,7 +393,6 @@ class cloudflaredStream:
                 fps = max(1, min(60, int(float(target_fps))))
             except (TypeError, ValueError):
                 fps = 15
-            self._configured_fps = fps
             self.target_fps = fps
         if jpeg_quality is not None:
             try:
@@ -668,10 +665,12 @@ class cloudflaredStream:
                             screen = np.asarray(sct.grab(monitor), dtype=np.uint8)
 
                         h, w = screen.shape[:2]
-                        scale = self.resolution
+                        scale = self.max_resolution
                         max_width = self._configured_max_width
-                        if max_width and w * scale > max_width:
-                            scale = max_width / float(w)
+                        if max_width:
+                            scale = min(scale, max_width / float(w))
+                        # After the cap, so slow viewers get a smaller picture on wide screens too.
+                        scale *= self.resolution / self.max_resolution
                         if scale < 1.0:
                             new_w = max(1, int(round(w * scale)))
                             new_h = max(1, int(round(h * scale)))
@@ -794,6 +793,8 @@ class cloudflaredStream:
                 self.update_fps(fps_history, quality_history, adapt=False)
             elif frame_kind == "flush":
                 quality_history.append(time.time())
+            elif frame_kind == "keepalive":
+                fps_history.clear()  # a still stretch must not count as slow frames once motion resumes
             elif frame_kind == "changed":
                 quality_history.append(time.time())
                 self.update_fps(fps_history, quality_history, adapt=True)

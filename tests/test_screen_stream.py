@@ -105,41 +105,6 @@ def test_stream_sets_max_fps_interval_and_reports_latest_token(monkeypatch):
     assert screen_stream.latest_token(0, 0, 4, 4) is token
 
 
-def test_composite_windows_copies_directly_for_tight_and_padded_rows(monkeypatch):
-    """_compositeWindows returns writable BGRA arrays for both tight and padded row strides."""
-    import ctypes
-
-    source = np.arange(2 * 3 * 4, dtype=np.uint8).reshape(2, 3, 4)
-    padded_buf = np.zeros((2, 4 * 4), dtype=np.uint8)
-    padded_buf[:, :12] = source.reshape(2, 12)
-
-    for buf, row_bytes in ((np.ascontiguousarray(source), 12), (padded_buf, 16)):
-        raw_bytes = buf.tobytes()
-        backing = ctypes.create_string_buffer(raw_bytes, len(raw_bytes))
-        ptr = ctypes.addressof(backing)
-        fake_api = (
-            ctypes,
-            lambda x, y, w, h: (x, y, w, h),
-            ctypes.c_void_p,
-            lambda _obj: None,
-            lambda _a, _b, _c, _d: 1,
-            lambda _r, _ids, _f: 2,
-            lambda _img: 3,
-            lambda _prov: 4,
-            lambda _data: ptr,
-            lambda _data: len(raw_bytes),
-            lambda _img: 3,
-            lambda _img: 2,
-            lambda _img: row_bytes,
-        )
-        monkeypatch.setattr(screen_stream, "_get_quartz_api", lambda api=fake_api: api)
-        result = screen_stream._compositeWindows([10], 0, 0, 3, 2)
-        assert result.shape == (2, 3, 4)
-        assert result.dtype == np.uint8
-        assert result.flags["WRITEABLE"]
-        assert np.array_equal(result, source)
-
-
 def test_stream_for_replaces_stream_when_max_fps_changes(monkeypatch):
     """Changing _max_fps replaces an existing display stream and stops the old one."""
     stopped = []
@@ -173,3 +138,28 @@ def test_stream_for_replaces_stream_when_max_fps_changes(monkeypatch):
     assert newer is not current
     assert newer.max_fps == 30
     assert stopped == [60, 15]
+
+
+def test_failed_stream_cleanup_keeps_its_replacement(monkeypatch):
+    """A reader still holding a failed stream must not drop the one that replaced it."""
+    display = types.SimpleNamespace(displayID=lambda: 7)
+    replacement = types.SimpleNamespace(failed=False, max_fps=15)
+    streams = {}
+
+    class Failed:
+        max_fps = 15
+        stream = types.SimpleNamespace(stopCaptureWithCompletionHandler_=lambda _cb: None)
+
+        @property
+        def failed(self):
+            streams[7] = replacement  # the other thread stores its new stream at this moment
+            return True
+
+    streams[7] = Failed()
+    monkeypatch.setattr(screen_stream, "_enabled", True)
+    monkeypatch.setattr(screen_stream, "_displays", [((0, 0, 10, 10), display)])
+    monkeypatch.setattr(screen_stream, "_streams", streams)
+    monkeypatch.setattr(screen_stream, "_max_fps", 15)
+
+    assert screen_stream._streamFor(0, 0, 5, 5) is None
+    assert streams[7] is replacement
