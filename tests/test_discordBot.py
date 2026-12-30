@@ -1357,6 +1357,9 @@ def test_field_turns_off_every_slot_with_that_field(discord_app):
     assert settingsManager.loadAllSettings()["fields_enabled"] == [False, True, False]
     discord_app.command("field", "pine tree", "true")
     assert settingsManager.loadAllSettings()["fields_enabled"] == [True, True, False]
+    settingsManager.saveProfileSetting("fields_enabled", [False, True, True])
+    assert "(gather 3)" in discord_app.command("field", "pine tree", "true").send_message.await_args.args[0]
+    assert settingsManager.loadAllSettings()["fields_enabled"] == [False, True, True]  # already on, so not twice
     suggest = discord_app.tree.get_command("field")._params["field"].autocomplete
     assert [choice.value for choice in asyncio.run(suggest(None, ""))] == ["pine_tree", "rose"]
 

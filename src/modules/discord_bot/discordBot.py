@@ -3864,8 +3864,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 return
 
             slots = [slot for slot, name in enumerate(normalized_fields) if name == field and slot < len(fields_enabled)]
-            if enabled:
-                slots = slots[:1]  # turning on every slot would gather a field listed twice more often than asked
+            which = ""
+            if enabled and len(slots) > 1:
+                # Turning on every slot would gather the field more often than asked, and one may be on already.
+                slots = [slot for slot in slots if fields_enabled[slot]][:1] or slots[:1]
+                which = f" (gather {slots[0] + 1})"
 
             if slots:
                 for slot in slots:
@@ -3875,7 +3878,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     return
                 _refresh_app()
                 state = "Enabled" if enabled else "Disabled"
-                await interaction.response.send_message(f"✅ {state} field: {field_list[slots[0]].title()}")
+                await interaction.response.send_message(f"✅ {state} field: {field_list[slots[0]].title()}{which}")
             else:
                 await interaction.response.send_message("❌ Field index out of range")
 
