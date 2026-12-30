@@ -2227,9 +2227,10 @@ def test_status_says_why_the_macro_last_stopped_and_how_long_ago(monkeypatch):
 
 
 def test_status_says_how_long_the_task_and_the_session_have_run(monkeypatch):
-    state = SimpleNamespace(startedAt=1000.7, taskAt=2000.2)
+    state = SimpleNamespace(startedAt=1000.7, taskStart=("gather_pine_tree", 2000.2))
     fields = statusFields(monkeypatch, 2, state, "gather_pine_tree")
     assert fields["Current Task"] == "Gather Pine Tree\nStarted <t:2000:R>" and fields["Session Started"] == "<t:1000:R>"
+    assert statusFields(monkeypatch, 2, state, "converting")["Current Task"] == "Converting"  # its start is not noted yet
     fields = statusFields(monkeypatch, 6, state, "paused")  # the pause is not a task
     assert fields["Current Task"] == "Paused" and fields["Session Started"] == "<t:1000:R>"
     assert "Session Started" not in statusFields(monkeypatch, 3, state)

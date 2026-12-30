@@ -1493,7 +1493,7 @@ def test_when_the_task_and_the_session_began_is_shared_with_the_discord_bot(appL
     seen = []
 
     def finished(run, macroStarted):
-        times = remoteState().startedAt, remoteState().taskAt
+        times = remoteState().startedAt, remoteState().taskStart[1]
         if seen or macroStarted and times[1] > times[0] > 0 and run.value == 2:
             seen.append(times)
             run.value = 6 if 10 < len(seen) < 20 else 2

@@ -2954,9 +2954,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         embed = discord.Embed(title="📊 Macro Status", color=embed_color)
         embed.add_field(name="State", value=macro_status, inline=True)
         task = current_task.replace('_', ' ').title()
-        startedAt, taskAt = (int(getattr(remote_state, name, 0) or 0) for name in ("startedAt", "taskAt"))
-        if taskAt and run.value == 2 and current_task.lower() != "none":
-            task += f"\nStarted <t:{taskAt}:R>"
+        startedAt = int(getattr(remote_state, "startedAt", 0) or 0)
+        startedTask, taskAt = getattr(remote_state, "taskStart", ("", 0))
+        if startedTask == current_task and run.value == 2:  # the app notes a new task up to half a second later
+            task += f"\nStarted <t:{int(taskAt)}:R>"
         embed.add_field(name="Current Task", value=task, inline=True)
         if startedAt and run.value in (2, 4, 6):
             embed.add_field(name="Session Started", value=f"<t:{startedAt}:R>", inline=True)

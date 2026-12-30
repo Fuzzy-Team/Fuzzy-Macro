@@ -211,7 +211,7 @@ def runApp(macroTarget):
     remoteState.signInPending = False
     remoteState.toolRunning = False
     remoteState.startedAt = 0.0
-    remoteState.taskAt = 0.0
+    remoteState.taskStart = ("", 0)  # one value, so a new task never shows with the time of the last
     pin_requests = manager.StreamPin()
     start_keyboard_listener_fn = watch_for_hotkeys(run)
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
@@ -850,7 +850,7 @@ def runApp(macroTarget):
         task = status.value
         if task not in ("paused", taskShared):  # the task goes on after a pause
             taskShared = task
-            remoteState.taskAt = current_time
+            remoteState.taskStart = (task, current_time)
         processStandbyCommands()
         standby_active = standbyState.active
 
