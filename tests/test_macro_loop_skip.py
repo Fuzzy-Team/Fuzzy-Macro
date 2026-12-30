@@ -831,6 +831,14 @@ def test_a_skip_before_a_request_begins_skips_it(monkeypatch):
     assert calls == [] and ("Task Skipped", "Skipped: Collect Wealth Clock") in webhooks
 
 
+def test_a_field_cleared_on_the_way_is_not_visited_again(monkeypatch):
+    """A killed bug's path can go straight on to the next field and clear it too."""
+    killed = []
+    calls, _webhooks, _ = _run_requests(monkeypatch, REQUESTS[1:2], {"killMob": lambda *_args: killed.append(True)},
+                                        macro_attributes={"hasMobRespawned": lambda *_args: not killed})
+    assert [call[0] for call in calls] == ["killMob"]
+
+
 def test_a_requested_bug_that_is_nowhere_yet_is_said(monkeypatch):
     calls, webhooks, _ = _run_requests(monkeypatch, REQUESTS[1:2], {}, macro_attributes={"hasMobRespawned": lambda *_args: False})
     assert calls == [] and ("Requested Task", "Ladybug is not back in any of its fields yet") in webhooks

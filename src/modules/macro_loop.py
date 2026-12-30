@@ -669,6 +669,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if not fieldsLeft:
                 macro.logger.webhook("Requested Task", f"{name.replace('_', ' ').title()} is not back in any of its fields yet", "orange")
             for field in fieldsLeft:
+                if not macro.hasMobRespawned(name, field):
+                    continue  # killed on the way from an earlier field
                 kill = ("killMob", (name, field))
                 skipsBefore = skippedCalls.count(kill)
                 runTask(macro.killMob, args=kill[1], convertAfter=False)
