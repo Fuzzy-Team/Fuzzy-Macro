@@ -268,10 +268,11 @@ class AutoGiftedBasicBeeRunner:
             previous_hash = current_hash
         self._scroll_steps = 0
 
-    def _scroll_inventory_down(self):
+    def _scroll_inventory_down(self, steps=1):
         self._focus_inventory_scroll_area()
-        mouse.scroll(-2, True)
-        self._scroll_steps += 1
+        # On Windows -2 is more than three wheel notches, which skips past several items at once.
+        mouse.scroll(steps * (-0.6 if mouse.IS_WINDOWS else -2), True)
+        self._scroll_steps += steps
         time.sleep(0.06)
 
     def _normalize_text(self, text):
@@ -307,29 +308,50 @@ class AutoGiftedBasicBeeRunner:
             (crop_y - self._roblox_window.my) + icon_center_y,
         )
 
-    def _get_inventory_search_region(self):
+    def _get_inventory_search_region(self, whole_list=False):
         crop_x = self._roblox_window.mx + 55
         crop_y = self._roblox_window.my + 90
         crop_w = 210
-        crop_h = min(max(self._roblox_window.mh - 180, 120), 220)
+        crop_h = max(self._roblox_window.mh - 180, 120)
+        if not whole_list:
+            crop_h = min(crop_h, 320)  # quicker to read, and still more than one scroll moves the list
         return crop_x, crop_y, crop_w, crop_h
 
-    def _find_item_in_visible_inventory(self, item_name):
+    def _find_item_in_visible_inventory(self, item_name, whole_list=False):
         import modules.screen.ocr as ocr
 
-        crop_x, crop_y, crop_w, crop_h = self._get_inventory_search_region()
+        crop_x, crop_y, crop_w, crop_h = self._get_inventory_search_region(whole_list)
         inventory_image = mssScreenshot(crop_x, crop_y, crop_w, crop_h)
+        entries = []
         for entry in ocr.ocrRead(inventory_image):
             if not entry or len(entry) < 2:
                 continue
             bbox, data = entry
-            text = data[0] if data else ""
-            _, normalized = self._normalize_text(text)
-            if not normalized:
-                continue
-            if item_name in normalized or self._similar(normalized, item_name) > 0.78:
-                return self._inventory_icon_point_from_bbox(bbox, crop_x, crop_y)
+            _, normalized = self._normalize_text(data[0] if data else "")
+            if normalized:
+                entries.append((bbox, normalized))
+        for bbox, normalized in entries:
+            # The Windows text reader can return "Royal" and "Jelly" separately, so also check the whole line.
+            line = self._text_line(entries, bbox)
+            for text, box in ((normalized, bbox), ("".join(t for _, t in line), [p for b, _ in line for p in b])):
+                if item_name in text or self._similar(text, item_name) > 0.78:
+                    return self._inventory_icon_point_from_bbox(box, crop_x, crop_y)
         return None
+
+    def _text_line(self, entries, bbox):
+        """The entries level with bbox, left to right."""
+        top, bottom = min(point[1] for point in bbox), max(point[1] for point in bbox)
+        level = [
+            (box, text) for box, text in entries if top < sum(point[1] for point in box) / len(box) < bottom
+        ]
+        return sorted(level, key=lambda entry: min(point[0] for point in entry[0]))
+
+    def _find_item_after_scrolling(self, item_name):
+        """Look once the list has stopped moving, so the drag can't pick up the item next to it."""
+        time.sleep(0.3)
+        return self._find_item_in_visible_inventory(item_name) or self._find_item_in_visible_inventory(
+            item_name, whole_list=True
+        )
 
     def _find_item_in_inventory(self, item_name):
         if not self._inventory_open:
@@ -351,22 +373,22 @@ class AutoGiftedBasicBeeRunner:
         self._scroll_inventory_to_top()
         time.sleep(0.12)
 
-        visible_position = self._find_item_in_visible_inventory(item_name)
-        if visible_position:
-            return found(visible_position)
-
         # Jump straight to where the item was last found; one check replaces the step-by-step scan.
         cached_steps = self._cached_inventory_positions.get(item_name)
         if cached_steps:
             for _ in range(cached_steps):
                 self._raise_if_stopped()
                 self._scroll_inventory_down()
-            visible_position = self._find_item_in_visible_inventory(item_name)
+            visible_position = self._find_item_after_scrolling(item_name)
             if visible_position:
                 return found(visible_position)
             self._cached_inventory_positions.pop(item_name, None)
             self._scroll_inventory_to_top()
             time.sleep(0.12)
+
+        visible_position = self._find_item_in_visible_inventory(item_name)
+        if visible_position:
+            return found(visible_position)
 
         previous_hash = None
         unchanged = 0
@@ -375,9 +397,8 @@ class AutoGiftedBasicBeeRunner:
             self._raise_if_stopped()
             self._scroll_inventory_down()
 
-            visible_position = self._find_item_in_visible_inventory(item_name)
-            if visible_position:
-                return found(visible_position)
+            if self._find_item_in_visible_inventory(item_name):
+                break
 
             scan = cv2.cvtColor(
                 mssScreenshotNP(self._roblox_window.mx, self._roblox_window.my + 100, 100, 200),
@@ -389,7 +410,14 @@ class AutoGiftedBasicBeeRunner:
             if unchanged >= 3:
                 break
             previous_hash = current_hash
-        return None
+
+        # The last items never reach the top of the list, so this also looks further down.
+        visible_position = self._find_item_after_scrolling(item_name)
+        if not visible_position:
+            # A slow game can show the item one scroll late, after it has already left the screen.
+            self._scroll_inventory_down(-1)
+            visible_position = self._find_item_after_scrolling(item_name)
+        return found(visible_position) if visible_position else None
 
     def _drag_item_to_bee_slot(self, item_pos, bee_slot):
         item_x = self._roblox_window.mx + item_pos[0]
@@ -643,9 +671,7 @@ class AutoGiftedBasicBeeRunner:
                 self._update_status(message=f"Looking for {readable_name}.")
                 item_position = self._find_item_in_inventory(item_name)
                 if not item_position:
-                    raise RuntimeError(
-                        "You ran out of Basic Eggs." if item_name == "basicegg" else "You ran out of Royal Jellies."
-                    )
+                    raise RuntimeError(f"Could not find {readable_name} in your inventory. You may have run out.")
 
                 self._update_status(message=f"Using {readable_name}.")
                 self._drag_item_to_bee_slot(item_position, bee_slot)
