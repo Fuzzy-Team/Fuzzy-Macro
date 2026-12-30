@@ -178,3 +178,16 @@ def test_legacy_array_and_greyscale_keep_their_onnx_pixels():
         detector, grey = onnx_ocr._toColorAndGrey(image)
         np.testing.assert_array_equal(detector, np.repeat(pixels[:, :, None], 3, axis=2))
         np.testing.assert_array_equal(grey, pixels)
+
+
+def test_descender_tilted_word_stays_in_horizontal_line():
+    # Words with descenders ("Clay", "Jelly", "Honey") tilt their detector box slightly (~0.22 slope).
+    red = np.array([10, 20, 50, 20, 50, 44, 10, 44], dtype=np.int32)
+    clay = np.array([56, 20, 100, 30, 100, 54, 56, 44], dtype=np.int32)
+    planter = np.array([106, 20, 180, 20, 180, 44, 106, 44], dtype=np.int32)
+
+    merged, free = onnx_ocr._groupLines([red, clay, planter])
+
+    assert free == []
+    assert len(merged) == 1
+    assert merged[0][0] <= 10 and merged[0][1] >= 180
