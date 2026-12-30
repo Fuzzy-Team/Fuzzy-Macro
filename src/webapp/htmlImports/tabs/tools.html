@@ -1,741 +1,640 @@
-<div class="page">
-  <div id="tools-nav" class="sub-nav-bar">
-    <div id="tools-autoclicker" class="tools-tab-item">Auto Clicker</div>
-    <div id="tools-hotbar-buff" class="tools-tab-item">Hotbar Buff</div>
-    <div id="tools-alarms" class="tools-tab-item">Alarms</div>
-    <div id="tools-compare-patterns" class="tools-tab-item">Compare Patterns</div>
-    <div id="tools-bond-calculator" class="tools-tab-item">Bond Calculator</div>
-    <div id="tools-ticket-calculator" class="tools-tab-item">Ticket Price Calculator</div>
-    <div id="tools-auto-gifted-basic-bee" class="tools-tab-item">Auto Gifted Basic Bee</div>
-    <div id="tools-server-hop" class="tools-tab-item">Server Hop</div>
-    <div id="tools-linked" class="tools-tab-item">Linked Macros</div>
-    <div id="tools-ssa-roller" class="tools-tab-item">SSA Roller (BETA)</div>
+<div class="split-page">
+  <div class="split-list">
+    <h2>Tools</h2>
+    <div class="split-cards"></div>
   </div>
 
-  <div id="tools-autoclicker-tab" class="sub-tab-panel active">
     <script>
-      const toolsParent = document.getElementById("tools-autoclicker-tab");
-      buildStandardContainer(toolsParent, "Auto Clicker", "Repeatedly left-clicks at a configurable interval", [
-        settingTextbox("autoclicker-interval-ms", "Click Interval (ms)", "Time between clicks in milliseconds. Lower values click faster.", "int", 4, "onAutoClickerIntervalChange(this)"),
-        settingTextbox("autoclicker-start-delay-seconds", "Start Delay (seconds)", "Wait time before the auto clicker begins. Default is 3 seconds.", "int", 2, "onAutoClickerStartDelayChange(this)"),
-        {
-          id: "autoclicker_start",
-          title: "Start Auto Clicker",
-          desc: "Begins clicking after the configured start delay.",
-          type: {
-            name: "button",
-            text: "Start",
-            triggerFunction: "startAutoClicker()",
-          },
-        },
-        {
-          id: "autoclicker_stop",
-          title: "Stop Auto Clicker",
-          desc: "Stops all automatic clicking.",
-          type: {
-            name: "button",
-            text: "Stop",
-            triggerFunction: "stopAutoClicker()",
-          },
-        },
+      buildSplitCards("tools", [
+        "Run while you play",
+        ["autoclicker", "icons/cursor.svg", "Auto Clicker"],
+        ["hotbar-buff", "icons/sprinkler_builder.png", "Hotbar Buff"],
+        ["boost-tracker", "icons/glitter.png", "Boost Tracker"],
+        ["alarms", "wealth_clock", "Alarms"],
+        ["compare-patterns", "honey", "Compare Patterns"],
+        "Roll and hop",
+        ["auto-gifted-basic-bee", "items/royal_jelly.png", "Gifted Basic Bee"],
+        ["ssa-roller", "items/star_shower.png", "SSA Roller"],
+        ["server-hop", "icons/whirligig.png", "Server Hop"],
+        ["linked", "icons/night_bell.png", "Linked Macros"],
+        "Calculators",
+        ["bond-calculator", "items/treat.png", "Bonds"],
+        ["ticket-calculator", "items/ticket.png", "Ticket Prices"],
       ]);
+    </script>
 
-      toolsParent.insertAdjacentHTML(
-        "beforeend",
-        `
-          <div style="margin-top:1rem; padding:1rem; border-radius:10px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.07);">
-            <div style="font-weight:600; margin-bottom:0.35rem;">Hotkeys</div>
-            <div style="opacity:0.85;">
-              Start hotkey:
-              <span id="autoclicker_start_hotkey" style="font-weight:600;">Not set</span>.
-              This tool stops with the macro stop hotkey:
-              <span id="autoclicker_stop_hotkey" style="font-weight:600;">F3</span>.
-              You can change this in Config.
-            </div>
-            <div id="autoclicker_status" style="margin-top:0.65rem; font-weight:500;">Ready</div>
-          </div>
-        `
-      );
+  <div id="tools-autoclicker-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Auto Clicker</h2>
+    </div>
+    <div class="split-settings untitled"></div>
+    <div class="tool-bar">
+      <div class="tool-status">
+        <span id="autoclicker_status">Ready</span>
+      </div>
+      <button type="button" id="autoclicker_start" class="purple-button" onclick="startAutoClicker()"><span>Start</span><span id="autoclicker_start_hotkey" class="run-key"></span></button>
+      <button type="button" id="autoclicker_stop" class="purple-button" onclick="stopAutoClicker()" style="display:none;"><span>Stop</span><span id="autoclicker_stop_hotkey" class="run-key">F3</span></button>
+    </div>
+    <script>
+      buildStandardContainer(document.querySelector("#tools-autoclicker-tab .split-settings"), "Auto Clicker", "Clicks the left mouse button over and over. You can set a start hotkey in Config, and the macro's stop hotkey stops it.", [
+        settingTextbox("autoclicker-interval-ms", "Click Interval", "Milliseconds between clicks. Lower is faster", "int", 4, "onAutoClickerIntervalChange(this)"),
+        settingTextbox("autoclicker-start-delay-seconds", "Start Delay", "Seconds to wait before the first click", "int", 2, "onAutoClickerStartDelayChange(this)"),
+      ]);
     </script>
   </div>
 
-  <div id="tools-compare-patterns-tab" class="sub-tab-panel">
+  <div id="tools-compare-patterns-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Compare Patterns</h2>
+    </div>
+    <div class="split-settings"></div>
     <script>
-      const comparePatternsParent = document.getElementById("tools-compare-patterns-tab");
-      buildStandardContainer(comparePatternsParent, "Compare Patterns", "Times complete trips for the fields in your Gather tab, including travel, gathering, conversion and configured waits. Paused time is left out. You can turn it on or off while the macro runs, and it applies from the next gather", [
-        settingCheckbox("compare_patterns", "Compare Patterns", "Quest, boosted field, planter, sprout, infinite and alt gathers are left alone. Fields that return with Reset can't be compared, because resetting empties the bag without making honey", saveGeneralTriggerFunction),
-        settingDropdown("compare_patterns_mode", "Mode", "Record trips keeps using each field's own pattern. Pick the best collects 3 trips per pattern in each field, including saved trips, then mostly uses the one that makes the most honey. Clear Results starts the trials again", [
-          { value: "record", label: "Record trips" },
-          { value: "auto", label: "Pick the best" },
-        ], "saveComparePatternsMode(this)"),
-        {
-          id: "compare_patterns_candidates",
-          title: "Patterns to Try",
-          desc: "Each field's own pattern is always one of them. A pattern uses the size, width and camera it last had in that field, and is skipped in fields it wasn't made for",
-          type: { name: "dropdown", data: [], triggerFunction: saveGeneralTriggerFunction, multiple: true },
-        },
+      const comparePatternsParent = document.querySelector("#tools-compare-patterns-tab .split-settings");
+      buildStandardContainer(comparePatternsParent, "", "Times complete trips for the fields in your Gather tab, including travel, gathering, conversion and configured waits. Paused time is left out. You can turn it on or off while the macro runs, and it applies from the next gather.", [
+        withSubSettings(settingSwitch("compare_patterns", "Compare Patterns", "Quest, boosted field, planter, sprout, infinite and alt gathers are left alone. Fields that return with Reset can't be compared, because resetting empties the bag without making honey", saveGeneralTriggerFunction), true, [
+          withSubSettings(settingDropdown("compare_patterns_mode", "Mode", "Record Trips keeps using each field's own pattern. Pick the Best collects 3 trips per pattern in each field, including saved trips, then mostly uses the one that makes the most honey. Clear Results starts the trials again", [
+            { value: "record", label: "Record Trips" },
+            { value: "auto", label: "Pick the Best" },
+          ], saveGeneralTriggerFunction), "auto", [
+            {
+              id: "compare_patterns_candidates",
+              title: "Patterns to Try",
+              desc: "Each field's own pattern is always one of them. A pattern uses the size, width and camera it last had in that field, and is skipped in fields it wasn't made for",
+              type: { name: "dropdown", data: [], triggerFunction: saveGeneralTriggerFunction, multiple: true },
+            },
+          ]),
+        ]),
       ]);
       buildStandardContainer(comparePatternsParent, "Results", "", [
-        settingDropdown("compare-patterns-field", "Field", "Which field's results to show", toEmojiArray(fieldEmojis), "refreshPatternResults()", 13),
+        settingDropdown("compare-patterns-field", "Field", "Which field's results to show", gatherFields.map(fieldLabel), "refreshPatternResults()"),
       ]);
       comparePatternsParent.lastElementChild.insertAdjacentHTML("beforeend", `<div id="pattern-results" class="pattern-results poppins-regular"></div>`);
     </script>
   </div>
 
-  <div id="tools-hotbar-buff-tab" class="sub-tab-panel">
+  <div id="tools-boost-tracker-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Boost Tracker</h2>
+    </div>
+    <div class="split-settings untitled"></div>
+    <div class="tool-bar">
+      <div class="tool-status">
+        <span id="boost-tracker-message"></span>
+      </div>
+      <button type="button" id="boost-tracker-window" class="bar-button" onclick="openBoostTrackerWindow()">Open Window</button>
+      <button type="button" id="boost-tracker-start" class="purple-button" onclick="startBoostTrackerTool()"><span>Start</span></button>
+      <button type="button" id="boost-tracker-stop" class="purple-button" onclick="stopBoostTrackerTool()" style="display:none;"><span>Stop</span></button>
+    </div>
     <script>
-      const hotbarBuffParent = document.getElementById("tools-hotbar-buff-tab");
-      const hotbarBuffUseEveryOptions = ["Secs", "Mins"];
+      buildStandardContainer(document.querySelector("#tools-boost-tracker-tab .split-settings"), "Boost Tracker", "Reads the buff bar about once a second and shows your boosts in a small window: Precision, Super Smoothie, Scorching Star, Pop Star, Gummy Star, Focus, Bomb Combo and Balloon Aura, with stacks and how long each has been up. Roblox has to be in front. It keeps running while the macro does, so open its window before you start the macro. The window stops staying on top during a run, so it never covers what the macro reads.", []);
+    </script>
+  </div>
 
-      hotbarBuffParent.innerHTML = `
-        <div class="poppins-medium standard-container boost-hotbar-shell">
-          <h2>Hotbar Buff</h2>
-          <p style="font-size:0.95rem; opacity:0.8; margin-top:0.25rem;">
-            Runs this tool's hotbar timers while you play.
-          </p>
-          <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">
-            Start hotkey:
-            <span id="hotbar-buff-start-hotkey" style="font-weight:600;">F4</span>.
-            Pause/resume hotkey:
-            <span id="hotbar-buff-pause-hotkey" style="font-weight:600;">F2</span>.
-            Stop hotkey:
-            <span id="hotbar-buff-stop-hotkey" style="font-weight:600;">F3</span>.
-          </p>
-          <div class="seperator"></div>
-
-          <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
-            <button id="hotbar-buff-start" class="purple-button" onclick="startHotbarBuffTool()">
-              Start
-            </button>
-            <button id="hotbar-buff-pause" class="purple-button" onclick="toggleHotbarBuffPause()" style="display:none;">
-              Pause
-            </button>
-            <button id="hotbar-buff-stop" class="purple-button" onclick="stopHotbarBuffTool()" style="display:none;">
-              Stop
-            </button>
-          </div>
-
-          <div style="margin-top:1rem; display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:0.75rem;">
-            <div class="bond-calc-summary-item">
-              <span>Status</span>
-              <strong id="hotbar-buff-state">idle</strong>
-            </div>
-            <div class="bond-calc-summary-item">
-              <span>Last Slot</span>
-              <strong id="hotbar-buff-last-slot">None</strong>
-            </div>
-          </div>
-          <p id="hotbar-buff-message" style="font-size:0.95rem; opacity:0.85; margin-top:1rem;">Ready</p>
-
-          <div class="seperator"></div>
-          <div class="boost-hotbar-strip" id="hotbar-buff-tool-strip"></div>
-          <div class="boost-hotbar-panels" id="hotbar-buff-tool-panels"></div>
-        </div>
-      `;
-
-      const hotbarBuffStrip = document.getElementById("hotbar-buff-tool-strip");
-      const hotbarBuffPanels = document.getElementById("hotbar-buff-tool-panels");
-      for (let slot = 1; slot <= 7; slot += 1) {
-        hotbarBuffStrip.innerHTML += `
-          <button type="button" id="hotbar-buff-tool-slot-${slot}" class="boost-hotbar-slot hotbar-buff-tool-slot" onclick="switchHotbarBuffToolSlot(${slot})" title="Slot ${slot}">
-            <span class="boost-hotbar-slot-number">[${slot}]</span>
-            <span class="boost-hotbar-slot-frame">
-              <span class="boost-hotbar-slot-empty"></span>
-            </span>
-          </button>
-        `;
-
-        hotbarBuffPanels.innerHTML += `
-          <div id="hotbar-buff-tool-slot-${slot}-panel" class="boost-hotbar-panel hotbar-buff-tool-panel">
-            <div class="boost-hotbar-panel-header">
-              <div class="boost-hotbar-panel-icon boost-hotbar-panel-icon-empty">
-                <span class="boost-hotbar-slot-empty"></span>
-              </div>
-              <div>
-                <h3 class="poppins-semibold">Slot ${slot}</h3>
-                <p class="poppins-regular">Enable this slot and set how often it should be pressed.</p>
-              </div>
-            </div>
-            <form class="boost-hotbar-form-row">
+  <div id="tools-hotbar-buff-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Hotbar Buff</h2>
+    </div>
+    <div class="game-hotbar" role="group" aria-label="Hotbar slots"></div>
+    <div class="split-settings"></div>
+    <div class="tool-bar">
+      <div class="tool-status">
+        <b id="hotbar-buff-state" class="tool-state"></b>
+        <span id="hotbar-buff-message">Ready</span>
+        <small>Last slot: <span id="hotbar-buff-last-slot">None</span></small>
+      </div>
+      <button type="button" id="hotbar-buff-start" class="purple-button" onclick="startHotbarBuffTool()"><span>Start</span><span id="hotbar-buff-start-hotkey" class="run-key">F4</span></button>
+      <button type="button" id="hotbar-buff-pause" class="bar-button" onclick="toggleHotbarBuffPause()" style="display:none;"><span>Pause</span><span id="hotbar-buff-pause-hotkey" class="run-key">F2</span></button>
+      <button type="button" id="hotbar-buff-stop" class="purple-button" onclick="stopHotbarBuffTool()" style="display:none;"><span>Stop</span><span id="hotbar-buff-stop-hotkey" class="run-key">F3</span></button>
+    </div>
+    <script>
+      const hotbarBuffStrip = document.querySelector("#tools-hotbar-buff-tab .game-hotbar");
+      const hotbarBuffPanels = document.querySelector("#tools-hotbar-buff-tab .split-settings");
+      const saveHotbarBuffSlot = `${saveProfileTriggerFunction}; updateHotbarBuffSlots()`;
+      for (const slot of slotArray) {
+        hotbarBuffStrip.insertAdjacentHTML("beforeend", gameSlotHTML(`hotbar-buff-tool-slot-${slot}`, "hotbar-buff-tool-slot", slot, `switchHotbarBuffToolSlot(${slot})`));
+        hotbarBuffPanels.insertAdjacentHTML("beforeend", `
+          <div id="hotbar-buff-tool-slot-${slot}-panel" class="standard-container game-hotbar-panel hotbar-buff-tool-panel">
+            <p>Presses hotbar slots on timers while you play, only while Roblox is in front. Opening chat with / holds presses until Enter or Escape. If you open chat with the mouse, pause the tool first.</p>
+            <p class="sprinkler-note">Your sprinkler is in this slot. Gathering places it, so this tool never presses it.</p>
+            <form class="boost-hotbar-form-row" onsubmit="return false">
               <div class="boost-hotbar-form-copy">
-                <label>Enabled</label>
-                <p>Allow the tool to press this hotbar slot.</p>
+                <label for="hotbar_buff_tool_slot${slot}_enabled">Use Slot ${slot}</label>
+                <p>Allow the tool to press this hotbar slot</p>
               </div>
-              ${buildInput(`hotbar_buff_tool_slot${slot}_enabled`, {
-                name: "checkbox",
-                triggerFunction: saveProfileTriggerFunction,
-              })}
+              ${switchHTML(`hotbar_buff_tool_slot${slot}_enabled`, `Use Slot ${slot}`, saveHotbarBuffSlot)}
             </form>
-            <form class="boost-hotbar-form-row">
+            <form class="boost-hotbar-form-row" onsubmit="return false">
+              <div class="boost-hotbar-form-copy">
+                <label>Item Preset</label>
+                <p>Pick the item in this slot, then apply its timer and one press, or keep your own settings. None shows the item from the hotbar in Boost</p>
+              </div>
+              <div class="boost-hotbar-frequency buff-preset">
+                ${buildInput(`hotbar_buff_tool_slot${slot}_item`, {
+                  name: "dropdown",
+                  data: boostHotbarItemOptions.filter((option) => option.value === "none" || boostHotbarItems.some((item) => item.value === option.value && item.every)),
+                  triggerFunction: "pickBuffItem(this)",
+                })}
+                <button type="button" class="bar-button" id="apply-buff-${slot}" onclick="applyBuffPreset(${slot})" disabled>Apply</button>
+              </div>
+            </form>
+            <form class="boost-hotbar-form-row" onsubmit="return false">
               <div class="boost-hotbar-form-copy">
                 <label>Use Every</label>
-                <p>Set the cooldown for repeated use of this slot.</p>
+                <p>How long to wait between uses</p>
               </div>
               <div class="boost-hotbar-frequency">
-              ${buildInput(`hotbar_buff_tool_slot${slot}_use_every_value`, {
-                name: "textbox",
-                inputType: "float",
-                triggerFunction: saveProfileTriggerFunction,
-                length: 8,
-              })}
-              ${buildInput(`hotbar_buff_tool_slot${slot}_use_every_format`, {
-                name: "dropdown",
-                data: hotbarBuffUseEveryOptions,
-                triggerFunction: saveProfileTriggerFunction,
-                length: 6,
-              }).replace("0.6rem", "0")}
+                ${buildInput(`hotbar_buff_tool_slot${slot}_use_every_value`, {
+                  name: "textbox",
+                  inputType: "float",
+                  triggerFunction: saveHotbarBuffSlot,
+                })}
+                ${buildInput(`hotbar_buff_tool_slot${slot}_use_every_format`, {
+                  name: "dropdown",
+                  data: ["Secs", "Mins"],
+                  triggerFunction: saveHotbarBuffSlot,
+                })}
               </div>
             </form>
-            <form class="boost-hotbar-form-row">
+            <form class="boost-hotbar-form-row" onsubmit="return false">
               <div class="boost-hotbar-form-copy">
-                <label>Start Delay (secs)</label>
-                <p>Wait this long after the tool starts before using this slot the first time.</p>
+                <label>Start Delay</label>
+                <p>Seconds to wait after the tool starts before using this slot</p>
               </div>
               ${buildInput(`hotbar_buff_tool_slot${slot}_delay`, {
                 name: "textbox",
                 inputType: "float",
                 triggerFunction: saveProfileTriggerFunction,
-                length: 8,
+              })}
+            </form>
+            <form class="boost-hotbar-form-row" onsubmit="return false">
+              <div class="boost-hotbar-form-copy">
+                <label for="hotbar_buff_tool_slot${slot}_presses">Presses per Use</label>
+                <p>How many times to press the slot each time it is due, from 1 to 10</p>
+              </div>
+              ${buildInput(`hotbar_buff_tool_slot${slot}_presses`, {
+                name: "textbox",
+                inputType: "int",
+                inputLimit: 2,
+                triggerFunction: saveProfileTriggerFunction,
+              })}
+            </form>
+            <form class="boost-hotbar-form-row" onsubmit="return false">
+              <div class="boost-hotbar-form-copy">
+                <label for="hotbar_buff_tool_slot${slot}_gap_ms">Between Presses</label>
+                <p>Milliseconds between presses of this slot, from 50 to 5000</p>
+              </div>
+              ${buildInput(`hotbar_buff_tool_slot${slot}_gap_ms`, {
+                name: "textbox",
+                inputType: "int",
+                inputLimit: 4,
+                triggerFunction: saveProfileTriggerFunction,
               })}
             </form>
             ${buildHotbarBuffConditionsRow(`hotbar_buff_tool_slot${slot}_buff_conditions`)}
-          </div>
-        `;
+          </div>`);
       }
     </script>
   </div>
 
-  <div id="tools-alarms-tab" class="sub-tab-panel">
-    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
+  <div id="tools-alarms-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
       <h2>Alarms</h2>
-      <p style="font-weight:500; font-size:1rem;">Countdown timers that play a sound or say their name when they finish. They run on their own, with or without the macro.</p>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">A finished alarm keeps alerting until you silence or reset it. An alarm's hotkey silences it and starts it again from the full time.</p>
-      <div class="seperator"></div>
-      <button type="button" class="purple-button" onclick="addAlarm()">+ New Alarm</button>
-      <div id="alarm-rows" style="margin-top:1rem; display:flex; flex-direction:column; gap:0.75rem;"></div>
     </div>
-  </div>
-
-  <div id="tools-bond-calculator-tab" class="sub-tab-panel">
-    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
-      <h2 id="bond-treat-calculator">Bond/Treat Calculator</h2>
-      <p style="font-weight:500; font-size:1rem;">Calculate treat count and honey cost between bond levels using your Bond from Treats stat.</p>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">You can find your Bond from Treats % in your character stats in BSS.</p>
-      <div class="seperator"></div>
-
-      <div class="bond-calc-grid">
-        <div class="bond-calc-input-group">
-          <label for="bond-calc-start-level">Initial Level</label>
-          <select id="bond-calc-start-level" class="textbox bond-calc-select">
-            <option value="1">1</option>
-            <option value="2">2</option>
-            <option value="3">3</option>
-            <option value="4">4</option>
-            <option value="5">5</option>
-            <option value="6">6</option>
-            <option value="7">7</option>
-            <option value="8">8</option>
-            <option value="9">9</option>
-            <option value="10">10</option>
-            <option value="11">11</option>
-            <option value="12">12</option>
-            <option value="13">13</option>
-            <option value="14">14</option>
-            <option value="15">15</option>
-            <option value="16">16</option>
-            <option value="17">17</option>
-            <option value="18">18</option>
-            <option value="19">19</option>
-            <option value="20">20</option>
-            <option value="21">21</option>
-            <option value="22">22</option>
-            <option value="23">23</option>
-            <option value="24">24</option>
-          </select>
-        </div>
-
-        <div class="bond-calc-input-group">
-          <label for="bond-calc-end-level">Final Level</label>
-          <select id="bond-calc-end-level" class="textbox bond-calc-select">
-            <option value="2">2</option>
-            <option value="3">3</option>
-            <option value="4">4</option>
-            <option value="5">5</option>
-            <option value="6">6</option>
-            <option value="7">7</option>
-            <option value="8">8</option>
-            <option value="9">9</option>
-            <option value="10">10</option>
-            <option value="11">11</option>
-            <option value="12">12</option>
-            <option value="13">13</option>
-            <option value="14">14</option>
-            <option value="15">15</option>
-            <option value="16">16</option>
-            <option value="17">17</option>
-            <option value="18">18</option>
-            <option value="19">19</option>
-            <option value="20">20</option>
-            <option value="21">21</option>
-            <option value="22">22</option>
-            <option value="23">23</option>
-            <option value="24">24</option>
-            <option value="25" selected>25</option>
-          </select>
-        </div>
-
-        <div class="bond-calc-input-group">
-          <label for="bond-calc-bonus">Bond from Treats (%)</label>
-          <input
-            id="bond-calc-bonus"
-            class="textbox"
-            type="number"
-            min="0"
-            max="300"
-            step="0.1"
-            value="20"
-          />
-        </div>
-
-        <div class="bond-calc-input-group">
-          <label for="bond-calc-bee-count"># of Bees</label>
-          <input
-            id="bond-calc-bee-count"
-            class="textbox"
-            type="number"
-            min="1"
-            max="50"
-            step="1"
-            value="50"
-          />
-        </div>
-      </div>
-
-      <div id="bond-calc-warning" class="bond-calc-warning" style="display:none;"></div>
-
-      <div class="bond-calc-summary">
-        <div class="bond-calc-summary-item">
-          <span>Total Bond</span>
-          <strong id="bond-calc-total-bond">0</strong>
-        </div>
-        <div class="bond-calc-summary-item">
-          <span id="bond-calc-total-treats-label">Treats Needed (1 Bee)</span>
-          <strong id="bond-calc-total-treats">0</strong>
-        </div>
-        <div class="bond-calc-summary-item">
-          <span>Cost (1 Bee)</span>
-          <strong id="bond-calc-total-cost-one">0</strong>
-        </div>
-        <div class="bond-calc-summary-item">
-          <span id="bond-calc-total-cost-bees-label">Cost (50 Bees)</span>
-          <strong id="bond-calc-total-cost-bees">0</strong>
-        </div>
-      </div>
-
-      <div class="bond-calc-table-wrap">
-        <table class="bond-calc-table">
-          <thead>
-            <tr>
-              <th>Level</th>
-              <th>Bond Required</th>
-              <th>Treats Needed</th>
-              <th>Cost per Bee</th>
-              <th id="bond-calc-breakdown-cost-bees-label">Cost for 50 Bees</th>
-            </tr>
-          </thead>
-          <tbody id="bond-calc-breakdown"></tbody>
-        </table>
+    <div class="split-settings">
+      <div class="poppins-medium standard-container">
+        <p>Countdown timers that play a sound or say their name when they finish. They run on their own, with or without the macro. A finished alarm keeps alerting until you silence or reset it. An alarm's hotkey silences it and starts it again from the full time.</p>
+        <div id="alarm-rows"></div>
+        <button type="button" class="gather-add-field alarm-add" onclick="addAlarm()">+ New Alarm</button>
       </div>
     </div>
   </div>
 
-  <div id="tools-ticket-calculator-tab" class="sub-tab-panel">
-    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
-      <h2>Ticket Price Calculator</h2>
-      <p style="font-weight:500; font-size:1rem;">Calculate the honey cost of buying tickets from the Bee Swarm Simulator ticket shop.</p>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">Enter the current price of your next ticket to see the cost for common ticket bundles.</p>
-      <div class="seperator"></div>
-
-      <div class="bond-calc-grid ticket-calc-grid">
-        <div class="bond-calc-input-group">
-          <label for="ticket-calc-next-price">Price of Next Ticket</label>
-          <div class="ticket-calc-price-row">
-            <input
-              id="ticket-calc-next-price"
-              class="textbox"
-              type="number"
-              min="0"
-              step="0.01"
-              value="100"
-            />
-            <select id="ticket-calc-next-price-unit" class="textbox bond-calc-select ticket-calc-unit">
-              <option value="1000">K</option>
-              <option value="1000000" selected>M</option>
-              <option value="1000000000">B</option>
-              <option value="1000000000000">T</option>
-              <option value="1000000000000000">Qd</option>
-              <option value="1000000000000000000">Qn</option>
-            </select>
+  <div id="tools-auto-gifted-basic-bee-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Gifted Basic Bee <span class="tool-beta">Beta</span></h2>
+      <button type="button" class="docs-link" data-docs="tools/auto-gifted-basic-bee" aria-label="Open the guide" title="Open the guide"></button>
+    </div>
+    <div class="split-settings">
+      <div class="poppins-medium standard-container">
+        <p>Rolls one bee slot until it is a Gifted Basic Bee. Stop the macro, keep Roblox visible, press Start and point your mouse at the bee slot. The tool brings Roblox to the front, counts down, then uses a Basic Egg, a Royal Jelly and a Basic Egg over and over. You can set a start hotkey in Config, and the macro's stop hotkey stops it.</p>
+        <div class="bond-calc-warning">
+          Turn Auto-Jelly off in Bee Swarm before you start. If it's on, one roll can use up many of your Royal Jellies.
+        </div>
+        <form onsubmit="return false">
+          <div>
+            <label for="auto-gifted-basic-bee-delay">Capture Delay</label>
+            <p>Seconds you get to move your mouse onto the bee slot</p>
           </div>
+          <input id="auto-gifted-basic-bee-delay" class="textbox" type="number" min="1" max="10" step="1" value="3">
+        </form>
+      </div>
+      <div class="poppins-medium standard-container">
+        <h2>Pause on Result</h2>
+        <p>The tool also pauses on these results, so you can decide whether to keep the bee.</p>
+        <div class="tool-chips">
+          <label class="tool-chip"><input type="checkbox" id="auto-gifted-basic-bee-pause-gifted-other" checked><span>Gifted Non-Basic</span></label>
+          <label class="tool-chip"><input type="checkbox" id="auto-gifted-basic-bee-pause-legendary"><span>Legendary</span></label>
+          <label class="tool-chip"><input type="checkbox" id="auto-gifted-basic-bee-pause-mythic" checked><span>Mythic</span></label>
         </div>
+      </div>
+      <div class="poppins-medium standard-container">
+        <h2>Before You Leave It Running</h2>
+        <p>This tool is in early beta and isn't guaranteed to work. It reads each result off the screen and can misread it, more often at a low game resolution or with a cluttered screen. A misread can cause extra rolls or stop it early, so watch it while it runs and report any problems on the Discord server.</p>
+      </div>
+    </div>
+    <div class="tool-bar">
+      <div class="tool-status">
+        <b id="auto-gifted-basic-bee-state" class="tool-state"></b>
+        <span id="auto-gifted-basic-bee-message">Ready</span>
+        <small>Basic Eggs: <span id="auto-gifted-basic-bee-eggs">0</span>, Royal Jellies: <span id="auto-gifted-basic-bee-rj">0</span>, Total Rolls: <span id="auto-gifted-basic-bee-rolls">0</span>, Bee Slot: <span id="auto-gifted-basic-bee-slot">Not captured</span></small>
+        <small>Last OCR read: <span id="auto-gifted-basic-bee-last-text">None</span></small>
+      </div>
+      <button type="button" id="auto-gifted-basic-bee-start" class="purple-button" onclick="startAutoGiftedBasicBeeTool()"><span>Start</span><span id="auto-gifted-basic-bee-start-hotkey" class="run-key"></span></button>
+      <button type="button" id="auto-gifted-basic-bee-stop" class="purple-button" onclick="stopAutoGiftedBasicBeeTool()" style="display:none;"><span>Stop</span><span id="auto-gifted-basic-bee-stop-hotkey" class="run-key">F3</span></button>
+    </div>
+  </div>
 
-        <div class="bond-calc-input-group">
-          <label for="ticket-calc-custom-amount">Custom Amount</label>
-          <input
-            id="ticket-calc-custom-amount"
-            class="textbox"
-            type="number"
-            min="1"
-            max="100000"
-            step="1"
-            value="1"
-          />
-        </div>
-
-        <div class="bond-calc-input-group">
-          <label for="ticket-calc-budget">Budget</label>
-          <div class="ticket-calc-price-row">
-            <input
-              id="ticket-calc-budget"
-              class="textbox"
-              type="number"
-              min="0"
-              step="0.01"
-              value="0"
-            />
-            <select id="ticket-calc-budget-unit" class="textbox bond-calc-select ticket-calc-unit">
-              <option value="1000">K</option>
-              <option value="1000000" selected>M</option>
-              <option value="1000000000">B</option>
-              <option value="1000000000000">T</option>
-              <option value="1000000000000000">Qd</option>
-              <option value="1000000000000000000">Qn</option>
-            </select>
+  <div id="tools-ssa-roller-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>SSA Roller <span class="tool-beta">Beta</span></h2>
+      <button type="button" class="docs-link" data-docs="tools/ssa-roller" aria-label="Open the guide" title="Open the guide"></button>
+    </div>
+    <div class="split-settings">
+      <div class="poppins-medium standard-container">
+        <p>Rolls the Supreme Star Amulet until a roll has your main passive and stats, then leaves the result open so you can choose Keep or Replace in the game. Stop the macro, keep Roblox visible, and stand at the generator with its E prompt showing or leave an SSA result open. The macro's stop hotkey stops it.</p>
+        <form onsubmit="return false">
+          <div>
+            <label for="ssa-main-passive">Main Passive</label>
+            <p>The passive every match must have</p>
           </div>
+          <select id="ssa-main-passive" class="textbox tool-select"></select>
+        </form>
+        <form onsubmit="return false">
+          <div>
+            <label for="ssa-double-passive">Double Passive</label>
+            <p>500b per roll. Pick the side passives you want below</p>
+          </div>
+          <label class="checkbox-container switch">
+            <input type="checkbox" role="switch" id="ssa-double-passive" aria-label="Double Passive">
+            <span class="checkmark"></span>
+          </label>
+        </form>
+        <div class="sub-settings" data-when='{"ssa-double-passive":true}'>
+          <div id="ssa-side-passives" class="tool-chips" role="group" aria-label="Side passives"></div>
         </div>
       </div>
-
-      <div id="ticket-calc-warning" class="bond-calc-warning" style="display:none;"></div>
-
-      <div class="bond-calc-table-wrap">
-        <table class="bond-calc-table ticket-calc-table">
-          <thead>
-            <tr>
-              <th>Tickets</th>
-              <th>Cost</th>
-            </tr>
-          </thead>
-          <tbody id="ticket-calc-presets-breakdown"></tbody>
-        </table>
+      <div class="poppins-medium standard-container">
+        <h2>Stats</h2>
+        <p>Pick up to 5. Leave Min % blank for any value.</p>
+        <div id="ssa-stat-rows"></div>
       </div>
+      <div class="poppins-medium standard-container">
+        <h2>Limits and Checks</h2>
+        <form onsubmit="return false">
+          <div>
+            <label for="ssa-honey-limit">Honey Limit</label>
+            <p>Trillions this tool can spend, whatever your honey in the game. 0 is no limit</p>
+          </div>
+          <input id="ssa-honey-limit" class="textbox" type="number" min="0" step="1" value="5">
+        </form>
+        <form onsubmit="return false">
+          <div>
+            <label for="ssa-wait-for-command">Wait for Discord Command</label>
+            <p>Shows what it sees, then waits for /ssa go before clicking anything</p>
+          </div>
+          <label class="checkbox-container switch">
+            <input type="checkbox" role="switch" id="ssa-wait-for-command" aria-label="Wait for Discord Command" checked>
+            <span class="checkmark"></span>
+          </label>
+        </form>
+        <form onsubmit="return false">
+          <div>
+            <label for="ssa-manual-review">Manual Review</label>
+            <p>Sends each match to Discord to approve (stop) or deny (keep rolling)</p>
+          </div>
+          <label class="checkbox-container switch">
+            <input type="checkbox" role="switch" id="ssa-manual-review" aria-label="Manual Review">
+            <span class="checkmark"></span>
+          </label>
+        </form>
+        <form onsubmit="return false">
+          <div>
+            <label for="ssa-safety">Safety</label>
+            <p>Stops if a full roll can't be read in time. The tool reads each roll with OCR, so watch the first few rolls</p>
+          </div>
+          <label class="checkbox-container switch">
+            <input type="checkbox" role="switch" id="ssa-safety" aria-label="Safety">
+            <span class="checkmark"></span>
+          </label>
+        </form>
+      </div>
+    </div>
+    <div class="tool-bar">
+      <div class="tool-status">
+        <b id="ssa-roller-state" class="tool-state"></b>
+        <span id="ssa-roller-message">Ready</span>
+        <small>Rolls: <span id="ssa-roller-rolls">0</span>, Honey Spent: <span id="ssa-roller-honey">0b</span></small>
+        <small>Last OCR read: <span id="ssa-roller-last-text">None</span></small>
+      </div>
+      <button type="button" id="ssa-roller-start" class="purple-button" onclick="startSsaRollerTool()"><span>Start</span></button>
+      <button type="button" id="ssa-roller-stop" class="purple-button" onclick="stopSsaRollerTool()" style="display:none;"><span>Stop</span><span id="ssa-roller-stop-hotkey" class="run-key">F3</span></button>
     </div>
   </div>
 
-  <div id="tools-server-hop-tab" class="sub-tab-panel">
-    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
-      <h2>Server Hop<button type="button" class="docs-link" data-docs="tools/standalone-tools" aria-label="Open the guide" title="Open the guide"></button></h2>
-      <p>
-        Moves Roblox to a public Bee Swarm server, out of the one you are in. Find a night server keeps joining servers until one is night, and ignores the hop options below. It doesn't claim a hive.
-        Roblox must be signed in, and the macro must be stopped. A server can fill up before you get there, and the next one is tried.
-      </p>
-      <div id="server-hop-warning" class="bond-calc-warning" role="status" style="display:none;">
-        The macro is running. Stop it before hopping, or the hop would pull it out of its server.
-      </div>
-      <div class="seperator"></div>
-      <div class="server-hop-actions">
-        <button id="server-hop-emptiest" class="purple-button" onclick="startServerHopTool('emptiest')">Hop to emptiest</button>
-        <button id="server-hop-fullest" class="purple-button" onclick="startServerHopTool('fullest')">Hop to fullest</button>
-        <button id="server-hop-night" class="purple-button" onclick="startNightHopTool()">Find a night server</button>
-        <button id="server-hop-stop" class="purple-button" onclick="stopServerHopTool()" style="display:none;">Stop</button>
-      </div>
-      <p id="server-hop-message" class="server-hop-message" role="status">Ready</p>
-
-      <label class="server-hop-option">
-        <input type="checkbox" id="server_hop_keep_hopping" onchange="saveServerHopOption(this)" />
-        <span>Keep hopping<small>Waits 15 seconds in each server, then moves on until you press Stop or reach the limit. Pause holds it.</small></span>
-      </label>
-      <div id="server-hop-keep-options">
-        <label class="server-hop-option">
-          <input type="number" id="server_hop_limit" class="textbox" min="1" max="100" onchange="saveServerHopOption(this)" />
-          <span>Hop limit<small>The most servers to join in one run, up to 100.</small></span>
-        </label>
-        <label class="server-hop-option">
-          <input type="checkbox" id="server_hop_stop_at_night" onchange="saveServerHopOption(this)" />
-          <span>Stop at night<small>Checks the sky on arrival and stays in the first night server, without the 15 second wait.</small></span>
-        </label>
-      </div>
+  <div id="tools-server-hop-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Server Hop</h2>
+      <button type="button" class="docs-link" data-docs="tools/standalone-tools" aria-label="Open the guide" title="Open the guide"></button>
     </div>
-
-    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
-      <h2>Public servers</h2>
-      <div class="server-list-toolbar">
-        <select id="server-list-order" class="textbox" aria-label="Sort servers" onchange="refreshServerListTool()">
-          <option value="emptiest">Emptiest first</option>
-          <option value="fullest">Fullest with room first</option>
-        </select>
-        <button id="server-list-refresh" class="purple-button" onclick="refreshServerListTool()">Refresh</button>
-      </div>
-      <p id="server-list-status" class="server-hop-message" role="status"></p>
-      <ul id="server-list" class="server-list"></ul>
-      <button id="server-list-more" class="purple-button" onclick="refreshServerListTool(true)" style="display:none;">Load more</button>
-    </div>
-  </div>
-
-  <div id="tools-linked-tab" class="sub-tab-panel">
-    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
-      <h2>Linked Macros</h2>
-      <p>
-        Macros on the same home network share finds. One that is Vic Hopping or Mondo hopping hands the server to another that is free, then keeps hopping.
-        One computer hosts and the others join it with the same key. Changes apply the next time you press Start.
-      </p>
-      <div class="seperator"></div>
-
-      <label class="server-hop-option">
-        <input type="checkbox" id="link-enabled" onchange="saveLinkSetting('enabled', this.checked)" />
-        <span>Link this macro<small>Applies from the next Start. Nothing listens or is sent while the macro is stopped.</small></span>
-      </label>
-      <div id="link-options" style="display:none;">
-        <label class="link-field">
-          <span>This macro</span>
-          <select id="link-role" class="textbox" onchange="saveLinkSetting('role', this.value)">
-            <option value="join">Joins a host</option>
-            <option value="host">Hosts the link</option>
-          </select>
-        </label>
-        <p id="link-host-address" class="link-note"></p>
-        <label class="link-field" id="link-address-field">
-          <span>Host address</span>
-          <input type="text" id="link-address" class="textbox" maxlength="253" placeholder="192.168.1.20" autocomplete="off" spellcheck="false" onchange="saveLinkSetting('address', this.value)" />
-        </label>
-        <label class="link-field">
-          <span>Port</span>
-          <input type="number" id="link-port" class="textbox" min="1024" max="65535" onchange="saveLinkSetting('port', Number(this.value))" />
-        </label>
-        <div class="link-field">
-          <label for="link-key">Shared key</label>
-          <input type="password" id="link-key" class="textbox" maxlength="128" autocomplete="off" spellcheck="false" onchange="saveLinkSetting('key', this.value)" />
-          <button type="button" id="link-key-show" class="purple-button" onclick="toggleLinkKey()">Show</button>
-          <button type="button" id="link-key-new" class="purple-button" onclick="newLinkKeyTool()">New key</button>
-        </div>
-        <label class="link-field">
-          <span>Name</span>
-          <input type="text" id="link-name" class="textbox" maxlength="24" autocomplete="off" onchange="saveLinkSetting('name', this.value)" />
-        </label>
-
-        <label class="server-hop-option">
-          <input type="checkbox" id="link-hand-off" onchange="saveLinkSetting('hand_off', this.checked)" />
-          <span>Hand off my finds<small>In Vic Hop Mode, or while Mondo hopping. If no linked macro is free, this one fights or loots as usual.</small></span>
-        </label>
-        <label class="server-hop-option">
-          <input type="checkbox" id="link-take-vicious" onchange="saveLinkSetting('take_vicious', this.checked)" />
-          <span>Fight Vicious Bees for others<small>Stops the current task, joins their server and fights. It then returns to your private server, if you set one.</small></span>
-        </label>
-        <label class="server-hop-option">
-          <input type="checkbox" id="link-take-mondo" onchange="saveLinkSetting('take_mondo', this.checked)" />
-          <span>Loot Mondo Chicks for others<small>Uses your Mondo Buff settings in their server, then returns the same way.</small></span>
-        </label>
-        <p class="link-note">
-          Hosting may bring up a firewall prompt: on Windows, allow Python on private networks; on macOS, allow incoming connections.
-          On macOS 15 or later, also allow Local Network access for Terminal if asked.
+    <div class="split-settings">
+      <div class="poppins-medium standard-container">
+        <p>
+          Moves Roblox to a public Bee Swarm server, out of the one you are in. Find a Night Server keeps joining servers until one is night, and ignores the hop options below. It doesn't claim a hive.
+          Roblox must be signed in, and the macro must be stopped. A server can fill up before you get there, and the next one is tried.
         </p>
+        <div id="server-hop-warning" class="bond-calc-warning" role="status" style="display:none;">
+          The macro is running. Stop it before hopping, or the hop would pull it out of its server.
+        </div>
+        <div class="server-hop-actions">
+          <button type="button" id="server-hop-emptiest" class="purple-button" onclick="startServerHopTool('emptiest')">Hop to Emptiest</button>
+          <button type="button" id="server-hop-fullest" class="purple-button" onclick="startServerHopTool('fullest')">Hop to Fullest</button>
+          <button type="button" id="server-hop-night" class="purple-button" onclick="startNightHopTool()">Find a Night Server</button>
+        </div>
+        <form onsubmit="return false">
+          <div>
+            <label for="server_hop_keep_hopping">Keep Hopping</label>
+            <p>Waits 15 seconds in each server, then moves on until you press Stop or reach the limit. Pause holds it</p>
+          </div>
+          <label class="checkbox-container switch">
+            <input type="checkbox" role="switch" id="server_hop_keep_hopping" aria-label="Keep Hopping" onchange="saveServerHopOption(this)">
+            <span class="checkmark"></span>
+          </label>
+        </form>
+        <div id="server-hop-keep-options" class="sub-settings" data-when='{"server_hop_keep_hopping":true}'>
+        <form onsubmit="return false">
+          <div>
+            <label for="server_hop_limit">Hop Limit</label>
+            <p>The most servers to join in one run, up to 100</p>
+          </div>
+          <input type="number" id="server_hop_limit" class="textbox" min="1" max="100" onchange="saveServerHopOption(this)">
+        </form>
+        <form onsubmit="return false">
+          <div>
+            <label for="server_hop_stop_at_night">Stop at Night</label>
+            <p>Checks the sky on arrival and stays in the first night server, without the 15 second wait</p>
+          </div>
+          <label class="checkbox-container switch">
+            <input type="checkbox" role="switch" id="server_hop_stop_at_night" aria-label="Stop at Night" onchange="saveServerHopOption(this)">
+            <span class="checkmark"></span>
+          </label>
+        </form>
+        </div>
+      </div>
+      <div class="poppins-medium standard-container">
+        <h2>Public Servers</h2>
+        <div class="server-list-toolbar">
+          <select id="server-list-order" class="textbox tool-select" aria-label="Sort servers" onchange="refreshServerListTool()">
+            <option value="emptiest">Emptiest first</option>
+            <option value="fullest">Fullest with room first</option>
+          </select>
+          <button type="button" id="server-list-refresh" class="bar-button" onclick="refreshServerListTool()">Refresh</button>
+          <p id="server-list-status" role="status"></p>
+        </div>
+        <ul id="server-list" class="server-list"></ul>
+        <button type="button" id="server-list-more" class="bar-button" onclick="refreshServerListTool(true)" style="display:none;">Load More</button>
       </div>
     </div>
-
-    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
-      <h2>Macros</h2>
-      <p id="link-status" class="server-hop-message" role="status"></p>
-      <ul id="link-peers" class="server-list"></ul>
-    </div>
-  </div>
-
-  <div id="tools-auto-gifted-basic-bee-tab" class="sub-tab-panel">
-    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
-      <h2>Auto Gifted Basic Bee Tool (BETA)<button type="button" class="docs-link" data-docs="tools/auto-gifted-basic-bee" aria-label="Open the guide" title="Open the guide"></button></h2>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.25rem;">
-        This tool is in early beta and may be buggy. It is recommended to watch the tool run to make sure it doesn't do anything unexpected. If you encounter any issues, please report them on the discord server.
-      </p>
-        <br>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">
-        When you press start, the tool focuses Roblox, waits a short countdown (set below, default of 3 seconds), captures your current mouse position as the bee slot,
-        then alternates Basic Egg, Royal Jelly, Basic Egg, and repeats until it finds a Gifted Basic Bee or a paused result.
-      </p>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">
-        Start this tool with its configured hotkey:
-        <span id="auto-gifted-basic-bee-start-hotkey" style="font-weight:600;">Not set</span>.
-        To stop this tool, use the macro stop hotkey:
-        <span id="auto-gifted-basic-bee-stop-hotkey" style="font-weight:600;">F3</span>.
-        You can change this in Config.
-      </p>
-      <div class="bond-calc-warning" style="margin:1rem 0;">
-        Turn Auto-Jelly off in Bee Swarm before you start. If it's on, one roll can use up many of your Royal Jellies.
+    <div class="tool-bar">
+      <div class="tool-status">
+        <span id="server-hop-message" role="status">Ready</span>
       </div>
-      <div class="seperator"></div>
-
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; align-items:end;">
-        <div>
-          <label for="auto-gifted-basic-bee-delay">Capture Delay (seconds)</label>
-          <input
-            id="auto-gifted-basic-bee-delay"
-            class="textbox"
-            type="number"
-            min="1"
-            max="10"
-            step="1"
-            value="3"
-            style="margin-top:0.5rem; width:8rem;"
-          />
-        </div>
-        <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
-          <button id="auto-gifted-basic-bee-start" class="purple-button" onclick="startAutoGiftedBasicBeeTool()">
-            Start
-          </button>
-          <button id="auto-gifted-basic-bee-stop" class="purple-button" onclick="stopAutoGiftedBasicBeeTool()" style="display:none;">
-            Stop
-          </button>
-        </div>
-      </div>
-
-      <div style="margin-top:1rem;">
-        <label style="display:block; margin-bottom:0.5rem;">Pause On Result</label>
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:0.6rem 1rem;">
-          <label style="display:flex; align-items:center; gap:0.5rem;">
-            <input id="auto-gifted-basic-bee-pause-gifted-other" type="checkbox" checked />
-            Gifted Non-Basic
-          </label>
-          <label style="display:flex; align-items:center; gap:0.5rem;">
-            <input id="auto-gifted-basic-bee-pause-legendary" type="checkbox" />
-            Legendary
-          </label>
-          <label style="display:flex; align-items:center; gap:0.5rem;">
-            <input id="auto-gifted-basic-bee-pause-mythic" type="checkbox" checked />
-            Mythic
-          </label>
-        </div>
-      </div>
-
-      <div style="margin-top:1rem; padding:1rem; border-radius:10px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.07);">
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:0.75rem;">
-          <div>
-            <label>Status</label>
-            <div id="auto-gifted-basic-bee-state" style="margin-top:0.3rem; font-weight:600;">Idle</div>
-          </div>
-          <div>
-            <label>Bee Slot</label>
-            <div id="auto-gifted-basic-bee-slot" style="margin-top:0.3rem;">Not captured</div>
-          </div>
-          <div>
-            <label>Basic Eggs</label>
-            <div id="auto-gifted-basic-bee-eggs" style="margin-top:0.3rem;">0</div>
-          </div>
-          <div>
-            <label>Royal Jellies</label>
-            <div id="auto-gifted-basic-bee-rj" style="margin-top:0.3rem;">0</div>
-          </div>
-          <div>
-            <label>Total Rolls</label>
-            <div id="auto-gifted-basic-bee-rolls" style="margin-top:0.3rem;">0</div>
-          </div>
-        </div>
-        <div style="margin-top:1rem;">
-          <label>Message</label>
-          <div id="auto-gifted-basic-bee-message" style="margin-top:0.3rem; opacity:0.9;">Ready</div>
-        </div>
-        <div style="margin-top:1rem;">
-          <label>Last OCR Read</label>
-          <div id="auto-gifted-basic-bee-last-text" style="margin-top:0.3rem; opacity:0.75; word-break:break-word;">None</div>
-        </div>
-      </div>
-
-      <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem;">
-        Requirements: stop the main macro first, and make sure Roblox is visible before starting.
-      </p>
-
-      <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem; font-style: bold; color: #ff6f91;">
-        Please note: this is beta, it may mess up, it is not garunteed to work, please watch it run and report any issues you see on the discord. The tool relies on OCR to read the result of each roll, so it may misread sometimes, especially if your game resolution is low or if you have a lot of screen clutter. If it misreads a result, it may do extra rolls or stop when it shouldn't, so it's important to keep an eye on it while it's running.
-      </p>
+      <button type="button" id="server-hop-stop" class="purple-button" onclick="stopServerHopTool()" style="display:none;"><span>Stop</span></button>
     </div>
   </div>
 
-  <div id="tools-ssa-roller-tab" class="sub-tab-panel">
-    <div class="poppins-medium standard-container" style="display: block; justify-items: unset; padding-top: 1rem;">
-      <h2>SSA Roller (BETA)<button type="button" class="docs-link" data-docs="tools/ssa-roller" aria-label="Open the guide" title="Open the guide"></button></h2>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.25rem;">
-        Rolls the Supreme Star Amulet generator until a roll has your main passive and stats, then stops with the result left open so you can choose Keep or Replace in-game.
-      </p>
-      <p style="font-size:0.95rem; opacity:0.8; margin-top:0.5rem;">
-        Stand at the generator with its E prompt visible, or leave an SSA result open, then press Start.
-        To stop, use the macro stop hotkey:
-        <span id="ssa-roller-stop-hotkey" style="font-weight:600;">F3</span>.
-      </p>
-      <div class="seperator"></div>
-
-      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.5rem;">
-        <div>
-          <label for="ssa-main-passive">Main Passive</label>
-          <select id="ssa-main-passive" class="textbox bond-calc-select" style="margin-top:0.5rem;"></select>
-          <label style="display:flex; align-items:center; gap:0.5rem; margin-top:1rem;">
-            <input id="ssa-double-passive" type="checkbox" />
-            Double Passive (500b per roll)
+  <div id="tools-linked-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Linked Macros</h2>
+    </div>
+    <div class="split-settings">
+      <div class="poppins-medium standard-container">
+        <p>
+          Macros on the same home network share Mondo finds. A macro that is Mondo hopping hands the server to another that is free, then keeps hopping.
+          One computer hosts and the others join it with the same key. Changes apply the next time you press Start.
+        </p>
+        <form onsubmit="return false">
+          <div>
+            <label for="link-enabled">Link This Macro</label>
+            <p>Nothing listens or is sent while the macro is stopped</p>
+          </div>
+          <label class="checkbox-container switch">
+            <input type="checkbox" role="switch" id="link-enabled" aria-label="Link This Macro" onchange="saveLinkSetting('enabled', this.checked)">
+            <span class="checkmark"></span>
           </label>
-          <div id="ssa-side-passives" style="margin-top:0.75rem; display:grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap:0.5rem;"></div>
-        </div>
-        <div>
-          <label>Stats (up to 5, Min % blank = any value)</label>
-          <div id="ssa-stat-rows" style="margin-top:0.5rem; display:grid; gap:0.5rem;"></div>
+        </form>
+        <div id="link-options" class="sub-settings" data-when='{"link-enabled":true}' hidden>
+          <div id="link-role-row"></div>
+          <p id="link-host-address" class="link-note"></p>
+          <form onsubmit="return false" id="link-address-field">
+            <div>
+              <label for="link-address">Host Address</label>
+              <p>The address shown on the computer that hosts</p>
+            </div>
+            <input type="text" id="link-address" class="textbox" maxlength="253" placeholder="192.168.1.20" autocomplete="off" spellcheck="false" onchange="saveLinkSetting('address', this.value)">
+          </form>
+          <form onsubmit="return false">
+            <div>
+              <label for="link-port">Port</label>
+              <p>The same on every computer</p>
+            </div>
+            <input type="number" id="link-port" class="textbox" min="1024" max="65535" onchange="saveLinkSetting('port', Number(this.value))">
+          </form>
+          <form onsubmit="return false">
+            <div>
+              <label for="link-key">Shared Key</label>
+              <p>The same on every computer, at least 8 characters</p>
+            </div>
+            <div class="link-key-row">
+              <input type="password" id="link-key" class="textbox" maxlength="128" autocomplete="off" spellcheck="false" onchange="saveLinkSetting('key', this.value)">
+              <button type="button" id="link-key-show" class="bar-button" onclick="toggleLinkKey()">Show</button>
+              <button type="button" id="link-key-new" class="bar-button" onclick="newLinkKeyTool()">New Key</button>
+            </div>
+          </form>
+          <form onsubmit="return false">
+            <div>
+              <label for="link-name">Name</label>
+              <p>How the other macros see this one</p>
+            </div>
+            <input type="text" id="link-name" class="textbox" maxlength="24" autocomplete="off" onchange="saveLinkSetting('name', this.value)">
+          </form>
+          <form onsubmit="return false">
+            <div>
+              <label for="link-hand-off">Hand Off My Finds</label>
+              <p>While Mondo hopping. If no linked macro is free, this one loots as usual</p>
+            </div>
+            <label class="checkbox-container switch">
+              <input type="checkbox" role="switch" id="link-hand-off" aria-label="Hand Off My Finds" onchange="saveLinkSetting('hand_off', this.checked)">
+              <span class="checkmark"></span>
+            </label>
+          </form>
+          <form onsubmit="return false">
+            <div>
+              <label for="link-take-mondo">Loot Mondo Chicks for Others</label>
+              <p>Stops the current task, joins their server and uses your Mondo Buff settings. It then returns to your private server, if you set one</p>
+            </div>
+            <label class="checkbox-container switch">
+              <input type="checkbox" role="switch" id="link-take-mondo" aria-label="Loot Mondo Chicks for Others" onchange="saveLinkSetting('take_mondo', this.checked)">
+              <span class="checkmark"></span>
+            </label>
+          </form>
+          <p class="link-note">
+            Hosting may bring up a firewall prompt: on Windows, allow Python on private networks; on macOS, allow incoming connections.
+            On macOS 15 or later, also allow Local Network access for Terminal if asked.
+          </p>
         </div>
       </div>
+      <div class="poppins-medium standard-container">
+        <h2>Macros</h2>
+        <p id="link-status" role="status"></p>
+        <ul id="link-peers" class="server-list"></ul>
+      </div>
+    </div>
+    <script>
+      document.getElementById("link-role-row").outerHTML = settingRowHTML(settingDropdown("link-role", "This Macro", "One computer hosts and the others join it", [
+        { value: "join", label: "Joins a Host" },
+        { value: "host", label: "Hosts the Link" },
+      ], "saveLinkRole()"));
+    </script>
+  </div>
 
-      <div style="margin-top:1.5rem; display:flex; gap:1.5rem; flex-wrap:wrap; align-items:end;">
-        <div>
-          <label for="ssa-honey-limit">Honey Limit (trillions, 0 = no limit)</label>
-          <input id="ssa-honey-limit" class="textbox" type="number" min="0" step="1" value="5" style="margin-top:0.5rem; width:8rem;" />
+  <div id="tools-bond-calculator-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Bonds</h2>
+    </div>
+    <div class="split-settings untitled">
+      <div class="poppins-medium standard-container">
+        <h2>Bond/Treat Calculator</h2>
+        <p>Treats and honey needed to go from one bond level to another. You can find your Bond from Treats % in your character stats in the game.</p>
+        <div class="bond-calc-grid">
+          <div class="bond-calc-input-group">
+            <label for="bond-calc-start-level">Initial Level</label>
+            <select id="bond-calc-start-level" class="textbox tool-select"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option><option value="11">11</option><option value="12">12</option><option value="13">13</option><option value="14">14</option><option value="15">15</option><option value="16">16</option><option value="17">17</option><option value="18">18</option><option value="19">19</option><option value="20">20</option><option value="21">21</option><option value="22">22</option><option value="23">23</option><option value="24">24</option></select>
+          </div>
+          <div class="bond-calc-input-group">
+            <label for="bond-calc-end-level">Final Level</label>
+            <select id="bond-calc-end-level" class="textbox tool-select"><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option><option value="11">11</option><option value="12">12</option><option value="13">13</option><option value="14">14</option><option value="15">15</option><option value="16">16</option><option value="17">17</option><option value="18">18</option><option value="19">19</option><option value="20">20</option><option value="21">21</option><option value="22">22</option><option value="23">23</option><option value="24">24</option><option value="25" selected>25</option></select>
+          </div>
+          <div class="bond-calc-input-group">
+            <label for="bond-calc-bonus">Bond from Treats (%)</label>
+            <input id="bond-calc-bonus" class="textbox" type="number" min="0" max="300" step="0.1" value="20">
+          </div>
+          <div class="bond-calc-input-group">
+            <label for="bond-calc-bee-count"># of Bees</label>
+            <input id="bond-calc-bee-count" class="textbox" type="number" min="1" max="50" step="1" value="50">
+          </div>
         </div>
-        <label style="display:flex; align-items:center; gap:0.5rem;">
-          <input id="ssa-wait-for-command" type="checkbox" checked />
-          Wait for Discord command: shows what it sees, then waits for /ssa go before clicking anything
-        </label>
-        <label style="display:flex; align-items:center; gap:0.5rem;">
-          <input id="ssa-manual-review" type="checkbox" />
-          Manual review: send each match to Discord to approve (stop) or deny (keep rolling)
-        </label>
-        <label style="display:flex; align-items:center; gap:0.5rem;">
-          <input id="ssa-safety" type="checkbox" />
-          Safety: stop if a full roll can't be read in time
-        </label>
-        <div style="display:flex; gap:0.75rem; flex-wrap:wrap;">
-          <button id="ssa-roller-start" class="purple-button" onclick="startSsaRollerTool()">Start</button>
-          <button id="ssa-roller-stop" class="purple-button" onclick="stopSsaRollerTool()" style="display:none;">Stop</button>
+        <div id="bond-calc-warning" class="bond-calc-warning" style="display:none;"></div>
+        <div class="bond-calc-summary">
+          <div class="bond-calc-summary-item">
+            <span>Total Bond</span>
+            <strong id="bond-calc-total-bond">0</strong>
+          </div>
+          <div class="bond-calc-summary-item">
+            <span id="bond-calc-total-treats-label">Treats Needed (1 Bee)</span>
+            <strong id="bond-calc-total-treats">0</strong>
+          </div>
+          <div class="bond-calc-summary-item">
+            <span>Cost (1 Bee)</span>
+            <strong id="bond-calc-total-cost-one">0</strong>
+          </div>
+          <div class="bond-calc-summary-item">
+            <span id="bond-calc-total-cost-bees-label">Cost (50 Bees)</span>
+            <strong id="bond-calc-total-cost-bees">0</strong>
+          </div>
+        </div>
+        <div class="bond-calc-table-wrap">
+          <table class="bond-calc-table">
+            <thead>
+              <tr>
+                <th>Level</th>
+                <th>Bond Required</th>
+                <th>Treats Needed</th>
+                <th>Cost per Bee</th>
+                <th id="bond-calc-breakdown-cost-bees-label">Cost for 50 Bees</th>
+              </tr>
+            </thead>
+            <tbody id="bond-calc-breakdown"></tbody>
+          </table>
         </div>
       </div>
+    </div>
+  </div>
 
-      <div style="margin-top:1rem; padding:1rem; border-radius:10px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.07);">
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:0.75rem;">
-          <div>
-            <label>Status</label>
-            <div id="ssa-roller-state" style="margin-top:0.3rem; font-weight:600;">Idle</div>
+  <div id="tools-ticket-calculator-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Ticket Prices</h2>
+    </div>
+    <div class="split-settings untitled">
+      <div class="poppins-medium standard-container">
+        <h2>Ticket Price Calculator</h2>
+        <p>The honey cost of buying tickets from the ticket shop. Enter the current price of your next ticket.</p>
+        <div class="bond-calc-grid ticket-calc-grid">
+          <div class="bond-calc-input-group">
+            <label for="ticket-calc-next-price">Price of Next Ticket</label>
+            <div class="ticket-calc-price-row">
+              <input id="ticket-calc-next-price" class="textbox" type="number" min="0" step="0.01" value="100">
+              <select id="ticket-calc-next-price-unit" class="textbox tool-select" aria-label="Unit">
+                <option value="1000">K</option>
+                <option value="1000000" selected>M</option>
+                <option value="1000000000">B</option>
+                <option value="1000000000000">T</option>
+                <option value="1000000000000000">Qd</option>
+                <option value="1000000000000000000">Qn</option>
+              </select>
+            </div>
           </div>
-          <div>
-            <label>Rolls</label>
-            <div id="ssa-roller-rolls" style="margin-top:0.3rem;">0</div>
+          <div class="bond-calc-input-group">
+            <label for="ticket-calc-custom-amount">Custom Amount</label>
+            <input id="ticket-calc-custom-amount" class="textbox" type="number" min="1" max="100000" step="1" value="1">
           </div>
-          <div>
-            <label>Honey Spent</label>
-            <div id="ssa-roller-honey" style="margin-top:0.3rem;">0b</div>
+          <div class="bond-calc-input-group">
+            <label for="ticket-calc-budget">Budget</label>
+            <div class="ticket-calc-price-row">
+              <input id="ticket-calc-budget" class="textbox" type="number" min="0" step="0.01" value="0">
+              <select id="ticket-calc-budget-unit" class="textbox tool-select" aria-label="Unit">
+                <option value="1000">K</option>
+                <option value="1000000" selected>M</option>
+                <option value="1000000000">B</option>
+                <option value="1000000000000">T</option>
+                <option value="1000000000000000">Qd</option>
+                <option value="1000000000000000000">Qn</option>
+              </select>
+            </div>
           </div>
         </div>
-        <div style="margin-top:1rem;">
-          <label>Message</label>
-          <div id="ssa-roller-message" style="margin-top:0.3rem; opacity:0.9;">Ready</div>
+        <div id="ticket-calc-warning" class="bond-calc-warning" style="display:none;"></div>
+        <div class="bond-calc-summary">
+          <div class="bond-calc-summary-item">
+            <span>Most You Can Buy</span>
+            <strong id="ticket-calc-max">0</strong>
+          </div>
+          <div class="bond-calc-summary-item">
+            <span>Cost</span>
+            <strong id="ticket-calc-max-cost">0</strong>
+          </div>
         </div>
-        <div style="margin-top:1rem;">
-          <label>Last OCR Read</label>
-          <div id="ssa-roller-last-text" style="margin-top:0.3rem; opacity:0.75; word-break:break-word;">None</div>
+        <div class="bond-calc-table-wrap">
+          <table class="bond-calc-table ticket-calc-table">
+            <thead>
+              <tr>
+                <th>Tickets</th>
+                <th>Cost</th>
+              </tr>
+            </thead>
+            <tbody id="ticket-calc-presets-breakdown"></tbody>
+          </table>
         </div>
       </div>
-
-      <p style="font-size:0.9rem; opacity:0.75; margin-top:1rem;">
-        Requirements: stop the main macro first and keep Roblox visible. The honey limit counts what this tool spends, not your honey in-game. The tool reads each roll with OCR, so watch the first few rolls.
-      </p>
     </div>
   </div>
 </div>

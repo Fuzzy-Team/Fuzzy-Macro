@@ -1,5 +1,6 @@
 import ast
 import copy
+import filecmp
 import os
 import shutil
 import json
@@ -16,6 +17,7 @@ from .macro_profile import (
     readFile,
     replaceFile,
     setting_problem,
+    switch_entry_field,
     _parse_setting,
 )
 
@@ -40,6 +42,10 @@ from .settings_defaults import (
     DEFAULT_TIMINGS,
     FIELD_PATTERN_PRESETS_KEY,
 )
+
+# The same patterns as update.py's PATTERN_OVERWRITE_EXCEPTIONS. Importing that file here would load requests
+# before the app can say what is wrong with a damaged package.
+BUILT_IN_AI_PATTERNS = {"blooms_ai.py", "fuzzy_ai_gather.py", "red_ai_gather.py"}
 
 profileName = DEFAULT_CURRENT_PROFILE
 _macro_profile_store = None
@@ -267,7 +273,6 @@ def ensureUserFile(filename):
         "planter_schedule.json": lambda: _writeJsonFile(path, {}),
         "nectar_reading.json": lambda: _writeJsonFile(path, {}),
         "alt_buff_states.txt": lambda: _writeLiteralFile(path, {}),
-        "beesmas_off.txt": lambda: _writeTextFile(path, ""),
         "hourly_report_history.txt": lambda: _writeLiteralFile(path, copy.deepcopy(DEFAULT_HOURLY_REPORT_HISTORY)),
         "last_roblox_player.txt": lambda: _writeTextFile(path, ""),
         "fuzzy_ai_token_rankings.json": lambda: _writeJsonFile(path, copy.deepcopy(DEFAULT_FUZZY_AI_TOKEN_RANKINGS)),
@@ -279,7 +284,11 @@ def ensureUserFile(filename):
     return path
 
 def ensureDefaultPatterns():
-    """Copy shipped patterns missing from settings/patterns. Existing user files are never replaced."""
+    """Copy shipped patterns missing from settings/patterns.
+
+    The built-in AI patterns must match the modules they import, so an older copy of one is replaced,
+    as the updater does. Every other existing file is left alone.
+    """
     defaults_dir = os.path.join(getSettingsDir(), "defaults", "patterns")
     patterns_dir = getPatternsDir()
     if not os.path.isdir(defaults_dir):
@@ -288,9 +297,17 @@ def ensureDefaultPatterns():
     for filename in os.listdir(defaults_dir):
         if os.path.splitext(filename)[1].lower() not in (".py", ".ahk"):
             continue
+        source = os.path.join(defaults_dir, filename)
         target = os.path.join(patterns_dir, filename)
         if not os.path.exists(target):
-            shutil.copy2(os.path.join(defaults_dir, filename), target)
+            shutil.copy2(source, target)
+        elif filename in BUILT_IN_AI_PATTERNS and os.path.getmtime(source) > os.path.getmtime(target):
+            try:
+                if not filecmp.cmp(source, target, shallow=False):
+                    shutil.copy2(source, target + ".new") # a copy cut short must not replace the working one
+                    os.replace(target + ".new", target)
+            except OSError as e:
+                terminal.warn(f"Could not update the built-in pattern {filename}: {e}")
 
 def migrateProfilesToGeneralSettings():
     """Give each profile its own generalsettings.txt, copied from the old global one.
@@ -974,8 +991,11 @@ def saveBasicGatherSlot(
         allow_extend=allow_extend,
     )
 
-def setGatherEntryField(index, field, current=None, allow_extend=False):
-    """Point a gather-list entry at another field. It starts from that field's settings.
+MIN_GATHER_ENTRIES = 3  # as in gather.js
+
+def setGatherEntryField(index, field, current=None, allow_extend=False, restore=True):
+    """Point a gather-list entry at another field. It gets back the settings it last had there, or
+    starts from that field's settings if it had none or restore is off.
     Refused if current is given and the entry is no longer in that field."""
     if not isinstance(index, int) or isinstance(index, bool) or index < 0:
         raise MacroProfileValidationError("fields", "invalid gather slot index")
@@ -1003,9 +1023,12 @@ def setGatherEntryField(index, field, current=None, allow_extend=False):
             enabled.extend([False] * (size - len(enabled)))
             result["fields_enabled"] = enabled[:size]
         entries.extend({} for _ in range(size - len(entries)))
+        remembered = list(settings.get("fields_remembered") or [])
+        entries[index] = switch_entry_field(remembered, index, fields[index], entries[index], field,
+                                            profile["fields"], restore)
         fields[index] = field
-        entries[index] = profile["fields"][field]
         result["fields"] = fields
+        result["fields_remembered"] = remembered
         result["fields_settings"] = entries[:size]
         return result
 
@@ -1029,6 +1052,79 @@ def ensureGatherEntry(index):
     loadCurrentProfile()
     _getMacroProfileStore().apply_changes(profileName, "profile", changes)
 
+def addGatherEntry():
+    """Add a gather-list entry in pine tree, turned off. Returns how many entries there are."""
+    loadCurrentProfile()
+    pine_tree = _getMacroProfileStore().load(profileName)["fields"]["pine tree"]
+    count = 0
+
+    def changes(settings):
+        nonlocal count
+        fields = list(settings.get("fields") or [])
+        count = len(fields) + 1
+
+        def padded(setting, filler, new):
+            values = list(settings.get(setting) or [])[:len(fields)]
+            return values + [copy.deepcopy(filler) for _ in range(len(fields) - len(values))] + [new]
+
+        return {
+            "fields": fields + ["pine tree"],
+            "fields_enabled": padded("fields_enabled", False, False),
+            "fields_settings": padded("fields_settings", {}, pine_tree),
+            "fields_remembered": padded("fields_remembered", {}, {}),
+        }
+
+    _getMacroProfileStore().apply_changes(profileName, "profile", changes)
+    return count
+
+def _rearrangeGatherEntries(index, current, to=None, profile=None):
+    """Move a gather-list entry to another place, or remove it if to is None. Everything saved by position
+    goes with it, including its own place in the task order. Returns how many entries there are."""
+    loadCurrentProfile()
+    name = profileName
+    if profile and profile != name:
+        raise MacroProfileError(f"The profile is now {name}, not {profile}")
+    count = 0
+
+    def changes(settings):
+        nonlocal count
+        fields = settings.get("fields") or []
+        if not isinstance(index, int) or not 0 <= index < len(fields) or fields[index] != current:
+            raise MacroProfileError(f"The field to {'remove' if to is None else 'move'} is no longer {current}")
+        places = list(range(len(fields)))
+        places.remove(index)
+        if to is None:
+            if len(fields) <= MIN_GATHER_ENTRIES:
+                raise MacroProfileError(f"The gather list needs at least {MIN_GATHER_ENTRIES} fields")
+        elif isinstance(to, int) and 0 <= to < len(fields):
+            places.insert(to, index)
+        else:
+            raise MacroProfileError("That place is not in the gather list")
+        count = len(places)
+        result = {}
+        for setting, filler in (("fields", None), ("fields_enabled", False), ("fields_settings", {}), ("fields_remembered", {})):
+            values = settings.get(setting) or []
+            result[setting] = [values[i] if i < len(values) else copy.deepcopy(filler) for i in places]
+        order = settings.get("task_priority_order") or []
+        slots = {f"slot:{old}": f"slot:{new}" for new, old in enumerate(places)}
+        if any(task.startswith("slot:") for task in order):
+            result["task_priority_order"] = [slots.get(task, task) for task in order
+                                             if not task.startswith("slot:") or task in slots]
+        return result
+
+    _getMacroProfileStore().apply_changes(name, "profile", changes)
+    return count
+
+def removeGatherEntry(index, current, profile=None):
+    """Remove a gather-list entry. Refused if it is no longer in the current field, too few would be left,
+    or profile is given and another one is in use."""
+    return _rearrangeGatherEntries(index, current, profile=profile)
+
+def moveGatherEntry(index, current, to, profile=None):
+    """Move a gather-list entry to another place. Refused if it is no longer in the current field,
+    or profile is given and another one is in use."""
+    return _rearrangeGatherEntries(index, current, to, profile)
+
 def updateGatherEntries(field, changes):
     """Apply the same setting changes to every gather-list entry in a field, as well as its field settings."""
     loadCurrentProfile()
@@ -1039,7 +1135,9 @@ def updateGatherEntries(field, changes):
         for index, name in enumerate(settings["fields"]):
             if name == field and index < len(entries) and entries[index]:
                 entries[index] = {**entries[index], **changes}
-        return {"fields_settings": entries}
+        remembered = [{**kept, field: {**kept[field], **changes}} if kept.get(field) else kept
+                      for kept in settings.get("fields_remembered") or []]
+        return {"fields_settings": entries, "fields_remembered": remembered}
 
     _getMacroProfileStore().apply_changes(profileName, "profile", entryChanges)
     saveField(field, {**profile["fields"][field], **changes})
@@ -1119,7 +1217,10 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
             }
 
         supplied = settings
-        settings = normalizeFieldSettings(field_name, supplied)
+        # Patterns exported before 1.5.1 have no sprinkler spread, so the field keeps its own.
+        existing = loadFields().get(field_name, {}) if entry_index is None else loadGatherEntry(entry_index)
+        kept = {key: existing[key] for key in ("spread_sprinklers", "sprinkler_spacing") if key in existing}
+        settings = normalizeFieldSettings(field_name, {**kept, **supplied})
 
         # Check for missing patterns and replace with defaults
         missing_patterns = []
@@ -1479,6 +1580,8 @@ def _importedSettingProblem(key, value):
         if isSensitiveSetting(key, value):
             return None, True
         parsed = _parse_setting(str(value).strip(), default)[0]
+        if key == "quest_beesmas_off_tasks" and not isinstance(parsed, list):
+            return "expected a list of tasks", False
         if str(parsed) == str(value):
             return None, False
         value = parsed

@@ -1,7 +1,6 @@
 import cv2
 import numpy as np
 import re
-import requests
 import threading
 from pathlib import Path
 from functools import lru_cache
@@ -65,8 +64,9 @@ def vicious_ground_is_night(bgr):
 
 
 from modules.controls.sleep import pause_aware_time as time
-from modules.logging import terminal
+from modules.macro import game_data
 from modules.macro.game_data import BEESMAS_COLLECTS, startLocationDimensions
+from modules.misc.tones import playTone
 from modules.submacros.tadAltSync import BOOST_OVER_SECONDS, REVERT_ENDING, broadcast_to_field_alts
 from modules.screen.imageSearch import captureRegionBGR, colorObjectPresent, locateImageInScreen
 from modules.screen.screenshot import mssScreenshotNP
@@ -76,6 +76,7 @@ from modules.screen.screenshot import mssScreenshotNP
 # The buff must stay unseen for 16 seconds (one background tick per second) before it can ping again.
 BUFF_BAND_HEIGHT = 100
 GUMMYBALL_HOLD_SECONDS = 16
+BUFF_SOUND_REPEAT_SECONDS = 10
 GUMMYBALL_THRESHOLD = 0.8
 
 # Field boost icons on the buff bar, checked in this order (first match wins).
@@ -97,62 +98,17 @@ TAP_GATHER_WINDOW = 15 * 60
 PINE_TAP_INTERVAL = 14.98 * 60
 
 
-def readBeesmasFile():
-    """"true" or "false" from the file on GitHub. Raises when it can't be read."""
-    response = requests.get(BEESMAS_URL, timeout=5,
-                            headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
-    response.raise_for_status()
-    answer = response.text.strip().lower()
-    if answer not in ("true", "false"):
-        raise ValueError("the answer was not true or false")
-    return answer
-
-
-# a one-word file on main ("true" or "false") that says whether Beesmas is running. It is read from
-# GitHub when the macro starts and again while Beesmas is off, so turning Beesmas on or off needs no macro update.
-BEESMAS_URL = "https://raw.githubusercontent.com/Fuzzy-Team/Fuzzy-Macro/refs/heads/main/beesmas.txt"
-BEESMAS_RECHECK = 30 * 60  # seconds between checks while it is off, so a running macro notices it starting
-BEESMAS_RETRY = 60  # seconds before trying again after a check that got no answer
-
-
 class EventDetectionMixin:
-    def checkBeesmas(self):
-        """Set self.beesmas: the "Force Beesmas" setting, else the file on GitHub. Beesmas is
-        off until the file can be read."""
-        self.beesmasCheckedAt = time.time()
-        self.beesmas = bool(self.setdat.get("beesmas_override", False))
-        if self.beesmas:
-            return
-        try:
-            answer = readBeesmasFile()
-            self.beesmas = answer == "true"
-            self.beesmasKnownOff = answer == "false"
-            self.beesmasCheckFailed = False
-        except Exception as error:
-            self.beesmasCheckFailed = not self.beesmasKnownOff
-            terminal.warn(f"Could not check whether Beesmas is on ({error}); assuming it is off")
-        # a failed recheck keeps the last answer. /cooldowns runs in another process, so it reads this from a file
-        settingsManager.saveUserText("beesmas_off.txt", "off" if self.beesmasKnownOff else "")
-
     def beesmasOn(self):
-        """Whether Beesmas is on. After a failed check this tries again in the background and
-        answers from what is known now, so it never waits for the network."""
-        if self.setdat.get("beesmas_override"):
-            return True
-        if self.beesmasCheckFailed and time.time() - self.beesmasCheckedAt >= BEESMAS_RETRY:
-            self.beesmasCheckedAt = time.time()
-            threading.Thread(target=self.checkBeesmas, daemon=True).start()
-        return self.beesmas
+        """Whether Beesmas is on: the "Force Beesmas On" setting, else the value this version ships with."""
+        return game_data.BEESMAS_ON or bool(self.setdat.get("beesmas_override"))
+
+    # Target Sense reads this, and updates keep the copies of it that users already have
+    beesmas = property(beesmasOn)
 
     def beesmasSkips(self, item):
-        """True for a Beesmas-only collect task while Beesmas is off. When the online check failed nothing is skipped."""
-        if item not in BEESMAS_COLLECTS:
-            return False
-        # Force Beesmas On can be changed while the macro runs
-        overrideChanged = self.beesmas != bool(self.setdat.get("beesmas_override"))
-        if self.beesmasKnownOff and (overrideChanged or time.time() - self.beesmasCheckedAt >= BEESMAS_RECHECK):
-            self.checkBeesmas()
-        if self.beesmas or not self.beesmasKnownOff:
+        """True for a Beesmas-only collect task while Beesmas is off."""
+        if item not in BEESMAS_COLLECTS or self.beesmasOn():
             return False
         if not self.beesmasSkipNoted:
             self.beesmasSkipNoted = True
@@ -257,6 +213,7 @@ class EventDetectionMixin:
 
         if self.canDetectNight and isNight():
             self.night = True
+            self.huntedThisNight = False
             self.moonSproutsStart = self.sproutBeansUsed
             self.logger.webhook("","Night detected","purple", "screen", ping_category="ping_night")
             self.nightEndsAt = time.time() + 200
@@ -273,7 +230,7 @@ class EventDetectionMixin:
 
     def viciousSkyIsNight(self):
         """Check the sky at spawn without resetting or claiming a hive."""
-        self.ensure_shift_lock_off(reason="Vic Hop sky check")
+        self.ensure_shift_lock_off(reason="Night sky check")
         # Check the sky with one PageDown and five zoom-out taps.
         isNight = self._skyLooksNight()
         if isNight:
@@ -319,7 +276,7 @@ class EventDetectionMixin:
         if self.status.value == "rejoining":
             return
         detectors = []  # (detector, seconds between scans)
-        if self.setdat.get("macro_mode", "normal") == "vic" or self.setdat.get("stinger_hunt", False):
+        if self.setdat.get("stinger_hunt", False) or self.stingerHuntOn():
             detectors.append((self.detectViciousAnnouncement, 1))
         if self.setdat.get("ping_guiding_star", False) or self.setdat.get("stump_tap", False):
             detectors.append((self.detectGuidingStarAnnouncement, 10))
@@ -327,7 +284,7 @@ class EventDetectionMixin:
             detectors.append((self.detectUnusualSproutAnnouncement, 10))
         if self.setdat.get("ping_windy_bee", False):
             detectors.append((self.detectWindyBeeAnnouncement, 5))
-        if self.setdat.get("sticker_sprout_watch", False) and self.setdat.get("macro_mode", "normal") not in ("alt", "vic", "night"):
+        if self.setdat.get("sticker_sprout_watch", False) and self.setdat.get("macro_mode", "normal") not in ("alt", "night"):
             detectors.append((self.detectStickerSproutAnnouncement, 5))
         if not detectors:
             return
@@ -349,19 +306,36 @@ class EventDetectionMixin:
             self.buffBandScreen = captureRegionBGR(w.mx, w.my, w.mw, BUFF_BAND_HEIGHT)
         return self.buffBandScreen
 
+    def buffBarShown(self):
+        """Whether the buff bar has any buffs in view."""
+        band = self.captureBuffBand()
+        scale = max(1, band.shape[0] // BUFF_BAND_HEIGHT)
+        top = (self.robloxWindow.yOffset + 33) * scale
+        return self.buffDetector.buffBarWidth(band[top:top + 45 * scale]) > 0
+
     def scanGummyballBuff(self):
         """Ping once when the 8x or 9x Gummyball buff shows up, and again if it changes between 8x and 9x."""
         ping = self.setdat.get("ping_gummyball", False)
-        if self.status.value == "rejoining" or not (ping or self.tadAltSync.buff_states_enabled()):
+        sound = str(self.setdat.get("buff_sound", "off")).lower()
+        if self.status.value == "rejoining" or not (ping or sound != "off" or self.tadAltSync.buff_states_enabled()):
             return
         level = self.detectGummyballLevel(self.captureBuffBand())
         now = time.time()
+        # A covered buff bar doesn't mean the buff is gone, so the sound waits for a bar without it
+        if (not level and self.gummyballSoundAt is not None and now - self.gummyballLastSeen >= GUMMYBALL_HOLD_SECONDS
+                and self.buffBarShown()):
+            self.gummyballSoundAt = None
         if level:
             self.gummyballLastSeen = now
             if level != self.gummyballLevel:
                 self.gummyballLevel = level
                 if ping:
                     self.logger.webhook("Gummyball", f"{level} Gummyball buff detected", "purple", "screen", ping_category="ping_gummyball")
+            wanted = level == "9x" or self.setdat.get("buff_sound_gummyball", "8x") == "8x"
+            repeat = sound == "repeat" and self.gummyballSoundAt and now - self.gummyballSoundAt >= BUFF_SOUND_REPEAT_SECONDS
+            if sound != "off" and wanted and (self.gummyballSoundAt is None or repeat):
+                self.gummyballSoundAt = now
+                playTone(self.setdat.get("buff_sound_tone", "chime"), self.setdat.get("buff_sound_volume", 50))
         elif self.gummyballLevel and now - self.gummyballLastSeen >= GUMMYBALL_HOLD_SECONDS:
             self.gummyballLevel = None
 
@@ -396,11 +370,22 @@ class EventDetectionMixin:
         screen = self.captureBuffBand()
         # A boost on the default field is ignored because the alts are already there.
         defaultField = str(self.setdat.get("tad_alt_default_field", "pine tree")).strip().lower()
-        field = next((f for f in BUFF_BAR_BOOST_FIELDS[color] if f != defaultField and self.boostIconVisible(screen, f)), None)
-        if field and field != self.tadAltSync.current_field:
+        for field in BUFF_BAR_BOOST_FIELDS[color]:
+            if field == defaultField or not self.boostIconVisible(screen, field):
+                continue
+            if field == self.tadAltSync.current_field:
+                return
+            # A short assignment can end while its booster icon is still visible. A new roll has a new timestamp.
+            finished = self.tadAltSync.finished_field_boost
+            newer = self.fieldBoost != finished and self.fieldBoost and self.fieldBoost[0] == field
+            if finished and field == finished[0] and not newer:
+                # Glitter can refresh the icon after the alts have already returned.
+                if self.fieldBoostExtending == finished or time.time() - (self.fieldBoostExtendedAt or finished[1]) < BOOST_OVER_SECONDS:
+                    continue
             #on a thread because moving the alts waits over 10s, which would stall the rest of the background tick.
             #The time left on the boost is unknown, so no Glitter extending.
             threading.Thread(target=self.tadAltSync.sync_to_boost, args=(field,), kwargs={"extend_with_glitter": False}, daemon=True).start()
+            return
 
     def checkMainBoostEnd(self):
         """Near the end of the main's boost, send the field alts back to their fields if the main isn't gathering there.
@@ -476,9 +461,9 @@ class EventDetectionMixin:
             self.logger.webhook("Guiding Star", f"Detected in {field.title()}", "light blue", "screen", ping_category="ping_guiding_star")
 
     def tapsAllowed(self):
-        """Taps are off in Quest, Alt, Vic and Night Hop modes, and in modes that skip the task."""
+        """Taps are off in Quest, Alt and Night Hop modes, and in modes that skip the task."""
         mode = self.setdat.get("macro_mode", "normal")
-        return mode not in ("quest", "alt", "vic", "night") and settingsManager.modeRunsTask(mode, "guiding_star_tap")
+        return mode not in ("quest", "alt", "night") and settingsManager.modeRunsTask(mode, "guiding_star_tap")
 
     def stumpTapDue(self):
         """Stump has a Guiding Star that hasn't been tapped or tried yet."""

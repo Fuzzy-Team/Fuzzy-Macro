@@ -70,11 +70,11 @@ def sees(peer, count):
 
 def test_one_find_goes_to_one_fighter(network):
     hopper = network.join("Hopper")
-    first = network.join("First", ["vicious"])
-    second = network.join("Second", ["vicious"])
+    first = network.join("First", ["mondo"])
+    second = network.join("Second", ["mondo"])
     assert sees(hopper, 3)
 
-    answer, name = hopper.offer("vicious", SERVER, "cactus")
+    answer, name = hopper.offer("mondo", SERVER)
 
     assert answer == "assigned"
     assert until(lambda: first.job_waiting() or second.job_waiting())
@@ -82,7 +82,7 @@ def test_one_find_goes_to_one_fighter(network):
     fighter = first if first.job_waiting() else second
     assert name == fighter.config["name"]
     job = fighter.next_job()
-    assert (job["server"], job["field"], job["sender"]) == (SERVER, "cactus", "Hopper")
+    assert (job["server"], job["sender"]) == (SERVER, "Hopper")
     fighter.finish(job, "done")
     assert fighter.counts["taken"] == fighter.counts["done"] == 1
     assert hopper.counts["found"] == hopper.counts["handed"] == 1
@@ -93,54 +93,55 @@ def test_one_find_goes_to_one_fighter(network):
 def test_second_finder_of_a_server_is_told_it_is_covered(network):
     hopper = network.join("Hopper")
     other = network.join("Other")
-    fighter = network.join("Fighter", ["vicious"])
+    fighter = network.join("Fighter", ["mondo"])
     assert sees(hopper, 3) and sees(other, 3)
 
-    assert hopper.offer("vicious", SERVER, "rose")[0] == "assigned"
-    assert other.offer("vicious", SERVER, "rose")[0] == "duplicate"
+    assert hopper.offer("mondo", SERVER)[0] == "assigned"
+    assert other.offer("mondo", SERVER)[0] == "duplicate"
     assert fighter.counts["taken"] == 1
 
 
 def test_finder_keeps_the_find_when_nobody_can_take_it(network):
     hopper = network.join("Hopper")
-    network.join("Busy", ["vicious"], free=False)
-    network.join("Looter", ["mondo"])
+    network.join("Busy", ["mondo"], free=False)
+    network.join("Looker")
     assert sees(hopper, 3)
 
-    assert hopper.offer("vicious", SERVER)[0] == "none"
-    assert not hopper.has_fighter("vicious")
-    assert hopper.has_fighter("mondo")
+    assert hopper.offer("mondo", SERVER)[0] == "none"
+    assert not hopper.has_fighter("mondo")
+    network.join("Looter", ["mondo"])
+    assert until(lambda: hopper.has_fighter("mondo"))
 
 
 def test_finder_never_gets_its_own_find(network):
-    hopper = network.join("Hopper", ["vicious"])
-    assert hopper.offer("vicious", SERVER)[0] == "none"
+    hopper = network.join("Hopper", ["mondo"])
+    assert hopper.offer("mondo", SERVER)[0] == "none"
     assert not hopper.job_waiting()
 
 
 def test_dropped_fighter_passes_its_job_on_and_can_come_back(network):
     hopper = network.join("Hopper")
-    first = network.join("First", ["vicious"], ident="a" * 16)
+    first = network.join("First", ["mondo"], ident="a" * 16)
     assert sees(hopper, 2)
-    assert hopper.offer("vicious", SERVER)[0] == "assigned"
-    second = network.join("Second", ["vicious"])
+    assert hopper.offer("mondo", SERVER)[0] == "assigned"
+    second = network.join("Second", ["mondo"])
 
     first.close()
 
     assert until(second.job_waiting)
     assert second.next_job()["server"] == SERVER
-    returned = network.join("First", ["vicious"], ident="a" * 16)
+    returned = network.join("First", ["mondo"], ident="a" * 16)
     assert sees(hopper, 3) and sees(returned, 3)
 
 
 def test_stale_job_is_dropped(network, monkeypatch):
     hopper = network.join("Hopper")
-    fighter = network.join("Fighter", ["vicious"])
+    fighter = network.join("Fighter", ["mondo"])
     assert sees(hopper, 2)
-    assert hopper.offer("vicious", SERVER)[0] == "assigned"
+    assert hopper.offer("mondo", SERVER)[0] == "assigned"
     assert until(fighter.job_waiting)
 
-    later = time.monotonic() + macroLink.FIND_SECONDS["vicious"] + 1
+    later = time.monotonic() + macroLink.FIND_SECONDS["mondo"] + 1
     monkeypatch.setattr(macroLink.time, "monotonic", lambda: later)
 
     assert fighter.next_job() is None
@@ -152,7 +153,7 @@ def test_host_closing_leaves_peers_retrying_until_it_returns(network):
 
     network.hub.close()
     assert until(lambda: hopper.state == "connecting")
-    assert hopper.offer("vicious", SERVER) == ("none", "")
+    assert hopper.offer("mondo", SERVER) == ("none", "")
 
     network.hub = network.host(port)
     assert until(lambda: hopper.state == "connected")
@@ -179,7 +180,7 @@ def test_neither_the_key_nor_a_way_to_replay_it_crosses_the_wire(network):
     b"[1, 2]\n",
     b"[" * 400 + b"\n",
     b"x" * (macroLink.MAX_LINE * 2),
-    json.dumps({"type": "find", "ref": "ab", "kind": "vicious", "server": SERVER, "field": ""}).encode() + b"\n",
+    json.dumps({"type": "find", "ref": "ab", "kind": "mondo", "server": SERVER}).encode() + b"\n",
 ])
 def test_garbage_before_the_handshake_is_dropped(network, payload):
     with socket.create_connection(("127.0.0.1", network.hub.port), timeout=8) as sock:
@@ -203,20 +204,20 @@ def authenticated(hub):
 
 STATUS = {"type": "status", "id": "b" * 16, "name": "Raw", "doing": "", "takes": [], "free": True,
           "counts": dict.fromkeys(macroLink.COUNTS, 0)}
-FIND = {"type": "find", "ref": "ab", "kind": "vicious", "server": SERVER, "field": "cactus"}
+FIND = {"type": "find", "ref": "ab", "kind": "mondo", "server": SERVER}
 
 
 @pytest.mark.parametrize("message", [
     {**FIND, "server": "abc&linkCode=123"},
     {**FIND, "server": "https://example.com"},
-    {**FIND, "field": "../paths"},
+    {**FIND, "field": "cactus"},  # a field the protocol does not have
     {**FIND, "kind": "exec"},
     {**FIND, "link": "roblox://navigation/share_links?code=1"},
     {**STATUS, "name": "<img src=x onerror=eel.stop()>"},
     {**STATUS, "doing": "A" * 41},
-    {**STATUS, "takes": "vicious"},
+    {**STATUS, "takes": "mondo"},
     {**STATUS, "counts": {"found": -1, "handed": 0, "taken": 0, "done": 0}},
-    {"type": "settings", "macro_mode": "vic"},
+    {"type": "settings", "macro_mode": "night"},
 ])
 def test_bad_message_from_a_joined_macro_drops_it(network, message):
     channel = authenticated(network.hub)
@@ -243,7 +244,7 @@ def test_unsigned_message_after_the_handshake_is_refused(network):
 
 
 def test_server_from_the_host_is_checked_too():
-    job = {"type": "job", "ref": "ab", "kind": "vicious", "server": SERVER + "&x=1", "field": "",
+    job = {"type": "job", "ref": "ab", "kind": "mondo", "server": SERVER + "&x=1",
            "age": 0, "sender": "Host", "others": False}
     with pytest.raises(macroLink.LinkError):
         macroLink.parse(json.dumps(job).encode(), "host")
@@ -295,7 +296,7 @@ def test_link_closes_and_stops_listening_when_the_macro_stops():
 def test_settings_default_to_off_and_reading_them_writes_nothing(tmp_path):
     config = macroLink.load_config()
 
-    assert not config["enabled"] and not config["take_vicious"] and not config["hand_off"]
+    assert not config["enabled"] and not config["take_mondo"] and not config["hand_off"]
     assert not list(tmp_path.iterdir())
 
 
@@ -316,10 +317,10 @@ def test_silent_fighters_cannot_be_offered_a_find_after_its_finder_gives_up(netw
     offered = []
     hopper = network.join("Hopper")
     for name in ("One", "Two", "Three", "Four"):
-        network.join(name, ["vicious"])
+        network.join(name, ["mondo"])
     assert sees(hopper, 5)
 
-    assert hopper.offer("vicious", SERVER)[0] == "none"
+    assert hopper.offer("mondo", SERVER)[0] == "none"
     count = len(offered)
     time.sleep(1.5)
 
@@ -328,25 +329,25 @@ def test_silent_fighters_cannot_be_offered_a_find_after_its_finder_gives_up(netw
 
 def test_a_find_nobody_could_finish_can_be_reported_again(network):
     hopper = network.join("Hopper")
-    fighter = network.join("Fighter", ["vicious"])
+    fighter = network.join("Fighter", ["mondo"])
     assert sees(hopper, 2)
-    assert hopper.offer("vicious", SERVER)[0] == "assigned"
+    assert hopper.offer("mondo", SERVER)[0] == "assigned"
 
     fighter.finish(fighter.next_job(), "failed")
 
     assert until(lambda: not network.hub.finds)
     assert until(lambda: all(info["free"] for info in network.hub.roster()))
-    assert hopper.offer("vicious", SERVER)[0] == "assigned"
+    assert hopper.offer("mondo", SERVER)[0] == "assigned"
 
 
 def test_a_job_that_has_not_started_is_given_back_when_a_long_fight_begins(network):
     hopper = network.join("Hopper")
-    first = network.join("First", ["vicious"])
-    second = network.join("Second", ["vicious"])
+    first = network.join("First", ["mondo"])
+    second = network.join("Second", ["mondo"])
     second.counts["taken"] = 1  # so First is offered it first
     assert sees(hopper, 3)
     assert until(lambda: any(info["counts"]["taken"] == 1 for info in network.hub.roster()))
-    assert hopper.offer("vicious", SERVER) == ("assigned", "First")
+    assert hopper.offer("mondo", SERVER) == ("assigned", "First")
 
     first.stuck = lambda job: True
 
@@ -356,13 +357,13 @@ def test_a_job_that_has_not_started_is_given_back_when_a_long_fight_begins(netwo
 
 
 def test_a_job_says_whether_anyone_else_could_take_it(network):
-    hopper = network.join("Hopper", ["vicious"])  # never offered its own find
-    first = network.join("First", ["vicious"])
-    second = network.join("Second", ["vicious"])
+    hopper = network.join("Hopper", ["mondo"])  # never offered its own find
+    first = network.join("First", ["mondo"])
+    second = network.join("Second", ["mondo"])
     second.counts["taken"] = 1  # so First is offered it first
     assert sees(hopper, 3)
     assert until(lambda: any(info["counts"]["taken"] == 1 for info in network.hub.roster()))
-    assert hopper.offer("vicious", SERVER) == ("assigned", "First")
+    assert hopper.offer("mondo", SERVER) == ("assigned", "First")
 
     job = first.next_job()
     assert job["others"]
@@ -375,16 +376,16 @@ def test_a_job_says_whether_anyone_else_could_take_it(network):
 @pytest.mark.parametrize("started", [True, False])  # the fighter got to it, or it expired still waiting
 def test_an_expired_find_does_not_cover_a_new_sighting(network, started):
     hopper = network.join("Hopper")
-    fighter = network.join("Fighter", ["vicious"])
+    fighter = network.join("Fighter", ["mondo"])
     assert sees(hopper, 2)
-    assert hopper.offer("vicious", SERVER)[0] == "assigned"
+    assert hopper.offer("mondo", SERVER)[0] == "assigned"
     job = fighter.next_job() if started else None
     if job:
         fighter.finish(job, "stale")
         assert until(lambda: all(find["closed"] for find in network.hub.finds.values()))
 
     # age the records past the real expiry rather than moving the clock under the sockets
-    age = macroLink.FIND_SECONDS["vicious"] + 1
+    age = macroLink.FIND_SECONDS["mondo"] + 1
     for find in network.hub.finds.values():
         find["at"] -= age
     if not started:
@@ -392,32 +393,32 @@ def test_an_expired_find_does_not_cover_a_new_sighting(network, started):
         assert until(lambda: all(find["closed"] for find in network.hub.finds.values()))
 
     assert until(lambda: all(info["free"] for info in network.hub.roster()))
-    assert hopper.offer("vicious", SERVER)[0] == "assigned"
+    assert hopper.offer("mondo", SERVER)[0] == "assigned"
 
 
 def test_a_fight_that_outlasts_the_find_still_covers_its_server(network):
     hopper = network.join("Hopper")
-    fighter = network.join("Fighter", ["vicious"])
+    fighter = network.join("Fighter", ["mondo"])
     assert sees(hopper, 2)
-    assert hopper.offer("vicious", SERVER)[0] == "assigned"
+    assert hopper.offer("mondo", SERVER)[0] == "assigned"
     fighter.next_job()
     for find in network.hub.finds.values():
-        find["at"] -= macroLink.FIND_SECONDS["vicious"] + 1
+        find["at"] -= macroLink.FIND_SECONDS["mondo"] + 1
 
-    assert hopper.offer("vicious", SERVER)[0] == "duplicate"
+    assert hopper.offer("mondo", SERVER)[0] == "duplicate"
 
 
 def test_a_find_is_remembered_while_its_fighter_is_still_on_it(network):
     hopper = network.join("Hopper")
-    fighter = network.join("Fighter", ["vicious"])
+    fighter = network.join("Fighter", ["mondo"])
     assert sees(hopper, 2)
-    assert hopper.offer("vicious", SERVER)[0] == "assigned"
+    assert hopper.offer("mondo", SERVER)[0] == "assigned"
     job = fighter.next_job()
     for find in network.hub.finds.values():
         find["at"] -= macroLink.REMEMBER_SECONDS + 1
 
     network.hub.tick()
-    assert hopper.offer("vicious", SERVER)[0] == "duplicate"
+    assert hopper.offer("mondo", SERVER)[0] == "duplicate"
 
     fighter.finish(job, "done")
     assert until(lambda: all(find["closed"] for find in network.hub.finds.values()))
@@ -428,20 +429,20 @@ def test_a_find_is_remembered_while_its_fighter_is_still_on_it(network):
 @pytest.mark.parametrize("another", [True, False])
 def test_a_fighter_back_before_its_old_link_timed_out_loses_the_job(network, another):
     hopper = network.join("Hopper")
-    old = network.join("Fighter", ["vicious"], ident="a" * 16)
+    old = network.join("Fighter", ["mondo"], ident="a" * 16)
     assert sees(hopper, 2)
-    assert hopper.offer("vicious", SERVER)[0] == "assigned"
+    assert hopper.offer("mondo", SERVER)[0] == "assigned"
     old.next_job()
-    spare = network.join("Spare", ["vicious"]) if another else None
+    spare = network.join("Spare", ["mondo"]) if another else None
 
     def unreachable():
         raise macroLink.LinkError("gone")
 
     old._resolve = unreachable  # so it can't take the connection back once it's replaced
-    back = network.join("Fighter", ["vicious"], ident="a" * 16)  # the host never saw the old one drop
+    back = network.join("Fighter", ["mondo"], ident="a" * 16)  # the host never saw the old one drop
 
     if spare:
         assert until(spare.job_waiting)
     else:
         assert until(lambda: back.state == "connected" and not network.hub.finds)
-        assert hopper.offer("vicious", SERVER)[0] == "assigned"
+        assert hopper.offer("mondo", SERVER)[0] == "assigned"

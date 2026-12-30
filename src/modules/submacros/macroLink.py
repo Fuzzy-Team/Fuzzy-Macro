@@ -1,4 +1,4 @@
-"""Linked macros: a hopping macro hands a Vicious Bee or Mondo Chick server to another macro.
+"""Linked macros: a hopping macro hands a Mondo Chick server to another macro.
 
 One macro on the home network hosts, and every macro (the host's own included) joins it as a peer.
 The link runs in the macro process, so nothing listens or sends unless the macro is running.
@@ -32,12 +32,11 @@ MAX_PEERS = 8
 MAX_CONNECTIONS = 16
 FAILED_AUTHS_PER_MINUTE = 5
 
-KINDS = ("vicious", "mondo")
-FIELDS = ("", "pepper", "mountain top", "spider", "cactus", "rose", "clover")
+KINDS = ("mondo",)
 OUTCOMES = ("accepted", "busy", "done", "gone", "failed", "stale")
 ANSWERS = ("assigned", "duplicate", "none")
 COUNTS = ("found", "handed", "taken", "done")
-FIND_SECONDS = {"vicious": 180, "mondo": 300}  # older than this, a find isn't worth joining
+FIND_SECONDS = {"mondo": 300}  # older than this, a find isn't worth joining
 REMEMBER_SECONDS = 10 * 60
 SEND_EVERY = 2
 SILENT_SECONDS = 12
@@ -54,7 +53,6 @@ DEFAULT_CONFIG = {
     "name": "",
     "id": "",
     "hand_off": False,
-    "take_vicious": False,
     "take_mondo": False,
 }
 
@@ -198,12 +196,12 @@ _ROSTER = lambda value: isinstance(value, list) and len(value) <= MAX_PEERS and 
 SCHEMAS = {
     "peer": {
         "status": _PEER,
-        "find": {"ref": _REF, "kind": _one_of(KINDS), "server": _SERVER, "field": _one_of(FIELDS)},
+        "find": {"ref": _REF, "kind": _one_of(KINDS), "server": _SERVER},
         "result": {"ref": _REF, "outcome": _one_of(OUTCOMES)},
     },
     "host": {
         "roster": {"peers": _ROSTER},
-        "job": {"ref": _REF, "kind": _one_of(KINDS), "server": _SERVER, "field": _one_of(FIELDS),
+        "job": {"ref": _REF, "kind": _one_of(KINDS), "server": _SERVER,
                 "age": _number, "sender": _NAME, "others": lambda value: type(value) is bool},
         "answer": {"ref": _REF, "answer": _one_of(ANSWERS), "by": _text(24, r"[0-9A-Za-z _.-]*")},
     },
@@ -541,7 +539,7 @@ class Hub:
                 return
             find = self.finds[key] = {
                 "ref": secrets.token_hex(8), "kind": data["kind"], "server": data["server"],
-                "field": data["field"], "at": time.monotonic(), "finder": finder, "finderRef": data["ref"],
+                "at": time.monotonic(), "finder": finder, "finderRef": data["ref"],
                 "waiting": True, "fighter": None, "deadline": None, "tried": {finder}, "closed": False,
             }
             self._dispatch(find)
@@ -566,7 +564,7 @@ class Hub:
                 find["fighter"], find["deadline"] = info["id"], time.monotonic() + ACCEPT_SECONDS
                 sender = self.peers.get(find["finder"], {}).get("info", {}).get("name", "Macro")
                 if self._send(info["id"], {"type": "job", "ref": find["ref"], "kind": find["kind"],
-                                           "server": find["server"], "field": find["field"],
+                                           "server": find["server"],
                                            "age": age, "sender": sender,
                                            # whether it could go to someone else if given back
                                            "others": place < len(candidates)}):
@@ -756,9 +754,9 @@ class Peer:
             return any(peer["id"] != self.config["id"] and peer["free"] and kind in peer["takes"]
                        for peer in self.peers)
 
-    def offer(self, kind, server, field=""):
+    def offer(self, kind, server):
         """Hand a find to another macro. Returns (answer, name); "none" means handle it yourself."""
-        message = {"ref": secrets.token_hex(8), "kind": kind, "server": server, "field": field}
+        message = {"ref": secrets.token_hex(8), "kind": kind, "server": server}
         if not _matches(message, SCHEMAS["peer"]["find"]):
             return "none", ""
         waiting = [threading.Event(), "none", ""]

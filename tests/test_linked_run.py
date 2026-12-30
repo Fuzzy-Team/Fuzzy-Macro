@@ -10,7 +10,7 @@ SERVER = "0f8fad5b-d9cb-469f-a165-70867728950e"
 
 
 class Macro(linked.LinkMixin):
-    def __init__(self, answer="assigned", mode="vic", job=None, private=False, joined=True, loaded=True):
+    def __init__(self, answer="assigned", mode="normal", job=None, private=False, joined=True, loaded=True):
         self.answer = answer
         self.offers, self.finished, self.joins, self.messages = [], [], [], []
         self.jobs = [job] if job else []
@@ -20,7 +20,8 @@ class Macro(linked.LinkMixin):
         self.loaded = loaded
         self.lastJoinLoaded = False
         self.hiveClaimMisses = 0
-        self.questVicHopped = self.mondoHopped = False
+        self.mondoHopped = False
+        self.isMondoHopOn = lambda: True
         self.currentServerId = SERVER
         self.run = SimpleNamespace(value=2)
         self.hive = True
@@ -48,36 +49,40 @@ class Macro(linked.LinkMixin):
     def _getRejoinServerLinks(self, usePrivateServer):
         return [("private_server_link", "link")] if self.private else []
 
-    def viciousTravelAndFight(self, field):
-        self.fought = field
-        assert self.linkJob  # fights any field while running a job
-        return True
-
-    def ensure_shift_lock_off(self, reason):
-        pass
+    def linkLootMondo(self):
+        assert self.linkJob
+        return "done"
 
 
-def job(kind="vicious"):
-    return {"kind": kind, "server": SERVER, "field": "cactus" if kind == "vicious" else "", "sender": "Hopper", "others": False, "ref": "a"}
+def job():
+    return {"kind": "mondo", "server": SERVER, "sender": "Hopper", "others": False, "ref": "a"}
+
+
+@pytest.fixture(autouse=True)
+def just_past_the_hour(monkeypatch):
+    """A handed-off Mondo is only joined in the first minutes of an hour."""
+    monkeypatch.setattr(linked, "datetime", SimpleNamespace(now=lambda zone: SimpleNamespace(minute=2, second=0)))
 
 
 @pytest.mark.parametrize("answer, handed", [("assigned", True), ("duplicate", True), ("none", False)])
-def test_vic_hop_hands_off_unless_it_has_to_fight(answer, handed):
+def test_mondo_hop_hands_off_unless_it_has_to_loot(answer, handed):
     macro = Macro(answer)
-    assert macro.linkHandOff("vicious", "cactus") is handed
-    assert macro.offers == [("vicious", SERVER, "cactus")]
+    macro.mondoHopped = True
+    assert macro.linkHandOff() is handed
+    assert macro.offers == [("mondo", SERVER)]
 
 
 @pytest.mark.parametrize("change", [
     {"currentServerId": None},  # a private server, or a join that didn't name one
-    {"questVicHopped": True},
-    {"setdat": {"macro_mode": "normal"}},  # Stinger Hunt
+    {"mondoHopped": False},  # a Mondo Buff in your own server
+    {"isMondoHopOn": lambda: False},
     {"link": None},
 ])
 def test_no_hand_off(change):
     macro = Macro()
+    macro.mondoHopped = True
     macro.__dict__.update(change)
-    assert not macro.linkHandOff("vicious", "cactus")
+    assert not macro.linkHandOff()
     assert not macro.offers
 
 
@@ -88,18 +93,17 @@ def test_fighter_joins_the_exact_server_and_returns_home():
 
     assert macro.joins[0]["serverId"] == SERVER and macro.joins[0]["usePrivateServer"] is False
     assert macro.joins[1]["allowPublicFallback"] is False
-    assert macro.fought == "cactus" and macro.finished == ["done"]
+    assert macro.finished == ["done"]
     assert macro.linkJob is None and not macro.linkAway
 
 
-@pytest.mark.parametrize("loaded, outcome", [(True, "gone"), (False, "failed")])
-def test_join_that_leads_nowhere_is_reported(loaded, outcome):
-    macro = Macro(job=job(), joined=False, loaded=loaded)
+def test_join_that_leads_nowhere_is_reported():
+    macro = Macro(job=job(), joined=False)
     macro.runLinkJobs()
-    assert macro.finished == [outcome]
+    assert macro.finished == ["failed"]
 
 
-# daytime, then a failed join or missed hive claim
+# a failed join, or a missed hive claim
 @pytest.mark.parametrize("loaded", [True, False])
 @pytest.mark.parametrize("private", [True, False])
 def test_hive_is_claimed_again_after_a_join_that_leads_nowhere(loaded, private):
@@ -111,16 +115,15 @@ def test_hive_is_claimed_again_after_a_join_that_leads_nowhere(loaded, private):
     assert macro.hive and not macro.linkAway
 
 
-@pytest.mark.parametrize("change", [{"joined": True}, {"mode": "vic", "joined": False}])
-def test_no_extra_join_with_a_hive_or_in_vic_hop(change):
-    macro = Macro(**{"mode": "normal", "job": job(), **change})
+def test_no_extra_join_with_a_hive_and_no_private_server():
+    macro = Macro(job=job())
     macro.runLinkJobs()
     assert len(macro.joins) == 1 and not macro.linkAway
 
 
 def test_stale_find_keeps_the_hive(monkeypatch):
     monkeypatch.setattr(linked, "datetime", SimpleNamespace(now=lambda zone: SimpleNamespace(minute=20, second=0)))
-    macro = Macro(mode="normal", job=job("mondo"))
+    macro = Macro(mode="normal", job=job())
     macro.runLinkJobs()
     assert macro.finished == ["stale"] and not macro.joins
 
@@ -163,7 +166,7 @@ def test_mondo_scout_needs_the_health_bar_twice(monkeypatch, bars, handed):
     macro.mondoHealthBar = lambda frame, green: bars.pop(0) if bars else False
 
     assert macro.linkScoutMondo() is handed
-    assert macro.offers == ([("mondo", SERVER, "")] if handed else [])
+    assert macro.offers == ([("mondo", SERVER)] if handed else [])
 
 
 def test_busy_macro_does_not_take_jobs():
@@ -172,9 +175,6 @@ def test_busy_macro_does_not_take_jobs():
     macro.mondoHopped = True
     assert not macro.linkDescribe()[1]
     macro.mondoHopped = False
-    macro.viciousFighting = True
-    assert not macro.linkDescribe()[1]
-    macro.viciousFighting = False
     macro.run.value = 6
     assert macro.linkDescribe() == ("paused", False)
 
@@ -219,6 +219,7 @@ def test_hive_is_recovered_after_an_interrupted_join():
 @pytest.mark.parametrize("defeated, outcome", [(True, "done"), (False, "gone")])
 def test_looting_mondo_needs_a_confirmed_defeat(defeated, outcome):
     macro = Macro(mode="normal")
+    macro.linkLootMondo = lambda: linked.LinkMixin.linkLootMondo(macro)
     macro.setdat["mondo_buff_loot"] = True
 
     def collect():
@@ -232,6 +233,8 @@ def test_looting_mondo_needs_a_confirmed_defeat(defeated, outcome):
 @pytest.mark.parametrize("doing, another, back", [
     ("attacking", False, True),
     ("coconut_crab", False, True),
+    ("stinger_hunt", False, True),
+    ("amulet_wait", False, True),
     ("converting", True, True),
     ("converting", False, False),  # nobody else to take it, and converting may end in time
     ("gather_rose", True, False),
@@ -279,7 +282,7 @@ def test_linked_mondo_visit_only_saves_the_timer_when_it_found_mondo(monkeypatch
     frames = [(1, 1)] if seen else []  # one sighting, then nothing
     fighter.mondoHealthBar = lambda *a: frames.pop() if frames else None
     fighter.mondoGoTo = lambda *a: None
-    fighter.linkJob = job("mondo") if linked_job else None
+    fighter.linkJob = job() if linked_job else None
 
     if linked_job:
         outcome = fighter.linkLootMondo()

@@ -14,7 +14,7 @@
   <a href="https://github.com/Fuzzy-Team/Fuzzy-Macro/releases/latest"><img src="https://img.shields.io/github/v/release/Fuzzy-Team/Fuzzy-Macro?label=release&color=b08060" alt="Latest release"></a>
   <a href="https://discord.gg/rGRVG8Rpsb"><img src="https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
   <a href="https://github.com/Fuzzy-Team/Fuzzy-Macro"><img src="https://img.shields.io/github/stars/Fuzzy-Team/Fuzzy-Macro?style=flat&label=stars&color=f2c94c" alt="GitHub stars"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--3--Clause-555" alt="BSD 3-Clause license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-555" alt="GPL-3.0 license"></a>
 </p>
 
 <p align="center">
@@ -91,7 +91,7 @@ It also rejoins after a disconnect, supports private servers, and saves separate
 <table>
   <tr>
     <td width="50%"><img src=".github/readme/gather.webp" alt="The Gather tab, with field and pattern settings for Pine Tree"></td>
-    <td width="50%"><img src=".github/readme/planters.webp" alt="The Planters tab in Auto mode, with harvest and loot settings"></td>
+    <td width="50%"><img src=".github/readme/planters.webp" alt="The Planters tab in Auto mode, with nectar priorities and presets"></td>
   </tr>
   <tr>
     <td align="center">Gather settings for each visit</td>
@@ -102,6 +102,10 @@ It also rejoins after a disconnect, supports private servers, and saves separate
 ## Get help
 
 Start with the [troubleshooting guides](https://www.fuzzymacro.com/docs/troubleshooting/getting-support). If you're still stuck, ask in [Discord](https://discord.gg/rGRVG8Rpsb) or [open an issue](https://github.com/Fuzzy-Team/Fuzzy-Macro/issues/new/choose).
+
+## Privacy
+
+Fuzzy Macro has no ads, analytics or tracking. Your settings, logs and reports stay on your computer unless you set up Discord, a live stream or Fuzzy Remote. It contacts GitHub for updates, AI models and whether Beesmas is running, and Roblox to rejoin and find servers. The [privacy policy](https://www.fuzzymacro.com/privacy) lists everything it sends and where.
 
 ## Contribute
 
@@ -119,4 +123,6 @@ Patterns by Existance, NatroTeam, tvojamamkajenic, sev, dully176, chillketchup a
 
 ## License
 
-[BSD 3-Clause](LICENSE). Portions from Existance Macro are under the BSD 4-Clause license.
+Fuzzy Macro is free software under the [GNU General Public License v3.0](LICENSE). If you share a modified version, you must share its source code under the same license.
+
+Portions from Existance Macro are under the BSD 4-Clause license. Existance agreed to Fuzzy Macro being released under GPL-3.0 with them included, so as part of Fuzzy Macro they are distributed under GPL-3.0. The [NOTICE](NOTICE) file has the original notices.

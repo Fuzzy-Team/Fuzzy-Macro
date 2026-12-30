@@ -1,5 +1,7 @@
 """Static Bee Swarm Simulator data used by the macro."""
 import json
+from pathlib import Path
+from modules.misc import hive_colors
 from modules.quest_planning import load_quest_catalog
 
 import cv2
@@ -137,6 +139,7 @@ windShrineDonationItems = [
     "gifted mythic egg", "gifted mythic eggs",
     "royal jelly", "royal jellies",
     "star jelly", "star jellies",
+    "super smoothie", "super smoothies",
 ]
 
 #werewolf is a unique one. There is only one, but it can be triggered from pine, pumpkin or cactus
@@ -246,35 +249,83 @@ LOADING_SCREEN_PERCENT = 0.5
 LOADING_SCREEN_TOLERANCE = 12
 
 
-SPROUT_FIELD_TOKEN_PRIORITY = {
-    "sunflower": ["Sunflower Seed"],
-    "pineapple": ["Pineapple"],
-    "strawberry": ["Strawberry"],
-    "coconut": ["Coconut"],
-    "blue flower": ["Blueberry"],
-    "bamboo": ["Blueberry"],
-    "pine tree": ["Blueberry"],
-    "stump": ["Blueberry"],
-    "mushroom": ["Strawberry"],
-    "rose": ["Strawberry"],
-    "pepper": ["Strawberry"],
+# Everything a sprout drops, rarest first, from the wiki.
+_SPROUT_DROPS = (
+    "Star Egg", "Gifted Diamond Egg", "Diamond Egg", "Gifted Silver Egg", "Gold Egg", "Silver Egg", "Sticker Planter",
+    "Sticker", "Swirled Wax", "Caustic Wax", "Hard Wax", "Soft Wax", "Atomic Treat", "Star Jelly", "Moon Charm",
+    "Neonberry", "Bitterberry", "Festive Blessing Token", "Beesmas Cheer Token", "Gingerbread Bear", "Tropical Drink",
+    "Glitter", "Glue", "Enzymes", "Oil", "Red Extract", "Blue Extract", "Ticket", "Royal Jelly", "Gumdrops", "Snowflake",
+    "Coconut", "Jelly Bean", "Sunflower Seed", "Pineapple", "Blueberry", "Strawberry", "Treat",
+)
+# the drop a field's sprouts spawn several times more of than others do
+SPROUT_FIELD_DROPS = {
+    "sunflower": "Sunflower Seed",
+    "pineapple": "Pineapple",
+    "strawberry": "Strawberry",
+    "blue flower": "Blueberry",
+    "bamboo": "Blueberry",
+    "pine tree": "Blueberry",
+    "stump": "Blueberry",
+    "mushroom": "Strawberry",
+    "rose": "Strawberry",
+    "pepper": "Strawberry",
 }
 
-# loot first; Token Link only links ability tokens, so it comes after
-SPROUT_BASE_TOKEN_PRIORITY = [
-    "Festive Blessing Token",
-    "Beesmas Cheer Token",
-    "Treat",
-    "Sunflower Seed",
-    "Pineapple",
-    "Strawberry",
-    "Blueberry",
-    "Jelly Bean",
-    "Snowflake",
-    "Coconut",
-    "Honey Token",
-    "Token Link",
-]
+
+def _loot_order(drops):
+    """The drops the token model can see. Everything drops honey, and Token Link only links ability tokens, so they end it."""
+    seen = hive_colors.SINGLE_TOKENS + hive_colors.DUPEABLE_TOKENS
+    return [name for name in drops if name in seen] + ["Honey Token", "Token Link"]
+
+
+def sprout_token_priority(field):
+    """What a sprout's loot is collected in, rarest first, until the profile has its own list."""
+    own = SPROUT_FIELD_DROPS.get(field)
+    drops = [name for name in _SPROUT_DROPS if name != own]
+    return _loot_order(drops + [own] if own else drops)
+
+
+# the AI also detects targets and mark stations, which aren't drops
+MOB_LOOT_IGNORED_TOKENS = ("Activated Target,Unactivated Target,Fully Collected Target,Precise Mark Target,"
+                           "Honey Mark Station,Pollen Mark Station,Precise Mark Station,Festive Mark Station")
+
+
+# Everything each regular mob drops, rarest first, from the wiki.
+_MOB_DROPS = {
+    "ladybug": (
+        "Pink Balloon", "Rascal Bee Egg", "Neonberry", "Ant Pass", "Elf Cap", "Gingerbread Bear", "Robo Pass", "Magic Bean",
+        "Red Extract", "Field Dice", "Honeysuckle", "Bitterberry", "Ticket", "Royal Jelly", "Gumdrops", "Strawberry", "Treat",
+    ),
+    "rhinobeetle": (
+        "Bumble Bee Egg", "Neonberry", "Bubble Light", "Robo Pass", "Whirligig", "Magic Bean", "Micro-Converter",
+        "Blue Extract", "Ticket", "Royal Jelly", "Single Mitten", "Snowflake", "Gumdrops", "Blueberry", "Treat",
+    ),
+    "scorpion": (
+        "Gifted Silver Egg", "Little Scorpion Sticker", "Gold Egg", "Red Balloon", "Warm Scarf", "Gingerbread Bear",
+        "Robo Pass", "Glitter", "Enzymes", "Red Extract", "Ticket", "Stinger", "Field Dice", "Bitterberry", "Royal Jelly",
+        "Gumdrops", "Pineapple", "Strawberry", "Treat",
+    ),
+    "mantis": (
+        "Pink Balloon", "Gifted Gold Egg", "Diamond Egg", "Silver Egg", "Menacing Mantis Sticker", "Beesmas Top",
+        "Moon Charm", "Robo Pass", "Smooth Dice", "Neonberry", "Whirligig", "Glitter", "Oil", "Micro-Converter", "Ticket",
+        "Royal Jelly", "Snowflake", "Gumdrops", "Pineapple", "Blueberry", "Treat",
+    ),
+    "spider": (
+        "Black Balloon", "Diamond Egg", "Gold Egg", "Snow Tiara", "Forward Facing Spider Sticker", "White Balloon",
+        "Star Jelly", "Stinger", "Bubble Light", "Robo Pass", "Field Dice", "Bitterberry", "Ticket", "Royal Jelly",
+        "Magic Bean", "Glue", "Enzymes", "Snowflake", "Gumdrops", "Pineapple", "Treat",
+    ),
+    "werewolf": (
+        "Gifted Silver Egg", "Diamond Egg", "Night Bell", "Star Jelly", "Loaded Dice", "Pinecone", "Robo Pass",
+        "Gingerbread Bear", "Micro-Converter", "Royal Jelly", "Ticket", "Glue", "Oil", "Gumdrops", "Sunflower Seed",
+        "Pineapple", "Treat",
+    ),
+}
+# what a mob's loot is collected in, first to last, until it has its own list
+MOB_LOOT_TOKEN_PRIORITY = {mob: _loot_order(drops) for mob, drops in _MOB_DROPS.items()}
+# every token the model can report, so a default list can turn the rest off
+LOOT_ALL_TOKENS = (hive_colors.SINGLE_TOKENS + hive_colors.DUPEABLE_TOKENS
+                   + tuple(f"Duped {name}" for name in hive_colors.DUPEABLE_TOKENS))
 
 #a list of keys to press to face north after running the cannon_to_field path
 
@@ -321,6 +372,36 @@ startLocationDimensions = {
     "coconut": [1500, 2250],
     "hive hub": [0, 0]
 }
+
+#field sizes in flowers, one flower is 3.908 studs
+#[length, width], the same way round as startLocationDimensions
+#stump is round, so this is a square that fits inside it
+fieldFlowerSizes = {
+    "sunflower": [20, 33],
+    "dandelion": [36, 18],
+    "mushroom": [23, 32],
+    "blue flower": [43, 17],
+    "clover": [29, 26],
+    "strawberry": [22, 26],
+    "spider": [28, 26],
+    "bamboo": [39, 18],
+    "pineapple": [23, 33],
+    "stump": [20, 20],
+    "cactus": [18, 33],
+    "pumpkin": [17, 33],
+    "pine tree": [31, 23],
+    "rose": [31, 20],
+    "mountain top": [28, 24],
+    "pepper": [21, 27],
+    "coconut": [21, 30],
+}
+
+def turnedFieldSize(size, yaw):
+    """A fieldFlowerSizes entry as the camera sees it after yaw 45 degree turns.
+    None on a diagonal, where no side of the field lines up with the walking directions."""
+    if size is None or yaw % 2:
+        return None
+    return size[::-1] if yaw % 4 else size
 
 hiveHubStartLocationOffsets = {
     "center": [],
@@ -583,6 +664,7 @@ PING_SETTING_KEYS = [
     "ping_mondo_buff",
     "ping_ant_challenge",
     "ping_sticker_events",
+    "ping_sticker_pickup",
     "ping_mob_events",
     "ping_conversion_events",
     "ping_emergency_balloon",
@@ -604,6 +686,16 @@ PING_SETTING_KEYS = [
     "ping_crafting",
     "ping_stream",
 ]
+
+def readBeesmasFile():
+    """Whether beesmas.txt at the repo root, which ships with each release, says Beesmas is running."""
+    try:
+        return (Path(__file__).parents[3] / "beesmas.txt").read_text(encoding="utf-8").strip().lower() == "true"
+    except OSError:
+        return False
+
+
+BEESMAS_ON = readBeesmasFile()
 
 # Collect tasks that only exist in the game while Beesmas is on. Out of season every trip to them fails.
 BEESMAS_COLLECTS = frozenset({"stockings", "wreath", "feast", "gingerbread", "samovar", "snow_machine",

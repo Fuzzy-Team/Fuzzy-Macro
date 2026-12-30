@@ -43,10 +43,18 @@ class AlarmClock:
         self._runtime = {}
         # id -> (name, alert) for each alarm that has finished and not been silenced
         self._alerting = {}
+        self._profile = None  # the profile everything above belongs to
         self._tick_thread = None
         self._alert_thread = None
 
     def _config(self):
+        profile = settingsManager.getCurrentProfile()
+        with self._lock:
+            if profile != self._profile:
+                # A duplicated or imported profile has alarms with the same ids, so ids alone can't tell them apart.
+                self._profile = profile
+                self._runtime.clear()
+                self._alerting.clear()
         alarms = settingsManager.loadAllSettings().get("alarms")
         if not isinstance(alarms, list):
             return {}

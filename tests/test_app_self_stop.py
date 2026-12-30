@@ -5,6 +5,7 @@ import json
 import subprocess
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 from queue import Queue
@@ -83,7 +84,7 @@ class Done(BaseException):
 
 
 @pytest.fixture
-def runPlan(monkeypatch, tmp_path):
+def runPlan(monkeypatch, tmp_path, trackAppProcesses):
     pytest.importorskip("eel")
     pytest.importorskip("pyautogui")
     from modules import app
@@ -106,7 +107,7 @@ def runPlan(monkeypatch, tmp_path):
     for name, fake in {
         "modules.misc.appManager": appManager, "modules.misc.diagnostics": MagicMock(),
         "modules.reports.hourly": MagicMock(), "modules.reports.final": MagicMock(),
-        "modules.reports.vicious": MagicMock(), "modules.misc.roblox_launcher": MagicMock(),
+        "modules.misc.roblox_launcher": MagicMock(),
     }.items():
         package, attribute = name.rsplit(".", 1)
         monkeypatch.setitem(sys.modules, name, fake)
@@ -146,6 +147,7 @@ def runPlan(monkeypatch, tmp_path):
     monkeypatch.setenv("FUZZY_AUTOSTART", "1")
     plan = tmp_path / "plan.json"
     monkeypatch.setenv(PLAN, str(plan))
+    trackAppProcesses(app, gui)
 
     def runUntil(steps, finished):
         """Run the app until finished(run, steps left) is true."""
@@ -168,6 +170,7 @@ def runPlan(monkeypatch, tmp_path):
         titles = [title or text for title, text in (call[0][:2] for call in logger.webhook.call_args_list)]
         return titles, appManager.closeApp.call_count
 
+    runUntil.sent = logger.webhook.call_args_list  # every webhook call, with its color and route
     return runUntil
 
 
@@ -280,6 +283,221 @@ def test_a_macro_that_lost_roblox_is_replaced_like_a_disconnect(runPlan):
     assert closed == 0  # there is no Roblox to close
 
 
+@pytest.mark.parametrize("title, settings, fields, text", [
+    ("Field Drift Compensation", {"fields": ["rose"], "fields_enabled": [True], "sprinkler_type": "diamond"},
+     {"rose": {"field_drift_compensation": True}}, "Field Drift Compensation enabled for rose field"),
+    ("Blender", {"blender_enable": True, "blender_slots": 2, "blender_item_1": "none", "blender_repeat_1": False,
+                 "blender_repeat_inf_1": False, "blender_item_2": "none", "blender_repeat_2": False, "blender_repeat_inf_2": False},
+     {}, "no more items left to craft"),
+], ids=["field drift", "blender"])
+def test_a_start_warning_is_sent_to_discord_instead_of_waiting_at_the_mac(runPlan, monkeypatch, title, settings, fields, text):
+    """A native dialog waits for a click, so a /start from Discord could not finish while it was up."""
+    import gevent
+    import modules.gather_session as gather_session
+    import modules.misc.settingsManager as settingsManager
+    from modules import app
+
+    monkeypatch.setattr(settingsManager, "loadFields", lambda: fields)
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: dict(
+        {"blender_enable": False, "blender_slots": 0, "discord_rich_presence": False}, **settings))
+    monkeypatch.setattr(app, "gather_entries", gather_session.gather_entries)
+
+    def finished(run, left):
+        gevent.sleep(0.01)  # a dialog's worker finishes through gevent, as in the real window loop
+        return not left
+
+    titles, closed = runPlan(["play"], finished)
+
+    assert "Macro Started" in titles
+    shown = [call.args[0] if call.args else call.kwargs.get("title") for call in app.messageBox.msgBox.call_args_list]
+    assert title not in shown, "Start waited for a click"
+    sent = [call for call in runPlan.sent if call.args[0] == title]
+    assert len(sent) == 1, "the warning was not sent once"
+    assert text in sent[0].args[1] and sent[0].args[2] == "orange"
+    assert sent[0].kwargs == {"route_category": "system"}
+    assert closed == 0
+
+
+def test_a_stop_during_the_start_warnings_still_cancels_the_start(runPlan, monkeypatch, tmp_path):
+    from modules import app
+
+    real = app.warnAboutSettings
+    warned = []
+
+    def warn(logger, *args, **kwargs):
+        real(logger, *args, **kwargs)
+        warned.append(True)
+        sys.modules["gui"].run.value = 0  # /stop arrives once the warnings have been sent
+
+    monkeypatch.setattr(app, "warnAboutSettings", warn)
+    titles, closed = runPlan(["play"], lambda run, left: warned and run.value == 3)
+
+    assert "Macro Started" not in titles
+    assert not (tmp_path / "started").exists()
+
+
+def missingPermission(monkeypatch, app):
+    monkeypatch.setattr(app, "missingPermissions", lambda: ["Accessibility"])
+
+
+def failedVirtualDisplay(monkeypatch, app):
+    import modules.misc.settingsManager as settingsManager
+    import modules.screen.virtual_display as virtual_display
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {
+        "blender_enable": False, "blender_slots": 0, "discord_rich_presence": False, "use_1080p_virtual_display": True})
+    monkeypatch.setattr(app.sys, "platform", "darwin")  # only macOS has the virtual display
+    virtual_display.DisplaySession.return_value.start.side_effect = virtual_display.DisplayError("Fuzzy Display stopped responding. Restart the macro.")
+
+
+@pytest.mark.parametrize("title, refuse, text", [
+    ("Missing Permission", missingPermission, "Terminal does not have the Accessibility permission"),
+    ("Virtual Display Error", failedVirtualDisplay, "Fuzzy Display stopped responding"),
+], ids=["missing permission", "virtual display"])
+def test_a_refused_start_is_sent_to_discord_instead_of_waiting_at_the_mac(runPlan, monkeypatch, tmp_path, title, refuse, text):
+    """A native dialog waits for a click, so a /start from Discord could not finish and /stop was not
+    acted on while it was up. The start is still refused."""
+    import gevent
+    from modules import app
+
+    refuse(monkeypatch, app)
+    released, shown = threading.Event(), []
+
+    def dialog(shownTitle, shownText):
+        shown.append(shownTitle)
+        if shownTitle == title:
+            released.wait(600)  # stays up: a loop that waits for it never publishes the stopped state
+
+    app.messageBox.msgBox = dialog
+
+    def finished(run, left):
+        gevent.sleep(0.01)  # a dialog's worker finishes through gevent, as in the real window loop
+        sent = [call for call in runPlan.sent if call.args[0] == title]
+        if sent:
+            assert run.value == 3, "the app loop was still waiting at the dialog"
+        return bool(sent)
+
+    try:
+        titles, closed = runPlan(["play"], finished)
+    finally:
+        released.set()
+
+    assert title not in shown, "Start waited for a click"
+    sent = [call for call in runPlan.sent if call.args[0] == title]
+    assert len(sent) == 1, "the refusal was not sent once"
+    assert text in sent[0].args[1] and sent[0].args[2] == "red"
+    assert sent[0].kwargs == {"route_category": "system"}
+    assert titles == [title], "the macro started or something else was sent"
+    assert not sys.modules["modules.reports.hourly"].HourlyReport.return_value.resetAllStats.called, "the start went on after the refusal"
+    assert not (tmp_path / "started").exists()
+    assert closed == 0
+
+
+def discordCommand(monkeypatch, run, name):
+    """The real /start or /stop command, on a bot that never connects and shares the app loop's run state,
+    standby queue and recorded stop reason. Called from inside the app loop. /start only ends once the app
+    loop has answered, so the command runs in a thread. Returns the interaction that records what was sent."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from modules.discord_bot import discordBot as botModule
+
+    frame_ = sys._getframe()
+    while frame_ is not None and "standbyCommandQueue" not in frame_.f_locals:
+        frame_ = frame_.f_back
+    assert frame_ is not None, "the app loop's standby queue was not found"
+    bots = []
+    monkeypatch.setattr(botModule, "_patch_discord_response_footers", lambda response_class: None)
+    monkeypatch.setattr(botModule.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    botModule.clear_settings_cache()
+    botModule.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None,
+                         standby_command_queue=frame_.f_locals["standbyCommandQueue"], remote_state=frame_.f_locals["remoteState"])
+    interaction = SimpleNamespace(user=SimpleNamespace(id=1), response=SimpleNamespace(send_message=AsyncMock()),
+                                  edit_original_response=AsyncMock(), followup=SimpleNamespace(send=AsyncMock()))
+    interaction.thread = threading.Thread(target=asyncio.run, args=(bots[0].tree.get_command(name).callback(interaction),), daemon=True)
+    interaction.thread.start()
+    return interaction
+
+
+def replies(interaction):
+    """A command's first reply and the message it ended on (an edit, or a follow-up in prefix mode)."""
+    first = interaction.response.send_message.call_args[0][0]
+    edit, followup = interaction.edit_original_response.call_args, interaction.followup.send.call_args
+    last = edit.kwargs["embed"].description if edit else followup.args[0] if followup else first
+    return first, last
+
+
+@pytest.mark.parametrize("title, refuse, text", [
+    ("Missing Permission", missingPermission, "Terminal does not have the Accessibility permission"),
+    ("Virtual Display Error", failedVirtualDisplay, "Fuzzy Display stopped responding"),
+], ids=["missing permission", "virtual display"])
+def test_a_start_from_discord_that_is_refused_is_answered_and_the_macro_stays_stopped(runPlan, monkeypatch, tmp_path, title, refuse, text):
+    import gevent
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    from modules import app
+
+    refuse(monkeypatch, app)
+    shown = []
+    app.messageBox.msgBox = lambda title, text: shown.append(title)
+    commands = {}
+
+    def finished(run, left):
+        gevent.sleep(0.01)  # a dialog's worker finishes through gevent, as in the real window loop
+        if "start" not in commands and run.value == 3:
+            commands["start"] = discordCommand(monkeypatch, run, "start")
+            return False
+        refused = run.value == 3 and [call for call in runPlan.sent if call.args[0] == title]
+        if refused and "stop" not in commands and not commands["start"].thread.is_alive():
+            commands["stop"] = discordCommand(monkeypatch, run, "stop")  # nothing holds the app loop up now
+            return False
+        return bool(refused) and "stop" in commands and not commands["stop"].thread.is_alive()
+
+    titles, closed = runPlan(["play"], finished)
+
+    assert replies(commands["start"])[0] == "Starting Macro"
+    assert replies(commands["start"])[1].startswith(f"The macro did not start: {title}: {text}")
+    assert replies(commands["stop"]) == ("Macro is already stopped", "Macro is already stopped")
+    assert title not in shown, "Start waited for a click"
+    assert titles == [title], "the macro started or something else was sent"
+    assert not (tmp_path / "started").exists()
+    assert closed == 0
+
+
+def test_a_start_without_cloudflared_still_shows_its_dialog_and_goes_on(runPlan, monkeypatch):
+    """Only the two refusals stopped using a dialog; a warning that does not stop the start still does."""
+    import gevent
+    import modules.misc.settingsManager as settingsManager
+    import modules.submacros.stream as stream
+    from modules import app
+
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {
+        "blender_enable": False, "blender_slots": 0, "discord_rich_presence": False, "enable_stream": True})
+    stream.cloudflaredStream.return_value.videoActive = False
+    stream.cloudflaredStream.return_value.isCloudflaredInstalled = lambda: False
+    shown = []
+    app.messageBox.msgBox = lambda title, text: shown.append(title)
+
+    def finished(run, left):
+        gevent.sleep(0.01)  # a dialog's worker finishes through gevent, as in the real window loop
+        return not left
+
+    titles, closed = runPlan(["play"], finished)
+
+    assert shown.count("Cloudflared not installed") == 1  # the window's own start-up dialogs are also shown
+    assert "Macro Started" in titles
+    assert closed == 0
+
+
+def test_tool_messages_use_the_chosen_time_format(monkeypatch):
+    pytest.importorskip("eel")
+    pytest.importorskip("pyautogui")
+    import gui
+    logger = MagicMock(webhookTimeFormat=24)
+    monkeypatch.setattr(gui, "_tool_logger", logger)
+    monkeypatch.setattr(gui.settingsManager, "loadAllSettings", lambda: {"webhook_time_format": 12})
+    gui._refresh_tool_logger_settings()
+    assert logger.webhookTimeFormat == 12
+
+
 def onTheFuzzyDisplay(monkeypatch, failures, closed=False):
     """The app's display check raises each failure in turn, then finds the display healthy."""
     import modules.screen.virtual_display as virtual_display
@@ -386,6 +604,20 @@ def test_stop_works_while_a_display_error_is_being_checked(runPlan, monkeypatch)
         release.set()
     assert time.monotonic() - started < 15
     assert titles == ["Macro Started", "Macro Stopped"]
+
+
+def test_a_start_from_discord_stops_a_running_tool(runPlan, monkeypatch, tmp_path):
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, asked = sys.modules["gui"], []
+    gui.stopAllTools.side_effect = lambda: asked.append((gui.run.value, (tmp_path / "started").exists()))
+
+    def finished(run, left):
+        if run.value == 3 and not asked:
+            run.value = 1  # all that /start does
+        return not left
+
+    runPlan(["play"], finished)
+    assert asked == [(1, False)]  # before the macro process begins
 
 
 def test_resume_waits_for_a_stalled_helper_without_blocking_the_app(runPlan, monkeypatch):
@@ -693,3 +925,51 @@ def test_a_roblox_that_closes_during_a_rejoin_is_left_to_the_rejoin(runPlan, mon
     titles, closed = runPlan(["rejoining"], finished)
     assert failures == [[]]
     assert titles == ["Macro Started"] and closed == 0
+
+
+# ------------------------------- Start again / Dismiss under a stop alert -------------------------------
+
+def stopAlerts(runPlan):
+    """The Discord messages that asked the bot for Start again / Dismiss buttons."""
+    return [title or text for (title, text), kwargs in ((call[0][:2], call[1]) for call in runPlan.sent)
+            if kwargs.get("extra") == {"_stopAlert": True}]
+
+
+def test_only_the_alert_that_stopped_the_macro_for_good_gets_start_again_buttons(runPlan):
+    """The reconnects are followed by a replacement, so only the last alert leaves the macro stopped."""
+    titles, closed = runPlan(["roblox closed"] * 6 + ["play"], lambda run, left: run.value == 3)  # the alert is sent first
+    assert titles[:-1] == ["Macro Started"] + ["Disconnected"] * 5
+    assert stopAlerts(runPlan) == titles[-1:]
+    assert "closed 6 times in a row" in stopAlerts(runPlan)[0]
+
+
+def test_the_rapid_crash_alert_gets_start_again_buttons_but_the_crash_alerts_do_not(runPlan):
+    titles, closed = runPlan(["rejoining crash"] * 6 + ["play"], lambda run, left: run.value == 3 or not left)
+    assert titles == ["Macro Started"] + ["Macro Crashed"] * 6 + [stopAlerts(runPlan)[0]]
+    assert "rapid crashes" in titles[7]
+
+
+def test_a_stop_by_the_user_gets_no_buttons(runPlan):
+    """Whoever pressed Stop knows the macro is stopped, so the alert that says so needs no Start again."""
+    stopped = []
+
+    def finished(run, left):
+        if run.value == 2 and not stopped:
+            stopped.append(run.value)
+            run.value = 0  # Stop
+        return bool(stopped) and run.value == 3
+
+    titles, _ = runPlan(["play"], finished)
+    assert titles == ["Macro Started", "Macro Stopped"] and stopAlerts(runPlan) == []
+
+
+def test_the_auto_stop_alert_gets_start_again_buttons(runPlan, monkeypatch):
+    """Auto Stop ends the run by itself, so its alert offers Start again. The Stop that follows is only the app
+    carrying it out, so that alert has no buttons."""
+    from modules.misc import settingsManager
+
+    load = settingsManager.loadAllSettings
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {**load(), "auto_stop_after": 0.01})  # 36 s at app speed
+    titles, _ = runPlan(["play"], lambda run, left: run.value == 3)
+    assert titles == ["Macro Started", "Macro Auto Stopped", "Macro Stopped"]
+    assert stopAlerts(runPlan) == ["Macro Auto Stopped"]

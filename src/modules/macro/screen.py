@@ -17,7 +17,7 @@ from modules.submacros.backpack import bpc
 class ScreenMixin:
     def readBlueText(self, includePopups=False):
         try:
-            text = ocr.readBlueText(includePopups).lower()
+            text = ocr.readBlueText(self.robloxWindow, includePopups).lower()
         except Exception:
             text = ""
         if includePopups:

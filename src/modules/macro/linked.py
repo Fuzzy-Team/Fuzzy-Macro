@@ -1,21 +1,18 @@
 """What the macro does with Linked Macros: handing finds off and running the ones handed to it."""
 from datetime import datetime, timezone
 
-import modules.controls.mouse as mouse
 from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep
 
 SCOUT_SECONDS = 6  # how long a hopper looks for Mondo's health bar before looting as usual
 RETRY_SECONDS = 30  # between tries at getting a hive back
 # these run long and never stop for a linked job, so a find would expire waiting
-LONG_FIGHTS = ("attacking", "coconut_crab")
-UNINTERRUPTIBLE = LONG_FIGHTS + ("converting",)
-KIND_NAMES = {"vicious": "Vicious Bee", "mondo": "Mondo Chick"}
+LONG_WAITS = ("attacking", "coconut_crab", "stinger_hunt", "amulet_wait")
+UNINTERRUPTIBLE = LONG_WAITS + ("converting",)
 
 
 class LinkMixin:
     link = None  # a macroLink.Link while Linked Macros is on
     linkJob = None  # the handed-off find being run
-    viciousFighting = False
     linkAway = False  # still in another macro's server
     linkHiveless = False  # the last linked join ended without a claimed hive
     currentServerId = None  # the public server the last join loaded into, if it was asked for by id
@@ -44,8 +41,8 @@ class LinkMixin:
             return "paused", False
         doing = str(self.status.value or "")
         # a fight can outlast a find, so don't take one in the middle of it
-        busy = (self.linkJob or self.viciousFighting or doing == "mondo_buff" or doing in UNINTERRUPTIBLE
-                or self.mondoHopped or self.questVicHopped
+        busy = (self.linkJob or doing == "mondo_buff" or doing in UNINTERRUPTIBLE
+                or self.mondoHopped
                 or getattr(self, "location", "") == "hive hub"  # there is no hive there to reset to
                 or self.setdat.get("macro_mode") == "night" or doing.startswith("alt_waiting"))
         return doing, not busy
@@ -54,25 +51,21 @@ class LinkMixin:
         """Whether to give back a job that's waiting to start. Read from the link's thread."""
         doing = self.status.value
         # converting is often short, so only give the job up if another macro can take it now
-        return doing in LONG_FIGHTS or (doing == "converting" and job["others"])
+        return doing in LONG_WAITS or (doing == "converting" and job["others"])
 
     def linkJobWaiting(self):
         return bool(self.link and self.link.peer.job_waiting())
 
-    def linkHandOff(self, kind, field=""):
-        """Offer this server's find to another macro. True when someone else has it."""
-        if not (self.link and self.link.config["hand_off"] and self.currentServerId and not self.linkJob):
+    def linkHandOff(self):
+        """Offer this server's Mondo to another macro. True when someone else has it."""
+        if not (self.link and self.link.config["hand_off"] and self.currentServerId and not self.linkJob
+                and self.mondoHopped and self.isMondoHopOn()):
             return False
-        # only hops hand off: a Stinger Hunt is in your own server, and a quest hop needs the kill itself
-        if kind == "vicious" and (self.setdat.get("macro_mode") != "vic" or self.questVicHopped):
-            return False
-        if kind == "mondo" and not (self.mondoHopped and self.isMondoHopOn()):
-            return False
-        answer, name = self.link.peer.offer(kind, self.currentServerId, field)
+        answer, name = self.link.peer.offer("mondo", self.currentServerId)
         if answer == "none":
             return False
         who = name if answer == "assigned" else "another macro"
-        self.logger.webhook("Linked Macros", f"{KIND_NAMES[kind]} handed to {who}, moving on", "light blue")
+        self.logger.webhook("Linked Macros", f"Mondo Chick handed to {who}, moving on", "light blue")
         return True
 
     def linkScoutMondo(self):
@@ -87,14 +80,14 @@ class LinkMixin:
                 return False
             seen = seen + 1 if self.mondoHealthBar(self.mondoFrame(), True) else 0
             if seen >= 2:  # one matching pixel run can be scenery
-                return self.linkHandOff("mondo")
+                return self.linkHandOff()
             sleep(0.3)
         return False
 
     def runLinkJobs(self):
         """Run what was handed to this macro, then go back to its own server. True if it did anything.
 
-        Only returns once there is a claimed hive again, unless the macro stops or Vic Hop takes over.
+        Only returns once there is a claimed hive again, unless the macro stops.
         """
         if not self.link or self.linkJob:
             return False
@@ -113,9 +106,8 @@ class LinkMixin:
                 self.runLinkJob(job)
                 continue
             private = self._getRejoinServerLinks(True)
-            # Vic Hop claims a hive on its next hop. Otherwise stay put if the hive is claimed and
-            # there is no private server to go back to.
-            if self.setdat.get("macro_mode") == "vic" or not (private or self.linkHiveless):
+            # stay put if the hive is claimed and there is no private server to go back to
+            if not (private or self.linkHiveless):
                 self.linkAway = self.linkHiveless = False
             # without a private server this joins a public one
             elif self.rejoin(rejoinMsg="Linked Macros: back to your server" if private
@@ -127,51 +119,29 @@ class LinkMixin:
         return ran
 
     def runLinkJob(self, job):
-        name = KIND_NAMES[job["kind"]]
         outcome = "failed"
         self.linkJob = job
         try:
             now = datetime.now(timezone.utc)
-            if job["kind"] == "mondo" and now.minute + now.second / 60 >= 14.75:
+            if now.minute + now.second / 60 >= 14.75:
                 outcome = "stale"
                 return
-            self.logger.webhook("Linked Macros", f"{job['sender']} found a {name}, joining", "yellow")
+            self.logger.webhook("Linked Macros", f"{job['sender']} found a Mondo Chick, joining", "yellow")
             self.linkHiveless = True  # leaving this server, and the hive with it
-            joined = self.rejoin(rejoinMsg=f"Linked Macros: {name}", usePrivateServer=False,
-                                 nightOnly=job["kind"] == "vicious", serverId=job["server"])
-            if not joined:
-                # loaded but not joined means it's day there now, unless the hive claim missed
-                if self.lastJoinLoaded and not self.hiveClaimMisses:
-                    outcome = "gone"
+            if not self.rejoin(rejoinMsg="Linked Macros: Mondo Chick", usePrivateServer=False,
+                               serverId=job["server"]):
                 return
             self.linkHiveless = False
-            outcome = self.linkFightVicious(job["field"]) if job["kind"] == "vicious" else self.linkLootMondo()
+            outcome = self.linkLootMondo()
         finally:
             self.linkJob = None
-            self.night = False
-            self._viciousAttackTarget = None
+            self._viciousAttackTarget = None  # an attack announced there isn't in your server
             self.link.peer.finish(job, outcome)
             if not is_stopped():
                 self.logger.webhook("Linked Macros", {
-                    "done": f"{name} finished", "gone": f"The {name} was gone",
-                    "stale": f"The {name} find was too old", "failed": f"Couldn't get to the {name}",
+                    "done": "Mondo Chick finished", "gone": "The Mondo Chick was gone",
+                    "stale": "The Mondo Chick find was too old", "failed": "Couldn't get to the Mondo Chick",
                 }[outcome], "light green" if outcome == "done" else "orange", "screen")
-
-    def linkFightVicious(self, field):
-        self.viciousField = field
-        self._viciousOpenedChat = None
-        try:
-            result = self.viciousTravelAndFight(field)
-        finally:
-            point, self._viciousOpenedChat = self._viciousOpenedChat, None
-            if not is_stopped():
-                if point is not None:
-                    mouse.moveTo(*point)
-                    mouse.click()
-                self.ensure_shift_lock_off(reason="Linked Vicious Bee cleanup")
-        if result is None:
-            return "failed"
-        return "done" if result else "gone"
 
     def linkLootMondo(self):
         self.mondoSeen = self.mondoDefeated = False
