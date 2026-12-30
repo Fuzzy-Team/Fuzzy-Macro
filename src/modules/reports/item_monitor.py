@@ -29,6 +29,8 @@ from modules.screen.screenshot import mssScreenshotPillowRGBA
 HAYSTACK_W = 349
 HAYSTACK_H = 49
 OCR_EXTRA_H = 150  # Stacked rows above the template area (~13 rows), for text reading.
+# Sticker names and sources run past the template area on the left. The longest need about 500 px.
+OCR_EXTRA_W = 201
 QUICK_DETECTION_WINDOW_MS = 6000
 # An empty OCR read looks the same as a temporary backend failure, so retry it with a
 # growing delay instead of every second while the same crop is still on screen.
@@ -100,6 +102,12 @@ TEMPLATE_KEYS = tuple(ITEM_META)
 
 CATEGORY_ORDER = ("Currency", "Material", "Consumable")
 ASSET_DIR = Path("images/itemmonitor")
+
+
+def _template_width(width: int) -> int:
+    """Width of the template area in a capture this wide, which sticker captures extend to the left."""
+    wide = HAYSTACK_W + OCR_EXTRA_W
+    return width * HAYSTACK_W // wide if width % wide == 0 else width
 
 
 def is_sticker(key: str) -> bool:
@@ -423,6 +431,8 @@ class ItemMonitor:
             return None
         if (scale == 2 or stickers) and rh >= (HAYSTACK_H + OCR_EXTRA_H) * scale:
             h += OCR_EXTRA_H * scale
+        if stickers and rw >= (HAYSTACK_W + OCR_EXTRA_W) * scale:
+            w += OCR_EXTRA_W * scale
         left = int(self.robloxWindow.mx + rw - w)
         top = int(self.robloxWindow.my + rh - h)
         try:
@@ -456,17 +466,19 @@ class ItemMonitor:
         h, w = arr.shape[:2]
         if h < 1 or w < 1:
             return None
+        # Short pop-ups must still count in a wider capture.
+        min_width = max(8, _template_width(w) // 4)
         near = _in_range_mask(arr, BANNER_RGB, OCR_BANNER_TOLERANCE)
-        rows = np.flatnonzero(near.sum(axis=1, dtype=np.int32) >= max(8, w // 4) * 255)
+        rows = np.flatnonzero(near.sum(axis=1, dtype=np.int32) >= min_width * 255)
         if len(rows) == 0:
             return None
         min_row, max_row = int(rows[0]), int(rows[-1])
         if max_row - min_row < 3:
             return None
         band = near[min_row:max_row + 1]
-        # Threshold columns by actual near-blue row count (not full span) so a
-        # gap between stacked bars or a small top sliver does not drop columns.
-        cols = np.flatnonzero(band.sum(axis=0, dtype=np.int32) >= max(8, len(rows) // 4) * 255)
+        # A column needs only part of one bar, so shorter bars stacked around a
+        # long one do not cut off its start.
+        cols = np.flatnonzero(band.sum(axis=0, dtype=np.int32) >= 8 * 255)
         if len(cols) == 0:
             return None
         best_start = best_end = run_start = run_prev = int(cols[0])
@@ -479,7 +491,7 @@ class ItemMonitor:
             run_prev = x
         if run_prev - run_start > best_end - best_start:
             best_start, best_end = run_start, run_prev
-        if best_end - best_start + 1 < max(8, w // 4):
+        if best_end - best_start + 1 < min_width:
             return None
         crop = arr[min_row:max_row + 1, best_start:best_end + 1]
         text_mask = _in_range_mask(crop, (255, 255, 255), 95)
@@ -1014,9 +1026,12 @@ class ItemMonitor:
         template_area = haystack
         # MSS may return points or backing pixels. Only trim an extended
         # capture, never a legacy frame of the original height.
-        pixels = haystack.width // HAYSTACK_W
-        if pixels and haystack.height == (HAYSTACK_H + OCR_EXTRA_H) * pixels:
-            template_area = haystack.crop((0, OCR_EXTRA_H * pixels, haystack.width, haystack.height))
+        width = _template_width(haystack.width)
+        pixels = width // HAYSTACK_W
+        tall = pixels and haystack.height == (HAYSTACK_H + OCR_EXTRA_H) * pixels
+        if tall or width != haystack.width:
+            template_area = haystack.crop((haystack.width - width, OCR_EXTRA_H * pixels if tall else 0,
+                                           haystack.width, haystack.height))
         banner = self._isolate_haystack(template_area)
         if banner is None:
             if reading:

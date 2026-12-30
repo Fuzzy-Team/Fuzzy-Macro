@@ -210,10 +210,26 @@ def test_the_capture_is_read_at_retina_size(monkeypatch, retina):
     window = SimpleNamespace(isRetina=retina, multi=scale, mx=0, my=0, mw=1280, mh=720)
     monitor = item_monitor.ItemMonitor(window)
     haystack = monitor._create_haystack(True)
-    assert grabbed == [(349 * scale, 199 * scale)]
-    assert monitor._ocr_frame(haystack).size == (698, 398)
+    assert grabbed == [(550 * scale, 199 * scale)]
+    assert monitor._ocr_frame(haystack).size == (1100, 398)
     monitor._create_haystack()  # pings off: non-Retina screens keep the small capture
     assert grabbed[-1] == ((698, 398) if retina else (349, 49))
+
+
+@pytest.mark.parametrize("retina", [True, False])
+@pytest.mark.parametrize("others", [0, 2, 9])
+def test_a_long_sticker_message_keeps_its_start(retina, others):
+    """A real "+1 Traffic Light Sticker (from Shocked Bee) (Sent To Sticker Inbox)" row was 365 px wide and lost its +."""
+    scale = 2 if retina else 1
+    monitor = item_monitor.ItemMonitor(SimpleNamespace(isRetina=retina, multi=scale))
+    frame = Image.new("RGBA", (550 * scale, 199 * scale), (30, 90, 40, 255))
+    for row in range(others + 1):
+        left, top = 340 if row else 175, 60 + row * 12
+        frame.paste((*item_monitor.BANNER_RGB, 255), (left * scale, top * scale, 540 * scale, (top + 11) * scale))
+        for x in range(left + 4, 536, 4):
+            frame.paste((255, 255, 255, 255), (x * scale, (top + 2) * scale, (x + 2) * scale, (top + 9) * scale))
+    banner = monitor._isolate_ocr_banner(monitor._ocr_frame(frame))
+    assert banner.width == pytest.approx(365 * 2, abs=4)
 
 
 def test_a_source_read_differently_does_not_ping_again(macro):
@@ -306,8 +322,9 @@ def test_a_failed_send_does_not_lose_the_other_stickers(macro, fails):
     assert sent == ([(STICKER, None)] if fails == "screenshot" else []) + [("Stick Cub", "screen")]
 
 
+@pytest.mark.parametrize("extra", [0, 201])
 @pytest.mark.parametrize("retina", [True, False])
-def test_a_sticker_stacked_above_a_template_match_pings(monkeypatch, tmp_path, retina):
+def test_a_sticker_stacked_above_a_template_match_pings(monkeypatch, tmp_path, retina, extra):
     """Real template matching on a drawn "+1 Treat" pop-up, with a sticker row above it."""
     macro = Macro(monkeypatch, tmp_path, retina)
     monkeypatch.chdir(SRC)
@@ -327,7 +344,11 @@ def test_a_sticker_stacked_above_a_template_match_pings(monkeypatch, tmp_path, r
         template = item_monitor._load_template(SRC / "images" / "itemmonitor" / f"{name}.png", scale)
         frame.alpha_composite(template, (x, 168 * scale))
         x += template.width + gap * scale
-    monitor._create_haystack = lambda *args: frame
+    wide = Image.new("RGBA", (frame.width + extra * scale, frame.height), (30, 90, 40, 255))
+    wide.paste(frame, (extra * scale, 0))
+    # A pop-up left of the template area is not for the templates.
+    wide.paste(blue, (0, 165 * scale, extra * scale // 2, 185 * scale))
+    monitor._create_haystack = lambda *args: wide
 
     reads = []
     both = f"+1 {STICKER} (from Pine Tree Forest) +1 Treat (from Pine Tree Forest)"
