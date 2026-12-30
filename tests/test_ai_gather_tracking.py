@@ -1262,8 +1262,8 @@ def test_a_second_thread_waits_for_a_slow_scan_that_is_still_running(monkeypatch
     assert waits == [0, 2.5]
 
 
-@pytest.mark.parametrize("seconds", [0.6, 1.6, 2.2])
-def test_a_wrong_position_is_still_corrected_when_sprinkler_scans_are_slow(monkeypatch, seconds):
+@pytest.mark.parametrize("seconds, frame_age", [(0.6, 0), (1.6, 0), (2.2, 0), (0.6, 0.4), (1.6, 0.4), (2.2, 0.4)])
+def test_a_wrong_position_is_still_corrected_when_sprinkler_scans_are_slow(monkeypatch, seconds, frame_age):
     clock = [200.0]
     runtime = _make_sprinkler_runtime(monkeypatch, lambda: [_det(0, 0)], current_x=6.0)
     runtime["scan_rests"] = {"sprinkler": 3}
@@ -1273,7 +1273,7 @@ def test_a_wrong_position_is_still_corrected_when_sprinkler_scans_are_slow(monke
     found = []
     for _ in range(7):
         clock[0] += agc.rest_left(runtime, "sprinkler")
-        found.append(_find(runtime, frame_time=clock[0]))
+        found.append(_find(runtime, frame_time=clock[0] - frame_age))
     assert any(found)
     clock[0] += 3  # and it rests again once the sprinkler is out of sight
     agc.run_model(runtime, "sprinkler", None)

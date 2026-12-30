@@ -945,7 +945,7 @@ def rest_left(runtime, prefix):
     """Seconds left of the rest after the last scan with this model."""
     now = time.monotonic()
     lost = runtime.get("_lost_sprinkler") if prefix == "sprinkler" else None
-    if lost and now - lost["last"] < _LOST_POSITION_MAX_GAP_S:
+    if lost and now - lost["found"] < _LOST_POSITION_MAX_GAP_S:
         return 0.0  # the sightings that correct a wrong position have to follow each other closely
     return max(0.0, runtime.get(f"{prefix}_rest_until", 0.0) - now)
 
@@ -1177,12 +1177,13 @@ def _confirm_lost_position(runtime, seen_x, seen_y, when, tracked_outside):
         if seen is None:
             # Only asked at the first sighting: the gather walks back towards the field straight away.
             if tracked_outside:
-                runtime["_lost_sprinkler"] = {"x": seen_x, "y": seen_y, "first": when, "last": when, "count": 1}
+                runtime["_lost_sprinkler"] = {"x": seen_x, "y": seen_y, "first": when, "last": when, "count": 1,
+                                              "found": time.monotonic()}  # a slow scan ends long after its frame
             else:
                 runtime.pop("_lost_sprinkler", None)
             return False
         if when > seen["last"]:
-            seen.update(last=when, count=seen["count"] + 1)
+            seen.update(last=when, count=seen["count"] + 1, found=time.monotonic())
         return seen["count"] >= LOST_POSITION_MIN_SIGHTINGS and when - seen["first"] >= LOST_POSITION_CONFIRM_S
 
 
