@@ -8,13 +8,14 @@ import pytest
 from modules.controls.sleep import INTERRUPT_NONE, INTERRUPT_SKIP
 from modules.discord_bot import discordBot, legacyCommands
 
-pytestmark = pytest.mark.skipif(legacyCommands.IS_LEGACY, reason="discord.py 1.x has no buttons")
 CONTROL, INTERRUPTS, OBSERVE = ("discord_permission_macro_control_ids", "discord_permission_task_interrupt_ids", "discord_permission_observation_ids")
 
 
 @pytest.fixture
 def bot(monkeypatch):
     """The bot with a stopped macro. No connection is made."""
+    if legacyCommands.IS_LEGACY:
+        pytest.skip("discord.py 1.x has no buttons")
     settings, bots = {}, []
     monkeypatch.setattr(discordBot, "get_cached_settings", lambda: settings)
     monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
@@ -135,3 +136,25 @@ def test_each_button_needs_its_commands_permission(bot, label, setting):
     assert "do not have permission" in refused.response.send_message.await_args.args[0]
     refused.response.edit_message.assert_not_awaited()
     assert bot.run.value == 2 and bot.slot.value == INTERRUPT_NONE
+
+
+def test_prefix_mode_names_the_commands_to_use_instead_of_buttons(monkeypatch):
+    """The only mode discord.py 1.x has, so this must run there too."""
+    bots, sent = [], []
+    monkeypatch.setattr(discordBot, "get_cached_settings", lambda: {})
+    monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    discordBot.discordBot("offline", run=SimpleNamespace(value=3), status=SimpleNamespace(value=""), skipTask=None, command_style="prefix")
+
+    async def send(content=None, *, embed=None, file=None, files=None):  # discord.py 1.x takes no view
+        sent.append((content, embed))
+    context = SimpleNamespace(author=SimpleNamespace(id=1), channel=SimpleNamespace(id=2), guild=None, bot=bots[0], message=None, send=send)
+    for name in ("panel", "help"):
+        asyncio.run(bots[0].get_command(name).callback(context))
+
+    (said, status), (_, help_embed) = sent
+    assert "buttons can't be used" in said and status.title == "📊 Macro Status"
+    for name in ("start", "pause", "resume", "stop", "skip", "rejoin", "screenshot"):
+        assert f"`fuzz!{name}`" in said and bots[0].get_command(name)
+    assert "`fuzz!panel` - Its buttons need slash commands" in help_embed.fields[0].value
+    assert all(len(field.value) <= 1024 for field in help_embed.fields)

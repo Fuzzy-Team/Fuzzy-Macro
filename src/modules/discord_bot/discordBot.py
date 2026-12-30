@@ -3043,6 +3043,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @bot.tree.command(name="panel", description="Post buttons that control the macro")
     @requires_discord_permission("macro_control")
     async def panel(interaction: discord.Interaction):
+        if prefixMode:  # discord.py 1.x has no buttons at all
+            named = ", ".join(f"`{legacyCommands.PREFIX}{name}`" for name in ("start", "pause", "resume", "stop", "skip", "rejoin", "screenshot"))
+            await interaction.response.send_message(
+                f"ℹ️ The control panel's buttons can't be used with `{legacyCommands.PREFIX}` commands. Type these instead: {named}.", embed=_status_embed())
+            return
         await interaction.response.send_message(embed=_panel_embed(), view=ControlPanel())
 
     @bot.tree.command(name="tasklist", description="Show enabled task order with current and next task")
@@ -4513,7 +4518,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if prefixMode:
             embed.add_field(name="**Tools**", value=f"`{legacyCommands.PREFIX}bee <keep/reroll> <number>` - Answer the Auto Gifted Basic Bee tool's keep-or-reroll question", inline=False)
             for index, field in enumerate(embed.fields):
-                embed.set_field_at(index, name=field.name, value=field.value.replace("`/", f"`{legacyCommands.PREFIX}"), inline=field.inline)
+                value = field.value.replace("Post buttons that control the macro", "Its buttons need slash commands, so this only shows the status")
+                embed.set_field_at(index, name=field.name, value=value.replace("`/", f"`{legacyCommands.PREFIX}"), inline=field.inline)
         await interaction.response.send_message(embed=embed)
 
 
