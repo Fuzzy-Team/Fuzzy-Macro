@@ -1,4 +1,4 @@
-"""Linux: the screen, its capture on Wayland, and the window of Sober, the app that runs Roblox.
+"""Linux: the screen, its capture on Wayland, and the window of the app that runs Roblox.
 
 X11 lets any program read the screen, so mss captures it. Wayland only hands it out through the desktop's
 screen sharing dialog, so linux_screen_share.py holds one share for the whole app and writes the newest frame
@@ -13,12 +13,20 @@ import json
 import mmap
 import os
 import re
+import shutil
+import signal
 import struct
 import subprocess
 import threading
 import time
 
 SOBER = "org.vinegarhq.Sober"
+# Used when Sober is not installed, which is always so on ARM: name -> its Flatpak, its command, its game's
+# process, and the options that start the game at once instead of its launcher.
+OTHER_APPS = {
+    "Cordial": ("io.github.luohoa97.Cordial", "cordial", "cordial-run", ["--play", "--fullscreen"]),
+    "Nightcap": ("io.github.CoderDayton.nightcap", "mocktail", "mocktail", ["--play"]),
+}
 # Inherited by every process the app starts, so they all read the same frames.
 SHARE_VARIABLE = "FUZZY_SCREEN_SHARE"
 
@@ -344,8 +352,29 @@ def _stop_helper():
 atexit.register(_stop_helper)
 
 
-# ---- Sober ----
-def roblox_instances():
+# ---- The apps that run Roblox ----
+_app = None  # the one last seen running, so a rejoin opens the same one again
+
+
+def _other_games(proc="/proc"):
+    """{process id: app} of the games run by OTHER_APPS, however they were installed. Their launchers don't count."""
+    apps = {game: name for name, (_, _, game, _) in OTHER_APPS.items()}
+    games = {}
+    for pid in filter(str.isdigit, os.listdir(proc) if os.path.isdir(proc) else ()):
+        try:
+            if os.stat(os.path.join(proc, pid)).st_uid != os.getuid():
+                continue
+            with open(os.path.join(proc, pid, "cmdline"), "rb") as file:
+                program = os.fsdecode(file.read().split(b"\0")[0])
+        except OSError:
+            continue  # it closed while it was being read
+        app = apps.get(os.path.basename(program))
+        if app:
+            games[int(pid)] = app
+    return games
+
+
+def _sober_instances():
     """Flatpak's ids of the running copies of Sober."""
     try:
         listing = subprocess.run(["flatpak", "ps", "--columns=application,instance"], capture_output=True, text=True,
@@ -354,6 +383,43 @@ def roblox_instances():
         return set()
     rows = (line.split() for line in listing.stdout.splitlines())
     return {row[1] for row in rows if len(row) == 2 and row[0] == SOBER}
+
+
+def roblox_instances():
+    """Ids of the running copies of Roblox."""
+    global _app
+    sober, others = _sober_instances(), _other_games()
+    if sober or others:
+        _app = "Sober" if sober else min(others.values())
+    return sober | {f"{app} {pid}" for pid, app in others.items()}
+
+
+def _has_flatpak(app):
+    try:
+        return subprocess.run(["flatpak", "info", app], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=10, env=clean_environment()).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _start_command(app):
+    """What starts one of OTHER_APPS, or None when it is not installed."""
+    flatpak, program, _, options = OTHER_APPS[app]
+    if _has_flatpak(flatpak):
+        return ["flatpak", "run", flatpak] + options
+    path = shutil.which(program)
+    return [path] + options if path else None
+
+
+def roblox_app():
+    """The name of the app that was open last, otherwise of the first one installed, starting with Sober."""
+    if _app:
+        return _app
+    if not _has_flatpak(SOBER):
+        for app in OTHER_APPS:
+            if _start_command(app):
+                return app
+    return "Sober"
 
 
 def is_roblox_open():
@@ -366,15 +432,20 @@ def _property(display, window, name):
     return list(found.value) if found else []
 
 
+def _is_game_window(names):
+    # The launchers of the other apps have windows too, with other names than these
+    return any("sober" in name.lower() for name in names) or bool(names) and names[0] in ("cordial", "mocktail")
+
+
 def _find_roblox(display):
-    """The largest Sober window X knows about, as (window, bounds)."""
+    """The largest game window X knows about, as (window, bounds)."""
     root = display.screen().root
     best = None
     for window_id in _property(display, root, "_NET_CLIENT_LIST"):
         window = display.create_resource_object("window", window_id)
         try:
             names = window.get_wm_class() or ()
-            if not any("sober" in name.lower() for name in names):
+            if not _is_game_window(names):
                 continue
             geometry = window.get_geometry()
             corner = root.translate_coords(window, 0, 0)
@@ -390,7 +461,7 @@ def _is_fullscreen(display, window):
 
 
 def roblox_window():
-    """{"id", "bounds", "fullscreen", "focused"} of Sober's window, or None when X can't see one. A Sober
+    """{"id", "bounds", "fullscreen", "focused"} of the game's window, or None when X can't see one. A game
     that runs directly on Wayland is always hidden from other apps."""
     def read(display):
         found = _find_roblox(display)
@@ -428,7 +499,7 @@ def _ask_window_manager(display, window, message, values):
 
 
 def focus_roblox():
-    """Ask the desktop to bring Sober to the front. False when X can't see its window."""
+    """Ask the desktop to bring the game to the front. False when X can't see its window."""
     def ask(display):
         found = _find_roblox(display)
         if not found:
@@ -439,7 +510,7 @@ def focus_roblox():
 
 
 def make_roblox_fullscreen():
-    """Ask for fullscreen unless Sober already is. Returns the window's id if it asked, otherwise None."""
+    """Ask for fullscreen unless the game already is. Returns the window's id if it asked, otherwise None."""
     def ask(display):
         found = _find_roblox(display)
         if not found or _is_fullscreen(display, found[0]):
@@ -450,7 +521,7 @@ def make_roblox_fullscreen():
 
 
 def sober_link(link):
-    """The form of a Roblox link that Sober opens. roblox://placeID=1&linkCode=2 is the desktop client's."""
+    """The form of a Roblox link that Sober and the other apps open. roblox://placeID=1&linkCode=2 is the desktop client's."""
     match = re.match(r"roblox://(place_?id=.*)$", link, re.IGNORECASE)
     if not match:
         return link
@@ -459,38 +530,60 @@ def sober_link(link):
 
 
 def roblox_hidden():
-    """Whether Sober is open directly on Wayland, where the macro can't see its window, but could run on X."""
+    """Whether the game is open directly on Wayland, where the macro can't see its window, but could run on X."""
     return is_wayland() and x_display() is not None and is_roblox_open() and roblox_window() is None
 
 
-def _sober_environment():
-    """On Wayland desktops, one that puts Sober on X, where the macro can find its window and make it fullscreen.
-    Flatpak gives Sober X when there is no Wayland to connect to. Changing Sober's permissions instead would make
+def _roblox_environment():
+    """On Wayland desktops, one that puts the game on X, where the macro can find its window and make it fullscreen.
+    Flatpak gives them X when there is no Wayland to connect to. Changing Sober's permissions instead would make
     it show a warning."""
     environment = clean_environment()
     if is_wayland() and x_display() is not None:
         environment.pop("WAYLAND_SOCKET", None)
-        environment.update(WAYLAND_DISPLAY="fuzzy-macro-no-wayland", SDL_VIDEODRIVER="x11")
+        environment.update(WAYLAND_DISPLAY="fuzzy-macro-no-wayland", SDL_VIDEODRIVER="x11", CORDIAL_X11="1")
     return environment
 
 
 def open_roblox(link=None):
-    command = ["flatpak", "run", SOBER] + ([sober_link(link)] if link else [])
+    command = ["flatpak", "run", SOBER]
+    app = roblox_app()
+    if app in OTHER_APPS:
+        command = _start_command(app)
+        if not command:
+            raise OSError("it is no longer installed")
+    if link:
+        command.append(sober_link(link))
     # its own session, so closing the terminal doesn't close Roblox
-    subprocess.Popen(command, start_new_session=True, env=_sober_environment(), stdin=subprocess.DEVNULL,
+    subprocess.Popen(command, start_new_session=True, env=_roblox_environment(), stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def _signal(pids, number):
+    for pid in pids:
+        try:
+            os.kill(pid, number)
+        except OSError:
+            pass  # it has closed
+
+
 def close_roblox():
-    """Close Sober and wait until it is gone. Returns whether it is."""
+    """Close the game and wait until it is gone. Returns whether it is."""
+    roblox_instances()  # remembers which app to open again
+    games = _other_games()
+    _signal(games, signal.SIGTERM)
     try:
         subprocess.run(["flatpak", "kill", SOBER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        timeout=20, env=clean_environment())
     except (OSError, subprocess.SubprocessError) as error:
-        _warn(f"Could not close Sober: {error}")
+        if roblox_app() == "Sober":
+            _warn(f"Could not close Sober: {error}")
     deadline = time.monotonic() + 10
     while is_roblox_open():
         if time.monotonic() >= deadline:
-            return False
+            if not games:
+                return False
+            _signal(games.keys() & _other_games().keys(), signal.SIGKILL)  # frozen
+            games, deadline = None, time.monotonic() + 3
         time.sleep(0.2)
     return True

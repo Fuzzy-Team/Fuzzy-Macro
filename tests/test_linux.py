@@ -1,7 +1,9 @@
 """Linux support that can be checked without a Linux desktop. The modules only touch devices when used."""
 import ast
 import json
+import os
 import random
+import signal
 import struct
 import subprocess
 import sys
@@ -165,6 +167,7 @@ def test_sober_is_closed_before_it_gets_a_join_link(monkeypatch, sober_open, clo
     events = []
     monkeypatch.setattr(appManager, "linux_screen", SimpleNamespace(
         is_roblox_open=lambda: sober_open,
+        roblox_app=lambda: "Sober",
         close_roblox=lambda: events.append("close") or closes,
         open_roblox=lambda link: events.append("open"),
     ), raising=False)
@@ -182,12 +185,110 @@ def test_sober_opens_where_the_macro_can_see_its_window(monkeypatch, session, x,
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
     monkeypatch.delenv("SDL_VIDEODRIVER", raising=False)
     monkeypatch.setattr(linux_screen, "x_display", lambda: x)
+    monkeypatch.setattr(linux_screen, "roblox_app", lambda: "Sober")
     started = []
     monkeypatch.setattr(linux_screen.subprocess, "Popen", lambda command, **options: started.append((command, options["env"])))
     linux_screen.open_roblox("roblox://navigation/share_links?code=c&type=Server")
     (command, environment), = started
     assert command == ["flatpak", "run", linux_screen.SOBER, "roblox://navigation/share_links?code=c&type=Server"]
     assert (environment["WAYLAND_DISPLAY"], environment.get("SDL_VIDEODRIVER")) == expected
+
+
+# ---- Cordial and Nightcap ----
+CORDIAL, NIGHTCAP = "io.github.luohoa97.Cordial", "io.github.CoderDayton.nightcap"
+
+
+def installed(monkeypatch, *names):
+    """Flatpaks by their id, other installs by their command."""
+    monkeypatch.setattr(linux_screen, "_app", None)
+    monkeypatch.setattr(linux_screen, "_has_flatpak", lambda app: app in names)
+    monkeypatch.setattr(linux_screen.shutil, "which", lambda name: f"/usr/bin/{name}" if name in names else None)
+
+
+@pytest.mark.parametrize("names, expected", [
+    ([linux_screen.SOBER, CORDIAL, NIGHTCAP], "Sober"),
+    ([CORDIAL], "Cordial"),
+    (["cordial"], "Cordial"),
+    ([NIGHTCAP], "Nightcap"),
+    (["mocktail"], "Nightcap"),
+    ([], "Sober"),
+])
+def test_the_installed_app_opens_roblox(monkeypatch, names, expected):
+    installed(monkeypatch, *names)
+    assert linux_screen.roblox_app() == expected
+
+
+@pytest.mark.parametrize("name, start", [
+    (CORDIAL, ["flatpak", "run", CORDIAL, "--play", "--fullscreen"]),
+    ("cordial", ["/usr/bin/cordial", "--play", "--fullscreen"]),
+    (NIGHTCAP, ["flatpak", "run", NIGHTCAP, "--play"]),
+    ("mocktail", ["/usr/bin/mocktail", "--play"]),
+])
+def test_the_game_starts_on_x_without_the_apps_launcher(monkeypatch, name, start):
+    installed(monkeypatch, name)
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setattr(linux_screen, "x_display", lambda: object())
+    started = []
+    monkeypatch.setattr(linux_screen.subprocess, "Popen", lambda command, **options: started.append((command, options["env"])))
+    linux_screen.open_roblox("roblox://placeID=1&linkCode=23")
+    (command, environment), = started
+    assert command == start + ["roblox://experiences/start?placeId=1&linkCode=23"]
+    assert (environment["CORDIAL_X11"], environment["SDL_VIDEODRIVER"]) == ("1", "x11")
+
+
+def test_the_app_that_was_open_opens_again(monkeypatch):
+    installed(monkeypatch, linux_screen.SOBER, CORDIAL, NIGHTCAP)
+    monkeypatch.setattr(linux_screen, "_sober_instances", lambda: set())
+    monkeypatch.setattr(linux_screen, "_other_games", lambda: {7: "Nightcap"})
+    assert linux_screen.roblox_instances() == {"Nightcap 7"}
+    monkeypatch.setattr(linux_screen, "_other_games", lambda: {})
+    assert not linux_screen.is_roblox_open()
+    assert linux_screen.roblox_app() == "Nightcap"
+
+
+def test_only_the_game_counts_as_roblox(tmp_path):
+    for pid, command in {"10": b"/app/bin/cordial-run\0--fullscreen\0", "11": b"/app/bin/cordial-shell\0",
+                         "12": b"", "13": b"grep\0cordial-run\0", "self": b"cordial-run\0",
+                         "20": b"mocktail\0--play\0", "21": b"/usr/bin/mocktail_settings\0"}.items():
+        (tmp_path / pid).mkdir()
+        (tmp_path / pid / "cmdline").write_bytes(command)
+    (tmp_path / "14").mkdir()  # closed while it was being read
+    assert linux_screen._other_games(str(tmp_path)) == {10: "Cordial", 20: "Nightcap"}
+    assert linux_screen._other_games(str(tmp_path / "missing")) == {}
+
+
+@pytest.mark.parametrize("names, expected", [
+    (("sober", "org.vinegarhq.Sober"), True),
+    (("cordial", "Cordial"), True),
+    (("Cordial", "Cordial"), False),
+    ((CORDIAL, CORDIAL), False),
+    (("mocktail", NIGHTCAP), True),
+    (("mocktail_settings", "Mocktail_settings"), False),
+    ((NIGHTCAP, NIGHTCAP), False),
+    ((), False),
+])
+def test_a_launcher_is_not_the_game_window(names, expected):
+    assert linux_screen._is_game_window(names) is expected
+
+
+@pytest.mark.parametrize("stops_on, closes", [(signal.SIGTERM, True), (signal.SIGKILL, True), (None, False)])
+def test_the_game_is_asked_to_close_before_it_is_forced(monkeypatch, stops_on, closes):
+    monkeypatch.setattr(linux_screen, "_app", None)
+    games, sent, clock = {7: "Cordial"}, [], [0]
+
+    def kill(pid, number):
+        sent.append((pid, number))
+        if number == stops_on:
+            games.clear()
+
+    monkeypatch.setattr(linux_screen, "_sober_instances", lambda: set())
+    monkeypatch.setattr(linux_screen, "_other_games", lambda: dict(games))
+    monkeypatch.setattr(os, "kill", kill)
+    monkeypatch.setattr(linux_screen.subprocess, "run", lambda *args, **options: None)
+    monkeypatch.setattr(linux_screen, "time", SimpleNamespace(
+        monotonic=lambda: clock[0], sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds)))
+    assert linux_screen.close_roblox() is closes
+    assert sent == [(7, signal.SIGTERM)] + ([] if stops_on == signal.SIGTERM else [(7, signal.SIGKILL)])
 
 
 @pytest.mark.parametrize("window, usable", [(None, False), ({"id": 1}, True)])

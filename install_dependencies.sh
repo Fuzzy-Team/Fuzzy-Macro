@@ -77,8 +77,18 @@ allow_input() {
     fi
 }
 
-check_sober() {
-    if ! flatpak info org.vinegarhq.Sober >/dev/null 2>&1; then
+check_roblox() {
+    for app in org.vinegarhq.Sober io.github.luohoa97.Cordial io.github.CoderDayton.nightcap; do
+        if flatpak info "$app" >/dev/null 2>&1; then
+            return
+        fi
+    done
+    if command -v cordial >/dev/null 2>&1 || command -v mocktail >/dev/null 2>&1; then # mocktail is Nightcap
+        return
+    fi
+    if [ "$arch" = arm64 ]; then
+        warn "Cordial, which runs Roblox on ARM computers, is not installed. Install it from https://github.com/luohoa97/cordial"
+    else
         warn "Sober, the app that runs Roblox on Linux, is not installed. Install it from https://sober.vinegarhq.org"
     fi
 }
@@ -155,7 +165,7 @@ main() {
     if [ -z "$LIBRARIES_ONLY" ]; then
         install_system_packages
         allow_input
-        check_sober
+        check_roblox
     fi
     create_virtual_env
     install_libraries

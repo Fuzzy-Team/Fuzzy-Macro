@@ -47,7 +47,7 @@ Fuzzy Macro gathers pollen, does quests, grows planters, fights mobs and collect
 | **Windows** | Windows 10 or newer |
 | **Mac with Apple silicon** | macOS 13 or newer |
 | **Mac with Intel** | macOS 10.12 or newer |
-| **Linux** | Fedora, Debian, Ubuntu, Arch or openSUSE, with Roblox through [Sober](https://sober.vinegarhq.org) |
+| **Linux** | Fedora, Debian, Ubuntu, Arch or openSUSE, with Roblox through [Sober](https://sober.vinegarhq.org), or [Cordial](https://github.com/luohoa97/cordial) on ARM |
 
 On Windows and macOS:
 
@@ -75,7 +75,7 @@ Use the [command-line installer](https://www.fuzzymacro.com/docs/getting-started
 
 ### Linux
 
-Install [Sober](https://sober.vinegarhq.org) and sign in to Roblox. Download the source from the [latest release](https://github.com/Fuzzy-Team/Fuzzy-Macro/releases/latest), then open a terminal in the macro's folder:
+Install [Sober](https://sober.vinegarhq.org) and sign in to Roblox. Sober does not run on ARM computers, so use [Cordial](https://github.com/luohoa97/cordial) there. If Sober does not work on your computer, try [Nightcap](https://github.com/CoderDayton/nightcap) or Cordial. The macro has not been tested with either yet. Download the source from the [latest release](https://github.com/Fuzzy-Team/Fuzzy-Macro/releases/latest), then open a terminal in the macro's folder:
 
 ```sh
 ./install_dependencies.sh
@@ -84,7 +84,7 @@ Install [Sober](https://sober.vinegarhq.org) and sign in to Roblox. Download the
 
 The installer asks for your password to add a rule that lets your account press keys and read the keyboard for hotkeys. Every program you run gets that access too. To take it back, delete `/etc/udev/rules.d/70-fuzzy-macro.rules` and `/etc/modules-load.d/fuzzy-macro.conf`, then restart.
 
-- Use one monitor and play in fullscreen (F11 in Sober).
+- Use one monitor and play in fullscreen (F11).
 - On Wayland, your desktop asks which screen to share the first time the macro opens. Choose the one Roblox is on.
 
 ## What it can do

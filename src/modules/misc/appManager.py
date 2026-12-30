@@ -660,8 +660,8 @@ def missingPermissionsWin():
     return []
 
 # ---- Linux ----
-# Roblox runs in Sober. The macro opens it on X, which Wayland desktops also provide, because Wayland itself lets no
-# app see another one's windows. Without a window to look at, the macro takes Roblox to be fullscreen.
+# Roblox runs in Sober, Cordial or Nightcap. The macro opens it on X, which Wayland desktops also provide, because
+# Wayland itself lets no app see another one's windows. Without a window, the macro takes Roblox to be fullscreen.
 
 def isAppOpenLinux(app="roblox"):
     return linux_screen.is_roblox_open()
@@ -680,7 +680,7 @@ def robloxInFrontLinux():
     return False if linux_screen.is_roblox_open() else None
 
 def openAppLinux(app="Roblox"):
-    # A hidden Sober counts as closed, so that Start rejoins and opens it where the macro can see it
+    # A hidden game counts as closed, so that Start rejoins and opens it where the macro can see it
     if not linux_screen.is_roblox_open() or linux_screen.roblox_hidden():
         return False
     if linux_screen.focus_roblox():
@@ -690,17 +690,17 @@ def openAppLinux(app="Roblox"):
 def openDeeplinkLinux(link, cancelled=lambda: False):
     if cancelled():
         return
-    # Sober refuses a link while it is open, unlike Roblox on Mac and Windows
+    # Unlike Roblox on Mac and Windows, Sober refuses a link while it is open and Cordial starts a second game
     if linux_screen.is_roblox_open():
         if not linux_screen.close_roblox():
-            terminal.error("Could not close Sober, so it can't open the join link")
+            terminal.error(f"Could not close {linux_screen.roblox_app()}, so it can't open the join link")
             return
         if cancelled():
             return
     try:
         linux_screen.open_roblox(link)
     except OSError as error:
-        terminal.error(f"Could not start Sober: {error}")
+        terminal.error(f"Could not start {linux_screen.roblox_app()}: {error}")
 
 def closeAppLinux(app):
     if not linux_screen.close_roblox():

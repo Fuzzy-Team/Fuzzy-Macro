@@ -1,6 +1,6 @@
 # Fuzzy Macro
 
-Keep shared features working on Windows 10+, macOS 10.12+ and Linux (Roblox through Sober, on X11 and Wayland) with Python 3.7 through 3.12. Apple Silicon requires macOS 13+.
+Keep shared features working on Windows 10+, macOS 10.12+ and Linux (Roblox through Sober, Cordial or Nightcap, on X11 and Wayland) with Python 3.7 through 3.12. Apple Silicon requires macOS 13+.
 
 Intel Macs run Python 3.7 (below macOS 10.15) or 3.8 (10.15 and later). For those two versions CI checks syntax only, not newer standard library calls. Do not use newer syntax or standard library features, such as `:=` or `f"{value=}"`; one such line stops the macro from starting.
 
