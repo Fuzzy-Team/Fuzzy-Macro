@@ -1685,7 +1685,7 @@ function finderMatches() {
       (!bees || server.bees <= bees) &&
       (!level || server.level <= level) &&
       (!qualifyOnly || !finderCheck(server, profile).missing.length) &&
-      (!noSsa || !server.ssa) &&
+      (!noSsa || (!server.ssa && !server.passive)) && // passives come from the amulet
       // a full server can't be joined, so it is only listed while it is the one open
       (server.hives !== 0 || server.id === serverFinder.open))
     .sort((a, b) => (hasProfile ? rank(a) - rank(b) : 0) || (b.hives ?? -1) - (a.hives ?? -1) || b.updated.localeCompare(a.updated));
@@ -1700,6 +1700,20 @@ function finderNeeds(server) {
 
 function finderLinkKeys() {
   return ["private_server_link", "fallback_private_server_link_1", "fallback_private_server_link_2", "fallback_private_server_link_3"];
+}
+
+// where rejoining goes with a link, so a server saved from the website's longer link is recognised
+function finderLinkTarget(link) {
+  try {
+    const url = new URL(link.trim());
+    const query = {};
+    url.searchParams.forEach((value, key) => {
+      if (value && !query[key.toLowerCase()]) query[key.toLowerCase()] = value;
+    });
+    const key = ["code", "privateserverlinkcode", "privateserverlink", "linkcode"].find((name) => query[name]);
+    if (key) return `${key === "code" || /share/i.test(url.pathname) ? "share" : "place"} ${query[key]}`;
+  } catch (error) { /* not a link */ }
+  return link;
 }
 
 function finderDetails(server) {
@@ -1727,7 +1741,8 @@ function finderDetails(server) {
   panel.append(facts);
   if (server.notes) panel.append(finderElement("p", "server-finder-notes", server.notes));
 
-  const links = finderLinkKeys().map((key) => cachedSettings[key] || "");
+  const links = finderLinkKeys().map((key) => finderLinkTarget(cachedSettings[key] || ""));
+  const target = finderLinkTarget(server.link);
   const actions = finderElement("div", "server-hop-actions");
   const button = (text, className, onClick, disabled = false) => {
     const element = finderElement("button", className, text);
@@ -1736,8 +1751,8 @@ function finderDetails(server) {
     element.addEventListener("click", onClick);
     actions.append(element);
   };
-  const isMain = links[0] === server.link;
-  const isBackup = links.slice(1).includes(server.link);
+  const isMain = links[0] === target;
+  const isBackup = links.slice(1).includes(target);
   button(isMain ? "In use" : "Use this server", "purple-button", () => useFinderServer(server), isMain);
   if (!isMain) {
     button(isBackup ? "Saved as backup" : "Add as backup", "bar-button", () => backUpFinderServer(server), isBackup);
@@ -1888,7 +1903,12 @@ function closeFinderProfile() {
   document.getElementById("server-finder-profile").style.display = "none";
 }
 
-async function saveFinderProfile() {
+//all four settings are one save, so switching profiles waits for the last of them
+function saveFinderProfile() {
+  return trackSave(saveFinderProfileNow());
+}
+
+async function saveFinderProfileNow() {
   const read = (name) => {
     const element = document.getElementById(`server-finder-${name}`);
     if (element.type !== "number" || element.value === "") return finderValue(element.id);
@@ -1938,7 +1958,7 @@ async function saveServerFinderFilter(element) {
   }
   serverFinder.shown = FINDER_PAGE_SIZE;
   renderServerFinder();
-  await saveSettingValue("general", element.id, element.type === "number" ? Number(element.value) : finderValue(element.id));
+  await trackSave(saveSettingValue("general", element.id, element.type === "number" ? Number(element.value) : finderValue(element.id)));
 }
 
 function showMoreFinderServers() {
@@ -1954,7 +1974,7 @@ async function toggleFinderServer(serverId) {
 }
 
 async function saveFinderLink(key, link, message) {
-  if (!(await saveSettingValue("general", key, link))) return;
+  if (!(await trackSave(saveSettingValue("general", key, link)))) return;
   loadInputs({ [key]: link });
   await loadAllSettings();
   serverFinder.message = message;

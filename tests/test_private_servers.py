@@ -7,7 +7,7 @@ import pytest
 import requests
 
 from modules import private_servers
-from modules.private_servers import ServerFinder, deeplink, isPrivateServerLink, parseServers
+from modules.private_servers import ServerFinder, canonicalLink, deeplink, isPrivateServerLink, parseServers
 
 LINK = "https://www.roblox.com/games/1537690962/Bee-Swarm-Simulator?privateServerLinkCode=12345678"
 SHARE = "https://www.roblox.com/share?code=abc123&type=Server"
@@ -70,6 +70,7 @@ def test_parses_a_listing():
     assert server["requiredBees"] == [
         "17x Buoyant Bee (2 gifted)", "No Demon Bee", "1x gifted Fuzzy Bee", "Gifted Vector Bee"]
     assert server["allowedTasks"] == ["Quests"]
+    assert server["beeRules"][-1] == {"name": "Vector Bee", "count": 0, "gifted": 1, "banned": False}
 
 
 def test_skips_unusable_rows_and_survives_wrong_types():
@@ -189,16 +190,30 @@ const empty = {color: "", level: null, bees: null, sprinkler: null, ssa: "", pas
   beeCounts: {buoyant: bee(null, null), tadpole: bee(null, null), fuzzy: bee(null, null), windy: bee(null, null)}};
 const short = {...full, level: 15, sprinkler: 4, ssa: "no", passives: []};
 const filtersOnly = {...empty, color: "Blue", level: 17, bees: 50};
-console.log(JSON.stringify([full, empty, short, filtersOnly].map((profile) =>
-  [finderProfileIsSet(profile), finderCheck(server, profile), finderVerdict(finderCheck(server, profile)).text])));
+const vector = {...server, beeRules: [{name: "Vector Bee", count: 0, gifted: 1, banned: false}]};
+console.log(JSON.stringify([...[full, empty, short, filtersOnly].map((profile) =>
+  [finderProfileIsSet(profile), finderCheck(server, profile), finderVerdict(finderCheck(server, profile)).text]),
+  finderVerdict(finderCheck(vector, full)).text]));
 """
-    full, empty, short, filtersOnly = json.loads(subprocess.run(
+    full, empty, short, filtersOnly, vector = json.loads(subprocess.run(
         ["node", "-e", script], capture_output=True, text=True, check=True).stdout)
     assert full == [True, {"missing": [], "unknown": []}, "You qualify"]
     assert empty[0] is False and empty[1]["missing"] == []
     assert filtersOnly[0] is False
     assert short[1]["missing"] == ["level 16", "Supreme Saturator", "Supreme Star Amulet", "Pop Star"]
     assert short[2] == "Needs level 16 +3"
+    assert vector == "Check 1 gifted Vector"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_a_saved_link_is_recognised_however_it_was_written():
+    source = (Path(__file__).parents[1] / "src/webapp/scripts/tabs/tools.js").read_text(encoding="utf-8")
+    start = source.index("function finderLinkTarget")
+    script = source[start:source.index("function finderDetails", start)] + (
+        f"console.log(JSON.stringify({json.dumps([LINK, canonicalLink(LINK), SHARE, canonicalLink(SHARE), 'junk', ''])}"
+        ".map(finderLinkTarget)))")
+    targets = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+    assert targets == ["place 12345678"] * 2 + ["share abc123"] * 2 + ["junk", ""]
 
 
 @pytest.mark.parametrize("link", [

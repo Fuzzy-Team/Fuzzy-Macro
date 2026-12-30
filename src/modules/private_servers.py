@@ -103,9 +103,11 @@ def _gifted(row):
 def _requiredBees(requirements):
     """The bee requirements as data, for comparing with the game profile."""
     rows = requirements.get("required_bees")
-    return [{"name": _text(row.get("name")), "count": _count(row.get("count")), "gifted": _gifted(row),
-             "banned": bool(row.get("notAllowed"))}
-            for row in (map(_dict, rows[:30] if isinstance(rows, list) else [])) if _text(row.get("name"))]
+    rules = [{"name": _text(row.get("name")), "count": _count(row.get("count")), "gifted": _gifted(row),
+              "banned": bool(row.get("notAllowed"))}
+             for row in (map(_dict, rows[:30] if isinstance(rows, list) else [])) if _text(row.get("name"))]
+    others = _texts(_dict(requirements.get("gifted_bees")).get("other"))
+    return rules + [{"name": name, "count": 0, "gifted": 1, "banned": False} for name in others]
 
 
 def _bees(requirements):

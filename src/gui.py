@@ -857,6 +857,10 @@ def takeServerHopRequest():
     return _server_hop_run
 
 _server_finder = privateServers.ServerFinder()
+_finder_join = None
+
+def isFinderJoining():
+    return _finder_join is not None and _finder_join.is_alive()
 
 @eel.expose
 def refreshServerFinder():
@@ -866,19 +870,24 @@ def refreshServerFinder():
 @eel.expose
 def getServerFinderState(version=None):
     state = _server_finder.state(version)
-    state["busy"] = run.value != 3 or isAnyToolRunning()
+    state["busy"] = run.value != 3 or isAnyToolRunning() or isFinderJoining()
     return state
 
 @eel.expose
 def joinFinderServer(serverId):
+    global _finder_join
     if run.value != 3 or isAnyToolRunning():
         return {"ok": False, "message": "Stop the macro and any running tool before joining."}
+    if isFinderJoining():
+        return {"ok": False, "message": "Roblox is still opening."}
     server = _server_finder.find(serverId)
     if not server:
         return {"ok": False, "message": "That server is no longer listed."}
     from modules.misc import appManager
     link = privateServers.deeplink(server["link"])
-    threading.Thread(target=appManager.openDeeplink, args=(link,), daemon=True).start()
+    # opening retries for a while, so another join waits until this one is done
+    _finder_join = threading.Thread(target=appManager.openDeeplink, args=(link,), daemon=True)
+    _finder_join.start()
     return {"ok": True, "message": "Opening Roblox"}
 
 # Reporting and submitting need a Discord sign-in, so they happen on the website.
