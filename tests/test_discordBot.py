@@ -2200,7 +2200,7 @@ def test_prefix_start_sends_the_outcome_as_a_second_message(monkeypatch, states,
     assert reply.sent == ["Starting Macro", outcome]
 
 
-def statusFields(monkeypatch, run_value, remote_state):
+def statusFields(monkeypatch, run_value, remote_state, task=""):
     from modules.discord_bot import discordBot
 
     shared = {"remote_state": remote_state} if remote_state is not None else {}  # main has no such argument
@@ -2208,7 +2208,7 @@ def statusFields(monkeypatch, run_value, remote_state):
     bots = []
     monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class=None: None)
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
-    discordBot.discordBot("offline", run=SimpleNamespace(value=run_value), status=SimpleNamespace(value=""),
+    discordBot.discordBot("offline", run=SimpleNamespace(value=run_value), status=SimpleNamespace(value=task),
                           skipTask=None, **shared)
     send = AsyncMock()
     asyncio.run(bots[0].tree.get_command("status").callback(SimpleNamespace(response=SimpleNamespace(send_message=send))))
@@ -2224,6 +2224,15 @@ def test_status_says_why_the_macro_last_stopped_and_how_long_ago(monkeypatch):
     assert fields["State"] == "⏹️ Stopped"
     assert fields["Last stop"] == f"{reason}\n<t:{int(stoppedAt)}:R>"
     assert fields["Waiting for"] == "Nothing"
+
+
+def test_status_says_how_long_the_task_and_the_session_have_run(monkeypatch):
+    state = SimpleNamespace(startedAt=1000.7, taskAt=2000.2)
+    fields = statusFields(monkeypatch, 2, state, "gather_pine_tree")
+    assert fields["Current Task"] == "Gather Pine Tree\nStarted <t:2000:R>" and fields["Session Started"] == "<t:1000:R>"
+    fields = statusFields(monkeypatch, 6, state, "paused")  # the pause is not a task
+    assert fields["Current Task"] == "Paused" and fields["Session Started"] == "<t:1000:R>"
+    assert "Session Started" not in statusFields(monkeypatch, 3, state)
 
 
 def test_status_says_what_a_start_is_waiting_for(monkeypatch):

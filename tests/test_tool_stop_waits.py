@@ -1484,6 +1484,17 @@ def test_a_pending_sign_in_is_shared_with_the_discord_bot(appLoop):
     assert seen["signInPending"] is True
 
 
+def test_when_the_task_and_the_session_began_is_shared_with_the_discord_bot(appLoop):
+    seen = {}
+
+    def finished(run, macroStarted):
+        seen.update(startedAt=remoteState().startedAt, taskAt=remoteState().taskAt)
+        return bool(seen["startedAt"]) and seen["taskAt"] > seen["startedAt"]
+
+    appLoop.runUntil(finished)
+    assert 0 < seen["startedAt"] < seen["taskAt"]
+
+
 def test_a_standby_during_a_start_records_stopped(appLoop, monkeypatch):
     """/standby while the macro starts ends it on the stopped state like a refused start does."""
     monkeypatch.delenv("FUZZY_AUTOSTART")
