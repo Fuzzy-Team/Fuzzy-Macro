@@ -303,6 +303,7 @@ class GatherMixin:
             ),
             "pattern_backpack_limit": fieldSetting.get("backpack", 100),
             "pattern_red_ai_plan": {key: value for key, value in fieldSetting.items() if key.startswith("red_ai_")},
+            "pattern_bubble_bloat": fieldSetting.get("blue_ai_bubble_bloat", 3),
             "pattern_stand_on_targets": bool(fieldSetting.get("red_ai_stand_on_targets", False)),
             "pattern_target_sprinkler_label": sprinklerLabels.get(str(self.setdat.get("sprinkler_type", "")).strip().lower(), ""),
             "pattern_preferred_tokens": fieldSetting.get("fuzzy_ai_preferred_tokens", ranking.get("preferred_tokens", "")),

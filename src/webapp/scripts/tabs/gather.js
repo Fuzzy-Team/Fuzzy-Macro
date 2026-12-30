@@ -39,6 +39,7 @@ const gatherFieldProperties = [
   "red_ai_star_refresh",
   "red_ai_star_purple",
   "red_ai_star_marks",
+  "blue_ai_bubble_bloat",
 ];
 let activeGatherFieldData = {};
 
@@ -531,6 +532,10 @@ function updateGatherPatternUI() {
   if (redAISection) {
     redAISection.style.display = pattern === "red_ai_gather" ? "block" : "none";
   }
+  const blueAISection = document.getElementById("blue-ai-section");
+  if (blueAISection) {
+    blueAISection.style.display = pattern === "blue_ai_gather" ? "block" : "none";
+  }
   const pineDupeSection = document.getElementById("pine-dupe-section");
   if (pineDupeSection) {
     pineDupeSection.style.display = pattern === "pine_dupe" ? "block" : "none";
@@ -543,6 +548,7 @@ function updateGatherPatternUI() {
   }
   document.querySelector('#gather-sections [data-section="ai-tokens"]').hidden = !picksTokens;
   document.querySelector('#gather-sections [data-section="red-ai"]').hidden = pattern !== "red_ai_gather";
+  document.querySelector('#gather-sections [data-section="blue-ai"]').hidden = pattern !== "blue_ai_gather";
   document.querySelector('#gather-sections [data-section="pinedupe"]').hidden = pattern !== "pine_dupe";
   updateSections(document.getElementById("gather-settings"));
   drawOpenGatherCard();

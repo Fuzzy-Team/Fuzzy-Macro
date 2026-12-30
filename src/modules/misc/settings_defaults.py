@@ -781,6 +781,7 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
         ('red_ai_star_refresh', True),
         ('red_ai_star_purple', '0'),
         ('red_ai_star_marks', '1'),
+        ('blue_ai_bubble_bloat', 3),
         ('sprinkler_offset_x', 0),
         ('sprinkler_offset_y', 0),
         ('spread_sprinklers', True),
