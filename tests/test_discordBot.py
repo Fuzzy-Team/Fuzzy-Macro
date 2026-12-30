@@ -1283,8 +1283,34 @@ def discord_app(profile, monkeypatch):
         return interact(select.callback).edit_message.await_args.kwargs["view"]
 
     yield SimpleNamespace(command=lambda name, *args: interact(bots[0].tree.get_command(name).callback, *args),
-                          choose=choose, interact=interact, updateGUI=updateGUI)
+                          choose=choose, interact=interact, updateGUI=updateGUI, tree=bots[0].tree)
     discordBot.clear_settings_cache()
+
+
+def test_cooldownreset_offers_what_is_waiting_and_resets_it(discord_app, monkeypatch, tmp_path):
+    from modules.discord_bot import discordBot
+
+    monkeypatch.setattr(settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(settingsManager, "loadUserText", lambda name: "3600")
+    for name in ("wind_shrine", "memory_match"):
+        settingsManager.saveProfileSetting(name, True)
+    timings = settingsManager.getUserDataPath("timings.txt")
+    settingsManager.saveSettingFile("wind_shrine", time.time(), timings)
+    settingsManager.saveSettingFile("memory_match", 0, timings)
+    discordBot.clear_settings_cache()
+
+    choices = asyncio.run(discord_app.tree.get_command("cooldownreset")._params["item"].autocomplete(None, "wind s"))
+    assert [(choice.name, choice.value) for choice in choices] == [("Wind Shrine", "wind_shrine")]
+    assert asyncio.run(discord_app.tree.get_command("cooldownreset")._params["item"].autocomplete(None, "memory")) == []
+
+    reply = discord_app.command("cooldownreset", "wind_shrine").send_message.await_args.args[0]
+    assert "Reset Wind Shrine" in reply
+    assert settingsManager.readSettingsFile(timings)["wind_shrine"] == 0
+
+
+def test_help_fields_fit_a_discord_embed(discord_app):
+    embed = discord_app.command("help").send_message.await_args.kwargs["embed"]
+    assert all(len(field.value) <= 1024 for field in embed.fields) and len(embed) <= 6000
 
 
 @pytest.mark.parametrize("command", [
