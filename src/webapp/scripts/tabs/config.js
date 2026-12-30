@@ -34,7 +34,7 @@ async function loadConfig() {
 async function savePatternSelectorSetting(ele) {
   await saveSetting(ele, "general");
   await loadGatherPatterns();
-  // also shows General AI in place of a color's AI pattern that stopped fitting the field, and the other way around
+  // also shows Mixed AI in place of a color's AI pattern that stopped fitting the field, and the other way around
   await loadGatherEntryInputs();
 }
 

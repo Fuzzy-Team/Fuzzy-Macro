@@ -168,7 +168,7 @@ def test_a_clean_trip_is_recorded_without_its_paused_time(monkeypatch):
     assert pattern_trips.results("pine tree")[0]["honey_per_minute"] == 300
 
 
-def test_a_color_ai_outside_its_fields_is_recorded_as_general_ai(monkeypatch):
+def test_a_color_ai_outside_its_fields_is_recorded_as_mixed_ai(monkeypatch):
     macro = Macro(monkeypatch)
     macro.pattern = "fuzzy_ai_gather"
     macro.compare({**ENTRY, "shape": "red_ai_gather"})

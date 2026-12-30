@@ -131,7 +131,7 @@ def choose(ns, runtime, *tokens):
         ns["agc"].box_offset = original
 
 
-def test_blue_ai_takes_tokens_by_the_balloons_first_and_general_ai_does_not(monkeypatch):
+def test_blue_ai_takes_tokens_by_the_balloons_first_and_mixed_ai_does_not(monkeypatch):
     away, by = ("Blue Boost", (-5.0, 0.0)), ("Haste", (4.0, 0.0))
     for blue, name in ((True, "Haste"), (False, "Blue Boost")):
         assert choose(*pattern(monkeypatch, [(6.0, 0.0)], blue=blue), away, by) == name
@@ -158,7 +158,7 @@ def test_without_tokens_blue_ai_circles_under_the_balloons(monkeypatch):
     assert max(away[5:]) < balloons.SHADE_RADIUS and min(walked[5:]) > 1.0
 
 
-def test_general_ai_ignores_the_balloons_without_tokens(monkeypatch):
+def test_mixed_ai_ignores_the_balloons_without_tokens(monkeypatch):
     ns, runtime = pattern(monkeypatch, [(6.0, 4.0)], blue=False)
     moves = []
     ns["_execute_movement"] = lambda _runtime, tx, ty, **_kw: moves.append(math.hypot(tx, ty)) or True

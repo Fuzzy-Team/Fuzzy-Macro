@@ -29,7 +29,7 @@
       ]);
 
       buildTaskSection(parentCollectDispensers, "Honey Storm", settingSwitch("honeystorm", "Honey Storm", "Summon a Honey Storm"), [
-        settingSwitch("honeystorm_collect_tokens", "Collect Storm Tokens", "After summoning, gather the storm's Honey Tokens in Clover with General AI"),
+        settingSwitch("honeystorm_collect_tokens", "Collect Storm Tokens", "After summoning, gather the storm's Honey Tokens in Clover with Mixed AI"),
       ]);
 
       buildTaskSection(parentCollectDispensers, "Glue Dispenser", settingSwitch("glue_dispenser", "Glue Dispenser", "Collect the glue dispenser in gummy bear's lair"), [
@@ -258,7 +258,7 @@
                   <button type="button" data-hive="blue">Blue</button>
                   <button type="button" data-hive="white">White</button>
                 </div>
-                <p class="token-color-note" hidden>Other colors' tokens are hidden and turned off for every field and sprout. General AI and Blue AI also switch to this color's own order.</p>
+                <p class="token-color-note" hidden>Other colors' tokens are hidden and turned off for every field and sprout. Mixed AI and Blue AI also switch to this color's own order.</p>
               </div>
               <div class="profiles-toolbar">
                 <div class="token-presets">
@@ -386,7 +386,7 @@
           settingTextbox("badge_gather_mins", "Gather Time", "Minutes to gather for. 0 uses the field's time", "float", 4),
         ]),
         settingCards("badge_gather_return", "Return To Hive", "How to get back to the hive after a badge gather", returnOverrideCards),
-        settingSwitch("badge_use_ai_gather", "Use General AI", "Gather every badge field with General AI, so no pattern is needed per field"),
+        settingSwitch("badge_use_ai_gather", "Use Mixed AI", "Gather every badge field with Mixed AI, so no pattern is needed per field"),
         settingSwitch("badge_progress_watch", "Keep Badge Menu Open", "Watch the badge menu while gathering, stop once the tier is ready, and show it in the live gather report"),
       ]);
     </script>

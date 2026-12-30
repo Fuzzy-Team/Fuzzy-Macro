@@ -10,6 +10,8 @@ import pytest
 from hypothesis import example, given, strategies as st
 
 from modules.misc import hive_colors, settingsManager
+from modules.misc.ai_gather_common import LABELS_TOKENS
+from modules.misc.settings_defaults import OLD_AI_PREFERRED_TOKENS
 
 token_lists = st.text(alphabet="abcdefg,_ ", max_size=20)
 
@@ -29,6 +31,24 @@ def test_token_ranking_keeps_one_empty_list(preferred, ignored):
         assert result == settingsManager._tokenRankingDefaults()
     else:
         assert result == {"preferred_tokens": preferred, "ignored_tokens": ignored}
+
+
+def test_only_a_never_edited_token_order_moves_to_the_new_default():
+    defaults = settingsManager._tokenRankingDefaults()
+    for old in OLD_AI_PREFERRED_TOKENS:
+        assert _load({"preferred_tokens": old, "ignored_tokens": "Honey Token"}) == defaults
+        assert _load({"standard": {"preferred_tokens": old, "ignored_tokens": "Honey Token"}}) == defaults
+    edited = {"preferred_tokens": OLD_AI_PREFERRED_TOKENS[-1] + ",Bomb", "ignored_tokens": "Honey Token"}
+    assert _load(edited) == edited
+
+
+def test_the_default_order_takes_tokens_and_leaves_targets():
+    defaults = settingsManager._tokenRankingDefaults()
+    preferred, ignored = (defaults[key].split(",") for key in ("preferred_tokens", "ignored_tokens"))
+    known = set(LABELS_TOKENS.values())
+    assert set(preferred) | set(ignored) <= known and not set(preferred) & set(ignored)
+    assert {name for name in known if name.endswith("Target")} <= set(ignored)
+    assert not set(preferred) & set(hive_colors.NOT_TOKENS)
 
 
 @given(bad=st.one_of(st.none(), st.integers(), st.lists(st.text()), st.booleans()))
@@ -76,7 +96,7 @@ def test_read_settings_file_keeps_good_lines_among_bad_ones(tmp_path_factory, go
     assert settingsManager._readSettingsFileUncached(str(path), {}) == good
 
 
-def test_red_and_white_ai_rankings_are_saved_apart_from_general_ai():
+def test_red_and_white_ai_rankings_are_saved_apart_from_mixed_ai():
     """Red AI and White AI start from their own hive's preset, and saving one order leaves the others alone."""
     flat = {"preferred_tokens": "Haste", "ignored_tokens": "Focus"}
     red = {"preferred_tokens": "Melody", "ignored_tokens": "Haste"}

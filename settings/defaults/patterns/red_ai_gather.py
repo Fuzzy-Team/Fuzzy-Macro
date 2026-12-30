@@ -7,7 +7,7 @@ Best for: Red hives with Precise Bee in Pepper, Rose or Strawberry, and white hi
 Width and size: How far from the start it goes for tokens, up to the whole field at width 8. Targets, Precise
 Marks and, while Precision is needed, Target Practice tokens are followed across the whole field at any width.
 
-Uses the same token and sprinkler models as General AI. The decisions are in modules/misc/red_ai.py.
+Uses the same token and sprinkler models as Mixed AI. The decisions are in modules/misc/red_ai.py.
 """
 
 import math
@@ -258,7 +258,7 @@ def _position_error(runtime):
 
 def _recalibrate(runtime):
     """Correct the tracked position from the sprinkler, and go looking for it when it should be in view but isn't. Like
-    General AI, this runs whatever the drift settings are, because the gather skips its own drift correction for AI patterns."""
+    Mixed AI, this runs whatever the drift settings are, because the gather skips its own drift correction for AI patterns."""
     now, watch, brain = time.time(), runtime["red_sprinkler"], runtime["red_brain"]
     if (now - runtime.get("last_idle_return_time", 0.0) < RECALIBRATION_INTERVAL
             or not watch.due(now, runtime["movement_count"] >= MOVES_BEFORE_RECALIBRATION)):

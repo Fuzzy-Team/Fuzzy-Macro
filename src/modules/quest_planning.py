@@ -54,7 +54,7 @@ FIELDS = ("sunflower", "dandelion", "mushroom", "blue flower", "clover", "strawb
           "rose", "mountain top", "pepper", "coconut")
 COLOR_FIELDS = {"blue": BLUE_FIELDS, "red": RED_FIELDS,
                 "white": tuple(field for field in FIELDS if field != "mountain top"), "any": FIELDS}
-# Where the AI patterns made for one hive color work. General AI works in every field.
+# Where the AI patterns made for one hive color work. Mixed AI works in every field.
 AI_PATTERN_FIELDS = {
     "red_ai_gather": RED_FIELDS,
     "blue_ai_gather": (*BLUE_FIELDS, "clover", "cactus", "mountain top"),
@@ -401,7 +401,7 @@ def objective_matches_text(action, text):
 
 
 def ai_pattern_for_field(pattern, field, any_field=False):
-    """The pattern itself, or General AI for a color's AI pattern in a field it isn't made for. any_field: the setting
+    """The pattern itself, or Mixed AI for a color's AI pattern in a field it isn't made for. any_field: the setting
     that lets every pattern run in every field."""
     return pattern if any_field or field in AI_PATTERN_FIELDS.get(pattern, (field,)) else "fuzzy_ai_gather"
 

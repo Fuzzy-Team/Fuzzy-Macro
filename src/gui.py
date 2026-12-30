@@ -900,7 +900,7 @@ def getQuestGatherDefaults(objective, settings):
 @eel.expose
 def getPatterns():
     labels = {
-        "fuzzy_ai_gather": "General AI",
+        "fuzzy_ai_gather": "Mixed AI",
         "blue_ai_gather": "Blue AI",
         "red_ai_gather": "Red AI",
         "white_ai_gather": "White AI",

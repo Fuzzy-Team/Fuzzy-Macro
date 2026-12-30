@@ -1,5 +1,5 @@
 """
-Pattern: General AI and Blue AI
+Pattern: Mixed AI and Blue AI
 Description: Uses CoreML models for token targeting and sprinkler returns.
 Best for: Gathering where you want token chasing instead of a fixed path.
 Blue AI also stays under your balloons: it takes the tokens by them first, and without a token it circles under the most
@@ -15,7 +15,7 @@ Requirements:
 - token_detection_standard.mlmodelc or token_detection_standard.onnx
 - sprinkler_detection_standard.mlmodelc or sprinkler_detection_standard.onnx
 
-- Version 2.8
+- Version 2.9
 """
 
 import heapq

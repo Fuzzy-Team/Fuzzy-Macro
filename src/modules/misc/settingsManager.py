@@ -34,6 +34,7 @@ from .settings_defaults import (
     DEFAULT_FIELDS,
     DEFAULT_FUZZY_AI_TOKEN_RANKING,
     DEFAULT_FUZZY_AI_TOKEN_RANKINGS,
+    OLD_AI_PREFERRED_TOKENS,
     DEFAULT_GENERAL_SETTINGS,
     DEFAULT_HOTBAR_TIMINGS,
     DEFAULT_HOURLY_REPORT_HISTORY,
@@ -642,6 +643,8 @@ def _extractFuzzyAITokenRanking(rankings, field_name, color="all"):
     # The UI always saves every token to one of the two lists, so both empty
     # means the entry is unconfigured/corrupt. Keep a single empty list intact.
     if preferred_tokens == "" and ignored_tokens == "":
+        return defaults
+    if not is_hive and preferred_tokens in OLD_AI_PREFERRED_TOKENS:
         return defaults
     return {
         "preferred_tokens": preferred_tokens,

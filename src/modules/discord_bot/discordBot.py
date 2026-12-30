@@ -48,7 +48,7 @@ _cache_duration = 5  # seconds
 
 def field_shapes(patterns, field, current, any_field=False):
     """The patterns to offer for a field, and the one it uses. A saved pattern that doesn't fit stays listed, except a
-    color's AI pattern, which the macro swaps for General AI. any_field: the setting that lets every pattern run in every field."""
+    color's AI pattern, which the macro swaps for Mixed AI. any_field: the setting that lets every pattern run in every field."""
     current = ai_pattern_for_field(current, field, any_field)
     return [pattern for pattern in patterns
             if any_field or pattern == current or pattern_supports_field(pattern, field)], current

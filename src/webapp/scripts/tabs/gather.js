@@ -457,7 +457,7 @@ async function loadGatherPatterns() {
   showDisabledGatherPatterns = Boolean(settings.show_disabled_patterns);
 }
 
-// The patterns to list for one or more fields, and the one to select. The macro runs General AI in place of a color's AI
+// The patterns to list for one or more fields, and the one to select. The macro runs Mixed AI in place of a color's AI
 // pattern that doesn't fit the field, so that is selected instead. Other misfits stay listed with a note.
 // anyField: Show Disabled Patterns is on, so every pattern runs in every field.
 function patternChoices(patterns, fields, current, anyField) {

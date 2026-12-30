@@ -267,7 +267,7 @@ class GatherMixin:
     def aiGatherPatternVariables(self, field, fieldSetting, sproutIdleSquare=False):
         """The pattern_* names the token AI patterns read: their defaults, the field's token lists, its sprinkler and start offset."""
         tokenOrder = AI_TOKEN_ORDERS.get(fieldSetting.get("shape"), "all")
-        #Red AI and White AI are always for that hive; the hive color setting is General AI's and Blue AI's
+        #Red AI and White AI are always for that hive; the hive color setting is Mixed AI's and Blue AI's
         hiveColor = self.setdat.get("ai_token_hive_color") if tokenOrder == "all" else tokenOrder
         ranking = settingsManager.loadFuzzyAITokenRanking(field, hiveColor)
         sprinklerLabels = {
@@ -776,7 +776,7 @@ class GatherMixin:
         backpackLimitLabel = "Ignored" if infiniteGather else f"{fieldSetting['backpack']}%"
         getattr(self, "noteWork", lambda _name: None)("gather") #the task rules count the run from here
         if isSproutGather:
-            self.logger.webhook("Sprouts", f"Collecting drops in {field.title()} with General AI", "light green", route_category="activities")
+            self.logger.webhook("Sprouts", f"Collecting drops in {field.title()} with Mixed AI", "light green", route_category="activities")
         else:
             self.logger.webhook(f"Gathering: {field.title()}", f"Limit: {gatherTimeLimit} - {fieldSetting['shape']} - Backpack: {backpackLimitLabel}{gooStatus}", "light green", route_category="gathering")
 

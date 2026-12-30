@@ -55,7 +55,7 @@
       const killStumpSnailParent = splitPanel("kill-stump_snail", { docs: "using-the-macro/mobs-and-bosses" });
       buildTaskPage(killStumpSnailParent, "", settingSwitch("stump_snail", "Stump Snail", "Kill the Stump Snail"), [
         bossAmulet("stump_snail", "Stump Snail"),
-        settingDropdown("stump_snail_pattern", "Pattern", "How to fight the stump snail.<br><br><strong>Click</strong> - stand at the sprinkler and click<br><strong>AI Gather</strong> - gather at the sprinkler with General AI, walking out for the Stump token list's tokens (Focus, Melody and so on) and back to the sprinkler. Needs the General AI models", ["Click", "AI Gather"], saveProfileTriggerFunction, 12),
+        settingDropdown("stump_snail_pattern", "Pattern", "How to fight the stump snail.<br><br><strong>Click</strong> - stand at the sprinkler and click<br><strong>AI Gather</strong> - gather at the sprinkler with Mixed AI, walking out for the Stump token list's tokens (Focus, Melody and so on) and back to the sprinkler. Needs the Mixed AI models", ["Click", "AI Gather"], saveProfileTriggerFunction, 12),
         settingTextbox("stump_snail_balloon_interval", "Regain Balloons Every", "Minutes of attacking before going back to the Pine Tree field to regain balloons. 0 never does", "int", 3),
         settingSwitch("stump_snail_convert", "Convert When Backpack Is Full", "Walk back to the hive to convert when your backpack fills up, then return to the Stump Snail"),
         settingTextbox("stump_snail_max_kill_time", "Max Fight Time", "Minutes before leaving the Stump Snail and coming back after the other tasks. 0 is no limit", "int", 3),
