@@ -16,12 +16,12 @@ if not exist "%PYTHON_EXE%" (
     set "FUZZY_AFTER_INSTALL=1"
 )
 
-:: Screen reading and game input need administrator rights, so relaunch elevated. The path goes through an
-:: environment variable so apostrophes in folder names work.
+:: Screen reading and game input need administrator rights, so relaunch elevated. Go through cmd /d /s /c with
+:: outer quotes so paths containing spaces, apostrophes or cmd metacharacters like ( ) & @ ^ still launch.
 fltmc >nul 2>&1
 if not errorlevel 1 goto :elevated
 set "FUZZY_LAUNCHER=%~f0"
-powershell -NoProfile -Command "$p = @{ FilePath = $env:FUZZY_LAUNCHER; WorkingDirectory = $env:PROJECT_ROOT; Verb = 'RunAs' }; if ($env:FUZZY_AFTER_INSTALL) { $p.ArgumentList = '--after-install' }; Start-Process @p" >nul 2>&1
+powershell -NoProfile -Command "$q = [char]34; $arg = '/d /s /c ' + $q + $q + $env:FUZZY_LAUNCHER + $q + $(if ($env:FUZZY_AFTER_INSTALL) { ' --after-install' }) + $q; Start-Process -FilePath 'cmd.exe' -ArgumentList $arg -WorkingDirectory $env:PROJECT_ROOT -Verb 'RunAs'" >nul 2>&1
 if errorlevel 1 (
     echo Fuzzy Macro needs administrator access. Run this again and choose Yes at the prompt.
     pause

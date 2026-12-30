@@ -9,6 +9,7 @@ import time
 from datetime import datetime
 from modules.logging import terminal
 from modules.misc import settingsManager
+from modules.misc.macro_profile import readFile, replaceFile
 from modules.reports import statistics
 from modules.misc.formatting import millify
 from modules.misc.planter_clock import heldSeconds
@@ -593,7 +594,7 @@ class HourlyReport():
                 tmp.write(data)
                 tmp.flush()
                 os.fsync(tmp.fileno())
-            os.replace(tmp.name, path)
+            replaceFile(tmp.name, path)
         except BaseException:
             try:
                 os.unlink(tmp.name)
@@ -614,13 +615,12 @@ class HourlyReport():
         if not os.path.exists(path):
             return
         try:
-            with open(path, "rb") as f:
-                data = pickle.load(f)
-                # The writer replaces the path, so take the time from the file we read.
-                try:
-                    savedAt = os.fstat(f.fileno()).st_mtime
-                except OSError:
-                    savedAt = 0
+            raw = readFile(path, "rb")
+            data = pickle.loads(raw)
+            try:
+                savedAt = os.path.getmtime(path)
+            except OSError:
+                savedAt = 0
             if not isinstance(data, dict):
                 raise ValueError("expected a dictionary")
             self.hourlyReportStats = data["hourlyReportStats"]
@@ -665,7 +665,7 @@ class HourlyReport():
             try:
                 # a reader that is not the writer must not move a file the macro may just have replaced
                 if quarantine:
-                    os.replace(path, corruptPath)
+                    replaceFile(path, corruptPath)
                     terminal.info(f"Moved corrupt hourly report data to {corruptPath}")
             except OSError as moveError:
                 terminal.warn(f"Could not quarantine hourly report data: {moveError}")

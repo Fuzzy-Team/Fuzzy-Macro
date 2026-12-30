@@ -10,7 +10,7 @@ import signal
 import subprocess
 import sys
 import time
-from threading import Thread
+from threading import Lock, Thread, current_thread, main_thread
 import modules.controls.mouse as mouse
 from modules.controls.hotkeys import release_inputs, watch_for_hotkeys
 from modules.controls.sleep import HANG_FILE, summarize_hang
@@ -100,6 +100,37 @@ def offerFastCapture():
         messageBox.msgBox(title="Faster screen capture", text="Installed. It is used the next time you start the macro.")
 
 _exitHandlers = []
+_shutdownLock = Lock()
+_WIN_CLOSE_EVENTS = frozenset((2, 5, 6))  # CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT
+_consoleCtrlHandler = None
+
+
+def _installWindowsCloseHandler(onClose):
+    """Run onClose when the Windows console closes or the user logs off so held keys are released."""
+    global _consoleCtrlHandler
+    if sys.platform != "win32":
+        return False
+    import ctypes.wintypes
+    handlerType = ctypes.WINFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.DWORD)
+
+    def handle(ctrlType):
+        if ctrlType in _WIN_CLOSE_EVENTS:
+            try:
+                onClose(ctrlType)
+            except Exception:
+                pass
+            return True
+        return False
+
+    callback = handlerType(handle)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.SetConsoleCtrlHandler.argtypes = [handlerType, ctypes.wintypes.BOOL]
+    kernel32.SetConsoleCtrlHandler.restype = ctypes.wintypes.BOOL
+    if kernel32.SetConsoleCtrlHandler(callback, True):
+        # Keep the callback alive for the process lifetime so ctypes does not GC the thunk.
+        _consoleCtrlHandler = callback
+        return True
+    return False
 
 
 def warnAboutSettings(logger, setdat, fieldSettings, hop_only=False):
@@ -120,8 +151,9 @@ def warnAboutSettings(logger, setdat, fieldSettings, hop_only=False):
 def shutDown():
     """Run the app's exit cleanup once. main.py calls it before the interpreter shuts down, because early
     Python 3.12 releases can't start the threads that send Discord messages after that; atexit covers any other way out."""
-    while _exitHandlers:
-        _exitHandlers.pop()()
+    with _shutdownLock:
+        while _exitHandlers:
+            _exitHandlers.pop()()
 
 
 def runApp(macroTarget):
@@ -327,9 +359,10 @@ def runApp(macroTarget):
             return True
 
     def onExit():
-        for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
-            if sig is not None:
-                signal.signal(sig, signal.SIG_IGN)  # a second one must not cut the cleanup short
+        if current_thread() is main_thread():
+            for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+                if sig is not None:
+                    signal.signal(sig, signal.SIG_IGN)  # a second one must not cut the cleanup short
         sessionOpen = sessionWatch.active  # also true while a Stop is still making its report
         stopReportQueued = sessionWatch.reportQueued
         try:
@@ -517,6 +550,8 @@ def runApp(macroTarget):
         # gevent's Windows loop can swallow a KeyboardInterrupt raised inside its callbacks,
         # so Ctrl+C only marks the quit and the main loop exits through SystemExit.
         signal.signal(signal.SIGINT, lambda signum, frame: quitRequested.append(signum))
+        # Closing the console window sends CTRL_CLOSE_EVENT without running Python signal handlers.
+        _installWindowsCloseHandler(lambda ctrlType: (quitRequested.append(ctrlType), shutDown()))
 
     gui.run = run
     settingsManager.setAppRunState(run)

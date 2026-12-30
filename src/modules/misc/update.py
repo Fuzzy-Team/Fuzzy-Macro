@@ -725,14 +725,42 @@ def _merge_overwrite(src, dst, protected_files, old_manifest, new_manifest):
     # The version goes last: an update that stops partway must still be offered again.
     to_copy.sort(key=lambda pair: os.path.basename(pair[1]) == "version.txt")
     for src_file, dest_file in to_copy:
-        os.makedirs(os.path.dirname(dest_file), exist_ok=True)
-        if dest_file.endswith(".command"):
-            # The shell that started the macro is still reading this file, so swap it instead of writing into it.
-            shutil.copy2(src_file, dest_file + ".new")
-            os.chmod(dest_file + ".new", 0o755)  # unzipping dropped this, and an update that stops here must still open
-            os.replace(dest_file + ".new", dest_file)
-            continue
+        _apply_shipped_files_copy(src_file, dest_file)
+
+
+def _copy_update_file(src_file, dest_file):
+    """Copy one updated file into place; on Windows rename a locked binary (.pyd/.dll) aside first."""
+    try:
         shutil.copy2(src_file, dest_file)
+    except PermissionError:
+        if sys.platform != "win32" or not os.path.exists(dest_file):
+            raise
+        old_file = dest_file + ".old"
+        try:
+            if os.path.exists(old_file):
+                os.remove(old_file)
+        except OSError:
+            old_file = f"{dest_file}.old.{os.getpid()}"
+        os.replace(dest_file, old_file)
+        try:
+            shutil.copy2(src_file, dest_file)
+        except BaseException:
+            try:
+                os.replace(old_file, dest_file)
+            except OSError:
+                pass
+            raise
+
+
+def _apply_shipped_files_copy(src_file, dest_file):
+    os.makedirs(os.path.dirname(dest_file), exist_ok=True)
+    if dest_file.endswith(".command"):
+        # The shell that started the macro is still reading this file, so swap it instead of writing into it.
+        shutil.copy2(src_file, dest_file + ".new")
+        os.chmod(dest_file + ".new", 0o755)  # unzipping dropped this, and an update that stops here must still open
+        os.replace(dest_file + ".new", dest_file)
+        return
+    _copy_update_file(src_file, dest_file)
 
 
 def _resolve_update_pattern_source(extracted):
@@ -1030,9 +1058,10 @@ def _run_install_script(destination):
         if sys.platform == "win32":
             script = os.path.join(destination, "install_dependencies.bat")
             if os.path.exists(script):
+                # CREATE_NO_WINDOW and DETACHED_PROCESS are mutually exclusive (DETACHED_PROCESS wins and flashes consoles).
                 subprocess.Popen(["cmd", "/c", "install_dependencies.bat", "--no-launch"], cwd=destination,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                                 creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS)
+                                 creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
             return
         script = os.path.join(destination, "install_dependencies.command")
         if os.path.exists(script):
