@@ -441,23 +441,29 @@ class cloudflaredStream:
         now = time.time()
         return [{"name": name, "ready_in": max(0, ready_at - now)} for name, ready_at in cached]
 
-    def update_fps(self, fps_history):
+    def update_fps(self, fps_history, quality_history=None, adapt=True):
 
         now = time.time()
         fps_history.append(now)
-        
-        if len(fps_history) >= 10:
+
+        if len(fps_history) >= 2:
             time_diff = fps_history[-1] - fps_history[0]
             if time_diff > 0:  # Avoid division by zero
                 self.current_fps = (len(fps_history) - 1) / time_diff
-        
-        # Never lower quality/resolution just because the screen is static and frames were skipped.
-        if len(fps_history) >= 30 and not getattr(self, "_frames_unchanged", False):
-            self._adjust_quality()
+
+        if not adapt:
+            return
+
+        # Measure delivery rate separately from content FPS so slow-but-steady games stay sharp.
+        pacing = fps_history if quality_history is None else quality_history
+        if len(pacing) >= 30 and not getattr(self, "_frames_unchanged", False):
+            pacing_diff = pacing[-1] - pacing[0]
+            delivered_fps = (len(pacing) - 1) / pacing_diff if pacing_diff > 0 else self.current_fps
+            self._adjust_quality(delivered_fps)
     
     _qualityLock = threading.Lock()
 
-    def _adjust_quality(self):
+    def _adjust_quality(self, measured_fps=None):
         with self._qualityLock:  # every viewer has its own thread
             # Runs for every frame, so give each change time to show in the frame rate before the next one.
             now = time.monotonic()
@@ -465,6 +471,7 @@ class cloudflaredStream:
                 return
             self.last_quality_change = now
 
+            fps = self.current_fps if measured_fps is None else measured_fps
             target_fps = max(1, getattr(self, "target_fps", 60))
             low_fps = target_fps * 0.5
             high_fps = target_fps * (55.0 / 60.0)
@@ -473,14 +480,14 @@ class cloudflaredStream:
             max_quality = base_quality if hasattr(self, "_configured_quality") else 80
             min_resolution = min(0.5, self.max_resolution)
 
-            if self.current_fps < low_fps:
+            if fps < low_fps:
                 if self.jpeg_quality > min_quality:
                     self.jpeg_quality = max(min_quality, self.jpeg_quality - 5)
 
                 elif self.resolution > min_resolution:
                     self.resolution = max(min_resolution, self.resolution - 0.1)
 
-            elif self.current_fps > high_fps:
+            elif fps > high_fps:
                 if self.resolution < self.max_resolution:
                     self.resolution = min(self.max_resolution, self.resolution + 0.1)
                 elif self.jpeg_quality < max_quality:
@@ -541,6 +548,7 @@ class cloudflaredStream:
         last_error = None
         last_screen = None
         last_buffer = None
+        last_encode_settings = None
         last_publish_time = 0.0
         needs_flush = False
         had_skip = False
@@ -628,13 +636,14 @@ class cloudflaredStream:
 
                         # Fast idle skip on ScreenCaptureKit: avoid locking/copying unchanged buffers.
                         # Skip screen_stream when the virtual display is active (same as screenshot.py).
+                        encode_settings = (int(self.jpeg_quality), float(self.resolution), int(self._configured_max_width))
                         token = None
                         screen = None
                         if started_screen_stream and not cached_vd_active:
                             if sys.platform == "darwin":
                                 token = screen_stream.latest_token(
                                     monitor["left"], monitor["top"], monitor["width"], monitor["height"])
-                                if token is not None and token is last_buffer:
+                                if token is not None and token is last_buffer and encode_settings == last_encode_settings:
                                     if needs_flush and self._frame_chunk is not None:
                                         _publish_cached("flush")
                                         needs_flush = False
@@ -669,7 +678,9 @@ class cloudflaredStream:
                             screen = cv2.resize(screen, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
 
                         # Skip re-encoding identical frames (covers Windows, mss, and older macOS).
-                        if token is None and last_screen is not None and np.array_equal(screen, last_screen):
+                        if (token is None and last_screen is not None
+                                and encode_settings == last_encode_settings
+                                and np.array_equal(screen, last_screen)):
                             if needs_flush and self._frame_chunk is not None:
                                 # Re-send once right after a change so Chromium paints the latest frame immediately.
                                 _publish_cached("flush")
@@ -689,7 +700,7 @@ class cloudflaredStream:
 
                         frame_kind = "changed_after_idle" if had_skip else "changed"
                         self._frames_unchanged = False
-                        encode_param[1] = int(self.jpeg_quality)
+                        encode_param[1] = encode_settings[0]
                         ret, buffer = self._encode_jpeg(screen, encode_param)
                         with self.frame_condition:
                             # A slow grab or encode can outlive a stop and even a restart.
@@ -710,6 +721,7 @@ class cloudflaredStream:
                                 last_publish_time = time.monotonic()
                                 last_buffer = token
                                 last_screen = None if token is not None else screen
+                                last_encode_settings = encode_settings
                                 needs_flush = True
                                 had_skip = False
                             else:
@@ -718,6 +730,7 @@ class cloudflaredStream:
                                 self.frame_condition.notify_all()
                                 last_buffer = None
                                 last_screen = None
+                                last_encode_settings = None
                                 needs_flush = False
                         last_error = None
 
@@ -742,7 +755,8 @@ class cloudflaredStream:
             if started_screen_stream and sys.platform == "darwin":
                 with self._capture_lifecycle_lock:
                     with self.viewers_lock:
-                        still_idle = self.viewers == 0 and self.capture_thread in (None, threading.current_thread())
+                        still_idle = ((self.viewers == 0 or not self.videoActive)
+                                      and self.capture_thread in (None, threading.current_thread()))
                         if still_idle and self.capture_thread is threading.current_thread():
                             self.capture_thread = None
                     if still_idle:
@@ -754,7 +768,8 @@ class cloudflaredStream:
         # Frame tracking is per viewer: concurrent /video_feed clients share the capture
         # thread, so keeping these local stops one viewer from resetting another's stats.
         last_frame_id = -1
-        fps_history = deque(maxlen=60)
+        fps_history = deque(maxlen=30)
+        quality_history = deque(maxlen=60)
 
         while self.videoActive:
             with self.frame_condition:
@@ -771,12 +786,17 @@ class cloudflaredStream:
                     continue
                 last_frame_id = frame_id
 
-            # Only count genuinely changed frames; flush/keepalive resends exist for browser paint and liveness.
+            # Track content FPS (changed frames) separately from delivery rate (changed + flush)
+            # so slow games show their real FPS without triggering quality degradation.
             if frame_kind == "changed_after_idle":
-                fps_history.clear()
-                self.update_fps(fps_history)
+                quality_history.clear()
+                quality_history.append(time.time())
+                self.update_fps(fps_history, quality_history, adapt=False)
+            elif frame_kind == "flush":
+                quality_history.append(time.time())
             elif frame_kind == "changed":
-                self.update_fps(fps_history)
+                quality_history.append(time.time())
+                self.update_fps(fps_history, quality_history, adapt=True)
 
             yield frame_chunk
 

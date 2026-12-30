@@ -270,7 +270,6 @@ def test_stream_cooldowns_cache_reuses_recent_read(monkeypatch, stream_module):
 
 def test_stream_html_pauses_when_hidden_and_parses_as_js(monkeypatch, stream_module):
     """The viewer page pauses capture/polling when hidden, starts paused in background tabs, and parses as JS."""
-    import re
     import shutil
     import subprocess
 
@@ -286,9 +285,8 @@ def test_stream_html_pauses_when_hidden_and_parses_as_js(monkeypatch, stream_mod
 
     node = shutil.which("node")
     if node:
-        match = re.search(r"<script[^>]*>(.*?)</script\s*>", page, re.S | re.I)
-        assert match is not None
-        result = subprocess.run([node, "--check"], input=match.group(1), text=True, capture_output=True)
+        script = page.split("<script>", 1)[1].split("</script>", 1)[0]
+        result = subprocess.run([node, "--check"], input=script, text=True, capture_output=True)
         assert result.returncode == 0, result.stderr
 
 
@@ -338,6 +336,7 @@ def test_capture_screen_skips_unchanged_and_caps_width(monkeypatch, stream_modul
 
         def grab(self, _monitor):
             grabs[0] += 1
+            assert grabs[0] <= 10, "capture loop did not terminate"
             if grabs[0] == 4:
                 # Mutate a pixel on the 4th frame after flush (2) and skip (3).
                 changed = raw_frame.copy()
@@ -450,9 +449,12 @@ def test_windows_probes_desktop_duplication_once_and_keeps_calling_grab(monkeypa
     fake_mss_mod = types.SimpleNamespace(new_mss=lambda **_kw: FakeMss())
 
     def fake_encode(_screen, _param):
+        encode_calls[0] += 1
+        assert encode_calls[0] <= 5, "capture loop did not terminate"
         stream.streaming = False
         return True, np.frombuffer(b"jpg", dtype=np.uint8)
 
+    encode_calls = [0]
     monkeypatch.setattr(stream, "_encode_jpeg", fake_encode)
     monkeypatch.setattr(screen_pkg, "screen_stream", fake_ss, raising=False)
     monkeypatch.setattr(screen_pkg, "virtual_display", fake_vd, raising=False)
@@ -605,3 +607,138 @@ def test_macos_stream_updates_fps_both_ways_skips_vd_and_stops_on_exit_race(monk
     stream._capture_screen(stream.videoKey)
     assert token_calls == []
     assert grab_calls == []
+
+
+def test_slow_steady_motion_keeps_quality_and_reports_content_fps(monkeypatch, stream_module):
+    """Slow games keep full quality (flush counts toward delivery) and report true content FPS."""
+    mono = [100.0]
+    epoch = [1000.0]
+    monkeypatch.setattr(stream_module.time, "monotonic", lambda: mono[0])
+    monkeypatch.setattr(stream_module.time, "time", lambda: epoch[0])
+    monkeypatch.setattr(stream_module.cloudflaredStream, "_clearStreamURLFile", lambda self: None)
+    stream = stream_module.cloudflaredStream()
+    stream.streaming = True
+    stream.videoEnabled = True
+    stream.configure(resolution=0.75, target_fps=60, jpeg_quality=60, max_width=1280)
+    monkeypatch.setattr(stream, "start_capture_thread", lambda _key: None)
+
+    gen = stream.generateFrames(stream.videoKey)
+
+    def publish(kind, dt):
+        mono[0] += dt
+        epoch[0] += dt
+        with stream.frame_condition:
+            stream._frame_chunk = b"frame"
+            stream._frame_id += 1
+            stream._frame_kind = kind
+        return next(gen)
+
+    # Alternate changed and flush frames simulating a 29 FPS game on a 60 FPS target (N1).
+    for _ in range(40):
+        publish("changed", 1.0 / 60.0)
+        publish("flush", 1.0 / 60.0)
+
+    assert stream.jpeg_quality == 60
+    assert stream.resolution == 0.75
+    assert 27.0 <= stream.current_fps <= 32.0
+
+    # Slow 4 FPS content with idle skips between changes still reports ~4 FPS instead of 0.0 (N3).
+    slow = stream_module.cloudflaredStream()
+    slow.streaming = True
+    slow.videoEnabled = True
+    slow.configure(resolution=0.75, target_fps=15, jpeg_quality=60, max_width=1280)
+    monkeypatch.setattr(slow, "start_capture_thread", lambda _key: None)
+    slow_gen = slow.generateFrames(slow.videoKey)
+
+    def publish_slow(kind, dt):
+        mono[0] += dt
+        epoch[0] += dt
+        with slow.frame_condition:
+            slow._frame_chunk = b"frame"
+            slow._frame_id += 1
+            slow._frame_kind = kind
+        return next(slow_gen)
+
+    for _ in range(10):
+        publish_slow("changed_after_idle", 0.25)
+        publish_slow("flush", 0.067)
+
+    assert slow.jpeg_quality == 60
+    assert slow.resolution == 0.75
+    assert 2.5 <= slow.current_fps <= 4.0
+
+
+def test_quality_change_reencodes_still_screen_and_stop_clears_stream(monkeypatch, stream_module):
+    """Changing quality re-encodes a still screen on both paths, and stop race still stops SCK."""
+    import types
+    import modules.screen as screen_pkg
+
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    monkeypatch.setattr(stream_module.cloudflaredStream, "_clearStreamURLFile", lambda self: None)
+    monkeypatch.setattr(stream_module.sys, "platform", "darwin")
+    stream = stream_module.cloudflaredStream()
+    stream.streaming = True
+    stream.videoEnabled = True
+    stream.viewers = 1  # simulate _stop() clearing streaming before resetting viewers (N4)
+    stream.configure(resolution=1.0, target_fps=15, jpeg_quality=60, max_width=1280)
+
+    token = object()
+    raw_frame = np.zeros((20, 20, 4), dtype=np.uint8)
+    qualities = []
+    stop_calls = []
+
+    class FakeMss:
+        monitors = [{}, {"left": 0, "top": 0, "width": 20, "height": 20}]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def grab(self, _monitor):
+            return raw_frame
+
+    def fake_encode(_screen, param):
+        qualities.append(param[1])
+        assert len(qualities) <= 5, "encode loop did not terminate"
+        if len(qualities) == 1:
+            stream.configure(jpeg_quality=80)
+        else:
+            stream.streaming = False
+        return True, np.frombuffer(b"jpg", dtype=np.uint8)
+
+    fake_ss = types.SimpleNamespace(
+        start=lambda max_fps=60: True,
+        stop=lambda: stop_calls.append(1),
+        latest_token=lambda *_a: token,
+        grab=lambda *_a: raw_frame,
+        grab_without_notifications=lambda *_a: None,
+    )
+    fake_vd = types.SimpleNamespace(active=lambda: False, DisplayError=RuntimeError)
+    fake_mss_mod = types.SimpleNamespace(new_mss=lambda **_kw: FakeMss())
+
+    monkeypatch.setattr(stream, "_encode_jpeg", fake_encode)
+    monkeypatch.setattr(screen_pkg, "screen_stream", fake_ss, raising=False)
+    monkeypatch.setattr(screen_pkg, "virtual_display", fake_vd, raising=False)
+    monkeypatch.setitem(sys.modules, "modules.screen.screen_stream", fake_ss)
+    monkeypatch.setitem(sys.modules, "modules.screen.virtual_display", fake_vd)
+    monkeypatch.setitem(sys.modules, "modules.screen.mss_session", fake_mss_mod)
+    monkeypatch.setattr(stream_module.time, "sleep", lambda _s: None)
+
+    stream.capture_thread = threading.current_thread()
+    stream._capture_screen(stream.videoKey)
+
+    assert qualities == [60, 80]
+    assert len(stop_calls) == 1
+    assert stream.capture_thread is None
+
+    # mss / Windows path also re-encodes when only jpeg_quality changes on an identical frame.
+    qualities.clear()
+    stream.streaming = True
+    stream.viewers = 1
+    stream.configure(jpeg_quality=60)
+    monkeypatch.setattr(stream_module.sys, "platform", "linux")
+    stream._capture_screen(stream.videoKey)
+    assert qualities == [60, 80]
