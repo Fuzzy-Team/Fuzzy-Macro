@@ -246,17 +246,18 @@ def test_a_server_finder_join_gives_way_to_a_start_just_before_it(tools, monkeyp
 
     def find(serverId):  # the last step before the join asks for its turn
         if started == "tool":
-            monkeypatch.setattr(gui._hotbar_buff_runner, "is_active", lambda: True)
+            patch.setattr(gui._hotbar_buff_runner, "is_active", lambda: True)
         else:
             run.value = 2
         return {"link": "https://www.roblox.com/games/1537690962?privateServerLinkCode=1"}
 
-    monkeypatch.setattr(appManager, "openDeeplink", lambda *args: opened.append(args))
-    monkeypatch.setattr(gui._server_finder, "find", find)
-    monkeypatch.setattr(gui, "run", run)
-    answer = gui.joinFinderServer("a")
-    assert not answer["ok"] and answer["busy"]
-    assert not gui.isFinderJoining() and opened == []
+    with monkeypatch.context() as patch:  # undone before the fixture waits for every tool to stop
+        patch.setattr(appManager, "openDeeplink", lambda *args: opened.append(args))
+        patch.setattr(gui._server_finder, "find", find)
+        patch.setattr(gui, "run", run)
+        answer = gui.joinFinderServer("a")
+        assert not answer["ok"] and answer["busy"]
+        assert not gui.isFinderJoining() and opened == []
 
 
 def test_the_gate_is_free_when_no_tool_is_running(tools):

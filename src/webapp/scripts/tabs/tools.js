@@ -1905,8 +1905,11 @@ let finderProfileOpener = null;
 
 async function openFinderProfile() {
   finderProfileOpener = document.activeElement;
-  serverFinder.profile = await eel.getCurrentProfile()();
-  const settings = await loadAllSettings();
+  let settings;
+  do { // again if the profile was switched during the read, so its values and name belong together
+    serverFinder.profile = await eel.getCurrentProfile()();
+    settings = await loadAllSettings();
+  } while (serverFinder.profile !== await eel.getCurrentProfile()());
   const gear = settings.server_finder_gear || {};
   for (const name of finderGearInputs()) setFinderValue(`server-finder-${name}`, gear[name] ?? "");
   for (const [name, key] of Object.entries(FINDER_PROFILE_FILTERS)) {
@@ -2035,7 +2038,10 @@ function saveFinderLink(server, backup = false) {
         loadInputs(Object.fromEntries(Object.keys(result.changes).map((key) => [key, settings[key]])));
       }
       const state = await eel.getServerFinderState(serverFinder.version)();
-      setFinderMessage(server, result.message, ({ saved }) => String(saved) === String(state.saved));
+      setFinderMessage(server, result.message, ({ saved }) => {
+        if (result.ok) return (backup ? saved.slice(1) : saved.slice(0, 1)).includes(server.target);
+        return result.full ? saved.slice(1).every(Boolean) : String(saved) === String(state.saved);
+      });
       applyFinderState(state);
     } catch (error) {
       setFinderMessage(server, String(error?.errorText || error));

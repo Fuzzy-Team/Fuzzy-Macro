@@ -361,7 +361,8 @@ def test_full_backup_slots_are_left_alone(links):
     full = {key: SHARE.replace("abc123", f"full{n}") for n, key in enumerate((FIRST, SECOND, THIRD))}
     for key, link in full.items():
         links.set(key, link)
-    assert not links.save("a1", True)["ok"]
+    answer = links.save("a1", True)
+    assert not answer["ok"] and answer["full"]
     assert links.saved() == full
 
 
@@ -386,6 +387,45 @@ const loadAllSettings = async () => ({server_finder_hive_color: "Red", server_fi
     assert saves == [[{"server_finder_gear": {"ssa": "yes"}, "server_finder_hive_color": "Blue",
                        "server_finder_bees": 45, "server_finder_level": 0}, "a"]]
     assert shown == {"server_finder_hive_color": "Red", "server_finder_bees": 30, "server_finder_level": 9}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_the_game_profile_opens_with_the_values_of_the_profile_it_saves_to():
+    source = (Path(__file__).parents[1] / "src/webapp/scripts/tabs/tools.js").read_text(encoding="utf-8")
+    code = source[source.index("const FINDER_PROFILE_FILTERS"):source.index("function closeFinderProfile")]
+    script = """
+let selected = "a", reads = 0;
+const serverFinder = {}, shown = {}, box = {style: {}, querySelector: () => ({focus: () => {}})};
+const document = {getElementById: () => box}, finderGearInputs = () => [];
+const setFinderValue = (id, value) => { shown[id] = value; };
+const eel = {getCurrentProfile: () => async () => selected};
+const loadAllSettings = async () => {
+  if (!reads++) selected = "b"; // switched from Discord between the two reads
+  return {server_finder_hive_color: selected};
+};
+""" + code + "openFinderProfile().then(() => console.log(JSON.stringify([serverFinder.profile, shown['server-finder-profile-color']])));"
+    assert json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout) == ["b", "b"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+@pytest.mark.parametrize("backup, result, states, kept", [
+    (False, {"ok": True}, [["x", "", "", ""], ["x", "z", "", ""], ["y", "x", "", ""]], [True, True, False]),
+    (False, {"ok": True}, [["y", "", "", ""]], [False]),  # replaced before the page read the links back
+    (True, {"ok": True}, [["y", "x", "", ""], ["y", "", "", ""]], [True, False]),
+    (True, {"ok": False, "full": True}, [["", "1", "2", "3"], ["", "1", "", "3"]], [True, False]),
+    (True, {"ok": False, "full": True}, [["", "1", "", "3"]], [False]),
+])
+def test_a_save_message_stays_only_while_it_is_true(backup, result, states, kept):
+    source = (Path(__file__).parents[1] / "src/webapp/scripts/tabs/tools.js").read_text(encoding="utf-8")
+    code = source[source.index("function saveFinderLink"):source.index("async function joinFinderServer")]
+    script = f"const backup = {json.dumps(backup)}, result = {json.dumps(result)}, states = {json.dumps(states)};" + """
+let holds;
+const serverFinder = {}, trackSave = (save) => save, applyFinderState = () => {}, renderServerFinder = () => {};
+const setFinderMessage = (server, message, check) => { holds = check; };
+const eel = {saveFinderLink: () => async () => result, getServerFinderState: () => async () => ({saved: states[0]})};
+""" + code + """saveFinderLink({id: "a1", target: "x"}, backup)
+  .then(() => console.log(JSON.stringify(states.map((saved) => holds({saved})))));"""
+    assert json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout) == kept
 
 
 def test_a_gifted_bee_is_named_once():

@@ -896,7 +896,7 @@ def saveFinderLink(serverId, backup=False, confirmed=None):
         if backup:
             changes = privateServers.backupLinkChanges(settings, server["link"])
             if changes is None:
-                result.update(ok=False, message="All three backup slots are full. Clear one in Config, under Rejoin.")
+                result.update(ok=False, full=True, message="All three backup slots are full. Clear one in Config, under Rejoin.")
             elif changes:
                 result["message"] = "Added to your backup servers."
         else:
