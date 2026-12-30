@@ -110,3 +110,21 @@ def test_snowflake_pop_ups_have_no_source(monkeypatch, text, counted):
     monitor._ocr_job["thread"].join(5)
     monitor._poll_ocr_job()
     assert monitor.get_snapshot()["collected_items"] == counted
+
+
+@pytest.mark.parametrize("digits, amount", [("1", 1), ("25", 25)])
+def test_windows_counts_a_snowflake_pop_up(monkeypatch, digits, amount):
+    """Windows matches pictures of the item names, and had none for snowflakes."""
+    monkeypatch.chdir(Path(item_monitor.__file__).parents[2])
+    monkeypatch.setattr(item_monitor, "sys", SimpleNamespace(platform="win32"))
+    screen = Image.new("RGBA", (item_monitor.HAYSTACK_W, item_monitor.HAYSTACK_H), (60, 140, 60, 255))
+    screen.paste((*item_monitor.BANNER_RGB, 255), (0, 3, 330, 24))
+    x = 100
+    for name, top in [("plus", 11)] + [(f"digit_{d}", 7) for d in digits] + [("item_snowflake", 7)]:
+        part = Image.open(f"images/itemmonitor/{name}.png").convert("RGBA")
+        screen.alpha_composite(part, (x, top))
+        x += part.width + 5
+    monitor = item_monitor.ItemMonitor(SimpleNamespace(mx=0, my=0, mw=1920, mh=1080, isRetina=False, multi=1))
+    monitor._create_haystack = lambda stickers=False: screen
+    monitor.detect_once()
+    assert monitor.get_snapshot()["collected_items"] == {"Snowflake": amount}

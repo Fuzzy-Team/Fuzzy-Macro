@@ -97,6 +97,7 @@ ITEM_META = {
     "Bitterberry": {"display": "Bitterberry", "category": "Material", "icon": "bitterberry"},
     "Neonberry": {"display": "Neonberry", "category": "Material", "icon": "neonberry"},
     "Super Smoothie": {"display": "Super Smoothie", "category": "Consumable", "icon": "super_smoothie"},
+    "Snowflake": {"display": "Snowflake", "category": "Currency", "icon": "snowflake"},
 }
 # Don't probe OCR-only filenames when loading templates.
 TEMPLATE_KEYS = tuple(ITEM_META)
@@ -171,7 +172,7 @@ def _add_items(category, names, suffix=""):
 
 # OCR only: allow possible drop names, not every inventory item.
 # A named source is required, except for snowflakes, but item/source pairs aren't validated.
-_add_items("Currency", ("Snowflake", "Cog", "Brick",))
+_add_items("Currency", ("Cog", "Brick",))
 _add_items("Material", (
     "Atomic Treat", "Star Treat", "Gingerbread Bear", "White Drive", "Red Drive", "Blue Drive",
     "Glitched Drive",
