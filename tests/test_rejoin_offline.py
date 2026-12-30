@@ -1871,10 +1871,6 @@ def test_stopping_during_the_save_error_wait_ends_the_wait_and_the_rejoin(monkey
     assert now[0] < 60 and rejoin.appManager.openDeeplink.call_count == 1
 
 
-def night_hop_once(macro):
-    return rejoin.RejoinMixin._rejoin(macro, "Night Hop", rejoin.MAIN_GAME_PLACE_ID, False, False, True, True)
-
-
 @pytest.mark.parametrize("message", ["still saving on the previous server (Error Code: 267)", None])
 def test_a_kick_that_opens_late_is_not_taken_for_a_day_server(monkeypatch, message):
     """The box opens while the sky is being checked, after the read that follows loading."""
@@ -1920,22 +1916,50 @@ def test_stop_during_the_late_search_does_not_click_or_succeed(monkeypatch, nigh
     rejoin.mouse.click.assert_not_called()
 
 
+@pytest.mark.parametrize("failing", ["search", "read"])
 @pytest.mark.parametrize("night_only", [True, False])
-def test_the_late_search_waits_out_a_missing_fuzzy_display_window(monkeypatch, night_only):
+def test_a_screen_the_late_search_cannot_read_does_not_end_the_hop(monkeypatch, night_only, failing):
     macro, _ = rejoining(monkeypatch, online=lambda t: True)
-    monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(
-        active=lambda: True, DisplayError=OSError, state=lambda: {"window_ready": False}, roblox_closed=lambda **k: False))
-    monkeypatch.setattr(rejoin, "_noWindowWhileJoining", lambda: False)
     macro.viciousSkyIsNight.return_value = True
-    macro.checkPauseAndWait.return_value = False
     macro.adjustImage.side_effect = lambda folder, name: name
     failures = []
 
+    def fail(*a, **k):
+        failures.append(True)
+        raise OSError("no window")
+
     def locate(image, *a, **k):
-        if image == "disconnect" and macro.startDetect.called and not failures:
-            failures.append(True)
-            raise OSError("no window")
+        if image == "disconnect" and macro.startDetect.called:
+            return fail() if failing == "search" else True
 
     monkeypatch.setattr(rejoin, "locateImageOnScreen", locate)
+    if failing == "read":
+        macro._joinErrorFromDialog.side_effect = lambda dialog: fail() if macro.startDetect.called else None
     assert hop(macro, night_only)
-    assert failures
+    assert len(failures) == 3
+
+
+@pytest.mark.parametrize("night_only", [True, False])
+def test_the_late_search_runs_again_after_a_pause(monkeypatch, night_only):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    macro.adjustImage.side_effect = lambda folder, name: name
+    paused = [0]
+    monkeypatch.setattr(rejoin, "paused_seconds", lambda: paused[0])
+    searched = []
+
+    def locate(image, *a, **k):
+        if image == "disconnect" and macro.startDetect.called:
+            searched.append(True)
+            return bool(paused[0])  # the box opens during the pause
+
+    def pause_once():
+        if searched and not paused[0]:
+            paused[0] = 5
+        return False
+
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", locate)
+    macro.checkPauseAndWait.side_effect = pause_once
+    assert not hop(macro, night_only)
+    assert len(searched) >= 2  # Night Hop has more tries, and the box is still up on them
+    assert macro.lastJoinLoaded is False
+    assert not any("Daytime" in text for text in messages(macro))

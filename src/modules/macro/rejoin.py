@@ -225,43 +225,6 @@ def _disconnectShowing(macro, image):
     return _imageShowing(image, w.mx + w.mw / 4, w.my + w.mh / 8, w.mw / 2, w.mh / 2, 0.75)
 
 
-def _disconnectAfterLoading(macro, image):
-    """Whether a disconnect box is up after a join, and the join error read from it."""
-    disconnected = False
-    for attempt in range(9):
-        if is_stopped():
-            break
-        try:
-            disconnected = _disconnectShowing(macro, image)
-            break
-        except InterruptRequested:
-            raise
-        except virtual_display.DisplayError:
-            # Fuzzy Display drops window_ready while Roblox
-            # recreates its window; wait it out and retry.
-            if (
-                attempt >= 8
-                or is_stopped()
-                or not virtual_display.active()
-                or virtual_display.state().get("window_ready")
-            ):
-                raise
-            time.sleep(0.25)
-        except Exception:
-            # A failed capture is not evidence of a disconnect.
-            disconnected = False
-            break
-    if not disconnected:
-        return False, None
-    # The box may have opened after the last read, and its message decides what to do.
-    try:
-        return True, macro._joinErrorFromDialog(macro._captureJoinDialog())
-    except (virtual_display.DisplayError, InterruptRequested):
-        raise
-    except Exception:
-        return True, None
-
-
 def _signedIn(macro, signUpImage, sprinklerImage):
     """The sign-up page also goes away for the password and the code, so look for what comes after those."""
     return not _signUpShowing(macro, signUpImage) and bool(
@@ -1197,8 +1160,38 @@ class RejoinMixin:
                     # Focus can be taken while the dialog scan above runs.
                     if not virtual_display.active() and not appManager.isAppFocused("Roblox"):
                         appManager.openApp("Roblox")
-                    disconnected, joinError = _disconnectAfterLoading(self, disconnectImage)
+                    disconnected = False
+                    for attempt in range(9):
+                        if is_stopped():
+                            break
+                        try:
+                            disconnected = _disconnectShowing(self, disconnectImage)
+                            break
+                        except InterruptRequested:
+                            raise
+                        except virtual_display.DisplayError:
+                            # Fuzzy Display drops window_ready while Roblox
+                            # recreates its window; wait it out and retry.
+                            if (
+                                attempt >= 8
+                                or is_stopped()
+                                or not virtual_display.active()
+                                or virtual_display.state().get("window_ready")
+                            ):
+                                raise
+                            time.sleep(0.25)
+                        except Exception:
+                            # A failed capture is not evidence of a disconnect.
+                            disconnected = False
+                            break
                     if disconnected:
+                        # The dialog may have opened after the read above, and its message decides what to do.
+                        try:
+                            joinError = self._joinErrorFromDialog(self._captureJoinDialog())
+                        except (virtual_display.DisplayError, InterruptRequested):
+                            raise
+                        except Exception:
+                            joinError = None
                         if joinError:
                             if self._applyJoinError(joinError, joinPS, psLink, invalidServerLinks):
                                 return self._finish_rejoin(False)
@@ -1240,10 +1233,24 @@ class RejoinMixin:
             # A kick can open after the pop-up was read above, and it hides the sky like daytime does. Look again
             # before leaving or keeping this server.
             if nightOnly or serverId: # Night Hop and Server Hop
-                disconnected, joinError = _disconnectAfterLoading(self, disconnectImage)
-                # Stop or Pause can be pressed during the search.
-                if self.checkPauseAndWait():
-                    return self._finish_rejoin(False)
+                while True:
+                    pausedBefore = paused_seconds()
+                    disconnected, joinError = False, None
+                    # This join already loaded, so a screen that can't be read must not end the hop.
+                    for _ in range(3):
+                        try:
+                            shown = _disconnectShowing(self, disconnectImage)
+                            joinError = self._joinErrorFromDialog(self._captureJoinDialog()) if shown else None
+                            disconnected = shown
+                            break
+                        except InterruptRequested:
+                            raise
+                        except Exception:
+                            time.sleep(0.25)
+                    if self.checkPauseAndWait():
+                        return self._finish_rejoin(False)
+                    if paused_seconds() == pausedBefore: # a box can open during a pause
+                        break
                 if disconnected:
                     self.lastJoinLoaded = False
                     if not joinError:
