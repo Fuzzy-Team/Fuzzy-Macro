@@ -3559,9 +3559,17 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 )
                 return
 
-            if profile in settingsManager.listProfiles():
+            profiles = settingsManager.listProfiles()
+            if profile not in profiles:
+                # the suggestions show names in title case, and most disks open a profile by any spelling
+                profile = next((name for name in profiles if name.lower() == profile.strip().lower()), profile)
+            if profile in profiles:
                 from modules.logging.log import delivery_uses_bot_commands
                 target = settingsManager.loadMacroProfile(profile)["settings"]
+                allowed_ids = _parse_allowed_discord_ids(target.get(DISCORD_COMMAND_PERMISSION_CATEGORIES["profile_access"]["setting"], ""))
+                if allowed_ids and str(interaction.user.id) not in allowed_ids:
+                    await interaction.response.send_message(f"❌ {profile} doesn't let you swap profiles, so you couldn't switch back.", ephemeral=True)
+                    return
                 if not (delivery_uses_bot_commands(target) and str(target.get("discord_bot_token") or "").strip()):
                     await interaction.response.send_message(
                         f"❌ {profile} has no Discord bot set up, so this bot would go offline and only someone at the computer could switch back. "

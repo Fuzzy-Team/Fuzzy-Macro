@@ -462,7 +462,8 @@ def test_a_start_from_discord_that_is_refused_is_answered_and_the_macro_stays_st
     assert closed == 0
 
 
-def test_a_start_without_cloudflared_does_not_wait_for_its_dialog(runPlan, monkeypatch):
+@pytest.mark.parametrize("webhook, dialogs", [("", 1), ("https://discord.com/api/webhooks/1/x", 0)], ids=["no Discord", "Discord"])
+def test_a_start_without_cloudflared_does_not_wait_for_its_dialog(runPlan, monkeypatch, webhook, dialogs):
     """/stream enable and /start from a phone froze the app, and /stop with it, until someone clicked OK."""
     import threading
 
@@ -472,7 +473,7 @@ def test_a_start_without_cloudflared_does_not_wait_for_its_dialog(runPlan, monke
     from modules import app
 
     monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {
-        "blender_enable": False, "blender_slots": 0, "discord_rich_presence": False, "enable_stream": True})
+        "blender_enable": False, "blender_slots": 0, "discord_rich_presence": False, "enable_stream": True, "webhook_link": webhook})
     stream.cloudflaredStream.return_value.videoActive = False
     stream.cloudflaredStream.return_value.isCloudflaredInstalled = lambda: False
     shown, clicked, click = [], [], threading.Event()
@@ -492,7 +493,7 @@ def test_a_start_without_cloudflared_does_not_wait_for_its_dialog(runPlan, monke
     clickedInTime = list(clicked)
     click.set()
 
-    assert shown.count("Cloudflared not installed") == 1 and not clickedInTime
+    assert shown.count("Cloudflared not installed") == dialogs and not clickedInTime
     assert "Cloudflared not installed" in titles and "Macro Started" in titles
     assert closed == 0
 

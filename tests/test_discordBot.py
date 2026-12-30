@@ -1309,11 +1309,13 @@ def test_cooldownreset_offers_what_is_waiting_and_resets_it(discord_app, monkeyp
     assert settingsManager.readSettingsFile(timings)["wind_shrine"] == 0
 
 
-@pytest.mark.parametrize("saved, switched", [
-    ({}, False), ({"discord_bot_token": "abc", "discord_delivery_mode": "webhook"}, False),
-    ({"discord_bot_token": "abc", "discord_delivery_mode": "both"}, True),
-], ids=["no token", "webhook only", "bot set up"])
-def test_swapprofile_refuses_a_profile_that_would_take_the_bot_offline(discord_app, monkeypatch, tmp_path, saved, switched):
+@pytest.mark.parametrize("typed", ["boosting", "Boosting"])
+@pytest.mark.parametrize("saved, refusal", [
+    ({}, "no Discord bot set up"), ({"discord_bot_token": "abc", "discord_delivery_mode": "webhook"}, "no Discord bot set up"),
+    ({"discord_bot_token": "abc", "discord_permission_profile_access_ids": "2"}, "couldn't switch back"),
+    ({"discord_bot_token": "abc", "discord_delivery_mode": "both", "discord_permission_profile_access_ids": "1, 2"}, None),
+], ids=["no token", "webhook only", "not allowed there", "bot set up"])
+def test_swapprofile_refuses_a_profile_you_could_not_leave_again(discord_app, monkeypatch, tmp_path, saved, refusal, typed):
     """A new profile has no bot token, so the app stopped the bot and nobody could switch back from Discord."""
     settingsManager.initializeMacroProfile("boosting")
     settingsManager.initializeMacroProfile("test")
@@ -1323,9 +1325,9 @@ def test_swapprofile_refuses_a_profile_that_would_take_the_bot_offline(discord_a
             settingsManager.saveGeneralSetting(key, value)
     switches = []
     monkeypatch.setattr(settingsManager, "switchProfile", lambda name: (switches.append(name), (True, "Switched"))[1])
-    reply = discord_app.command("swapprofile", "boosting").send_message.await_args.args[0]
-    assert switches == (["boosting"] if switched else [])
-    assert ("no Discord bot set up" in reply) is not switched
+    reply = discord_app.command("swapprofile", typed).send_message.await_args.args[0]
+    assert switches == ([] if refusal else ["boosting"])
+    assert (refusal or "Switched") in reply
 
 
 def test_interactivereport_says_at_once_that_standby_is_on(discord_app):
