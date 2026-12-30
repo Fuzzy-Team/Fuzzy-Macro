@@ -1175,7 +1175,8 @@ class MobMixin:
                     self.bossStatus = "timelimit"
                     break
                 screen = self.blueTextScreen()
-                if self.blueTextImageSearch("defeated", screen=screen):
+                # A rhino beetle can be beaten on the way to the boss, so its message doesn't end the fight.
+                if self.blueTextImageSearch("defeated", screen=screen) and not self.defeatNamesOtherMob(timing_key.replace("_", ""), screen):
                     self.bossStatus = "defeated"
                     # Record the confirmed kill before reward collection can be interrupted.
                     self.hourlyReport.addHourlyStat("bosses", 1)
