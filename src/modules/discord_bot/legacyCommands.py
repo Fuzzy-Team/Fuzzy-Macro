@@ -272,6 +272,11 @@ class LegacyCommandTree:
                             await ctx.send(f"❌ `{paramName}` must be one of: {allowed}")
                             return
                         bound.arguments[paramName] = value
+                if len(params) == 2 and params[1].name == "enabled":
+                    # "pine tree true" arrives as "pine" and "tree true"; only the last word is the switch
+                    name = params[0].name
+                    text = f"{bound.arguments[name]} {bound.arguments['enabled']}"
+                    bound.arguments[name], _, bound.arguments["enabled"] = text.rstrip().rpartition(" ")
                 await func(interaction, *bound.args, **bound.kwargs)
             except Exception as error:
                 if tree.errorHandler is None:

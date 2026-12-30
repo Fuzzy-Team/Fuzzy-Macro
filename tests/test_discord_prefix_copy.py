@@ -54,8 +54,14 @@ def say(monkeypatch):
     async def swapfield(interaction, current: str, new: str):
         ran.append((current, new))
 
+    async def field(interaction, field: str, enabled: str):
+        ran.append((field, enabled))
+
+    async def skip(interaction):
+        ran.append("skipped")
+
     tree = legacyCommands.LegacyCommandTree(bot)
-    for command in (backupserver, swapfield):
+    for command in (backupserver, swapfield, field, skip):
         tree.command(name=command.__name__)(command)
 
     def send(text):
@@ -83,6 +89,7 @@ def say(monkeypatch):
     ("backupserver 2 https://example.com/a b", (2, "https://example.com/a b")),
     ("backupserver 9", ["❌ `slot` must be one of: `1`, `2`, `3`"]),
     ("swapfield rose blue flower", ("rose", "blue flower")),
+    ("skip", "skipped"), ("field rose true", ("rose", "true")), ("field pine tree false", ("pine tree", "false")), ('field "pine tree" on ', ("pine tree", "on")),
 ])
 def test_a_prefix_command_reads_its_arguments(say, text, answer):
     assert say(text) == answer

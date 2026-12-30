@@ -1484,6 +1484,25 @@ def test_a_pending_sign_in_is_shared_with_the_discord_bot(appLoop):
     assert seen["signInPending"] is True
 
 
+def test_when_the_task_and_the_session_began_is_shared_with_the_discord_bot(appLoop, monkeypatch):
+    """Rich Presence shows "paused" as the task, which does not start the task again."""
+    from modules import app
+    import modules.misc.settingsManager as settingsManager
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {"blender_enable": False, "blender_slots": 0, "discord_rich_presence": True})
+    monkeypatch.setattr(app, "RichPresenceManager", lambda *_args, **_kwargs: SimpleNamespace(start=lambda: None, set_enabled=lambda _on: None))
+    seen = []
+
+    def finished(run, macroStarted):
+        times = remoteState().startedAt, remoteState().taskStart[1]
+        if seen or macroStarted and times[1] > times[0] > 0 and run.value == 2:
+            seen.append(times)
+            run.value = 6 if 10 < len(seen) < 20 else 2
+        return len(seen) == 40
+
+    appLoop.runUntil(finished)
+    assert len(set(seen[5:])) == 1  # the task sets its name just after it starts
+
+
 def test_a_standby_during_a_start_records_stopped(appLoop, monkeypatch):
     """/standby while the macro starts ends it on the stopped state like a refused start does."""
     monkeypatch.delenv("FUZZY_AUTOSTART")

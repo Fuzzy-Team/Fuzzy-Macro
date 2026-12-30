@@ -26,7 +26,7 @@ from modules.controls.sleep import (
     set_run_state,
 )
 from modules.logging import terminal
-from modules.macro.game_data import mergedCollectData, PING_SETTING_KEYS
+from modules.macro.game_data import mergedCollectData, mobRespawnFactor, PING_SETTING_KEYS
 from modules.misc import messageBox
 from modules.task_rules import needs_night_detection
 from modules.screen.robloxWindow import RobloxWindowBounds
@@ -468,12 +468,7 @@ class macro(
         if not isinstance(timing, float) and not isinstance(timing, int):
             terminal.warn(f"The saved time for {name} is not a number: {timing}")
             timing = 0 #treat a corrupted entry as never done
-        mobRespawnBonus = 1
-        if applyMobRespawnBonus:
-            mobRespawnBonus -= 0.15 if self.setdat["gifted_vicious"] else 0
-            mobRespawnBonus -= self.setdat["stick_bug_amulet"]/100 
-            mobRespawnBonus -= self.setdat["icicles_beequip"]/100 
-    
+        mobRespawnBonus = mobRespawnFactor(self.setdat) if applyMobRespawnBonus else 1
         return time.time() - timing >= cooldown*mobRespawnBonus
 
     def getCurrentMinute(self):
