@@ -870,7 +870,8 @@ def refreshServerFinder():
 @eel.expose
 def getServerFinderState(version=None):
     state = _server_finder.state(version)
-    state["busy"] = run.value != 3 or isAnyToolRunning() or isFinderJoining()
+    state["joining"] = isFinderJoining()
+    state["busy"] = run.value != 3 or isAnyToolRunning() or state["joining"]
     settings = settingsManager.loadAllSettings()
     state["saved"] = [privateServers.savedLinkTarget(settings.get(key)) for key in privateServers.LINK_SETTINGS]
     return state

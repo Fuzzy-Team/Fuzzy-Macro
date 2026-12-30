@@ -1789,6 +1789,15 @@ function finderHiveCell(color) {
   return cell;
 }
 
+// the room depends on the sidebar and text size as well as the window, so a width in the stylesheet can't tell
+function layoutFinderList() {
+  const list = document.getElementById("server-finder-list");
+  if (!list || !list.clientWidth) return;
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  list.classList.toggle("stacked", list.clientWidth < (list.classList.contains("with-verdict") ? 34 : 30) * rem);
+}
+window.addEventListener("resize", layoutFinderList);
+
 function renderServerFinder() {
   const list = document.getElementById("server-finder-list");
   if (!list) return;
@@ -1799,6 +1808,7 @@ function renderServerFinder() {
   const profile = finderProfile();
   const hasProfile = finderProfileIsSet(profile);
   list.classList.toggle("with-verdict", hasProfile);
+  layoutFinderList();
   document.getElementById("server-finder-qualify-row").style.display = hasProfile ? "" : "none";
   const rows = matches.slice(0, serverFinder.shown).map((server) => {
     const row = document.createElement("li");
@@ -1864,9 +1874,11 @@ function fillFinderOptions(id, values) {
 }
 
 function applyFinderState(state) {
+  layoutFinderList();
   // the message only stands while Roblox is opening
-  if (serverFinder.busy && !state.busy && serverFinder.message === "Opening Roblox") serverFinder.message = "";
-  let changed = state.busy !== serverFinder.busy || state.loading !== serverFinder.loading || state.error !== serverFinder.error ||
+  const opened = serverFinder.message === "Opening Roblox" && !state.joining;
+  if (opened) serverFinder.message = "";
+  let changed = opened || state.busy !== serverFinder.busy || state.loading !== serverFinder.loading || state.error !== serverFinder.error ||
     String(state.saved) !== String(serverFinder.saved);
   Object.assign(serverFinder, { busy: state.busy, loading: state.loading, error: state.error, version: state.version, saved: state.saved });
   if (state.servers) {
@@ -2002,7 +2014,6 @@ async function joinFinderServer(server) {
   try {
     const result = await eel.joinFinderServer(server.id)();
     serverFinder.message = result?.message || (result?.ok ? "" : "Could not open Roblox.");
-    if (result?.ok) serverFinder.busy = true; // until the next status check says it's done
   } catch (error) {
     serverFinder.message = String(error?.errorText || error);
   } finally {

@@ -2987,6 +2987,11 @@ select:focus {
   gap: 0.5rem;
 }
 
+/* set by layoutFinderList when the columns don't fit */
+.server-finder-list.stacked .server-finder-row {
+  grid-template-columns: 1fr 1fr;
+}
+
 .server-finder-filters.server-finder-bees {
   display: grid;
   grid-template-columns: repeat(4, max-content);
@@ -3054,11 +3059,6 @@ select:focus {
 }
 
 @media (max-width: 700px) {
-  .server-finder-row,
-  .server-finder-list.with-verdict .server-finder-row {
-    grid-template-columns: 1fr 1fr;
-  }
-
   /* keeps the four filters on one line */
   .standard-container .server-finder-pick .custom-select {
     width: 7rem !important;
