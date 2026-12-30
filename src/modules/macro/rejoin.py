@@ -1232,7 +1232,8 @@ class RejoinMixin:
                     self.logger.webhook(self._hopTitle(), "Daytime, moving to the next server", "light blue", "screen")
                     return self._finish_rejoin(False)
             if not claimHive:
-                mouse.click()
+                if not is_stopped():
+                    mouse.click()
                 return self._finish_rejoin(True)
             # Every successful join lands at spawn. Always walk the hive route
             # from there — do not treat the player as already on a hive pad.
