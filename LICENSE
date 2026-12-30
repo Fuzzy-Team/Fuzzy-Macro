@@ -676,5 +676,7 @@ Public License instead of this License.  But first, please read
 
 Fuzzy Macro. Copyright (c) 2026 Fuzzy Team.
 Portions from Existance Macro are under the BSD 4-Clause license.
-Existance agreed to Fuzzy Macro, including those portions, being released under GPL-3.0.
-Their notice is in the NOTICE file.
+Existance agreed to Fuzzy Macro being released under GPL-3.0 with them included.
+As part of Fuzzy Macro they are distributed under GPL-3.0, and the BSD 4-Clause
+notice is kept as credit.
+That notice is in the NOTICE file.

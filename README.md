@@ -125,4 +125,4 @@ Patterns by Existance, NatroTeam, tvojamamkajenic, sev, dully176, chillketchup a
 
 Fuzzy Macro is free software under the [GNU General Public License v3.0](LICENSE). If you share a modified version, you must share its source code under the same license.
 
-Portions from Existance Macro are under the BSD 4-Clause license. Existance agreed to Fuzzy Macro, including those portions, being released under GPL-3.0. The [NOTICE](NOTICE) file has the original notices.
+Portions from Existance Macro are under the BSD 4-Clause license. Existance agreed to Fuzzy Macro being released under GPL-3.0 with them included, so as part of Fuzzy Macro they are distributed under GPL-3.0. The [NOTICE](NOTICE) file has the original notices.

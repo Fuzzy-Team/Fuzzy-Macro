@@ -4,19 +4,23 @@ Copyright (c) 2026 Fuzzy Team
 Fuzzy Macro is licensed under the GNU General Public License v3.0. See LICENSE.
 
 Portions from Existance Macro are under the BSD 4-Clause license.
-Existance agreed to Fuzzy Macro, including those portions, being released under GPL-3.0.
+Existance agreed to Fuzzy Macro being released under GPL-3.0 with them included.
+As part of Fuzzy Macro they are distributed under GPL-3.0, and the BSD 4-Clause
+notice is kept as credit.
 Original work: https://github.com/existancepy/bss-macro-py
 
-Fuzzy Macro 1.5.1 and earlier were released under the BSD 3-Clause license.
-Code contributed under it keeps the notice below.
+Earlier Fuzzy Macro versions keep the license they were released under: 1.2.0
+to 1.5.1 under BSD 3-Clause, and 1.1.5 and earlier under BSD 4-Clause. Code
+contributed to those versions keeps the notices below.
 
 Fuzzy Display keeps its MIT license, in src/assets/fuzzy-display/LICENSE.md.
 
 
-Existance Macro (BSD 4-Clause)
-------------------------------
+Existance Macro, and Fuzzy Macro 1.1.5 and earlier (BSD 4-Clause)
+-----------------------------------------------------------------
 
-Copyright (c) 2024, exihs
+Existance Macro: Copyright (c) 2024, exihs
+Fuzzy Macro 1.1.5 and earlier: Copyright (c) 2024-2026, exihs & Logan
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
@@ -45,8 +49,8 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
 USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
-Fuzzy Macro 1.5.1 and earlier (BSD 3-Clause)
---------------------------------------------
+Fuzzy Macro 1.2.0 to 1.5.1 (BSD 3-Clause)
+-----------------------------------------
 
 BSD 3-Clause License
 
