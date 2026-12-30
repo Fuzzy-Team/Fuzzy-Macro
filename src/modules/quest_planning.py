@@ -325,7 +325,7 @@ def _beesmas_task_need(objective, settings, field_settings):
     if kind in ("gathergoo", "pollengoo"):
         field = objective["field"]
         if settings.get(objective_setting_prefix(objective) + "goo") == "off":
-            return "Needs Use Goo on Auto or On for this objective in Objectives"
+            return "Needs Use Goo set to On for this objective in Objectives"
         return f"Needs goo on for the {field.title()} field" if field else "Needs goo on in this objective's settings"
     if kind == "gatherpetal":
         return "Ignore Petal Quests is on"

@@ -318,6 +318,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     taskCompleted = True
     questCache = {}
     questReadAt = {}
+    missedRereads = set()
 
     def questReadStale(giver):
         return bool(questCache.get(giver)) and time.time() - questReadAt.get(giver, 0) >= QUEST_REREAD_SECONDS
@@ -924,8 +925,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 and macro.questCards.get(questGiver) == {True: None}):
             questCache[questGiver] = None
             return [], []  # asked, and the quest log showed no Beesmas quest
-        cached = (questGiver in questCache and questCache[questGiver] is not None and not taskCompleted
-                  and not questReadStale(questGiver))
+        reusable = questGiver in questCache and questCache[questGiver] is not None and not taskCompleted
+        cached = reusable and not questReadStale(questGiver)
+        previous = (questCache.get(questGiver), dict(macro.questCards.get(questGiver, {})),
+                    macro.questObservations.get(questGiver))
         if cached:
             # The hour a finished quest was set aside for may have ended since the read.
             objectives = macro.pendingQuestRows(questGiver) if macro.questCards.get(questGiver) else questCache[questGiver]
@@ -938,6 +941,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 objectives = macro.findQuest(questGiver)
         else:
             objectives = macro.findQuest(questGiver)
+        if reusable and not cached and objectives is None and questGiver not in missedRereads:
+            # One missed reread isn't a reason to visit the giver: keep the last read until the next one
+            missedRereads.add(questGiver)
+            objectives, macro.questCards[questGiver], macro.questObservations[questGiver] = previous
+        elif not cached:
+            missedRereads.discard(questGiver)
         questCache[questGiver] = objectives
         if not cached:
             questReadAt[questGiver] = time.time()

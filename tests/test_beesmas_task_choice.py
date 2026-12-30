@@ -184,6 +184,32 @@ def test_a_task_done_by_hand_while_nothing_else_runs_is_seen(monkeypatch, tmp_pa
     assert visits and all(visits)
 
 
+@pytest.mark.parametrize("missed, visited", [((1,), False), ((1, 3), False), ((1, 2), True)])
+def test_one_missed_reread_does_not_send_the_macro_to_the_giver(monkeypatch, tmp_path, missed, visited):
+    now, steps, reads, visits = [time.time()], [1, 700] * 9, [], []
+    rows = make_quest_objectives("brown bear", STOCKINGS, ["gather_clover"], ["incomplete"])
+
+    def findQuest(self, name, **_kwargs):
+        seen = len(reads) not in missed
+        reads.append(now[0])
+        self.questCards[name] = {True: ["gather_clover"] if seen else None}
+        self.questObservations[name] = rows if seen else None
+        return self.questCards[name][True]
+
+    def nextPass(self):
+        now[0] += steps.pop()  # the read is reused on every other pass
+        return False
+
+    _run_brown_bear_row(monkeypatch, tmp_path, "gather_clover", "quest", {
+        "quest_beesmas_off_tasks": [beesmas_task_key(STOCKINGS, "gather_clover")],
+    }, passes=9, now=now, findQuest=findQuest, checkAndReloadSettings=nextPass,
+        location=property(lambda self: "spawn", lambda self, _value: None),
+        pendingQuestRows=lambda self, name: self.questCards[name][True],
+        getNewQuest=lambda self, giver, submit: visits.append(giver) or ["gather_clover"])
+    assert len(reads) > max(missed)
+    assert bool(visits) is visited
+
+
 def test_an_import_skips_tasks_that_are_not_a_list():
     skipped = []
     saved = [beesmas_task_key(SPIRIT, "pollen_white")]
@@ -199,7 +225,7 @@ def test_the_hints_name_what_blocks_a_task():
         return next(task["need"] for quest in quests_ for task in quest["tasks"] if task["label"] == label)
 
     goo = {"quest_objective_gathergoo_rose_goo": "off"}
-    assert need(goo, "Collect Goo in Rose") == "Needs Use Goo on Auto or On for this objective in Objectives"
+    assert need(goo, "Collect Goo in Rose") == "Needs Use Goo set to On for this objective in Objectives"
     fields = {"stinger_" + field: False for field in ("pepper", "mountain_top", "rose", "cactus", "spider")}
     assert need(fields, "Defeat 5 Vicious Bees") == "Needs a Stinger Hunt field on"
     assert need({**fields, "stinger_rose": True}, "Defeat 5 Vicious Bees") is None
