@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import ast
 import math
+from types import SimpleNamespace
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -348,7 +349,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
     "macro_control": {
         "label": "Macro Control",
         "setting": "discord_permission_macro_control_ids",
-        "commands": ["pause", "rejoin", "resume", "skipserver", "start", "stop"],
+        "commands": ["panel", "pause", "rejoin", "resume", "skipserver", "start", "stop"],
     },
     "task_interrupts": {
         "label": "Task Interrupts",
@@ -947,6 +948,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             terminal.warn(f"Failed to set Discord status: {e}")
         
+        if not prefixMode:
+            bot.add_view(ControlPanel())  # answers the panels posted before this start
+
         # on_ready runs again after a reconnect, so start only one consumer
         # for each shared queue.
         if pin_requests is not None and not getattr(bot, "_fuzzy_pin_task_started", False):
@@ -2611,23 +2615,25 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def ping(interaction: discord.Interaction):
         await interaction.response.send_message("Pong!")
     
-    @bot.tree.command(name = "screenshot", description = "Send a screenshot of your screen")
-    @requires_discord_permission("observation")
-    async def screenshot(interaction: discord.Interaction):
-        await interaction.response.defer()
-
+    async def _screenshot_file():
         def _screenshot():
             from modules.screen.screenshot import screenshotRobloxWindow
             return screenshotRobloxWindow()
 
         img = await asyncio.get_running_loop().run_in_executor(None, _screenshot)
-        with io.BytesIO() as imageBinary:
-            # JPEG encodes a full-size capture in milliseconds where PNG took seconds here.
-            def _encode():
-                (img if img.mode == "RGB" else img.convert("RGB")).save(imageBinary, "JPEG", quality=90)
-            await asyncio.get_running_loop().run_in_executor(None, _encode)
-            imageBinary.seek(0)
-            await interaction.followup.send(file = discord.File(fp=imageBinary, filename="screenshot.jpg"))
+        imageBinary = io.BytesIO()
+        # JPEG encodes a full-size capture in milliseconds where PNG took seconds here.
+        def _encode():
+            (img if img.mode == "RGB" else img.convert("RGB")).save(imageBinary, "JPEG", quality=90)
+        await asyncio.get_running_loop().run_in_executor(None, _encode)
+        imageBinary.seek(0)
+        return discord.File(fp=imageBinary, filename="screenshot.jpg")
+
+    @bot.tree.command(name = "screenshot", description = "Send a screenshot of your screen")
+    @requires_discord_permission("observation")
+    async def screenshot(interaction: discord.Interaction):
+        await interaction.response.defer()
+        await interaction.followup.send(file=await _screenshot_file())
 
     @bot.tree.command(name="players", description="Send a picture of the player list in your server")
     @requires_discord_permission("observation")
@@ -2678,8 +2684,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             await interaction.followup.send(f"❌ Error getting the player list: {str(e)}")
 
-    async def start_macro(interaction, reply):
-        """/start's work, which the Start again button under a stop alert does as well. `reply` sends its first answer."""
+    async def start_macro(interaction, reply, finish=None):
+        """/start's work, which the Start again and panel buttons do as well. `reply` sends its first answer,
+        and `finish` its last one when that should not replace the whole message."""
         if run.value != 3:
             await reply("Macro is not fully stopped yet")
             return
@@ -2713,7 +2720,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 outcome = f"The macro is still starting. Check what it is waiting for with {legacyCommands.PREFIX if prefixMode else '/'}status."
                 break
             await asyncio.sleep(START_OUTCOME_POLL)
-        if prefixMode:
+        if finish is not None:
+            await finish(outcome)
+        elif prefixMode:
             # A prefix command's reply is an ordinary message it cannot edit
             await interaction.followup.send(outcome)
         else:
@@ -2914,9 +2923,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             await interaction.response.send_message(f"❌ Error retrieving logs: {str(e)}")
 
-    @bot.tree.command(name = "status", description = "Get the current macro status")
-    @requires_discord_permission("observation")
-    async def get_status(interaction: discord.Interaction):
+    def _status_embed():
         status_messages = {
             0: "⏹️ Stopping",
             1: "▶️ Starting",
@@ -2957,8 +2964,80 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         else:
             embed.add_field(name="Last stop", value="Nothing recorded yet", inline=False)
         embed.add_field(name="Waiting for", value=waiting_for(remote_state, run.value) or "Nothing", inline=False)
-        
-        await interaction.response.send_message(embed=embed)
+        return embed
+
+    @bot.tree.command(name = "status", description = "Get the current macro status")
+    @requires_discord_permission("observation")
+    async def get_status(interaction: discord.Interaction):
+        await interaction.response.send_message(embed=_status_embed())
+
+    def _panel_embed(said=""):
+        """The status, with what the last button said above it."""
+        embed = _status_embed()
+        embed.title = "🎮 Macro Control Panel"
+        # an older panel in the chat still shows the state it was last updated with
+        embed.description = f"{said}\n".lstrip() + f"Updated <t:{int(time.time())}:R>"
+        return _apply_embed_footer(embed)
+
+    async def _command_reply(command, interaction):
+        """Run a command that only answers with text, and return its answer instead of posting it."""
+        said = []
+
+        async def send_message(text, **_kwargs):
+            said.append(text)
+
+        await command.callback(SimpleNamespace(user=interaction.user, response=SimpleNamespace(send_message=send_message)))
+        return said[-1]
+
+    class PanelButton(discord.ui.Button):
+        def __init__(self, action, category, label, style, row):
+            # the fixed id lets a panel posted before the bot restarted keep working
+            super().__init__(label=label, style=style, custom_id=f"fuzzy_panel_{action}", row=row)
+            self.action = action
+            self.category = category
+
+        async def callback(self, interaction: discord.Interaction):
+            if not _user_can_use_permission_category(interaction, self.category):
+                await _send_permission_denied(interaction, self.category)
+                return
+            if self.action == "start":
+                await start_macro(
+                    interaction,
+                    lambda text: interaction.response.edit_message(embed=_panel_embed(text), attachments=[]),
+                    lambda text: interaction.edit_original_response(embed=_panel_embed(text)),
+                )
+            elif self.action == "screenshot":
+                await interaction.response.defer()
+                try:
+                    file = await _screenshot_file()
+                except Exception as e:
+                    await interaction.edit_original_response(embed=_panel_embed(f"❌ Could not take a screenshot: {e}"), attachments=[])
+                    return
+                embed = _panel_embed()
+                embed.set_image(url="attachment://screenshot.jpg")
+                await interaction.edit_original_response(embed=embed, attachments=[file])
+            else:
+                commands_by_action = {"pause": pause, "resume": resume, "stop": stop, "skip": skip, "rejoin": rejoin}
+                command = commands_by_action.get(self.action)
+                said = await _command_reply(command, interaction) if command is not None else ""
+                await interaction.response.edit_message(embed=_panel_embed(said), attachments=[])
+
+    class ControlPanel(discord.ui.View):
+        def __init__(self):
+            super().__init__(timeout=None)
+            self.add_item(PanelButton("start", "macro_control", "Start", discord.ButtonStyle.success, 0))
+            self.add_item(PanelButton("pause", "macro_control", "Pause", discord.ButtonStyle.primary, 0))
+            self.add_item(PanelButton("resume", "macro_control", "Resume", discord.ButtonStyle.primary, 0))
+            self.add_item(PanelButton("stop", "macro_control", "Stop", discord.ButtonStyle.danger, 0))
+            self.add_item(PanelButton("skip", "task_interrupts", "Skip task", discord.ButtonStyle.secondary, 1))
+            self.add_item(PanelButton("rejoin", "macro_control", "Rejoin", discord.ButtonStyle.secondary, 1))
+            self.add_item(PanelButton("screenshot", "observation", "Screenshot", discord.ButtonStyle.secondary, 1))
+            self.add_item(PanelButton("refresh", "observation", "Refresh", discord.ButtonStyle.secondary, 1))
+
+    @bot.tree.command(name="panel", description="Post buttons that control the macro")
+    @requires_discord_permission("macro_control")
+    async def panel(interaction: discord.Interaction):
+        await interaction.response.send_message(embed=_panel_embed(), view=ControlPanel())
 
     @bot.tree.command(name="tasklist", description="Show enabled task order with current and next task")
     @requires_discord_permission("observation")
@@ -4389,7 +4468,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         """Show available commands"""
         embed = discord.Embed(title="BSS Macro Discord Bot", description="Available Commands:", color=0x0099ff)
 
-        embed.add_field(name="**Basic Controls**", value="`/ping` - Check if bot is online\n`/start` - Start the macro\n`/stop` - Stop the macro\n`/standby [duration]` - Stop, quit Roblox, and keep the Mac awake. Use 30m or 1h 30m; repeat to disable\n`/pause` - Pause the macro\n`/resume` - Resume the macro\n`/status` - Get macro status and current task\n`/reroll` - Reroll Auto Field Boost\n`/rejoin` - Make macro rejoin game\n`/skipserver` - Skip the current private-server join\n`/screenshot` - Get screenshot\n`/settings` - Open settings panel\n`/hiveslot <1-6>` - Change hive slot number\n`/shiftlock <on/off/toggle>` - Control shift lock", inline=False)
+        embed.add_field(name="**Basic Controls**", value="`/ping` - Check if bot is online\n`/start` - Start the macro\n`/stop` - Stop the macro\n`/panel` - Post buttons that control the macro\n`/standby [duration]` - Stop, quit Roblox, and keep the Mac awake. Use 30m or 1h 30m; repeat to disable\n`/pause` - Pause the macro\n`/resume` - Resume the macro\n`/status` - Get macro status and current task\n`/reroll` - Reroll Auto Field Boost\n`/rejoin` - Make macro rejoin game\n`/skipserver` - Skip the current private-server join\n`/screenshot` - Get screenshot\n`/settings` - Open settings panel\n`/hiveslot <1-6>` - Change hive slot number\n`/shiftlock <on/off/toggle>` - Control shift lock", inline=False)
 
         embed.add_field(name="**Field Management**", value="`/fields` - View field configuration\n`/field <field> <true/false>` - Enable or disable a field\n`/swapfield <current> <new>` - Swap one field for another (new can be any field)", inline=False)
 
