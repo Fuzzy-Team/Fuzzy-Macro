@@ -2,6 +2,8 @@ import queue
 from types import SimpleNamespace
 from unittest import mock
 
+import pytest
+
 import modules.macro_loop as macro_loop
 from modules.controls.sleep import (
     INTERRUPT_COLLECT_PLANTER,
@@ -476,9 +478,9 @@ def test_players_requests_wait_for_the_task_and_survive_a_finditem_and_startup(m
     assert events == ["captured", "task", "searched", "captured"] and players.empty()
 
 
-def _run_requests(monkeypatch, commands, hooks, settings=None, left_over=(), macro_attributes=None):
+def _run_requests(monkeypatch, commands, hooks, settings=None, left_over=(), macro_attributes=None, requests=None, action=INTERRUPT_RUN_TASK):
     """Interrupt the first task with `commands` queued, as /runtask and /gather do, and return the calls after it."""
-    requests = queue.Queue()
+    requests = requests or queue.Queue()
     for command in left_over:
         requests.put(command)
     asked = []
@@ -489,8 +491,8 @@ def _run_requests(monkeypatch, commands, hooks, settings=None, left_over=(), mac
             self.completedQuestWatchTasks.add("collect_wealth_clock")  # a quest that needed it is done
             for command in commands:
                 requests.put(command)
-            slot.value = INTERRUPT_RUN_TASK
-            raise InterruptRequested(INTERRUPT_RUN_TASK)
+            slot.value = action
+            raise InterruptRequested(action)
         return hooks.get("collect", lambda *_a: None)(self, name, slot, clock, calls)
 
     passes = [0]
@@ -565,25 +567,129 @@ def test_a_skip_or_a_newer_gather_ends_a_requested_one(monkeypatch):
     calls, _webhooks, _ = _run_requests(monkeypatch, asked, {"gather": skip})
     assert calls == [("gather", "rose")]
 
-    requests = []
+    requests = queue.Queue()
 
     def newer(_self, field, slot, clock, _calls):
         clock[0] += 600.0
         if field == "rose":
-            requests[0].put({"action": "gather", "field": "clover", "minutes": None})
+            requests.put({"action": "gather", "field": "clover", "minutes": None})
             raise InterruptRequested(INTERRUPT_RUN_TASK)
 
-    real_queue = queue.Queue
-    monkeypatch.setattr(queue, "Queue", lambda: requests.append(real_queue()) or requests[-1])
-    calls, _webhooks, _ = _run_requests(monkeypatch, asked, {"gather": newer})
+    calls, _webhooks, _ = _run_requests(monkeypatch, asked, {"gather": newer}, requests=requests)
     assert calls == [("gather", "rose"), ("gather", "clover")]
 
 
 def test_a_request_left_by_an_earlier_session_is_dropped(monkeypatch):
-    calls, _webhooks, requests = _run_requests(
+    calls, webhooks, requests = _run_requests(
         monkeypatch, [{"action": "task", "task": "collect_wealth_clock"}], {},
-        left_over=[{"action": "task", "task": "collect_treat_dispenser"}])
+        left_over=[{"action": "task", "task": "collect_treat_dispenser"}, _collect("blue_clay")])
     assert calls == [("collect", "wealth_clock")] and requests.empty()
+    said = [text for title, text in webhooks if title == "Request Dropped"]
+    assert len(said) == 2 and "Collect Treat Dispenser" in said[0] and "collect Blue Clay" in said[1]
+
+
+def _collect(planter):
+    return {"action": "collect", "planter": planter, "field": "rose", "mode": 0, "index": 0}
+
+
+@pytest.mark.parametrize("raises", [True, False], ids=["while walking to it", "while the character resets"])
+def test_a_second_request_does_not_lose_the_first_planter(monkeypatch, raises):
+    requests, collected, tries = queue.Queue(), [], []
+
+    def second(slot):
+        requests.put(_collect("red_clay"))
+        slot.value = INTERRUPT_COLLECT_PLANTER
+
+    def collect_planter(_self, planter, _field):
+        tries.append(planter)
+        if raises and len(tries) == 1:
+            second(slots[0])
+            raise InterruptRequested(INTERRUPT_COLLECT_PLANTER)
+        collected.append(planter)
+        return True
+
+    slots, resets = [], []
+
+    def reset(_self, convert=True):
+        resets.append(convert)
+        if not raises and len(resets) == 1:
+            second(slots[0])
+
+    real = _make_stub_macro
+    monkeypatch.setitem(globals(), "_make_stub_macro", lambda *a: (lambda made: slots.append(made[1]) or made)(real(*a)))
+    _run_requests(monkeypatch, [_collect("blue_clay")], {}, requests=requests, action=INTERRUPT_COLLECT_PLANTER,
+                  macro_attributes={"collectPlanter": collect_planter, "reset": reset})
+    assert sorted(collected) == ["blue_clay", "red_clay"]
+    assert slots[0].value == INTERRUPT_NONE
+
+
+def test_a_request_whose_own_interrupt_comes_late_is_still_done_once(monkeypatch):
+    """The bot fills the queue first and sets the interrupt after it."""
+    done = []
+
+    def collect(_self, _name, _slot, _clock, _calls):
+        done.append(True)
+        if len(done) == 1:
+            raise InterruptRequested(INTERRUPT_RUN_TASK)
+
+    calls, _webhooks, _ = _run_requests(monkeypatch, [{"action": "task", "task": "collect_wealth_clock"}], {"collect": collect})
+    assert calls == [("collect", "wealth_clock")] * 2
+
+
+def test_the_same_request_sent_twice_is_done_once(monkeypatch):
+    requests = queue.Queue()
+    request = {"action": "task", "task": "collect_wealth_clock"}
+
+    def collect(_self, _name, _slot, _clock, calls):
+        if calls.count(("collect", "wealth_clock")) == 1:
+            requests.put(dict(request))
+            raise InterruptRequested(INTERRUPT_RUN_TASK)
+
+    calls, webhooks, _ = _run_requests(monkeypatch, [request], {"collect": collect}, requests=requests)
+    assert calls == [("collect", "wealth_clock")] * 2
+    assert webhooks.count(("Requested Task", "Starting: Collect Wealth Clock")) == 1
+
+
+def test_a_finished_task_is_not_repeated_for_a_request_that_came_after_it(monkeypatch):
+    requests, resets = queue.Queue(), []
+
+    def reset(_self, convert=True):
+        resets.append(convert)
+        if len(resets) == 2:  # the one after the requested task
+            requests.put({"action": "task", "task": "collect_treat_dispenser"})
+            raise InterruptRequested(INTERRUPT_RUN_TASK)
+
+    calls, _webhooks, _ = _run_requests(monkeypatch, [{"action": "task", "task": "collect_wealth_clock"}], {},
+                                        requests=requests, macro_attributes={"reset": reset})
+    assert calls == [("collect", "wealth_clock"), ("collect", "treat_dispenser")]
+
+
+@pytest.mark.parametrize("action", [INTERRUPT_SKIP, INTERRUPT_RESET])
+def test_a_skip_or_reset_right_after_a_request_does_not_strand_it(monkeypatch, action):
+    calls, _webhooks, requests = _run_requests(monkeypatch, [{"action": "task", "task": "collect_wealth_clock"}], {}, action=action)
+    assert calls[0] == ("collect", "wealth_clock") and requests.empty()
+    assert len(calls) == (2 if action == INTERRUPT_RESET else 1)  # a Reset still does its own task again
+
+
+def test_an_inventory_search_is_done_while_alt_mode_waits_for_its_host(monkeypatch):
+    commands, searched, passes = queue.Queue(), [], [0]
+
+    def on_pass():
+        passes[0] += 1
+        if passes[0] == 2:
+            commands.put({"action": "finditem", "item": "Cog"})
+        if passes[0] > 3:
+            raise _StopAfterPasses()
+
+    run, skip_task, status, update_gui, _calls, _webhooks = _make_stub_macro(
+        monkeypatch, {**_booster_settings(), "macro_mode": "alt"}, {"on_pass": on_pass})
+    import modules.macro as real_macro_module
+    monkeypatch.setattr(real_macro_module.macro, "findItemReport", lambda _self, name: (searched.append(name), None), raising=False)
+    try:
+        macro_loop._run_macro(status, None, update_gui, run, skip_task, planterCommandQueue=commands)
+    except _StopAfterPasses:
+        pass  # the stub raised it to stop the loop once the passes under test have run
+    assert searched == ["Cog"]
 
 
 def test_a_request_is_refused_while_hopping_servers(monkeypatch):

@@ -255,14 +255,32 @@ def macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMess
         statistics.flush()
 
 
+def requestWaiting(commands):
+    """Whether a Discord command such as /collectplanter or /runtask is still in the queue."""
+    return commands is not None and not commands.empty()
+
+
+def requestName(command):
+    """What a queued command asks for, as shown in messages."""
+    action = command.get("action")
+    if action == "collect":
+        return f"collect {command.get('planter', '').replace('_', ' ').title()}"
+    if action == "finditem":
+        return f"find {command.get('item', '')}"
+    if action == "gather":
+        return f"gather in {command.get('field', '').title()}"
+    return command.get("task", "").replace("_", " ").title()
+
+
 def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discordMessageQueue=None, planterCommandQueue=None, skipServer=None, signInPending=None, playerListQueue=None):
     start_hang_watchdog(settingsManager.getUserDataPath(HANG_FILE))
     # An interrupt belongs to the task that was running when it was requested.
     # This is a fresh process, so any value left by a previous one is stale.
     take_interrupt(skipTask)
     # The same goes for a command one of them left in the queue: a later one would run it too.
-    while planterCommandQueue is not None and not planterCommandQueue.empty():
-        planterCommandQueue.get()
+    droppedRequests = []
+    while requestWaiting(planterCommandQueue):
+        droppedRequests.append(planterCommandQueue.get())
     startPlanterClock(run)
 
     # imported here so the GUI process, which only passes this function to the macro
@@ -276,6 +294,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     if macro.setdat.get("macro_mode", "normal") == "alt" and altHostAuthorized:
         settingsManager.saveProfileSetting("alt_mode_field_pending", False)
         macro.setdat["alt_mode_field_pending"] = False
+    for command in droppedRequests:
+        macro.logger.webhook("Request Dropped", f"The macro started again before it got to: {requestName(command)}. Send the command again if you still want it.", "orange")
+
     def postPlayerList(channels):
         try:
             message, images = capturePlayerList(lambda: run.value == 2)
@@ -536,38 +557,44 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             autoData["planters"] = planters
             settingsManager.saveUserJson("auto_planters.json", autoData)
 
+    REQUEST_INTERRUPTS = (INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM, INTERRUPT_RUN_TASK)
+    activeRequests = [] # commands being served; one that arrives meanwhile is served on top of them
+
     def processPlanterCommandQueue():
-        if planterCommandQueue is None:
-            return False
-        handled = False
-        while not planterCommandQueue.empty():
+        while requestWaiting(planterCommandQueue) and not is_stopped():
             command = planterCommandQueue.get()
-            if command.get("action") == "finditem":
-                query = command.get("item", "")
-                message, image = macro.findItemReport(query)
-                if image is None:
-                    macro.logger.webhook("", message, "red")
-                else:
-                    image.save("findItem.png")
-                    macro.logger.webhook("", message, "bright green", imagePath="findItem.png")
-                handled = True
+            # Served now, so its interrupt must not cut off the next task. One that comes later still does.
+            for action in REQUEST_INTERRUPTS:
+                take_interrupt(skipTask, action)
+            # The same command sent twice is done once. A repeated /gather starts its minutes again.
+            if command in activeRequests and command.get("action") != "gather":
                 continue
-            if command.get("action") in ("task", "gather"):
-                runRequestedTask(command)
-                handled = True
-                continue
-            if command.get("action") != "collect":
-                continue
+            activeRequests.append(command)
+            try:
+                serveRequest(command)
+            finally:
+                activeRequests.pop()
+
+    def serveRequest(command):
+        action = command.get("action")
+        if action == "finditem":
+            message, image = macro.findItemReport(command.get("item", ""))
+            if image is None:
+                macro.logger.webhook("", message, "red")
+            else:
+                image.save("findItem.png")
+                macro.logger.webhook("", message, "bright green", imagePath="findItem.png")
+        elif action in ("task", "gather"):
+            runRequestedTask(command)
+        elif action == "collect":
             planter = command.get("planter", "")
             field = command.get("field", "")
             if not planter or not field:
-                continue
+                return
             macro.logger.webhook("", f"Collect planter command received: {planter.title()} in {field.title()}", "orange")
             if runTask(macro.collectPlanter, args=(planter, field), resetAfter=False, allowAFB=False):
                 clearCollectedPlanterState(command)
                 macro.logger.webhook("", f"Collected {planter.title()} planter from {field.title()} and cleared its timer.", "bright green")
-            handled = True
-        return handled
 
     gatherRequests = 0 # /gather requests so far; a newer one ends the one still gathering
 
@@ -747,9 +774,18 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     macro.afb = False
             else:
                 macro.reset(convert=True)
-            if action in (INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM, INTERRUPT_RUN_TASK):
-                processPlanterCommandQueue()
-                return None
+            # Also after another action: a /skip or /reset sent right after a request replaces its interrupt.
+            gathersBefore = gatherRequests
+            processPlanterCommandQueue()
+            if action in REQUEST_INTERRUPTS:
+                # A newer request doesn't replace the one it cut off, except a /gather with another /gather.
+                # One with minutes goes on by itself.
+                cutOff = activeRequests[-1] if activeRequests else {}
+                if not cutOff or cutOff.get("minutes") or cutOff["action"] == "gather" and gatherRequests != gathersBefore:
+                    return None
+                if funcFinished:
+                    return returnVal
+                return runTask(func, args=args, resetAfter=resetAfter, convertAfter=convertAfter, allowAFB=allowAFB, capFailures=capFailures, countsAsRun=countsAsRun)
             if action == INTERRUPT_STICKER_SPROUT:
                 nonlocal runningTask
                 countedBefore, interrupted = countedRuns["collect_sticker_sprout"], runningTask
@@ -780,7 +816,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         if pending_action == INTERRUPT_SKIP:
             # A Skip that arrived while no task was armed does not belong to this task.
             macro.logger.webhook("Task Skipped", "No active task to skip", "orange")
-        elif pending_action != INTERRUPT_NONE:
+            pending_action = INTERRUPT_NONE
+        if pending_action == INTERRUPT_NONE and requestWaiting(planterCommandQueue) and not activeRequests and not is_stopped():
+            pending_action = INTERRUPT_RUN_TASK
+        if pending_action != INTERRUPT_NONE:
             return handle_interrupt(pending_action)
         
         questWatchContext = None
@@ -1662,6 +1701,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             lastGuiSignature = signature
             updateGUI.value = 1
 
+    def serveWhileWaiting():
+        """Wait for the host of Alt mode, answering commands such as /finditem meanwhile."""
+        if requestWaiting(planterCommandQueue):
+            runTask(resetAfter=False, allowAFB=False)
+        time.sleep(1)
+
     while True:
         # Wait while paused; on resume this puts Roblox back in place before the next task.
         wait_while_paused()
@@ -1720,7 +1765,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if not altHostAuthorized:
                 status.value = "alt_waiting_for_host"
                 maybeRequestGuiRefresh(currentMode, "alt_waiting_for_host", force=settingsChanged or passHadTask)
-                time.sleep(1)
+                serveWhileWaiting()
                 continue
             # Webhook field changes are stored separately from the normal task
             # slots and only become active after a fresh host command.
@@ -1728,7 +1773,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if not altField:
                 status.value = "alt_waiting_for_host"
                 maybeRequestGuiRefresh(currentMode, "alt_waiting_for_host", force=settingsChanged or passHadTask)
-                time.sleep(1)
+                serveWhileWaiting()
                 continue
             maybeRequestGuiRefresh(currentMode, status.value, altField, force=settingsChanged or passHadTask)
             runTask(macro.gather, args=(altField,), resetAfter=False, allowAFB=False)
