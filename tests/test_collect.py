@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 import re
 from types import SimpleNamespace
@@ -383,6 +384,30 @@ def test_the_wind_shrine_only_donates_the_chosen_item(monkeypatch, item):
         # the message box that follows is looked for three times
         assert len(looks) == len(listed) + 3, (text, listed[len(looks) - 4])
         others = others[70:] + others[:70]
+
+
+def test_the_wind_shrine_walk_passes_every_reward(monkeypatch):
+    """Also when the player starts a tile off. The rewards are where a recorded donation dropped them, in tiles from the player."""
+    shown = iter(["Treat"])
+    macro = _wind_shrine(monkeypatch, "treat", lambda: next(shown, ""))
+    macro.adjustImage = MagicMock()
+    path, length = [(0.0, 0.0)], []
+
+    def walk(keys, tiles):
+        x, y = (sum(axis.get(key, 0) for key in keys) for axis in ({"d": 1, "a": -1}, {"w": 1, "s": -1}))
+        length.append(tiles)
+        for _ in range(20):
+            path.append((path[-1][0] + x * tiles / 20 / math.hypot(x, y), path[-1][1] + y * tiles / 20 / math.hypot(x, y)))
+
+    macro.keyboard.tileWalk.side_effect = macro.keyboard.multiTileWalk.side_effect = walk
+    assert collectibles.CollectiblesMixin.collectWindShrine(macro, "inspect the wind shrine") == 3600
+    rewards = [(-3.6, -2.4), (-2.5, -3.9), (-0.8, -4.8), (1.1, -5.1), (3.0, -4.8), (4.7, -3.9), (6.5, -1.4)]
+    for offX, offY in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]:
+        for x, y in rewards:
+            assert min(math.dist((x + offX, y + offY), spot) for spot in path) < 1, (offX, offY, x, y)
+    assert sum(length) < 90
+    # The shrine's feet stand in the way further back, and the platform ends about 9 tiles to the left.
+    assert max(y for _, y in path) < 3.5 and min(x for x, _ in path) > -7
 
 
 @pytest.mark.parametrize("platform", ["darwin", "win32"])

@@ -166,25 +166,21 @@ class CollectiblesMixin:
                 time.sleep(0.2)
 
         def lootWindShrineTokens():
-            self.keyboard.tileWalk("d", 11)
-            self.keyboard.tileWalk("w", 4.5)
-            for _ in range(4):
-                self.keyboard.tileWalk("a", 5)
-                self.keyboard.tileWalk("s", 1.5)
-                self.keyboard.tileWalk("d", 5)
-                self.keyboard.tileWalk("s", 1.5)
-            for _ in range(2):
-                self.keyboard.tileWalk("a", 15)
-                self.keyboard.tileWalk("w", 1)
-                self.keyboard.tileWalk("d", 15)
-                self.keyboard.tileWalk("w", 1)
-            self.keyboard.tileWalk("a", 17)
-            for _ in range(4):
-                self.keyboard.tileWalk("w", 1.5)
-                self.keyboard.tileWalk("d", 5)
-                self.keyboard.tileWalk("w", 1.5)
-                self.keyboard.tileWalk("a", 5)
-
+            # The rewards land in a ring 5.8 tiles from the middle of the round stone, open towards the shrine.
+            # The donation leaves the player on the stone, about a tile left of its middle. Walk along the ring,
+            # then back closer to the stone and once more further out, in case the player stood elsewhere.
+            back = 2.3  # tiles past the middle, just short of the shrine's feet
+            self.keyboard.tileWalk("a", 4.7)
+            self.keyboard.tileWalk("w", back + 0.7)
+            for radius, across, stepOut in ((5.8, "d", 0), (4.5, "a", 1.3), (7.1, "d", 2.6)):
+                if stepOut:
+                    self.keyboard.tileWalk("a", stepOut)
+                side, corner = back + 0.4 * radius, 0.6 * radius * math.sqrt(2)
+                self.keyboard.tileWalk("s", side)
+                self.keyboard.multiTileWalk(["s", across], corner)
+                self.keyboard.tileWalk(across, 0.8 * radius)
+                self.keyboard.multiTileWalk(["w", across], corner)
+                self.keyboard.tileWalk("w", side)
 
         item = str(self.setdat.get("wind_shrine_item", "field dice")).replace("_", " ").lower()
         itemAliases = getShrineItemAliases(item)
