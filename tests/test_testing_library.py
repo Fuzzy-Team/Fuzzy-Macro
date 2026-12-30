@@ -148,8 +148,12 @@ def test_authenticity_and_replay(root, sign, monkeypatch):
 @pytest.mark.parametrize("name", ["other/module.py", "sample/../main.py", "sample/entry.pyc",
                                   "sample/a\\b", "sample/c:foo", "sample/.git/config"])
 def test_package_stays_in_its_folder(root, name):
+    # ZipFile normalizes backslashes on Windows when writing. Keep the actual
+    # malformed name in both the local header and the central directory.
+    safe_name = name.replace("\\", "~")
+    payload = archive({safe_name: ""}).replace(safe_name.encode(), name.encode())
     with pytest.raises(ValueError):
-        library.unpack(item("sample"), archive({name: ""}), root)
+        library.unpack(item("sample"), payload, root)
 
 
 def test_interrupted_launch_restores_and_keeps_edits(root):

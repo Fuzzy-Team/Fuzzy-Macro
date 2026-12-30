@@ -4,12 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
-  # Publish test runs these checks on the exact commit it is about to publish
-  workflow_call:
-    inputs:
-      ref:
-        type: string
-        required: true
+  # Run on the feature branch itself when it has no pull request.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -28,7 +24,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }} # empty outside workflow_call, which checks out the event's commit
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -72,7 +67,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }} # empty outside workflow_call, which checks out the event's commit
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:

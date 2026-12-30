@@ -17,8 +17,8 @@ import recover
 
 ROOT = Path(__file__).resolve().parents[3]
 DISTRIBUTION = "https://raw.githubusercontent.com/Fuzzy-Team/Fuzzy-Macro/distribution/"
-# Set to the base64 Ed25519 public key in a reviewed release before enabling distribution.
-PUBLIC_KEY = ""
+# Ed25519 verification key for the official distribution catalog.
+PUBLIC_KEY = "Gta/+gm3+qjd62YxDrGmf38clYiXXvk49id12cV6LKg="
 CHANNELS = ("stable", "beta", "nightly")
 MAX_CATALOG = 4 * 1024 * 1024
 MAX_PACKAGE = 64 * 1024 * 1024
@@ -245,7 +245,8 @@ def unpack(item, data, destination):
             path = info.filename.rstrip("/")
             parts = path.split("/")
             total += info.file_size
-            if (parts[0] != item["id"] or stat.S_ISLNK(info.external_attr >> 16) or
+            if (info.orig_filename != info.filename or parts[0] != item["id"] or
+                    stat.S_ISLNK(info.external_attr >> 16) or
                     path.casefold() in seen or total > MAX_PACKAGE or len(seen) >= 2048 or
                     path.endswith((".pyc", ".pyo")) or "__pycache__" in parts):
                 raise ValueError("Invalid feature archive.")

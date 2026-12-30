@@ -116,7 +116,9 @@ def actions(repo, key, monkeypatch):
         if not path:
             return {"default_branch": "main"}
         commit = path.split("head_sha=")[1].split("&")[0]
-        return {"workflow_runs": [{"head_sha": commit, **item} for item in repo.runs]}
+        return {"workflow_runs": [{"head_sha": commit, "head_branch": "main", "event": "push",
+                                   "head_repository": {"full_name": publish.REPOSITORY}, **item}
+                                  for item in repo.runs]}
 
     monkeypatch.setattr(publish, "github", github)
     monkeypatch.setattr(publish, "download", lambda url, limit: repo.published(url[len(publish.RAW):]))
@@ -427,6 +429,29 @@ def test_resolve_pins_an_official_branch(actions, monkeypatch, tmp_path):
     for branch in ("missing", "*", commit):
         with pytest.raises(publish.PublishError, match="no branch"):
             publish.resolve_command(argparse.Namespace(branch=branch, feature="red_ai"))
+
+
+@pytest.mark.parametrize("change", [
+    {"head_repository": {"full_name": "other/Fuzzy-Macro"}}, {"head_repository": None},
+    {"head_branch": "other"}, {"event": "pull_request_target"}, {"head_sha": "0" * 40},
+    {"conclusion": "failure"}, {"status": "in_progress"},
+])
+def test_publish_refuses_unrelated_or_failed_checks(actions, change, monkeypatch, tmp_path):
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    actions.feature()
+    actions.runs[0].update(change)
+    with pytest.raises(publish.PublishError, match="Run Checks"):
+        publish.resolve_command(argparse.Namespace(branch="main", feature="red_ai"))
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("event", ["pull_request", "workflow_dispatch"])
+def test_branch_checks_are_accepted_only_for_features(actions, event):
+    commit = actions.feature()
+    actions.runs[0].update(event=event, head_branch="feat/red-ai")
+    assert publish.checks_problem(commit, "feat/red-ai", feature=True) is None
+    assert publish.checks_problem(commit, "feat/red-ai") == "its checks have not started"
 
 
 def test_the_macro_accepts_what_is_published(actions, key, monkeypatch, tmp_path):

@@ -24,6 +24,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -477,10 +478,14 @@ def branch_commit(branch):
     return matches[0]
 
 
-def checks_problem(commit, branch):
-    """Why the newest Checks run for this exact commit doesn't allow publishing, or None."""
-    runs = github(f"/actions/workflows/checks.yml/runs?head_sha={commit}&event=push&branch={branch}&per_page=100")
-    runs = [item for item in runs["workflow_runs"] if item["head_sha"] == commit]
+def checks_problem(commit, branch, feature=False):
+    """Require a run for this exact official branch and commit, outside the publisher."""
+    query = urllib.parse.urlencode({"head_sha": commit, "branch": branch, "per_page": 100})
+    events = {"pull_request", "workflow_dispatch", "push"} if feature else {"push"}
+    runs = github("/actions/workflows/checks.yml/runs?" + query)
+    runs = [item for item in runs["workflow_runs"]
+            if item["head_sha"] == commit and item["head_branch"] == branch and item["event"] in events
+            and (item.get("head_repository") or {}).get("full_name") == REPOSITORY]
     if not runs:
         return "its checks have not started"
     latest = max(runs, key=lambda item: item["id"])
@@ -494,6 +499,9 @@ def checks_problem(commit, branch):
 def resolve_command(args):
     check_context()
     commit = branch_commit(args.branch)
+    problem = checks_problem(commit, args.branch, feature=True)
+    if problem:
+        raise PublishError(f"Cannot publish {args.branch} at {commit}: {problem}. Run Checks on this branch first.")
     meta, package = package_feature(commit, args.feature)
     report(f"{meta['name']} from {args.branch} at {commit}: {len(package)} bytes")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:

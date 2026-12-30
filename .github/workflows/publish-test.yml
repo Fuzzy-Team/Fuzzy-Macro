@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       branch:
-        description: Branch in this repository that has the feature
+        description: Official branch with passing Checks. Without a PR, run Checks on that branch first.
         required: true
       feature:
         description: Feature ID, the folder name in features/
@@ -25,6 +25,9 @@ jobs:
   # Pin the commit, so the checks and the package use the same source even if the branch moves
   resolve:
     name: Pin and validate
+    permissions:
+      contents: read
+      actions: read
     if: github.repository == 'Fuzzy-Team/Fuzzy-Macro' && github.ref == 'refs/heads/main' && vars.TEST_PUBLISHING_ENABLED == 'true'
     runs-on: ubuntu-latest
     outputs:
@@ -40,16 +43,11 @@ jobs:
           FEATURE: ${{ inputs.feature }}
         run: python3 .github/scripts/publish.py resolve --branch="$SOURCE_BRANCH" --feature="$FEATURE"
 
-  # The branch's own code only runs here, with a read-only token and no secrets
-  checks:
-    needs: resolve
-    uses: ./.github/workflows/checks.yml
-    with:
-      ref: ${{ needs.resolve.outputs.commit }}
-
+  # Read the branch's existing result. Running its code from a main workflow
+  # would let it write caches in the default branch's security context.
   publish:
     name: Publish
-    needs: [resolve, checks]
+    needs: resolve
     if: github.repository == 'Fuzzy-Team/Fuzzy-Macro' && github.ref == 'refs/heads/main' && vars.TEST_PUBLISHING_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: distribution
