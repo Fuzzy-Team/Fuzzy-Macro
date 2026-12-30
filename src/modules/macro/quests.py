@@ -17,7 +17,7 @@ from modules import bitmap_matcher
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep, wait_while_paused
 from modules.macro.game_data import HAND_IN_DECLINED, quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
 from modules.quest_planning import (BEESMAS_QUESTS, GATHER_LABELS, QUEST_GIVERS, make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
-                                    quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS)
+                                    quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS, beesmas_task_off)
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotPillowRGBA
 from modules.logging import terminal
@@ -553,7 +553,12 @@ class QuestMixin:
                 continue
 
             try:
-                known = min((row for row in (self.questObservations.get(questGiver) or []) if row["action"] == objective),
+                def watchedRows():
+                    # A turned off Beesmas task with the same action is not a reason to go
+                    return [row for row in (self.questObservations.get(questGiver) or [])
+                            if row["action"] == objective and not beesmas_task_off(row, self.setdat)]
+
+                known = min(watchedRows(),
                             key=lambda row: row["status"] == "complete", default=None)
                 visibleObjectives = self.findQuest(
                     questGiver,
@@ -564,7 +569,7 @@ class QuestMixin:
                 if visibleObjectives is None:
                     # findQuest closes the menu when the quest cannot be located.
                     return None
-                rows = [row for row in (self.questObservations.get(questGiver) or []) if row["action"] == objective]
+                rows = watchedRows()
                 if rows and all(row["status"] == "complete" for row in rows):
                     self.toggleQuest()
                     self.moveMouseToDefault()

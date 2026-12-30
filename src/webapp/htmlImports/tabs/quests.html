@@ -101,6 +101,30 @@
         </div>
       `);
 
+      const beesmasTasksModal = document.createElement("div");
+      beesmasTasksModal.id = "beesmas-tasks-modal";
+      beesmasTasksModal.className = "modal-overlay";
+      beesmasTasksModal.setAttribute("onclick", "if (event.target === this) closeBeesmasTasks()");
+      beesmasTasksModal.innerHTML = `
+        <div class="modal-dialog poppins-regular" role="dialog" aria-modal="true" aria-labelledby="beesmas-tasks-heading">
+          <h3 id="beesmas-tasks-heading">Beesmas Tasks</h3>
+          <p>Turn off the tasks you want to do yourself. The quest is still handed in once every task is done.</p>
+          <div id="beesmas-task-quests" class="log-filters" role="group" aria-label="Quest giver"></div>
+          <div class="beesmas-task-header">
+            <h4 id="beesmas-task-title"></h4>
+            <span id="beesmas-task-bulk">
+              <button type="button" class="btn-cancel" onclick="setOpenBeesmasQuest(true)">All On</button>
+              <button type="button" class="btn-cancel" onclick="setOpenBeesmasQuest(false)">All Off</button>
+            </span>
+          </div>
+          <div id="beesmas-task-list"></div>
+          <div id="beesmas-task-manual"></div>
+          <div class="modal-actions">
+            <button type="button" class="btn-confirm" onclick="closeBeesmasTasks()">Done</button>
+          </div>
+        </div>`;
+      document.getElementById("quests-placeholder").appendChild(beesmasTasksModal);
+
       const questPetalsParent = splitPanel("quests-petals", { docs: "using-the-macro/quests" });
       buildStandardContainer(questPetalsParent, "", "Petal objectives use BloomsAI by default. Individual objective settings take priority.", [
         withSubSettings(settingSwitch("ignore_petal_quests", "Ignore Petal Quests", "Skip known petal quests instead of gathering bloom petals", saveGeneralTriggerFunction), false, [
