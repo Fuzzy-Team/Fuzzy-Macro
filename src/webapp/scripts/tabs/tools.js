@@ -1565,7 +1565,7 @@ function buildFinderDropdowns() {
   };
   for (const [id, type] of Object.entries(picks)) {
     const box = document.querySelector(`[data-pick="${id}"]`);
-    const label = box.textContent;
+    const label = escapeHtml(box.textContent);
     box.innerHTML = `<span>${label}</span>${buildInput(id, { name: "dropdown", triggerFunction: "", label, ...type })}`;
     setDropdownValue(document.getElementById(id), "");
   }
