@@ -134,13 +134,13 @@
         type: { name: "button", text: "Choose", triggerFunction: `openRewardPicker('${id}', this)` },
       })));
 
-      const windShrineItemsArray = toImgArray(blenderIcons);
+      const windShrineItemsArray = toImgArray(windShrineIcons);
       buildTaskSection(parentCollectActivities, "Wind Shrine", settingSwitch("wind_shrine", "Enable Task", "Donate an item to the Wind Shrine"), [
-        settingDropdown("wind_shrine_item", "Offering", "Item to offer to the Wind Shrine", windShrineItemsArray),
+        settingSearchDropdown("wind_shrine_item", "Offering", "Item to offer to the Wind Shrine", windShrineItemsArray),
         settingTextbox("wind_shrine_quantity", "Quantity", "Quantity to offer", "int", 4),
       ]);
 
-      buildTaskSection(parentCollectActivities, "Ant Challenge", settingSwitch("ant_challenge", "Enable Task", "Complete ant challenges. The macro will keep the ant amulet"), []);
+      buildTaskSection(parentCollectActivities, "Ant Challenge", settingSwitch("ant_challenge", "Enable Task", "Complete ant challenges. The macro will keep the ant amulet. Turn on (Free) Ant Pass Dispenser to keep going when your passes run out"), []);
 
       parentCollectActivities.insertAdjacentHTML("beforeend", `
         <div id="memory-match-reward-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="memory-match-reward-title" style="display: none">

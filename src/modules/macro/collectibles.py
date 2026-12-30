@@ -1,7 +1,7 @@
 from modules.misc.imageManipulation import average_hash
 import math
 import re
-from difflib import SequenceMatcher
+from difflib import SequenceMatcher, get_close_matches
 import sys
 import threading
 from datetime import timedelta
@@ -62,6 +62,14 @@ def keptStickerIn(text, keptLetters):
     return next((name for name, letters in bestNames if letters in keptLetters), "")
 
 
+def showsCooldown(prompt):
+    """Return whether the brackets in a prompt hold a time left, not an amount like "(50 Royal Jellies)"."""
+    if "(" not in prompt or ":" not in prompt:
+        return False
+    inside = prompt.rpartition("(")[2].partition(")")[0]
+    return bool(re.search(r"\d\s*:\s*\d", inside)) or not re.search(r"[a-z]{3}", inside.lower())
+
+
 class CollectiblesMixin:
     def fireflyField(self, field):
         """With Fireflies on and night detected, the first firefly field in the gather list to gather in
@@ -71,13 +79,7 @@ class CollectiblesMixin:
         return next((name for name, _ in gather_entries(self.setdat, self.fieldSettings) if name in FIREFLY_FIELDS), None)
 
     def collectWindShrine(self, reached):
-        displayName = "Wind Shrine"
         cooldownSeconds = self.collectCooldowns["wind_shrine"]
-        elapsed = time.time() - self.getTiming("wind_shrine")
-        if elapsed < cooldownSeconds:
-            remaining = int(cooldownSeconds - elapsed)
-            self.logger.webhook("", f"{displayName} is on cooldown ({timedelta(seconds=remaining)} remaining)", "orange", "screen")
-            return None
 
         def normalizeShrineItemName(value):
             text = self.convertCyrillic(str(value or "").replace("_", " ").lower())
@@ -108,13 +110,6 @@ class CollectiblesMixin:
                 except Exception:
                     continue
             return normalizeShrineItemName(" ".join(textParts))
-
-        # Windows draws the item picker at the same pixel size at every resolution; only its centre moves.
-        def shrineScaleX(value):
-            return value if sys.platform == "win32" else math.floor(value * (self.robloxWindow.mw / 1920))
-
-        def shrineScaleY(value):
-            return value if sys.platform == "win32" else math.floor(value * (self.robloxWindow.mh / 1080))
 
         def clickWindShrineDialogsUntilGone():
             dialogImg = self.adjustImage("./images/menu", "dialog")
@@ -165,25 +160,21 @@ class CollectiblesMixin:
                 time.sleep(0.2)
 
         def lootWindShrineTokens():
-            self.keyboard.tileWalk("d", 11)
-            self.keyboard.tileWalk("w", 4.5)
-            for _ in range(4):
-                self.keyboard.tileWalk("a", 5)
-                self.keyboard.tileWalk("s", 1.5)
-                self.keyboard.tileWalk("d", 5)
-                self.keyboard.tileWalk("s", 1.5)
-            for _ in range(2):
-                self.keyboard.tileWalk("a", 15)
-                self.keyboard.tileWalk("w", 1)
-                self.keyboard.tileWalk("d", 15)
-                self.keyboard.tileWalk("w", 1)
-            self.keyboard.tileWalk("a", 17)
-            for _ in range(4):
-                self.keyboard.tileWalk("w", 1.5)
-                self.keyboard.tileWalk("d", 5)
-                self.keyboard.tileWalk("w", 1.5)
-                self.keyboard.tileWalk("a", 5)
-
+            # The rewards land in a ring 5.8 tiles from the middle of the round stone, open towards the shrine.
+            # The donation leaves the player on the stone, about a tile left of its middle. Walk along the ring,
+            # then back closer to the stone and once more further out, in case the player stood elsewhere.
+            back = 2.3  # tiles past the middle, just short of the shrine's feet
+            self.keyboard.tileWalk("a", 4.7)
+            self.keyboard.tileWalk("w", back + 0.7)
+            for radius, across, stepOut in ((5.8, "d", 0), (4.5, "a", 1.3), (7.1, "d", 2.6)):
+                if stepOut:
+                    self.keyboard.tileWalk("a", stepOut)
+                side, corner = back + 0.4 * radius, 0.6 * radius * math.sqrt(2)
+                self.keyboard.tileWalk("s", side)
+                self.keyboard.multiTileWalk(["s", across], corner)
+                self.keyboard.tileWalk(across, 0.8 * radius)
+                self.keyboard.multiTileWalk(["w", across], corner)
+                self.keyboard.tileWalk("w", side)
 
         item = str(self.setdat.get("wind_shrine_item", "field dice")).replace("_", " ").lower()
         itemAliases = getShrineItemAliases(item)
@@ -210,30 +201,36 @@ class CollectiblesMixin:
         # Part of "star jelly", or its picture, could pick another offering for a quest
         wholeName = questDonation and item == "star jelly"
         foundItem = False
+        # The game draws the picker at the same size in every window; only its centre moves.
         selectorCenterX = self.robloxWindow.mx + math.floor(0.515 * self.robloxWindow.mw)
         selectorCenterY = self.robloxWindow.my + math.floor(0.535 * self.robloxWindow.mh)
-        searchX = selectorCenterX - shrineScaleX(250)
-        searchY = selectorCenterY - shrineScaleY(100)
-        searchW = shrineScaleX(500)
-        searchH = shrineScaleY(300)
-        nameX = selectorCenterX - shrineScaleX(230)
-        nameY = selectorCenterY - shrineScaleY(75)
-        nameW = shrineScaleX(200)
-        nameH = shrineScaleY(70)
-        nextX = selectorCenterX + shrineScaleX(157)
-        nextY = selectorCenterY - shrineScaleY(45)
+        searchX = selectorCenterX - 250
+        searchY = selectorCenterY - 100
+        searchW = 500
+        searchH = 300
+        nameX = selectorCenterX - 230
+        nameY = selectorCenterY - 75
+        nameW = 200
+        nameH = 70
+        nextX = selectorCenterX + 157
+        nextY = selectorCenterY - 45
+        knownNames = [normalizeShrineItemName(known) for known in windShrineDonationItems]
         for _ in range(80):
             selectedItemText = readSelectedShrineItem(nameX, nameY, nameW, nameH)
-            knownNames = [normalizeShrineItemName(known) for known in windShrineDonationItems]
-            # "treat" is not the selected item when the shrine shows "star treat".
-            if selectedItemText in itemAliases or not wholeName and len(selectedItemText) >= 3 and any(
-                (alias in selectedItemText or selectedItemText in alias)
-                and not any(alias in known and known != alias and known in selectedItemText for known in knownNames)
-                for alias in itemAliases
+            # The offering on show: the name closest to the text, else the longest name in it, so that
+            # "gifted gold egg" is never taken for "gold egg", not even with a misread letter.
+            shownItem = next(iter(get_close_matches(selectedItemText, knownNames, 1, 0.8)), None) or max(
+                (known for known in knownNames if known in selectedItemText), key=len, default=None)
+            if selectedItemText in itemAliases or not wholeName and len(selectedItemText) >= 3 and (
+                any(shownItem.startswith(alias) for alias in itemAliases) if shownItem else
+                any(alias in selectedItemText for alias in itemAliases)
+                # Part of a name only counts when no other offering has it too
+                or all(any(known.startswith(alias) for alias in itemAliases) for known in knownNames if selectedItemText in known)
+                and any(selectedItemText in alias for alias in itemAliases)
             ):
                 foundItem = True
                 break
-            if itemImg is not None and not wholeName:
+            if itemImg is not None and not wholeName and not shownItem:
                 itemMatch = locateImageOnScreen(itemImg, searchX, searchY, searchW, searchH, 0.62)
                 if itemMatch and itemMatch[0] > 0.62:
                     foundItem = True
@@ -263,8 +260,8 @@ class CollectiblesMixin:
                 self.collectBackedOff = "wind_shrine"
             return None
 
-        addX = selectorCenterX + shrineScaleX(157)
-        addY = selectorCenterY + shrineScaleY(40)
+        addX = selectorCenterX + 157
+        addY = selectorCenterY + 40
         mouse.moveTo(addX, addY)
         for _ in range(max(0, quantity - 1)):
             if is_stopped():
@@ -272,8 +269,8 @@ class CollectiblesMixin:
             mouse.click()
             time.sleep(0.04)
 
-        donateX = selectorCenterX - shrineScaleX(72)
-        donateY = selectorCenterY + shrineScaleY(116)
+        donateX = selectorCenterX - 72
+        donateY = selectorCenterY + 116
         mouse.moveTo(donateX, donateY)
         mouse.click()
         time.sleep(2)
@@ -653,7 +650,7 @@ class CollectiblesMixin:
                     updateHourlyTime()
                     return
                 self.collectBackedOff = None
-                if "(" in reached and ":" in reached:
+                if showsCooldown(reached):
                     cooldownSeconds = objectiveData[2]
                     cd = self.cdTextToSecs(reached, True, cooldownSeconds)
                     if cd:
@@ -790,7 +787,7 @@ class CollectiblesMixin:
                     self.saveTiming(objective)
                 updateHourlyTime()
                 return
-            if "(" in reachedText and ":" in reachedText:
+            if showsCooldown(reachedText):
                 cd = self.cdTextToSecs(reachedText, True, self.collectCooldowns[objective])
                 if cd:
                     cooldownFormat = timedelta(seconds=cd)
@@ -801,7 +798,7 @@ class CollectiblesMixin:
         cooldownSeconds = objectiveData[2]
         remaining = None
         returnVal = None
-        if "(" in reached and ":" in reached:
+        if showsCooldown(reached):
             cd = self.cdTextToSecs(reached, True, self.collectCooldowns[objective])
             if cd: cooldownSeconds = remaining = cd
             cooldownFormat = timedelta(seconds=cooldownSeconds)

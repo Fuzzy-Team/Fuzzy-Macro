@@ -179,6 +179,8 @@ TILE_FILL_COLORS = {
     "festive_blessing": 0x17b52d,
     "beesmas_cheer": 0x17b52d,
     "science_enhancement": 0xf4a90d,
+    # the purple of the images/buffs/precision_*.png crops
+    "precision": 0x8f4eb4,
 }
 
 # Stacks shown with a decimal point. Their crops are left wide: a narrower strip can make the reader
@@ -498,6 +500,11 @@ class BuffDetector():
             if candidate and self.detectBuffColorInImage(screen, 0x3052e3, (4, 3), candidate[0], 0,
                                                          candidate[0]+BUFF_TILE_WIDTH*scale, 30*scale, variation=8):
                 return candidate
+        if not res and key == "blessing" and self.robloxWindow.display_type == "built-in":
+            # The tile is see-through, so scenery can shift both colours; the icon's shape stays the same.
+            iconX = self.findBlessingIcon(screen)
+            if iconX is not None:
+                return (iconX, 0, BUFF_TILE_WIDTH, screen.shape[0])
         return res
 
     def buffConditionsMet(self, conditions):

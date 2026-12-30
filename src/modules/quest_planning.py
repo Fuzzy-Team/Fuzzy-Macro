@@ -172,8 +172,22 @@ def manual_objective_name(action):
         return f"Collect {target.replace('_', ' ').title()}"
     if kind == "gathergoo":
         return f"Collect Goo in {target.title()}"
+    if kind == "gather":
+        return f"Collect Pollen in {target.title()}"
+    if kind == "pollen":
+        return "Collect Pollen" if target == "any" else f"Collect {target.title()} Pollen"
+    if kind == "token":
+        name = {"redability": "Red Ability", "blueability": "Blue Ability",
+                "redboost": "Red Boost", "blueboost": "Blue Boost"}.get(target, target.title())
+        return f"Collect {name} Tokens"
+    if kind == "fieldtoken" and target in ("blueberry", "strawberry"):
+        return f"Collect {target[:-1].title()}ies"
     if kind == "kill" and target.endswith("_fireant"):
         return "Defeat Fire Ants"
+    if kind == "kill":
+        count, mob = target.split("_", 1) if "_" in target else ("", target)
+        name = {"werewolf": "Werewolves"}.get(mob) or mob.title() + ("" if count == "1" or mob.endswith("s") else "s")
+        return f"Defeat {count} {name}" if count else f"Defeat {name}"
     if kind == "use":
         count, _, key = target.partition("_")
         return f"Use {count} {QUEST_ITEMS[key][0].title()}"
@@ -196,8 +210,22 @@ def quest_item(objective):
     return objective["action"].rpartition("_")[2] if objective["kind"] == "use" else None
 
 
+def beesmas_task_key(title, action):
+    """How a task turned off for a Beesmas quest is saved. A feed row's amount changes as it is done."""
+    return title + "|" + re.sub(r"^feed_(\d+|\*)_", "feed_", action)
+
+
+def beesmas_task_off(objective, settings):
+    """A task of a Beesmas quest the player turned off, to do by hand."""
+    off = settings.get("quest_beesmas_off_tasks")
+    return (objective.get("title") in BEESMAS_QUESTS and isinstance(off, list)
+            and beesmas_task_key(objective["title"], objective["action"]) in off)
+
+
 def objective_allowed(objective, settings):
-    """False for rows the user keeps to themselves: manual rows, and rows whose own setting is off."""
+    """False for rows the user keeps to themselves: manual rows, turned off Beesmas tasks and rows whose own setting is off."""
+    if beesmas_task_off(objective, settings):
+        return False
     kind = objective["kind"]
     if kind == "use":
         return bool(settings.get(QUEST_ITEMS[quest_item(objective)][1]))
@@ -221,6 +249,8 @@ def objective_allowed(objective, settings):
 
 def loot_tasks(row, settings):
     """The enabled tasks that bring the drop or nectar a Beesmas row asks for."""
+    if beesmas_task_off(row, settings):
+        return []
     item = row["action"].split("_")[-1]
     planters = settings.get("planters_mode") == 2
     if item == "satisfying":
@@ -253,6 +283,8 @@ def blocked_beesmas_row(objective, settings, field_settings):
     """
     if objective["title"] not in BEESMAS_QUESTS:
         return False
+    if beesmas_task_off(objective, settings):
+        return True
     if objective["kind"] in ("gathergoo", "pollengoo"):
         choice = str(settings.get(objective_setting_prefix(objective) + "goo", "auto"))
         if choice != "auto":
@@ -269,6 +301,62 @@ def blocked_beesmas_row(objective, settings, field_settings):
         return not settings.get(target)
     mob = kill_objective_mob(objective["action"]) if objective["kind"] == "kill" else ""
     return "ant" in mob and mob != "mantis" and not settings.get("ant_challenge")
+
+
+def _beesmas_task_need(objective, settings, field_settings):
+    """What has to be turned on before the macro does this task, or None when nothing does."""
+    kind = objective["kind"]
+    target = objective["action"].partition("_")[2]
+    if not objective_allowed(objective, settings):
+        item = {"gathergoo": "Goo", "pollengoo": "Goo", "feed": "Feed Bees", "donate": "Wind Shrine Donations",
+                "pairs": "Memory Match", "vicious": "Vicious Bees", "craft": "Blender Crafts"}.get(kind)
+        if kind == "use":
+            item = QUEST_ITEMS[quest_item(objective)][0].title()
+        return f"Needs {item} on in Quest Items" if item else None
+    if kind == "vicious" and not any(settings.get("stinger_" + field) for field in
+                                     ("pepper", "mountain_top", "rose", "cactus", "spider")):
+        return "Needs a Stinger Hunt field on"
+    if kind == "loot":
+        return None if loot_tasks(objective, settings) else "Needs a task or Memory Match that drops it"
+    if kind == "nectar":
+        return None if loot_tasks(objective, settings) else "Needs automatic planters that keep this nectar"
+    if not blocked_beesmas_row(objective, settings, field_settings):
+        return None
+    if kind in ("gathergoo", "pollengoo"):
+        field = objective["field"]
+        if settings.get(objective_setting_prefix(objective) + "goo") == "off":
+            return "Needs Use Goo set to On for this objective in Objectives"
+        return f"Needs goo on for the {field.title()} field" if field else "Needs goo on in this objective's settings"
+    if kind == "gatherpetal":
+        return "Ignore Petal Quests is on"
+    if kind == "kill":
+        return "Needs Ant Challenge on"
+    if target == "honeystorm":
+        return "Needs Honeystorm and its token collection on"
+    name = {"sprouts": "Sprouts", "moon-sprouts": "Sprouts and Moon Sprouts"}.get(target, target.replace("_", " ").title())
+    return f"Needs {name} on"
+
+
+def beesmas_quest_tasks(settings, field_settings):
+    """Every Beesmas quest and its tasks, for choosing the ones the macro does."""
+    catalog = load_quest_catalog()
+    off = settings.get("quest_beesmas_off_tasks")
+    off = off if isinstance(off, list) else []
+    everything = {**settings, "quest_beesmas_off_tasks": []}
+    quests = []
+    for giver in QUEST_GIVERS:
+        for title, actions in catalog.get(giver, {}).items():
+            if title not in BEESMAS_QUESTS:
+                continue
+            tasks = []
+            for objective in make_quest_objectives(giver, title, actions, ["unknown"] * len(actions)):
+                key = beesmas_task_key(title, objective["action"])
+                manual = objective["kind"] == "manual"
+                tasks.append({"key": key, "label": manual_objective_name(objective["action"]),
+                              "manual": manual, "on": key not in off,
+                              "need": None if manual else _beesmas_task_need(objective, everything, field_settings)})
+            quests.append({"giver": giver.title(), "title": title.title().replace("'S", "'s"), "tasks": tasks})
+    return quests
 
 
 def make_quest_objectives(giver, title, actions, statuses, remaining=None):

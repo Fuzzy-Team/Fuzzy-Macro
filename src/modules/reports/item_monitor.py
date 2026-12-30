@@ -11,8 +11,9 @@ import hashlib
 import re
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from datetime import datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import cv2
@@ -27,7 +28,9 @@ from modules.screen.screenshot import mssScreenshotPillowRGBA
 # Capture size (client pixels at 1x). Retina uses * multi.
 HAYSTACK_W = 349
 HAYSTACK_H = 49
-OCR_EXTRA_H = 150  # Retina only: include stacked rows above the template area (~13 rows).
+OCR_EXTRA_H = 150  # Stacked rows above the template area (~13 rows), for text reading.
+# Sticker names and sources run past the template area on the left. The longest need about 500 px.
+OCR_EXTRA_W = 201
 QUICK_DETECTION_WINDOW_MS = 6000
 # An empty OCR read looks the same as a temporary backend failure, so retry it with a
 # growing delay instead of every second while the same crop is still on screen.
@@ -44,6 +47,8 @@ OCR_ABSENT_MS = 2800
 # prune old sources and cap the dict so memory stays bounded.
 OCR_SERIES_TTL_MS = 120000
 OCR_SERIES_MAX = 256
+# Captures kept for reading while the reader is busy.
+OCR_WAITING_MAX = 3
 # Padding around the banner crop keeps descenders (p, y) and closing parens intact
 # when Apple Vision falls back to fast mode.
 OCR_BANNER_PAD = 16
@@ -61,6 +66,9 @@ OCR_EQUAL_REREAD_MS = 5000
 OCR_MIN_TEXT_PIXELS = 32
 BANNER_CACHE_MAX = 16
 BANNER_RGB = (34, 87, 168)  # 0xFF2257A8
+# What to do with the loot in a capture, fixed when it is taken because OCR finishes later:
+# (add it to the totals, the gathering field to announce stickers for or None).
+COUNT_ONLY = (True, None)
 
 # Detection key → display name / category / report icon slug
 ITEM_META = {
@@ -94,6 +102,19 @@ TEMPLATE_KEYS = tuple(ITEM_META)
 
 CATEGORY_ORDER = ("Currency", "Material", "Consumable")
 ASSET_DIR = Path("images/itemmonitor")
+
+
+def _template_width(image: Image.Image) -> int:
+    """Width of the template area in a capture. Sticker captures extend it to the left, by as much as fits."""
+    for height in (HAYSTACK_H, HAYSTACK_H + OCR_EXTRA_H):
+        if image.height % height == 0:
+            return min(image.width, HAYSTACK_W * (image.height // height))
+    return image.width
+
+
+def is_sticker(key: str) -> bool:
+    """Whether an ITEM_META key goes in the sticker book. Smiley Sticker is a beequip."""
+    return key != "Smiley Sticker" and key.endswith((" Sticker", " Hive Skin", " Cub", " Voucher"))
 
 
 def _slug(name: str) -> str:
@@ -147,7 +168,7 @@ def _add_items(category, names, suffix=""):
         ITEM_META[key] = {"display": key, "category": category, "icon": _slug(key.replace("'", ""))}
 
 
-# Retina OCR only: allow possible drop names, not every inventory item.
+# OCR only: allow possible drop names, not every inventory item.
 # A named source is required, but item/source pairs aren't validated.
 _add_items("Currency", ("Snowflake", "Cog", "Brick",))
 _add_items("Material", (
@@ -294,6 +315,11 @@ def _item_key(name: str):
     return next((ITEM_BY_NAME[s] for s in singulars if s in ITEM_BY_NAME), None)
 
 
+def _same_source(a: str, b: str) -> bool:
+    """Looser than _source_close, for sticker pings: a few misread letters must not ping one pick-up twice."""
+    return SequenceMatcher(None, a, b).ratio() >= 0.75
+
+
 class ItemMonitor:
     def __init__(self, robloxWindow):
         self.robloxWindow = robloxWindow
@@ -307,6 +333,10 @@ class ItemMonitor:
         self.start_time = time.time()
         self.query_total = 0
         self.total_items_detected = 0
+        self._new_stickers = []  # (name, amount, field) read since the last take_stickers()
+        self._sticker_toasts = []  # (key, source, amount, capture ms) of sticker pop-ups still on screen
+        self._blank_times = deque(maxlen=32)  # capture ms at which the screen had no pop-up
+        self._extra_banner = None  # (digest, rows, retry ms) of the last read beside a template match
         self._templates_loaded_for = None
         self.item_templates = {}
         self.digit_templates = {}
@@ -360,8 +390,7 @@ class ItemMonitor:
     def get_snapshot(self, session=False):
         # The hourly report snapshots before detect_once. Never wait here: a
         # read still in flight at reset counts in the next hour and the session.
-        if self._scale() == 2:
-            self._poll_ocr_job()
+        self._poll_ocr_job()
         collected = self.session_collected_items if session else self.collected_items
         timeline = self.session_item_timeline if session else self.item_timeline
         return {
@@ -394,7 +423,7 @@ class ItemMonitor:
         if data.get("start_time"):
             self.start_time = float(data["start_time"])
 
-    def _create_haystack(self):
+    def _create_haystack(self, stickers=False):
         scale = self._scale()
         w = HAYSTACK_W * scale
         h = HAYSTACK_H * scale
@@ -402,8 +431,10 @@ class ItemMonitor:
         rh = getattr(self.robloxWindow, "mh", 0) or 0
         if rw < w or rh < h:
             return None
-        if scale == 2 and rh >= (HAYSTACK_H + OCR_EXTRA_H) * scale:
+        if (scale == 2 or stickers) and rh >= (HAYSTACK_H + OCR_EXTRA_H) * scale:
             h += OCR_EXTRA_H * scale
+        if stickers:
+            w = min(int(rw), w + OCR_EXTRA_W * scale)
         left = int(self.robloxWindow.mx + rw - w)
         top = int(self.robloxWindow.my + rh - h)
         try:
@@ -420,8 +451,14 @@ class ItemMonitor:
             return None
         return haystack.crop((x, y, x + bw, y + bh))
 
+    def _ocr_frame(self, haystack: Image.Image) -> Image.Image:
+        """The capture at Retina size, which the text reading crop and clean-up are tuned for."""
+        if self._scale() == 2:
+            return haystack
+        return haystack.resize((haystack.width * 2, haystack.height * 2), Image.Resampling.LANCZOS)
+
     def _isolate_ocr_banner(self, haystack: Image.Image):
-        """Retina OCR crop using tolerant near-blue bounds across all stacked rows.
+        """OCR crop using tolerant near-blue bounds across all stacked rows.
 
         Uses OCR_BANNER_TOLERANCE so faded banners are still cropped, and spans
         from the first to last wide near-blue row so gaps between stacked bars
@@ -431,30 +468,31 @@ class ItemMonitor:
         h, w = arr.shape[:2]
         if h < 1 or w < 1:
             return None
+        # Short pop-ups must still count in a wider capture.
+        min_width = max(8, _template_width(haystack) // 4)
         near = _in_range_mask(arr, BANNER_RGB, OCR_BANNER_TOLERANCE)
-        rows = np.flatnonzero(near.sum(axis=1, dtype=np.int32) >= max(8, w // 4) * 255)
+        rows = np.flatnonzero(near.sum(axis=1, dtype=np.int32) >= min_width * 255)
         if len(rows) == 0:
             return None
         min_row, max_row = int(rows[0]), int(rows[-1])
         if max_row - min_row < 3:
             return None
         band = near[min_row:max_row + 1]
-        # Threshold columns by actual near-blue row count (not full span) so a
-        # gap between stacked bars or a small top sliver does not drop columns.
-        cols = np.flatnonzero(band.sum(axis=0, dtype=np.int32) >= max(8, len(rows) // 4) * 255)
+        blue = band.sum(axis=0, dtype=np.int32) // 255
+        cols = np.flatnonzero(blue >= max(8, len(rows) // 4))
         if len(cols) == 0:
             return None
-        best_start = best_end = run_start = run_prev = int(cols[0])
-        for x in cols[1:]:
-            x = int(x)
-            if x - run_prev > OCR_BANNER_COL_GAP:
-                if run_prev - run_start > best_end - best_start:
-                    best_start, best_end = run_start, run_prev
-                run_start = x
-            run_prev = x
-        if run_prev - run_start > best_end - best_start:
-            best_start, best_end = run_start, run_prev
-        if best_end - best_start + 1 < max(8, w // 4):
+        runs = np.split(cols, np.flatnonzero(np.diff(cols) > OCR_BANNER_COL_GAP) + 1)
+        best = max(runs, key=lambda run: run[-1] - run[0])
+        # Shorter bars stacked with a long one must not cut off its ends, so
+        # extend to the columns that only part of one bar covers.
+        cols = np.flatnonzero(blue >= 8)
+        for run in np.split(cols, np.flatnonzero(np.diff(cols) > OCR_BANNER_COL_GAP) + 1):
+            if run[0] <= best[0] <= run[-1]:
+                best = run
+                break
+        best_start, best_end = int(best[0]), int(best[-1])
+        if best_end - best_start + 1 < min_width:
             return None
         crop = arr[min_row:max_row + 1, best_start:best_end + 1]
         text_mask = _in_range_mask(crop, (255, 255, 255), 95)
@@ -689,9 +727,35 @@ class ItemMonitor:
                 return cand
         return source
 
-    def _record_ocr_rows(self, rows, continuous=False, now=None):
+    def _note_stickers(self, rows, captured, field):
+        """Queue pings for stickers in a text read. Separate from counting: a pop-up pings once
+        for as long as it stays on screen, however its source is read."""
+        live = [
+            toast for toast in self._sticker_toasts
+            if captured - toast[3] < OCR_NEW_POPUP_MS
+            and not any(toast[3] < blank <= captured for blank in self._blank_times)
+        ]
+        seen = []
+        for key, source, n in sorted((row for row in rows if is_sticker(row[0])), key=lambda row: -row[2]):
+            toast = next((t for t in live if t[0] == key and _same_source(t[1], source)), None)
+            high = 0
+            if toast is not None:
+                live.remove(toast)
+                high = toast[2]
+            if field and n > high:
+                self._new_stickers.append((ITEM_META[key]["display"], n - high, field))
+            seen.append((key, source, max(n, high), captured))
+        # A read that shows other rows but not this one, some time later, means it has gone.
+        self._sticker_toasts = seen + [t for t in live if not rows or captured - t[3] < OCR_ABSENT_MS]
+
+    def _record_ocr_rows(self, rows, continuous=False, now=None, wanted=COUNT_ONLY):
+        if not wanted[0]:
+            return None
         if now is None:
             now = time.time() * 1000
+        if self._scale() != 2:
+            # Other items on these screens are counted by the templates alone.
+            rows = tuple(row for row in rows if is_sticker(row[0]))
         self._prune_ocr_series(now)
         by_source = {}
         batch_sources = {}
@@ -748,31 +812,68 @@ class ItemMonitor:
         if job is None or job["thread"].is_alive():
             return None
         self._ocr_job = None
-        if job.get("ended"):
-            # Finish against the old totals, then retire them without caching
-            # this pre-gap result. Keep at most one new crop behind a slow read.
-            result = self._record_ocr_rows(job["rows"] or (), continuous=True, now=job["captured"])
-            self._ocr_series.clear()
-            self._template_seen.clear()
-            self._last_ocr_banner = None
-            if "next_banner" in job:
-                self._ocr_fallback(None, *job["next_banner"])
-                if self._ocr_job is not None and job.get("next_ended"):
-                    self._ocr_job["ended"] = True
-            return result
         digest = job["digest"]
         rows = job["rows"]
-        if rows:
+        self._note_stickers(rows or (), job["captured"], job["wanted"][1])
+        # Beside a template match only the stickers count: the templates counted the rest.
+        counted = tuple(row for row in rows or () if not job["extra"] or is_sticker(row[0]))
+        result = None
+        if job.get("ended"):
+            # Finish against the old totals, then retire them without caching this pre-gap result.
+            result = self._record_ocr_rows(counted, continuous=True, now=job["captured"], wanted=job["wanted"])
+            self._end_ocr_series()
+        elif job["extra"]:
+            self._extra_banner = (digest, rows or (), job["captured"] + OCR_RETRY_MS)
+            if counted:
+                result = self._record_ocr_rows(counted, now=job["captured"], wanted=job["wanted"])
+        elif rows:
             previous = self._last_ocr_banner
             # Any empty read on a visible banner is retry continuation, even when
             # the crop digest changed (fade/shift): skip the absent branch so the
             # still-visible rows are not counted again.
             retry = previous is not None and not previous[1]
             self._last_ocr_banner = (digest, rows, time.time() * 1000, job["captured"])
-            return self._record_ocr_rows(rows, retry, now=job["captured"])
-        # A worker exception, unlike an import failure, can be transient.
-        self._schedule_ocr_retry(digest)
-        return None
+            result = self._record_ocr_rows(rows, retry, now=job["captured"], wanted=job["wanted"])
+        else:
+            # A worker exception, unlike an import failure, can be transient.
+            self._schedule_ocr_retry(digest)
+        self._read_waiting_banners(job)
+        return result
+
+    def _end_ocr_series(self):
+        self._ocr_series.clear()
+        self._template_seen.clear()
+        self._last_ocr_banner = None
+
+    def _read_waiting_banners(self, job):
+        """Read the captures that arrived while this job was busy, oldest first."""
+        waiting = job.get("waiting")
+        while waiting:
+            banner, ended = waiting.popleft()
+            self._ocr_fallback(None, *banner)
+            if self._ocr_job is not None:
+                self._ocr_job["waiting"] = waiting
+                self._ocr_job["ended"] = ended
+                return
+            if ended:
+                self._end_ocr_series()
+
+    def _wait_for_reader(self, banner):
+        """Queue a capture behind the busy job. ``banner`` is the arguments for _ocr_fallback."""
+        job = self._ocr_job
+        waiting = job.setdefault("waiting", deque())
+        image, _now, wanted, extra = banner
+        # With no ping to catch, only the first crop after a gap is worth keeping.
+        if not wanted[1] and (waiting or not job.get("ended")):
+            return
+        if waiting and not waiting[-1][1]:
+            last_image, _, last_wanted, last_extra = waiting[-1][0]
+            # A still pop-up must not push out others, and a full list gives up its newest.
+            if ((last_wanted, last_extra) == (wanted, extra) and last_image.tobytes() == image.tobytes()) \
+                    or len(waiting) >= OCR_WAITING_MAX:
+                waiting.pop()
+        if len(waiting) < OCR_WAITING_MAX:
+            waiting.append([banner, False])
 
     def _schedule_ocr_retry(self, digest):
         delay = OCR_RETRY_MS
@@ -781,9 +882,11 @@ class ItemMonitor:
             delay = min(previous[3] * 2, OCR_MAX_RETRY_MS)
         self._last_ocr_banner = (digest, None, time.time() * 1000 + delay, delay)
 
-    def _ocr_fallback(self, haystack: Image.Image, image=None, captured=None):
-        """OCR a Retina banner the templates missed. Returns immediately; a worker reads it."""
-        if self._scale() != 2 or self._ocr_unavailable:
+    def _ocr_fallback(self, haystack: Image.Image, image=None, captured=None, wanted=COUNT_ONLY, extra=False):
+        """OCR a banner the templates missed, or with extra, the rows beside one they matched.
+        Returns immediately; a worker reads it. Non-Retina screens read only for the sticker ping.
+        """
+        if not (wanted[1] or (self._scale() == 2 and wanted[0])) or self._ocr_unavailable:
             return None
         if image is None:
             image = self._isolate_ocr_banner(haystack)
@@ -791,13 +894,22 @@ class ItemMonitor:
             return None
         now = time.time() * 1000 if captured is None else captured
         if self._ocr_job is not None:
-            if self._ocr_job.get("ended"):
-                self._ocr_job.setdefault("next_banner", (image, now))
+            # A sticker can show and go during a slow read.
+            self._wait_for_reader((image, now, wanted, extra))
             return None
         digest = hash(image.tobytes())
-        cached = self._last_ocr_banner
+        if extra:
+            last = self._extra_banner
+            if last is not None and last[0] == digest and (last[1] or now < last[2]):
+                self._note_stickers(last[1], now, wanted[1])
+                stickers = tuple(row for row in last[1] if is_sticker(row[0]))
+                if stickers:
+                    self._record_ocr_rows(stickers, now=now, wanted=wanted)
+                return None
+        cached = None if extra else self._last_ocr_banner
         if cached is not None and cached[0] == digest:
             if cached[1]:
+                self._note_stickers(cached[1], now, wanted[1])
                 _, rows, polled, seen = cached
                 if polled > seen and now - polled < OCR_ABSENT_MS:
                     # Identical pixels just after a slow poll confirm continuity,
@@ -805,10 +917,12 @@ class ItemMonitor:
                     # the poll took longer than the series TTL.
                     for key, source, _ in rows:
                         stream = (key, self._canonical_ocr_source(key, source, seen))
+                        if stream not in self._ocr_series:
+                            continue  # not counted on this screen
                         high, prev, _, missed = self._ocr_series[stream]
                         self._ocr_series[stream] = (high, prev, now, missed)
                 else:
-                    self._record_ocr_rows(rows, now=now)
+                    self._record_ocr_rows(rows, now=now, wanted=wanted)
                 self._last_ocr_banner = (digest, rows, now, now)
                 return None
             if now < cached[2]:
@@ -818,7 +932,8 @@ class ItemMonitor:
         except Exception:
             self._ocr_unavailable = True
             return None
-        job = {"digest": digest, "rows": None, "unavailable": False, "captured": now}
+        job = {"digest": digest, "rows": None, "unavailable": False, "captured": now, "wanted": wanted,
+               "extra": extra}
 
         def run():
             try:
@@ -845,9 +960,9 @@ class ItemMonitor:
             self._schedule_ocr_retry(digest)
         return None
 
-    def _record_detection(self, key, n):
+    def _record_detection(self, key, n, wanted=COUNT_ONLY):
         """Dedup a toast still on screen, then record what it adds. Returns (key, amount)."""
-        if n <= 0:
+        if n <= 0 or not wanted[0]:
             # Nothing to record, so leave the dedup state alone: resetting last_detected_value
             # to 0 here would let the next +4 read of the same toast count four more.
             return None
@@ -884,46 +999,61 @@ class ItemMonitor:
         self.session_item_timeline[elapsed_slot] = self.session_item_timeline.get(elapsed_slot, 0) + amount
         self.total_items_detected += 1
 
-    def detect_once(self):
-        """One detection pass. Safe to call ~every second from the hourly background loop."""
+    def take_stickers(self):
+        """Stickers to announce that were read since the last call, each pick-up once."""
+        stickers, self._new_stickers = self._new_stickers, []
+        return stickers
+
+    def detect_once(self, wanted=COUNT_ONLY):
+        """One detection pass. Safe to call ~every second from the hourly background loop.
+
+        wanted can be a function, which is then asked at the moment of the screen capture.
+        """
         self._load_templates()
         # _record_ocr_rows prunes at capture time. Pruning here could expire
         # the preceding frame before a delayed worker has compared against it.
-        completed = self._poll_ocr_job() if self._scale() == 2 else None
-        haystack = self._create_haystack()
-        self.query_total += 1
+        completed = self._poll_ocr_job()
+        if callable(wanted):
+            wanted = wanted()
+        haystack = self._create_haystack(bool(wanted[1]))
+        self.query_total += bool(wanted[0])
+        reading = bool(wanted[1]) or (self._scale() == 2 and bool(wanted[0]))
         previous_blank = self._ocr_blank
         self._ocr_blank = False
         if haystack is None or not self.item_templates:
-            if self._scale() == 2:
-                self._last_ocr_banner = None
+            self._last_ocr_banner = None
             return completed
 
         template_area = haystack
-        if self._scale() == 2:
-            # MSS may return points or backing pixels. Only trim an extended
-            # capture, never a legacy frame of the original height.
-            pixels = haystack.width // HAYSTACK_W
-            if pixels and haystack.height == (HAYSTACK_H + OCR_EXTRA_H) * pixels:
-                template_area = haystack.crop((0, OCR_EXTRA_H * pixels, haystack.width, haystack.height))
+        # MSS may return points or backing pixels. Only trim an extended
+        # capture, never a legacy frame of the original height.
+        width = _template_width(haystack)
+        pixels = width // HAYSTACK_W
+        tall = pixels and haystack.height == (HAYSTACK_H + OCR_EXTRA_H) * pixels
+        if tall or width != haystack.width:
+            template_area = haystack.crop((haystack.width - width, OCR_EXTRA_H * pixels if tall else 0,
+                                           haystack.width, haystack.height))
         banner = self._isolate_haystack(template_area)
         if banner is None:
-            if self._scale() == 2:
+            if reading:
+                haystack = self._ocr_frame(haystack)
                 ocr_banner = self._isolate_ocr_banner(haystack)
                 if ocr_banner is not None:
-                    self._ocr_fallback(haystack, ocr_banner)
+                    self._ocr_fallback(haystack, ocr_banner, wanted=wanted)
                     return completed
                 self._last_ocr_banner = None
                 # Only two successive captures with neither kind of banner
                 # end a series early. Empty OCR reads are not evidence.
                 self._ocr_blank = True
                 if previous_blank:
+                    self._blank_times.append(time.time() * 1000)
                     if self._ocr_job is None:
                         self._ocr_series.clear()
                         self._template_seen.clear()
+                    elif self._ocr_job.get("waiting"):
+                        self._ocr_job["waiting"][-1][1] = True  # the gap follows the newest capture
                     else:
                         self._ocr_job["ended"] = True
-                        self._ocr_job["next_ended"] = "next_banner" in self._ocr_job
             return completed
 
         scale = self._scale()
@@ -954,13 +1084,16 @@ class ItemMonitor:
         matched_key, n = cached
         if matched_key and n > 0:
             # The template path owns this toast; drop the OCR digest.
-            if scale == 2:
-                self._last_ocr_banner = None
-            return self._record_detection(matched_key, n)
+            self._last_ocr_banner = None
+            result = self._record_detection(matched_key, n, wanted)
+            if wanted[1]:
+                # A sticker can be stacked above the matched item.
+                self._ocr_fallback(self._ocr_frame(haystack), wanted=wanted, extra=True)
+            return result
 
-        if scale != 2:
+        if not reading:
             return None
-        self._ocr_fallback(haystack)
+        self._ocr_fallback(self._ocr_frame(haystack), wanted=wanted)
         return completed
 
     @staticmethod

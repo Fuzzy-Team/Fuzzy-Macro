@@ -402,6 +402,42 @@ def test_no_stats_file_is_not_a_failed_history_save(monkeypatch, tmp_path, capsy
     assert not (tmp_path / "report_history").exists()
 
 
+def keepReports(monkeypatch, folder, **profiles):
+    """Save each profile with its own number of past sessions to keep; None is a profile from before the setting."""
+    settings = interactive.settingsManager
+    monkeypatch.setattr(settings, "getUserDataDir", lambda: str(folder))
+    monkeypatch.setattr(settings, "getProfilesDir", lambda: str(folder / "profiles"))
+    monkeypatch.setattr(settings, "getProfilePath", lambda name: str(folder / "profiles" / name))
+    for name, keep in profiles.items():
+        (folder / "profiles" / name).mkdir(parents=True, exist_ok=True)
+        text = "hourly_report_time_format=24\n" + ("" if keep is None else "report_history_sessions=%s\n" % keep)
+        (folder / "profiles" / name / "generalsettings.txt").write_text(text)
+
+
+def savedSessions(count):
+    for start in range(1, count + 1):
+        interactive._saveEntry("session", {"kind": "session", "origin": start, "honey": {"total": [0, 1]}, "earned": 1,
+                                           "perHour": 1, "sessionTime": 600, "counts": {}})
+    return [entry["id"] for entry in interactive.listHistory()["sessions"]]
+
+
+@pytest.mark.parametrize("profiles, kept, limit", [
+    ({"main": None}, 10, 10),
+    ({"main": 3}, 3, 3),
+    ({"main": 15}, 15, 15),
+    ({"main": 0}, 30, None),
+    ({"main": 3, "other": 12}, 12, 12),  # both add to one history, so switching profile must not delete reports
+    ({"main": 3, "other": 0}, 30, None),
+    ({"main": "abc"}, 30, None),  # unreadable: nothing is deleted
+    ({"main": True}, 30, None),  # not a number
+])
+def test_as_many_past_sessions_are_kept_as_the_player_asks_for(monkeypatch, tmp_path, profiles, kept, limit):
+    keepReports(monkeypatch, tmp_path, **profiles)
+    assert savedSessions(30) == ["session-%d" % start for start in range(30, 30 - kept, -1)]
+    assert len(list((tmp_path / "report_history").glob("session-*.json"))) == kept
+    assert interactive.listHistory()["limits"] == {"sessions": limit, "hours": 24}
+
+
 def test_permission_error_on_stats_file_still_warns(monkeypatch, tmp_path, capsys):
     if os.name != "posix" or os.geteuid() == 0:
         pytest.skip("needs POSIX file permissions, which root bypasses")
@@ -660,7 +696,7 @@ def test_two_animated_tiles_and_a_final_haste(monkeypatch, tmp_path, scale):
     loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T13:00:06")
     host = loop.host
     host.multi = scale
-    host.robloxWindow = SimpleNamespace(multi=scale, isRetina=scale == 2, yOffset=0)
+    host.robloxWindow = SimpleNamespace(multi=scale, isRetina=scale == 2, yOffset=0, display_type="retina")
     host.buffDetector = reader = BuffDetector(host.robloxWindow)
     host.setdat["hourly_report_uptime_buffs"] = ["blessing", "popstar", "bomb_combo", "haste", "melody"]
     host.hasteCompensation = SimpleNamespace(readHasteCount=lambda screen, x: 3 if 114 * scale <= x < 124 * scale else 9)
@@ -683,3 +719,25 @@ def test_two_animated_tiles_and_a_final_haste(monkeypatch, tmp_path, scale):
     assert reader.buffConditionsMet(["popstar"])
     frame[14:19, 50:55, :3] = 0
     assert not reader.buffConditionsMet(["popstar"])
+
+
+@pytest.mark.parametrize("row, count", [(0, 29), (1, 29), (2, 0)])
+def test_the_blessing_row_is_read_over_any_scenery(monkeypatch, tmp_path, row, count):
+    """Its tile is see-through: over yellow scenery the row stayed empty while the sidebar read the buff."""
+    monkeypatch.chdir(Path(__file__).parents[1] / "src")
+    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T13:00:06")
+    host = loop.host
+    host.multi = 1
+    host.robloxWindow = SimpleNamespace(multi=1, isRetina=False, yOffset=0, display_type="built-in")
+    host.buffDetector = reader = BuffDetector(host.robloxWindow)
+    host.setdat["hourly_report_uptime_buffs"] = ["blessing"]
+    sheet = cv2.imread(str(Path(__file__).parent / "buff-bar-blessing-standard.png"))
+    strip = cv2.cvtColor(sheet[45 * row:45 * (row + 1)], cv2.COLOR_BGR2BGRA)
+    reader.screenshotBuffArea = lambda: strip.copy()
+    slots = []
+    reader.getBuffQuantityFromImgOcrRobust = lambda *args, **kwargs: "29"
+    crop = reader._tileCropRight
+    reader._tileCropRight = lambda screen, cropX, iconX, buff: slots.append(iconX // 38) or crop(screen, cropX, iconX, buff)
+    host.hourlyReportBackgroundOnce()
+    assert loop.report.uptimeBuffsValues["blessing"][1] == count
+    assert slots == ([4] if count else [])

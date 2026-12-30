@@ -44,6 +44,7 @@ PING_CATEGORY_ROUTES = {
     "ping_mondo_buff": "activities",
     "ping_ant_challenge": "activities",
     "ping_sticker_events": "activities",
+    "ping_sticker_pickup": "sticker_events",
     "ping_mob_events": "combat",
     "ping_conversion_events": "activities",
     "ping_emergency_balloon": "activities",
@@ -66,6 +67,7 @@ ALLOWED_PING_KEYS = {
     "ping_gummyball",
     "ping_guiding_star",
     "ping_night",
+    "ping_sticker_pickup",
 }
 
 ROUTE_FALLBACKS = {
@@ -659,6 +661,13 @@ class log:
             return route
         return ""
 
+    def can_send(self, title, ping_category):
+        """Whether a message of this kind would go out, to skip work done only to send it."""
+        if self.hourlyReportOnly:
+            return False
+        route, _, resolved_type = self._resolve_delivery(title, "", ping_category)
+        return self._can_deliver_route(route, resolved_type)
+
     def _resolve_delivery(self, title, desc, ping_category=None, route_category=None):
         category = normalize_route_category(route_category) or normalize_route_category(ping_category) or infer_route_category(title, desc)
         if self.enableWebhook and not self.enableDiscordBot:
@@ -776,7 +785,8 @@ class log:
     
     def finalReport(self, title, desc, color, time_format=None, fields=None):
         app_log.tell(title, desc, color)
-        self._deliver(title, desc, color, "finalReport.png", "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)
+        # the sections already have the runtime and honey
+        self._deliver(title, "" if fields else desc, color, "finalReport.png", "ping_hourly_reports", "reports", time_format, allow_hourly_only_filter=False, fields=fields)
 
     def replyToChannel(self, channel_id, desc, color, imagePath=None):
         """Answer a Discord command in the channel it was used in. The bot took the command, so this

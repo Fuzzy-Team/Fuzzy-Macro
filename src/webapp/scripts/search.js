@@ -38,11 +38,22 @@ function searchRowPath(row, subTabCache) {
   };
 }
 
+//the hotbar slot a result opens: the open one, or the first with timer settings while the sprinkler's slot is open
+function searchSlotPanel(panel) {
+  const slots = Array.from(panel.parentElement.querySelectorAll(".game-hotbar-panel"));
+  const open = slots.find((slot) => slot.matches(".active"));
+  return open?.matches(".sprinkler-slot") ? slots.find((slot) => !slot.matches(".sprinkler-slot")) || open : open;
+}
+
 //hidden by the macro for this setup (not just inside a sub-tab that isn't open)
 //a hidden sub-setting is still found, because the setting above it brings it back
 function searchRowHidden(row, panel, content) {
   for (let el = row; el && el !== panel && el !== content; el = el.parentElement) {
     if (el.matches(".sub-settings[hidden]")) continue;
+    if (el.matches(".game-hotbar-panel")) {
+      if (el !== searchSlotPanel(el)) return true;
+      continue;
+    }
     if (getComputedStyle(el).display === "none") return true;
   }
   return false;
@@ -99,6 +110,8 @@ function showSearchResult({ row, path }) {
   for (let el = row.closest("details"); el; el = el.parentElement?.closest("details")) el.open = true;
   path.mainTab?.click();
   path.subTab?.click();
+  const slotPanel = row.closest(".game-hotbar-panel:not(.active)");
+  if (slotPanel) (slotPanel.matches(".boost-hotbar-panel") ? switchBoostHotbarSlot : switchHotbarBuffToolSlot)(Number(slotPanel.id.match(/\d/)[0]));
   // the tab switches above show and hide panels, so wait for the layout before scrolling
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
@@ -229,7 +242,7 @@ function showSearchResult({ row, path }) {
     if (event.key.toLowerCase() !== "k" || !(isMac ? event.metaKey : event.ctrlKey) || event.shiftKey || event.altKey) return;
     if (typeof keybindRecording !== "undefined" && keybindRecording) return;
     event.preventDefault();
-    if (Array.from(document.querySelectorAll('[aria-modal="true"]')).some((el) => getComputedStyle(el).display !== "none")) return;
+    if (Array.from(document.querySelectorAll('.modal-overlay, [aria-modal="true"]')).some((el) => el.getClientRects().length)) return;
     input.focus();
     input.select();
     render();

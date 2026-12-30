@@ -6,11 +6,6 @@ from modules.quest_planning import OBJECTIVE_SETTING_CHOICES, gather_objective_t
 # the most blender_item_N slots a profile can hold (one per recipe); blender_slots is how many are in use
 BLENDER_ITEM_SLOTS = 20
 
-_SPROUT_PREFERRED_TOKENS = ('Festive Blessing Token,Beesmas Cheer Token,Treat,Sunflower Seed,Pineapple,Strawberry,Blueberry,Jelly '
-                            'Bean,Snowflake,Coconut,Honey Token,Token Link')
-
-_DUPEABLE_AND_DUPED_TOKENS = hive_colors.DUPEABLE_TOKENS + tuple(f'Duped {name}' for name in hive_colors.DUPEABLE_TOKENS)
-
 DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False],
  'fields': ['pine tree', 'sunflower', 'dandelion', 'pine tree', 'sunflower'],
  # each gather-list entry's own field settings, by index. Filled from the field settings when an entry is added
@@ -40,6 +35,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'riley_bee_quest_gather_interrupt': False,
  'quest_beesmas': True,
  'quest_only_beesmas': False,
+ 'quest_beesmas_off_tasks': [],
  'quest_goo': True,
  'quest_feed_bees': True,
  'quest_use_jelly_beans': False,
@@ -94,16 +90,28 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'mantis_fields': ['pineapple', 'pine tree'],
  'bug_run_ai_loot': True,
  'ladybug_loot': True,
+ 'ladybug_loot_preferred_tokens': '',
+ 'ladybug_loot_ignored_tokens': '',
  'ladybug_min_kill_interval': 0,
  'rhinobeetle_loot': True,
+ 'rhinobeetle_loot_preferred_tokens': '',
+ 'rhinobeetle_loot_ignored_tokens': '',
  'rhinobeetle_min_kill_interval': 0,
  'scorpion_loot': True,
+ 'scorpion_loot_preferred_tokens': '',
+ 'scorpion_loot_ignored_tokens': '',
  'scorpion_min_kill_interval': 0,
  'mantis_loot': True,
+ 'mantis_loot_preferred_tokens': '',
+ 'mantis_loot_ignored_tokens': '',
  'mantis_min_kill_interval': 0,
  'spider_loot': True,
+ 'spider_loot_preferred_tokens': '',
+ 'spider_loot_ignored_tokens': '',
  'spider_min_kill_interval': 0,
  'werewolf_loot': True,
+ 'werewolf_loot_preferred_tokens': '',
+ 'werewolf_loot_ignored_tokens': '',
  'werewolf_min_kill_interval': 0,
  'stinger_spider': True,
  'stinger_cactus': True,
@@ -275,10 +283,9 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'moon_sprouts_count': 5,
  'fireflies': False,
  'ai_token_hive_color': 'all',
- 'sprouts_preferred_tokens': _SPROUT_PREFERRED_TOKENS,
- 'sprouts_ignored_tokens': ','.join(
-     name for name in hive_colors.SINGLE_TOKENS + _DUPEABLE_AND_DUPED_TOKENS
-     if name not in _SPROUT_PREFERRED_TOKENS.split(',')),
+ # empty lists mean the default loot order for the field
+ 'sprouts_preferred_tokens': '',
+ 'sprouts_ignored_tokens': '',
  'sticker_sprout_watch': False,
  'sticker_sprout_gather_minutes': 8,
  'bucko_bee_quest': False,
@@ -610,11 +617,18 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'ping_windy_bee': False,
  'ping_gummyball': False,
  'ping_night': False,
+ 'ping_sticker_pickup': False,
  'stream_resolution': 0.75,
+ 'stream_fps': 15,
+ 'stream_max_width': 1280,
+ 'stream_quality': 60,
  'enable_stream': False,
  'pin_stream_url': True,
+ 'stream_ai_detections': False,
  'only_send_hourly_report': False,
  'hourly_report_time_format': 24,
+ 'report_history_sessions': 10,
+ 'report_history_hours': 24,
  'hourly_report_uptime_buffs': ['boost',
                                 'haste',
                                 'focus',
@@ -648,6 +662,8 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'top_nav': False,
  # the mini window stays above other windows
  'mini_window_on_top': False,
+ # the Boost Tracker window stays above Roblox, except while the macro runs
+ 'boost_tracker_on_top': True,
  # starting the macro opens the mini window and minimizes the main one
  'hide_on_run': False,
  # 'default' keeps the bundled font; otherwise the name of an installed font family
@@ -766,7 +782,7 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
         extra.setdefault('return_to', return_to)
     field['pattern_presets'] = {
         'fuzzy_ai_gather': _ai_pattern_preset('fuzzy_ai_gather', preset_turn_times, mins, backpack, **extra),
-        'blooms_ai': _ai_pattern_preset('blooms_ai', preset_turn_times, mins, backpack, **extra),
+        'blooms_ai': _ai_pattern_preset('blooms_ai', preset_turn_times, mins, 100, **extra),
     }
     for key, value in (
         ('infinite_gather', False),

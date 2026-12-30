@@ -1580,6 +1580,8 @@ def _importedSettingProblem(key, value):
         if isSensitiveSetting(key, value):
             return None, True
         parsed = _parse_setting(str(value).strip(), default)[0]
+        if key == "quest_beesmas_off_tasks" and not isinstance(parsed, list):
+            return "expected a list of tasks", False
         if str(parsed) == str(value):
             return None, False
         value = parsed

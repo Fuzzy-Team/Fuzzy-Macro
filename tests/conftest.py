@@ -2,6 +2,10 @@ from importlib.util import find_spec
 import os
 import sys
 
+# Cap BLAS/OpenMP threads per worker; src/main.py sets OPENBLAS_NUM_THREADS=1 for the macro itself.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+
 from hypothesis import HealthCheck, settings
 import pytest
 
@@ -47,11 +51,62 @@ def statisticsFile(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def noRobloxLogs(monkeypatch):
+    """A Roblox that is really open must not take part in the rejoin tests."""
+    from modules.misc import roblox_log
+    monkeypatch.setattr(roblox_log, "_log_folders", lambda: [])
+
+
+@pytest.fixture(autouse=True)
 def freshTerminal():
     """One test's warnings and process name must not change what the next one prints."""
     from modules.logging import terminal
     terminal._repeats.clear()
     terminal.setSource("app")
+
+
+@pytest.fixture
+def trackAppProcesses(monkeypatch):
+    """Stop child processes and SyncManagers started by app.runApp() when a test ends."""
+    tracked = []
+
+    def track(app, gui):
+        managers, processes = [], []
+        orig_manager = app.multiprocessing.Manager
+        orig_process = app.multiprocessing.Process
+
+        def tracked_manager(*args, **kwargs):
+            manager = orig_manager(*args, **kwargs)
+            managers.append(manager)
+            return manager
+
+        def tracked_process(*args, **kwargs):
+            proc = orig_process(*args, **kwargs)
+            processes.append(proc)
+            return proc
+
+        monkeypatch.setattr(app.multiprocessing, "Manager", tracked_manager)
+        monkeypatch.setattr(app.multiprocessing, "Process", tracked_process)
+        tracked.append((app, gui, processes, managers))
+
+    try:
+        yield track
+    finally:
+        for app, gui, processes, managers in reversed(tracked):
+            gui.run.value = 0
+            for proc in processes:
+                if proc.is_alive():
+                    proc.join(5)
+                if proc.is_alive():
+                    proc.terminate()
+                    proc.join(5)
+                elif proc.pid is not None:
+                    proc.join(5)
+            app.app_log.setQueue(None)
+            for attr in ("remoteStreamControl", "remoteSkipTask", "remotePlanterCommands", "remoteStatus", "remotePresence"):
+                setattr(gui, attr, None)
+            for manager in managers:
+                manager.shutdown()
 
 
 @pytest.fixture(autouse=True)

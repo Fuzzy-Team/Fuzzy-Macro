@@ -236,7 +236,7 @@ def test_a_kick_that_opens_after_the_error_read_is_read_before_retrying(monkeypa
     macro._loadingScreenShowing.side_effect = None
     macro._loadingScreenShowing.return_value = False
     macro.adjustImage.side_effect = lambda path, name: name
-    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a: image == "disconnect")
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: image == "disconnect")
     saving = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
     macro._detectJoinError.side_effect = itertools.chain([None, saving], itertools.repeat(None))
 
@@ -269,7 +269,7 @@ def test_a_kick_seen_only_after_the_hive_claim_fails_still_waits(monkeypatch):
     macro, waits = rejoining(monkeypatch)
     claims = iter([(None, "not found"), (3, None)])
     monkeypatch.setattr(rejoin, "acquire_hive", lambda *a, **k: next(claims))
-    macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
+    macro._loadingScreenShowing.side_effect = itertools.cycle([True] + [False] * 5)
     macro._joinErrorFromDialog.return_value = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
     assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, True, False, False, True)
     assert 120 <= sum(waits) < 240 and macro.hiveClaimMisses == 0
@@ -280,12 +280,12 @@ def test_a_kick_that_opens_after_the_last_read_without_a_hive_claim_still_waits(
     waitedBefore = []
     rejoin.appManager.openDeeplink.side_effect = lambda *a, **k: waitedBefore.append(sum(waits))
     macro.adjustImage.side_effect = lambda path, name: name
-    macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
+    macro._loadingScreenShowing.side_effect = itertools.cycle([True] + [False] * 5)
     saving = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
     # Nothing in the first read, then the picture check finds the dialog and its message is read.
     macro._joinErrorFromDialog.side_effect = itertools.chain([None, saving], itertools.repeat(None))
     monkeypatch.setattr(rejoin, "locateImageOnScreen",
-                        lambda image, *a: image == "disconnect" and macro._joinErrorFromDialog.call_count == 1)
+                        lambda image, *a, **k: image == "disconnect" and macro._joinErrorFromDialog.call_count == 1)
 
     assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, False, False, False, True)
     # The wait belongs to the first join, so it is over before the second one starts.
@@ -294,7 +294,7 @@ def test_a_kick_that_opens_after_the_last_read_without_a_hive_claim_still_waits(
 
 def test_a_kick_on_a_night_hop_is_not_taken_for_daytime(monkeypatch):
     macro, waits = rejoining(monkeypatch)
-    macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
+    macro._loadingScreenShowing.side_effect = itertools.cycle([True] + [False] * 5)
     saving = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
     macro._joinErrorFromDialog.side_effect = itertools.chain([saving], itertools.repeat(None))
     macro.viciousSkyIsNight.side_effect = lambda: sum(waits) >= 120  # the first join only shows the dialog
@@ -308,7 +308,7 @@ def test_skipserver_works_when_the_kick_is_only_seen_after_loading(monkeypatch, 
     macro, waits = rejoining(monkeypatch)
     macro.skipServer = SimpleNamespace(value=0)
     macro._getRejoinServerLinks.return_value = [("private_server_link", "link")]
-    macro._loadingScreenShowing.side_effect = itertools.cycle([True, False, False])
+    macro._loadingScreenShowing.side_effect = itertools.cycle([True] + [False] * 5)
     claims = iter([(None, "not found"), (3, None)])
     monkeypatch.setattr(rejoin, "acquire_hive", lambda *a, **k: next(claims))
     saving = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)

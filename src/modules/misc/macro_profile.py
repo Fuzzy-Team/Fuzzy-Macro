@@ -227,7 +227,7 @@ class MacroProfileStore:
     # The priority step runs a second time to add the quest giver tasks introduced after it first ran.
     MIGRATIONS = ("_migrate_legacy_settings", "_migrate_priority_tasks", "_migrate_priority_tasks",
                   "_migrate_gather_entry_settings", "_migrate_hive_skin_toggle", "_migrate_edited_gather_entries",
-                  "_migrate_vic_hop", "_migrate_sprinkler_spread")
+                  "_migrate_vic_hop", "_migrate_sprinkler_spread", "_migrate_sprout_token_order")
     # Gather patterns that lost their version suffix. Saved and imported `shape` values are mapped on load.
     PATTERN_RENAMES = {"bamb_dupe_v11": "bamb_dupe", "pine_dupe_v12": "pine_dupe", "octo_v4": "octo"}
 
@@ -646,6 +646,16 @@ class MacroProfileStore:
                         preset.update({key: value for key, value in saved.items() if key in preset})
         return True, True
 
+    @staticmethod
+    def _migrate_sprout_token_order(profile_data, general_data, fields_data):
+        """The default sprout token order became empty lists. Profiles still on the old default follow the new one."""
+        if profile_data.get("sprouts_preferred_tokens") != (
+                "Festive Blessing Token,Beesmas Cheer Token,Treat,Sunflower Seed,Pineapple,Strawberry,Blueberry,"
+                "Jelly Bean,Snowflake,Coconut,Honey Token,Token Link"):
+            return False, False
+        profile_data["sprouts_preferred_tokens"] = profile_data["sprouts_ignored_tokens"] = ""
+        return True, False
+
     def _set_gather_entry(self, profile_data, fields_data, index, field, settings):
         """Set an entry's settings, recording the edit. Returns the settings to write."""
         entries = list(profile_data.get("fields_settings") or [])
@@ -798,6 +808,9 @@ class MacroProfileStore:
                 current = copy.deepcopy(defaults)
             else:
                 for key, value in defaults.items():
+                    if key == "pattern_presets":
+                        # Without a saved Blooms AI preset, it starts from the field's own limits.
+                        value = {name: preset for name, preset in value.items() if name != "blooms_ai"}
                     current.setdefault(key, copy.deepcopy(value))
             fields_data[field] = self._normalize_field(field, current)
             shape = fields_data[field].get("shape")
@@ -851,6 +864,9 @@ class MacroProfileStore:
             raise MacroProfileValidationError(setting, "choose one of the listed options")
         if setting == "cooldown_field" and value not in ("none", *FIELDS):
             raise MacroProfileValidationError(setting, "choose a field or None")
+        if setting == "quest_beesmas_off_tasks" and (not isinstance(value, list)
+                                                     or not all(isinstance(task, str) for task in value)):
+            raise MacroProfileValidationError(setting, "expected a list of tasks")
         property_name = None
         if setting.startswith("quest_objective_"):
             name = setting[len("quest_objective_"):]

@@ -331,9 +331,30 @@
       buildStandardContainer(configDiscord, "Stream", "Stream your screen in real-time through a web link. The guide explains how to set it up.", [
         withSubSettings(settingSwitch("enable_stream", "Enable Stream", "Start streaming when the macro starts", saveGeneralTriggerFunction), true, [
           settingSwitch("pin_stream_url", "Pin Stream URL in Discord", "Pin the stream link after it is posted. Needs Discord Bot or Both, and the bot must be able to read messages and pin them in that channel", saveGeneralTriggerFunction),
+          settingSwitch("stream_ai_detections", "Show AI Detections on Stream", "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on the stream, even if they aren't shown over Roblox. Applies from the next gather", saveGeneralTriggerFunction),
+          settingDropdown("stream_fps", "Frame Rate (FPS)", "Maximum frames per second sent to viewers. Lower values use much less CPU, battery and upload bandwidth", [5, 10, 15, 30, 60], saveGeneralTriggerFunction),
+          settingDropdown("stream_max_width", "Max Width", "Caps the streamed width in pixels on Retina and high-resolution displays. Full disables the cap", [
+            { label: "960", value: 960 },
+            { label: "1280", value: 1280 },
+            { label: "1920", value: 1920 },
+            { label: "Full", value: 0 },
+          ], saveGeneralTriggerFunction),
+          settingDropdown("stream_resolution", "Resolution Scale", "Fraction of the screen resolution before applying Max Width. Lower values are lighter on your device", [
+            { label: "35%", value: 0.35 },
+            { label: "50%", value: 0.5 },
+            { label: "75%", value: 0.75 },
+            { label: "100%", value: 1.0 },
+          ], saveGeneralTriggerFunction),
+          settingDropdown("stream_quality", "JPEG Quality", "Image compression quality. Lower values produce smaller frames and reduce bandwidth", [
+            { label: "Low", value: 40 },
+            { label: "Medium", value: 60 },
+            { label: "High", value: 80 },
+          ], saveGeneralTriggerFunction),
         ]),
       ]);
 
+      // Digits only: a pasted "1,000" would save as 1 and delete old reports.
+      const saveReportHistoryLimit = "this.value = this.value.replace(/\\D/g, ''); " + saveGeneralTriggerFunction;
       const configReports = splitPanel("config-reports", { docs: "discord-setup/reports-and-pings", untitled: true });
       buildStandardContainer(configReports, "Hourly / Session Reports", "", [
         {
@@ -347,6 +368,8 @@
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
+        settingTextbox("report_history_sessions", "Past Sessions to Keep", "How many finished sessions stay in the interactive report. 0 keeps them all. Lowering it deletes the oldest ones when the next session is saved. All profiles share these reports, so the profile that keeps the most decides", "int", 5, saveReportHistoryLimit),
+        settingTextbox("report_history_hours", "Past Hours to Keep", "How many finished hours stay in the interactive report. Works the same way as Past Sessions to Keep", "int", 5, saveReportHistoryLimit),
         settingSwitch("hourly_report_card_layout", "Card Report Layout", "Show the first 9 tracked buffs on their own graph cards with a larger honey chart. Turn off for the original report layout", saveGeneralTriggerFunction),
         settingSwitch("item_monitor", "Item Monitor", "Track loot toast popups (+N Item) and send a separate Item Monitor report with hourly/session reports", saveGeneralTriggerFunction),
         {
@@ -399,6 +422,7 @@
         settingSwitch("ping_gummyball", "Gummyball Buff", "Ping when the 8x or 9x Gummyball buff appears", saveGeneralTriggerFunction),
         settingSwitch("ping_guiding_star", "Guiding Star", "Ping when a Guiding Star field announcement is detected", saveGeneralTriggerFunction),
         settingSwitch("ping_night", "Night Detected", "Ping when night is detected (requires Stinger Hunt)", saveGeneralTriggerFunction),
+        settingSwitch("ping_sticker_pickup", "Sticker Picked Up", "Send the name and a screenshot, and ping, when you pick up a sticker, hive skin, cub or voucher while gathering. Works with Item Monitor off", saveGeneralTriggerFunction),
       ]);
 
       buildStandardContainer(configPings, "Buff Sounds", "Play a sound on this computer when a buff appears. Separate from the Discord pings.", [
@@ -451,17 +475,17 @@
         [
           "discord_permission_macro_control_ids",
           "Macro Control",
-          "Commands: /start, /stop, /pause, /resume, /rejoin, /skipserver",
+          "Commands: /start, /stop, /pause, /resume, /rejoin, /skipserver, /panel",
         ],
         [
           "discord_permission_task_interrupt_ids",
           "Task Interrupts",
-          "Commands: /amulet, /collectplanter, /planterreset, /reroll, /reset, /skip, /usehotbar",
+          "Commands: /amulet, /collectplanter, /cooldownreset, /gather, /planterreset, /reroll, /reset, /runtask, /skip, /usehotbar",
         ],
         [
           "discord_permission_configuration_ids",
           "Configuration",
-          "Commands that view or change macro configuration, fields, quests, collectibles, mobs, hive slot, shift lock, and macro mode",
+          "Commands that view or change macro configuration, fields, quests, collectibles, mobs, hive slot, shift lock, macro mode, and any other switch or number",
         ],
         [
           "discord_permission_system_action_ids",

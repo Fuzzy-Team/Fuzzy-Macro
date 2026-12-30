@@ -1,4 +1,5 @@
 import asyncio
+import re
 import time
 from queue import Queue
 from types import SimpleNamespace
@@ -1270,7 +1271,8 @@ def discord_app(profile, monkeypatch):
     bots, updateGUI = [], SimpleNamespace(value=0)
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
     discordBot.clear_settings_cache()
-    discordBot.discordBot("offline", run=None, status=SimpleNamespace(value=""), skipTask=None, updateGUI=updateGUI)
+    standby = SimpleNamespace(active=False)
+    discordBot.discordBot("offline", run=SimpleNamespace(value=3), status=SimpleNamespace(value=""), skipTask=None, updateGUI=updateGUI, standby_state=standby)
 
     def interact(callback, *args):
         response = SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock(), is_done=lambda: False)
@@ -1283,8 +1285,61 @@ def discord_app(profile, monkeypatch):
         return interact(select.callback).edit_message.await_args.kwargs["view"]
 
     yield SimpleNamespace(command=lambda name, *args: interact(bots[0].tree.get_command(name).callback, *args),
-                          choose=choose, interact=interact, updateGUI=updateGUI)
+                          choose=choose, interact=interact, updateGUI=updateGUI, tree=bots[0].tree, standby=standby)
     discordBot.clear_settings_cache()
+
+
+def test_cooldownreset_offers_what_is_waiting_and_resets_it(discord_app, monkeypatch, tmp_path):
+    from modules.discord_bot import discordBot
+
+    monkeypatch.setattr(settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(settingsManager, "loadUserText", lambda name: "3600")
+    for name in ("wind_shrine", "memory_match"):
+        settingsManager.saveProfileSetting(name, True)
+    timings = settingsManager.getUserDataPath("timings.txt")
+    settingsManager.saveSettingFile("wind_shrine", time.time(), timings)
+    settingsManager.saveSettingFile("memory_match", 0, timings)
+    discordBot.clear_settings_cache()
+
+    choices = asyncio.run(discord_app.tree.get_command("cooldownreset")._params["item"].autocomplete(None, "wind s"))
+    assert [(choice.name, choice.value) for choice in choices] == [("Wind Shrine", "wind_shrine")]
+    assert asyncio.run(discord_app.tree.get_command("cooldownreset")._params["item"].autocomplete(None, "memory")) == []
+
+    reply = discord_app.command("cooldownreset", "wind_shrine").send_message.await_args.args[0]
+    assert "Reset Wind Shrine" in reply
+    assert settingsManager.readSettingsFile(timings)["wind_shrine"] == 0
+
+
+@pytest.mark.parametrize("typed", ["boosting", "Boosting"])
+@pytest.mark.parametrize("saved, refusal", [
+    ({}, "no Discord bot set up"), ({"discord_bot_token": "abc", "discord_delivery_mode": "webhook"}, "no Discord bot set up"),
+    ({"discord_bot_token": "abc", "discord_permission_profile_access_ids": "2"}, "couldn't switch back"),
+    ({"discord_bot_token": "abc", "discord_delivery_mode": "both", "discord_permission_profile_access_ids": "1, 2"}, None),
+], ids=["no token", "webhook only", "not allowed there", "bot set up"])
+def test_swapprofile_refuses_a_profile_you_could_not_leave_again(discord_app, monkeypatch, tmp_path, saved, refusal, typed):
+    """A new profile has no bot token, so the app stopped the bot and nobody could switch back from Discord."""
+    settingsManager.initializeMacroProfile("boosting")
+    settingsManager.initializeMacroProfile("test")
+    with monkeypatch.context() as patch:
+        patch.setattr(settingsManager, "profileName", "boosting")
+        for key, value in saved.items():
+            settingsManager.saveGeneralSetting(key, value)
+    switches = []
+    monkeypatch.setattr(settingsManager, "switchProfile", lambda name: (switches.append(name), (True, "Switched"))[1])
+    reply = discord_app.command("swapprofile", typed).send_message.await_args.args[0]
+    assert switches == ([] if refusal else ["boosting"])
+    assert (refusal or "Switched") in reply
+
+
+def test_interactivereport_says_at_once_that_standby_is_on(discord_app):
+    discord_app.standby.active = True
+    reply = discord_app.command("interactivereport").send_message.await_args.args[0]
+    assert "standby" in reply
+
+
+def test_help_fields_fit_a_discord_embed(discord_app):
+    embed = discord_app.command("help").send_message.await_args.kwargs["embed"]
+    assert all(len(field.value) <= 1024 for field in embed.fields) and len(embed) <= 6000
 
 
 @pytest.mark.parametrize("command", [
@@ -1307,6 +1362,93 @@ def test_a_setting_changed_from_discord_shows_in_the_app(discord_app, monkeypatc
     assert discord_app.updateGUI.value == (0 if save_fails else 1)
 
 
+def reply_to(discord_app, *command):
+    from modules.discord_bot import discordBot
+
+    discordBot.clear_settings_cache()
+    return discord_app.command(*command).send_message.await_args.args[0]
+
+
+def test_every_task_with_a_switch_can_be_turned_on_from_discord(discord_app):
+    """New tasks were added to the macro without a way to switch them from a phone."""
+    from modules.misc.settings_defaults import DEFAULT_PROFILE_SETTINGS
+
+    renamed = {"collect_sprouts": "sprouts_enable", "collect_sticker_sprout": "sticker_sprout_watch"}
+    home = discord_app.command("settings").send_message.await_args.kwargs["view"]
+    offered = set()
+    for category in ("quests", "collectibles", "beesmas", "mobs", "badges", "utility"):
+        select = discord_app.choose(home, "Choose a settings category", category).children[0]
+        assert len(select.options) <= 25
+        offered.update(option.value for option in select.options)
+    for task in DEFAULT_PROFILE_SETTINGS["task_priority_order"]:
+        kind, _, name = task.partition("_")
+        if kind != "gather":
+            assert {task, renamed.get(task), name, f"{name}_quest", f"{name}_badge"} & offered, task
+
+
+@pytest.mark.parametrize("typed, key", [
+    ("wealth_clock", "wealth_clock"), ("blueberry", "blueberry_dispenser"), ("Royal Jelly", "royal_jelly_dispenser"),
+    ("honeystorm", "honeystorm"), ("Honey Storm", "honeystorm"), ("wind_shrine", "wind_shrine"),
+    ("Sprouts", "sprouts_enable"), ("robo_pass", "robo_pass_dispenser"), ("gummy beacon", "gummy_beacon"),
+])
+def test_collectible_takes_every_collectible_and_the_old_short_names(discord_app, typed, key):
+    assert "✅" in reply_to(discord_app, "collectible", typed, "true")
+    assert settingsManager.loadAllSettings()[key] is True
+
+
+@pytest.mark.parametrize("name, value, key, saved", [
+    ("rejoin_every", "2.5", "rejoin_every", 2.5), ("Rejoin every", "3", "rejoin_every", 3),
+    ("rejoin", "every 4", "rejoin_every", 4),  # how "fuzz!setting rejoin every 4" is split
+    ("gather_boosted", "off", "gather_boosted", False), ("auto_field_boost", "on", "Auto_Field_Boost", True),
+])
+def test_setting_changes_a_switch_or_a_number(discord_app, name, value, key, saved):
+    assert "is now" in reply_to(discord_app, "setting", name, value)
+    assert settingsManager.loadAllSettings()[key] == saved
+    assert discord_app.updateGUI.value == 1
+
+
+@pytest.mark.parametrize("name, value, reply", [
+    ("discord_bot", "off", "No setting called"), ("discord_bot_token", "x", "No setting called"),
+    ("enable_stream", "on", "No setting called"), ("sprinkler_slot", "2", "No setting called"),
+    ("rejoin_every", "soon", "Enter a number"), ("rejoin_every", "nan", "Enter a number"), ("rejoin_every", "-1", "Must be >= 0"),
+    ("movespeed", "0", "Must be >= 1"), ("bees", "2.5", "whole number"), ("gather_boosted", "maybe", "Invalid value"),
+    ("max_cannon_attempts", "99", "between 0 and 25"), ("stick_bug_amulet", "150", "Must be <= 99"), ("AFB_rebuff", "0", "Must be >= 0.1"),
+])
+def test_setting_refuses_what_it_should_not_save(discord_app, name, value, reply):
+    before = settingsManager.loadAllSettings()
+    assert reply in reply_to(discord_app, "setting", name, value)
+    assert settingsManager.loadAllSettings() == before and discord_app.updateGUI.value == 0
+
+
+def test_setting_leaves_out_what_would_break_when_changed_alone(discord_app):
+    for name in ("planters_mode", "hive_number", "alt_mode_field_pending", "font_scale", "auto_planters_collect_auto", "auto_planters_collect_full",
+                 "mondo_loot_times", "sprouts_pattern_width", "tad_alt_gather_width", "tad_alt_gather_turn_times", "tad_alt_gather_distance",
+                 "report_history_sessions", "report_history_hours", "main_boosted_field_time", "field_alt_move_time", "attempts", "enable_webhook",
+                 "planter_hotbar_paper_slot", "webhook_time_format", "stream_fps", "target_sense_hit_wait"):
+        assert name in settingsManager.loadAllSettings(), name
+        assert "No setting called" in reply_to(discord_app, "setting", name), name
+
+
+def test_setting_takes_decimals_where_the_app_does(discord_app):
+    import re
+    from pathlib import Path
+
+    pages = [path.read_text(encoding="utf-8") for path in Path("webapp").rglob("*") if path.suffix in (".html", ".js")]
+    boxes = {name for page in pages for name in re.findall(r'settingTextbox\("(\w+)",.*?"float"', page)}
+    assert {"rejoin_every", "AFB_rebuff"} <= boxes
+    # a field's own settings aren't in the profile
+    for name in boxes & set(settingsManager.loadAllSettings()) | {"auto_planters_collect_every", "manual_planters_collect_every"}:
+        assert "is now 2.5" in reply_to(discord_app, "setting", name, "2.5"), name
+
+
+def test_setting_shows_the_value_and_finds_names_by_their_words(discord_app):
+    settingsManager.saveGeneralSetting("rejoin_every", 4)
+    assert reply_to(discord_app, "setting", "rejoin_every") == "**Rejoin every** is 4."
+    suggest = discord_app.tree.get_command("setting")._params["setting"].autocomplete
+    assert ("Rejoin every", "rejoin_every") in [(choice.name, choice.value) for choice in asyncio.run(suggest(None, "every rejoin"))]
+    assert len(asyncio.run(suggest(None, ""))) == 25
+
+
 def test_backup_servers_can_be_shown_set_and_cleared_privately(discord_app):
     def reply(*args):
         sent = discord_app.command("backupserver", *args).send_message.await_args
@@ -1321,6 +1463,53 @@ def test_backup_servers_can_be_shown_set_and_cleared_privately(discord_app):
     assert "Choose" in reply(None, "none")
     assert "cleared" in reply(2, "None")
     assert settingsManager.loadAllSettings()["fallback_private_server_link_2"] == ""
+
+
+def test_field_turns_off_every_slot_with_that_field(discord_app):
+    """Only the first slot was turned off, so the macro kept gathering there."""
+    settingsManager.saveProfileSetting("fields", ["pine tree", "rose", "pine tree"])
+    settingsManager.saveProfileSetting("fields_enabled", [True, True, True])
+    discord_app.command("field", "pine_tree", "false")
+    assert settingsManager.loadAllSettings()["fields_enabled"] == [False, True, False]
+    discord_app.command("field", "pine tree", "true")
+    assert settingsManager.loadAllSettings()["fields_enabled"] == [True, True, False]
+    settingsManager.saveProfileSetting("fields_enabled", [False, True, True])
+    assert "(gather 3)" in discord_app.command("field", "pine tree", "true").send_message.await_args.args[0]
+    assert settingsManager.loadAllSettings()["fields_enabled"] == [False, True, True]  # already on, so not twice
+    suggest = discord_app.tree.get_command("field")._params["field"].autocomplete
+    assert [choice.value for choice in asyncio.run(suggest(None, ""))] == ["pine_tree", "rose"]
+
+
+def test_quest_takes_a_name_with_a_space(discord_app):
+    discord_app.command("quest", "Polar Bear", "true")
+    assert settingsManager.loadAllSettings()["polar_bear_quest"] is True
+
+
+@pytest.mark.parametrize("always_rejoin, key", [(True, "preferred_hive_slot"), (False, "hive_number")])
+def test_hiveslot_changes_the_slot_the_macro_uses(discord_app, always_rejoin, key):
+    settingsManager.saveGeneralSetting("always_rejoin", always_rejoin)
+    before = settingsManager.loadAllSettings()
+    reply = discord_app.command("hiveslot", 5).send_message.await_args.args[0]
+    after = settingsManager.loadAllSettings()
+    assert "✅" in reply and {name for name in after if after[name] != before[name]} == {key} and after[key] == 5
+
+
+def test_privateserver_none_clears_the_link(discord_app):
+    settingsManager.saveGeneralSetting("private_server_link", "https://www.roblox.com/share?code=1&type=Server")
+    reply = discord_app.command("privateserver", "None").send_message.await_args.args[0]
+    assert "cleared" in reply and settingsManager.loadAllSettings()["private_server_link"] == ""
+
+
+def test_help_lists_the_backup_server_command(discord_app):
+    embed = discord_app.command("help").send_message.await_args.kwargs["embed"]
+    assert any("`/backupserver" in field.value for field in embed.fields)
+
+
+def test_help_lists_every_command(discord_app):
+    embed = discord_app.command("help").send_message.await_args.kwargs["embed"]
+    listed = "".join(field.value for field in embed.fields)
+    missing = {command.name for command in discord_app.tree.get_commands()} - set(re.findall(r"`/(\w+)", listed))
+    assert missing <= {"help", "bee"}  # /bee is only needed, and then listed, in prefix mode: slash mode has buttons
 
 
 @pytest.mark.parametrize("command,key,updated,confirmation", [
@@ -2169,7 +2358,7 @@ def test_prefix_start_sends_the_outcome_as_a_second_message(monkeypatch, states,
     assert reply.sent == ["Starting Macro", outcome]
 
 
-def statusFields(monkeypatch, run_value, remote_state):
+def statusFields(monkeypatch, run_value, remote_state, task=""):
     from modules.discord_bot import discordBot
 
     shared = {"remote_state": remote_state} if remote_state is not None else {}  # main has no such argument
@@ -2177,7 +2366,7 @@ def statusFields(monkeypatch, run_value, remote_state):
     bots = []
     monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class=None: None)
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
-    discordBot.discordBot("offline", run=SimpleNamespace(value=run_value), status=SimpleNamespace(value=""),
+    discordBot.discordBot("offline", run=SimpleNamespace(value=run_value), status=SimpleNamespace(value=task),
                           skipTask=None, **shared)
     send = AsyncMock()
     asyncio.run(bots[0].tree.get_command("status").callback(SimpleNamespace(response=SimpleNamespace(send_message=send))))
@@ -2193,6 +2382,16 @@ def test_status_says_why_the_macro_last_stopped_and_how_long_ago(monkeypatch):
     assert fields["State"] == "⏹️ Stopped"
     assert fields["Last stop"] == f"{reason}\n<t:{int(stoppedAt)}:R>"
     assert fields["Waiting for"] == "Nothing"
+
+
+def test_status_says_how_long_the_task_and_the_session_have_run(monkeypatch):
+    state = SimpleNamespace(startedAt=1000.7, taskStart=("gather_pine_tree", 2000.2))
+    fields = statusFields(monkeypatch, 2, state, "gather_pine_tree")
+    assert fields["Current Task"] == "Gather Pine Tree\nStarted <t:2000:R>" and fields["Session Started"] == "<t:1000:R>"
+    assert statusFields(monkeypatch, 2, state, "converting")["Current Task"] == "Converting"  # its start is not noted yet
+    fields = statusFields(monkeypatch, 6, state, "paused")  # the pause is not a task
+    assert fields["Current Task"] == "Paused" and fields["Session Started"] == "<t:1000:R>"
+    assert "Session Started" not in statusFields(monkeypatch, 3, state)
 
 
 def test_status_says_what_a_start_is_waiting_for(monkeypatch):
@@ -2493,3 +2692,37 @@ def test_the_bee_slot_moves_only_the_named_question_from_an_allowed_state(state,
     slot = beeSlot(state)
     assert slot.move(7, ("waiting", "sent"), "closed") is moved
     assert slot.value == ("closed:7" if moved else state)
+
+
+@pytest.mark.parametrize("run, hours", [(3, 1), (2, 3)], ids=["stopped", "running"])
+def test_the_hourly_report_ends_a_stopped_session_when_it_stopped(profile, monkeypatch, run, hours):
+    """Two hours after a one hour session, the report said it had run for three and gave a third of the average."""
+    import os
+    from unittest.mock import MagicMock
+
+    from modules.discord_bot import discordBot
+    from modules.reports import buffs, hourly
+    from modules.screen import robloxWindow
+
+    monkeypatch.setattr(robloxWindow, "RobloxWindowBounds", MagicMock())
+    monkeypatch.setattr(buffs, "BuffDetector", lambda window: SimpleNamespace(
+        getBuffsWithImage=lambda keys: [0] * len(keys), getNectars=lambda: [0] * 5))
+    monkeypatch.setattr(hourly, "saveReportCanvas", lambda canvas, path: None)
+    monkeypatch.setattr(discordBot.discord, "File", MagicMock())
+    now = time.time()
+    report = hourly.HourlyReport()
+    report.setSessionStats(10 ** 9, now - 3 * 3600)
+    path = settingsManager.getUserDataPath("hourly_report_stats.pkl")
+    os.utime(path, (now - 2 * 3600, now - 2 * 3600))
+    drawn = []
+    original = hourly.HourlyReportDrawer.drawHourlyReport
+    monkeypatch.setattr(hourly.HourlyReportDrawer, "drawHourlyReport", lambda self, stats, sessionTime, *args, **kwargs: (
+        drawn.append(sessionTime), original(self, stats, sessionTime, *args, **kwargs))[1])
+    bots = []
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    discordBot.clear_settings_cache()
+    discordBot.discordBot("offline", run=SimpleNamespace(value=run), status=None, skipTask=None)
+    interaction = MagicMock()
+    interaction.response.defer = interaction.followup.send = AsyncMock()
+    asyncio.run(bots[0].tree.get_command("hourlyreport").callback(interaction))
+    assert drawn == [pytest.approx(hours * 3600, abs=60)]

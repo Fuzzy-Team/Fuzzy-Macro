@@ -8,6 +8,7 @@ helper process (mini_window_mac.py), which remembers its own position. Without W
 The main window is minimized and brought back through Accessibility.
 """
 import json
+import importlib.util
 import os
 import subprocess
 import sys
@@ -19,11 +20,20 @@ from modules.logging import terminal
 from modules.misc import settingsManager
 
 MINI_TITLE = "Fuzzy Macro Mini"
+TRACKER_TITLE = "Fuzzy Boost Tracker"  # the Boost Tracker's window (webapp/boost.html)
+TRACKER_HEIGHT = 420
 # The main window shows the page title, except in Little Ardia, which shows the address (see set_main_url)
 _main_titles = ("Fuzzy Macro",)
 WIDTH, HEIGHT = 340, 232  # CSS pixels: the width mini.html is laid out for, and its height until it reports one
 
 _mac_helper = None
+_tracker_helper = None
+_tracker_opened = False
+_tracker_on_top = False
+_tracker_launched = None  # when a browser was asked for a window that hasn't been seen yet
+TRACKER_LAUNCH_SECONDS = 10
+_tracker_in_tab = False  # the default browser showed it, so its title can't be found on Windows
+_tracker_pin_lock = threading.Lock()
 _on_top = False
 _height = HEIGHT  # the page's content height, from fit_height
 _last_fit = (None, 0.0)  # the last measurements acted on, and when
@@ -137,6 +147,13 @@ if sys.platform == "win32":
         _user32.SetWindowPos(hwnd, 0, 0, 0, window.right - window.left, height,
                              _SWP_NOMOVE | _SWP_NOZORDER | _SWP_NOACTIVATE)
 
+    def _move_clear_of_buffs(hwnd):
+        rect = ctypes.wintypes.RECT()
+        _user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        scale = (_user32.GetDpiForWindow(hwnd) if hasattr(_user32, "GetDpiForWindow") else 96) / 96
+        x, y = _tracker_spot(rect.right - rect.left, rect.bottom - rect.top, scale)
+        _user32.SetWindowPos(hwnd, 0, x, y, 0, 0, _SWP_NOSIZE | _SWP_NOZORDER | _SWP_NOACTIVATE)
+
     def _fit_new_mini_window():
         # Chromium can hand the window to a browser that's already running, which ignores
         # --window-size, so wait for the window and size it here.
@@ -183,10 +200,10 @@ def _open_in_browser(url, browser, command):
     if browser:
         try:
             subprocess.Popen(command(browser, url), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return
+            return True
         except OSError:
             pass  # the browser couldn't be launched, so use the default one below
-    webbrowser.open(url, new=1)
+    return "tab" if webbrowser.open(url, new=1) else False
 
 
 def open_mini(url, on_top, browser=None, command=None):
@@ -219,12 +236,131 @@ def open_mini(url, on_top, browser=None, command=None):
         threading.Thread(target=_fit_new_mini_window, daemon=True).start()
 
 
-def _send_mac_helper(line):
+def _send_mac_helper(line, helper=None):
+    helper = helper or _mac_helper
     try:
-        _mac_helper.stdin.write((line + "\n").encode())
-        _mac_helper.stdin.flush()
+        helper.stdin.write((line + "\n").encode())
+        helper.stdin.flush()
     except (OSError, ValueError, AttributeError):
         pass  # the helper has exited
+
+
+def _tracker_spot(width, height, scale=1):
+    """Where the tracker window's top left goes: on screen, and clear of the buff bar it reads, which
+    runs along the top of Roblox."""
+    from modules.misc import appManager
+    screen_width, screen_height = appManager.mw, appManager.mh
+    try:
+        left, top, roblox_width, _ = appManager.getWindowSize("roblox roblox")
+    except Exception:
+        left, top, roblox_width = 0, 0, screen_width  # as if Roblox filled the screen
+    x = max(0, min(left + roblox_width - width - 10, screen_width - width))
+    y = max(0, top + int(150 * scale))  # the bar ends about 100 down, or 130 under a title bar
+    if y + height > screen_height:
+        above = top - height
+        y = above if above >= 0 else max(0, screen_height - height)
+    return int(x), int(y)
+
+
+def can_pin_tracker():
+    """Whether Always on Top works here: a tab in an ordinary browser can't be pinned."""
+    if sys.platform == "darwin":
+        return importlib.util.find_spec("WebKit") is not None
+    return sys.platform == "win32" and not _tracker_in_tab
+
+
+def _tracker_launching():
+    return _tracker_launched is not None and time.monotonic() - _tracker_launched < TRACKER_LAUNCH_SECONDS
+
+
+def open_tracker(url, on_top, browser=None, command=None, page_open=False):
+    """Open the Boost Tracker window, or bring it forward. page_open says a browser is already showing it.
+    False if no window could be opened."""
+    global _tracker_helper, _tracker_opened, _tracker_on_top, _tracker_launched, _tracker_in_tab
+    _tracker_opened = True
+    _tracker_on_top = on_top
+    if sys.platform == "darwin":
+        if _tracker_helper and _tracker_helper.poll() is None:
+            _send_mac_helper("show", _tracker_helper)
+            set_tracker_on_top(on_top)
+            return True
+        try:
+            import WebKit  # noqa: F401 (only checks the helper can run)
+        except ImportError:
+            if page_open:
+                _tracker_launched = None  # it has connected, so closing it allows another
+            if page_open or _tracker_launching():
+                return True
+            if not _open_in_browser(url, None if os.path.basename(browser or "") == "Ardia" else browser, command):
+                return False
+            _tracker_launched = time.monotonic()
+            return True
+        helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mini_window_mac.py")
+        spot = "%d,%d" % _tracker_spot(WIDTH, TRACKER_HEIGHT + 30)  # 30 for its title bar
+        try:
+            _tracker_helper = subprocess.Popen(
+                [sys.executable, helper, url, "1" if on_top else "0", str(TRACKER_HEIGHT), TRACKER_TITLE, spot],
+                stdin=subprocess.PIPE)
+        except OSError:
+            return False
+    elif sys.platform == "win32":
+        windows = _find_windows(TRACKER_TITLE)
+        for hwnd in windows:
+            _user32.ShowWindow(hwnd, _SW_RESTORE)
+            _user32.SetForegroundWindow(hwnd)
+            _set_topmost(hwnd, on_top)
+        if windows:
+            _tracker_launched = None
+        # page_open only counts for a tab: a closed app window's page stays connected for a few seconds
+        if page_open and _tracker_in_tab:
+            _tracker_launched = None
+            return True
+        if windows or _tracker_launching():
+            return True
+        opened = _open_in_browser(url, browser, lambda b, u: command(b, u) + [f"--window-size={WIDTH},{TRACKER_HEIGHT}"])
+        if not opened:
+            return False
+        _tracker_in_tab = opened == "tab"
+        _tracker_launched = time.monotonic()
+        threading.Thread(target=_pin_new_tracker, daemon=True).start()
+    else:
+        return bool(_open_in_browser(url, browser, command))
+    return True
+
+
+def _pin_new_tracker():
+    global _tracker_launched
+    for _ in range(100):
+        windows = _find_windows(TRACKER_TITLE)
+        if windows:
+            _tracker_launched = None
+            # a browser that was already running ignores --window-size
+            for hwnd in windows:
+                _set_content_size(hwnd, WIDTH, TRACKER_HEIGHT)
+                _move_clear_of_buffs(hwnd)
+            # asked now: the macro may have started while the window was opening
+            with _tracker_pin_lock:
+                if _tracker_on_top:
+                    for hwnd in windows:
+                        _set_topmost(hwnd, True)
+            return
+        time.sleep(0.1)
+
+
+def tracker_opened():
+    return _tracker_opened
+
+
+def set_tracker_on_top(on_top):
+    global _tracker_on_top
+    with _tracker_pin_lock:
+        _tracker_on_top = on_top
+        if sys.platform == "darwin":
+            if _tracker_helper:
+                _send_mac_helper("top 1" if on_top else "top 0", _tracker_helper)
+        elif sys.platform == "win32":
+            for hwnd in _find_windows(TRACKER_TITLE):
+                _set_topmost(hwnd, on_top)
 
 
 def set_on_top(on_top):
@@ -267,8 +403,10 @@ def is_on_top():
 
 
 def close_mini():
-    if sys.platform == "darwin" and _mac_helper and _mac_helper.poll() is None:
-        _mac_helper.terminate()
+    """Close the helper windows: the mini window and the Boost Tracker."""
+    for helper in (_mac_helper, _tracker_helper):
+        if sys.platform == "darwin" and helper and helper.poll() is None:
+            helper.terminate()
 
 
 def minimize_main():
