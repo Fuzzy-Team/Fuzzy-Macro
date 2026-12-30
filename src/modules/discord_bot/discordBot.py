@@ -25,8 +25,10 @@ from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM
 
 from modules.misc import hotbar_limit
+from modules.misc.badgeData import FIELD_BADGES, setting_key as badge_setting_key
 from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
+from modules.misc.settings_defaults import DEFAULT_GENERAL_SETTINGS, DEFAULT_PROFILE_SETTINGS
 from modules.logging import webhook as logWebhook
 from modules.logging import app_log, terminal
 from modules.misc.planter_clock import planterTime
@@ -361,7 +363,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
         "commands": [
             "collectible", "collectibles", "disablegoo", "enablegoo", "field", "fields",
             "goostatus", "hiveslot", "macromode", "mob", "mobs", "movetask", "planters", "quest",
-            "quests", "setmaxplanters", "setplantermode", "settings", "shiftlock", "swapfield",
+            "quests", "setmaxplanters", "setplantermode", "setting", "settings", "shiftlock", "swapfield",
         ],
     },
     "system_actions": {
@@ -1267,12 +1269,14 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     COLLECTIBLE_SETTINGS = [
         ("wealth_clock", "Wealth Clock"),
+        ("honey_dispenser", "Honey Dispenser"),
         ("blueberry_dispenser", "Blueberry Dispenser"),
         ("strawberry_dispenser", "Strawberry Dispenser"),
         ("coconut_dispenser", "Coconut Dispenser"),
         ("royal_jelly_dispenser", "Royal Jelly Dispenser"),
         ("ant_pass_dispenser", "Ant Pass Dispenser"),
         ("buy_ant_pass", "Buy Ant Pass"),
+        ("robo_pass_dispenser", "Robo Pass Dispenser"),
         ("treat_dispenser", "Treat Dispenser"),
         ("glue_dispenser", "Glue Dispenser"),
         ("memory_match", "Memory Match"),
@@ -1280,6 +1284,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         ("extreme_memory_match", "Extreme Memory Match"),
         ("winter_memory_match", "Winter Memory Match"),
         ("honeystorm", "Honey Storm"),
+        ("wind_shrine", "Wind Shrine"),
+        ("sprouts_enable", "Sprouts"),
+        ("sticker_sprout_watch", "Sticker Sprout"),
         ("sticker_printer", "Sticker Printer"),
         ("sticker_stack", "Sticker Stack"),
         ("blue_booster", "Blue Booster"),
@@ -1291,11 +1298,15 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         ("stockings", "Stockings"),
         ("wreath", "Wreath"),
         ("feast", "Feast"),
+        ("gingerbread", "Gingerbread"),
         ("samovar", "Samovar"),
         ("snow_machine", "Snow Machine"),
         ("lid_art", "Lid Art"),
         ("candles", "Candles"),
+        ("gummy_beacon", "Gummy Beacon"),
     ]
+
+    BADGE_SETTINGS = [(badge_setting_key(badge), label) for badge, label in {**FIELD_BADGES, "goo": "Goo", "honey": "Honey"}.items()]
 
     MOB_SETTINGS = [
         ("ladybug", "Ladybug"),
@@ -1327,6 +1338,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         "collectibles": "Collectibles",
         "beesmas": "Beesmas",
         "mobs": "Mobs",
+        "badges": "Badges",
         "utility": "Utility",
         "hive_slot": "Hive Slot",
     }
@@ -1346,6 +1358,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         "collectibles": COLLECTIBLE_SETTINGS,
         "beesmas": BEESMAS_SETTINGS,
         "mobs": MOB_SETTINGS,
+        "badges": BADGE_SETTINGS,
         "utility": UTILITY_TASK_SETTINGS,
     }
 
@@ -2592,6 +2605,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 self.add_item(ToggleSettingsSelect(settings, BEESMAS_SETTINGS, "Select enabled Beesmas tasks"))
             elif category_key == "mobs":
                 self.add_item(ToggleSettingsSelect(settings, MOB_SETTINGS, "Select enabled mobs"))
+            elif category_key == "badges":
+                self.add_item(ToggleSettingsSelect(settings, BADGE_SETTINGS, "Select enabled badges"))
             elif category_key == "utility":
                 self.add_item(UtilityToggleSelect(settings))
             elif category_key == "hive_slot":
@@ -3808,11 +3823,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     async def collectible_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for collectible names"""
-        return _name_autocomplete(
-            ["wealth_clock", "blueberry", "strawberry", "coconut", "royal_jelly", "ant_pass",
-             "buy_ant_pass", "treat", "glue", "honeystorm"],
-            current,
-        )
+        return [app_commands.Choice(name=label, value=key) for key, label in COLLECTIBLE_SETTINGS + BEESMAS_SETTINGS
+                if current.lower() in label.lower()][:25]
 
     async def mob_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for mob names"""
@@ -3924,6 +3936,74 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             await interaction.response.send_message(f"❌ Error swapping field: {str(e)}")
 
+    # === ANY OTHER SETTING ===
+
+    # The number settings whose text box in the app takes decimals. The macro counts with the others.
+    DECIMAL_SETTINGS = {
+        "AFB_limit", "AFB_rebuff", "auto_degradation_weight", "auto_stop_after", "badge_gather_mins",
+        "convert_max_minutes", "convert_min_minutes", "mondo_buff_wait", "movespeed", "pause_when_unfocused_limit",
+        "petal_quest_gather_mins", "pine_tap_duration_mult", "planter_rule_nectar", "quest_progress_check_seconds",
+        "rejoin_every", "stump_tap_duration_mult", "tad_alt_boost_duration", "tad_alt_glitter_lead_seconds",
+        "tad_alt_restart_delay",
+    }
+
+    def _remote_settings() -> Dict:
+        """The on/off and number settings /setting can change, each with its default."""
+        # Left out: hotbar and planter options the app keeps in step with each other, the stream, which has its
+        # own permission, choices saved as numbers, the page's text size, and the switch that turns this bot off.
+        left_out = {"discord_bot", "alt_mode_field_pending", "hive_number", "planters_mode", "font_scale",
+                    "auto_planters_collect_auto", "auto_planters_collect_full"}
+        defaults = {**DEFAULT_GENERAL_SETTINGS, **DEFAULT_PROFILE_SETTINGS}
+        return {key: value for key, value in defaults.items()
+                if isinstance(value, (bool, int, float)) and key not in left_out
+                and not any(part in key for part in ("hotbar", "slot", "stream", "time_format"))}
+
+    def _setting_name(key: str) -> str:
+        return key.replace("_", " ").capitalize()
+
+    async def setting_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
+        """Suggest settings that contain every word typed"""
+        words = current.lower().replace("_", " ").split()
+        return [app_commands.Choice(name=_setting_name(key), value=key) for key in _remote_settings()
+                if all(word in key.replace("_", " ").lower() for word in words)][:25]
+
+    @bot.tree.command(name="setting", description="Show or change one on/off or number setting")
+    @requires_discord_permission("configuration")
+    @app_commands.describe(setting="Type part of its name, such as rejoin", value="on, off or a number. Leave out to see the current value")
+    @app_commands.autocomplete(setting=setting_autocomplete)
+    async def change_setting(interaction: discord.Interaction, setting: str, value: Optional[str] = None):
+        """Show or change a setting that has no command of its own"""
+        defaults = _remote_settings()
+        wanted = setting.strip().lower().replace(" ", "_")
+        key = next((key for key in defaults if key.lower() == wanted), None)
+        if key is None:
+            await interaction.response.send_message(f"❌ No setting called \"{setting[:100]}\" can be changed here. Pick one from the suggestions.")
+            return
+        is_switch = isinstance(defaults[key], bool)
+
+        def shown(saved):
+            return ("on" if saved else "off") if is_switch else str(saved)
+
+        if value is None:
+            await interaction.response.send_message(f"**{_setting_name(key)}** is {shown(get_cached_settings().get(key, defaults[key]))}.")
+            return
+        if is_switch:
+            parsed, error = _parse_required_bool(value, _setting_name(key))
+        else:
+            parsed, error = _parse_required_float(value, _setting_name(key), min_value=1 if key in ("movespeed", "AFB_rebuff") else 0)
+            if error is None and parsed == int(parsed):
+                parsed = int(parsed)
+            elif error is None and key not in DECIMAL_SETTINGS:
+                error = f"Invalid value for {_setting_name(key)}. Enter a whole number."
+        if error:
+            await interaction.response.send_message(f"❌ {error}")
+            return
+        success, message = update_setting(key, parsed)
+        if success:
+            _refresh_app()
+            message = f"✅ **{_setting_name(key)}** is now {shown(parsed)}."
+        await interaction.response.send_message(message)
+
     # === QUEST MANAGEMENT COMMANDS ===
 
     @bot.tree.command(name="quests", description="View quest configuration")
@@ -4005,18 +4085,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         await _send_enabled_embed(
             interaction,
             "🎁 Collectibles Configuration",
-            [
-                ("🕒 **Wealth Clock**", "wealth_clock"),
-                ("🫐 **Blueberry Dispenser**", "blueberry_dispenser"),
-                ("🍓 **Strawberry Dispenser**", "strawberry_dispenser"),
-                ("🥥 **Coconut Dispenser**", "coconut_dispenser"),
-                ("👑 **Royal Jelly Dispenser**", "royal_jelly_dispenser"),
-                ("🎫 **Ant Pass Dispenser**", "ant_pass_dispenser"),
-                ("🎟️ **Buy Ant Pass**", "buy_ant_pass"),
-                ("🍬 **Treat Dispenser**", "treat_dispenser"),
-                ("🧪 **Glue Dispenser**", "glue_dispenser"),
-                ("🟧 **Honey Storm**", "honeystorm"),
-            ],
+            [(f"**{label}**", key) for key, label in COLLECTIBLE_SETTINGS + BEESMAS_SETTINGS],
             "collectible settings",
         )
 
@@ -4026,20 +4095,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @app_commands.autocomplete(collectible=collectible_autocomplete, enabled=boolean_autocomplete)
     async def set_collectible(interaction: discord.Interaction, collectible: str, enabled: str):
         """Enable or disable a specific collectible"""
-        collectible_mapping = {
-            "wealth_clock": "wealth_clock",
-            "blueberry": "blueberry_dispenser",
-            "strawberry": "strawberry_dispenser",
-            "coconut": "coconut_dispenser",
-            "royal_jelly": "royal_jelly_dispenser",
-            "ant_pass": "ant_pass_dispenser",
-            "buy_ant_pass": "buy_ant_pass",
-            "treat": "treat_dispenser",
-            "glue": "glue_dispenser",
-            "honeystorm": "honeystorm"
-        }
-
-        collectible_key = collectible_mapping.get(collectible.lower().replace(" ", "_"))
+        name = collectible.strip().lower().replace(" ", "_")
+        # the short names leave out what the settings add, such as blueberry for blueberry_dispenser
+        collectible_key = next((key for key, label in COLLECTIBLE_SETTINGS + BEESMAS_SETTINGS
+                                if name in (key, label.lower().replace(" ", "_"), key.replace("_dispenser", ""))), None)
         if not collectible_key:
             await interaction.response.send_message("❌ Invalid collectible name")
             return
@@ -4396,6 +4455,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         embed.add_field(name="**Quest Management**", value="`/quests` - View quest configuration\n`/quest <quest> <true/false>` - Enable or disable a quest", inline=False)
 
         embed.add_field(name="**Macro Mode**", value="`/macromode <normal/alt/quests/field/bug runs/boost/resources>` - Set macro mode. Alt mode only gathers slot 1 and ignores the task list and automatic gather interrupts.", inline=False)
+
+        embed.add_field(name="**Other Settings**", value="`/setting <name> [value]` - Show or change one on/off or number setting", inline=False)
 
         embed.add_field(name="**Collectibles**", value="`/collectibles` - View collectibles\n`/collectible <item> <true/false>` - Enable or disable collectible", inline=False)
 
