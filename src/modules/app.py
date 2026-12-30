@@ -650,13 +650,6 @@ def runApp(macroTarget):
         if stream.isCloudflaredInstalled():
             generation = resetStreamPin()
             logger.webhook("", "Starting Stream...", "light blue", route_category="stream")
-            if hasattr(stream, "configure"):
-                stream.configure(
-                    resolution=settings.get("stream_resolution", 0.75),
-                    target_fps=settings.get("stream_fps", 15),
-                    jpeg_quality=settings.get("stream_quality", 60),
-                    max_width=settings.get("stream_max_width", 1280),
-                )
             launch = stream.start(settings.get("stream_resolution", 0.75))
             Thread(target=waitForStreamURL, args=(launch,), daemon=True).start()
             return True
@@ -675,13 +668,7 @@ def runApp(macroTarget):
 
     def processStreamControlCommands(settings):
         stream.expireReport()
-        if stream.videoActive and hasattr(stream, "configure"):
-            stream.configure(
-                resolution=settings.get("stream_resolution", 0.75),
-                target_fps=settings.get("stream_fps", 15),
-                jpeg_quality=settings.get("stream_quality", 60),
-                max_width=settings.get("stream_max_width", 1280),
-            )
+        stream.configure(settings)
         while not streamControlQueue.empty():
             try:
                 command = streamControlQueue.get_nowait()

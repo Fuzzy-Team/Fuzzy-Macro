@@ -76,18 +76,8 @@ class cloudflaredStream:
         # Guards the tunnel lifecycle (streaming, cfToken, cfProc, publicURL) so a
         # stop() cannot interleave with a launch or with URL publication.
         self._cfLock = threading.Lock()
-        # Default to 15 FPS and a 1280px width cap so streaming stays light on CPU and bandwidth.
-        self.target_fps = 15
-        self._configured_quality = 60
-        self._configured_max_width = 1280
-        self._configured_resolution = None
-        self._frames_unchanged = False
-        self._capture_lifecycle_lock = threading.Lock()
-        self._win_stream_started = False
-        self._cooldowns_lock = threading.Lock()
-        self._cooldowns_cache = None
-        self._cooldowns_cached_at = 0.0
-        
+        self._capture_fps = None  # the rate screen_stream was started with
+
         self._frame_chunk = None
         self._frame_id = 0
         self._frame_kind = "changed"
@@ -209,52 +199,37 @@ class cloudflaredStream:
                     const img = document.querySelector('.video-container img');
                     const fpsCounter = document.getElementById('fps-counter');
                     let errorCount = 0;
-                    let paused = document.hidden;
+                    let paused = false;
                     
-                    function streamSrc() {
-                        return "/video_feed?k=%%KEY%%&t=" + Date.now();
-                    }
-
-                    function fetchFps() {
-                        if (!img || paused) return;
-                        fetch('/fps?k=%%KEY%%')
-                            .then(response => response.json())
-                            .then(data => {
-                                fpsCounter.textContent = data.fps.toFixed(1);
-                                const target = data.target_fps || 15;
-                                fpsCounter.style.color = data.fps > target * 0.65 ? '#4CAF50' : 
-                                                        (data.fps > target * 0.35 ? '#FFC107' : '#F44336');
-                            })
-                            .catch(err => console.log('Error fetching FPS data'));
-                    }
-
                     if (img) {
                         img.onerror = function() {
-                            if (paused) return;
                             errorCount++;
                             if (errorCount > 3) {
                                 console.log("Stream error detected, reconnecting...");
                                 setTimeout(() => {
-                                    if (!paused) {
-                                        img.src = streamSrc();
-                                    }
+                                    if (!paused) img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
                                     errorCount = 0;
                                 }, 1000);
                             }
                         };
                         
-                        if (!paused) {
-                            img.src = streamSrc();
-                        }
-
-                        // Poll FPS every 2s while the tab is visible
-                        setInterval(fetchFps, 2000);
+                        // Check stream health periodically
+                        setInterval(() => {
+                            if (paused) return;
+                            fetch('/fps?k=%%KEY%%')
+                                .then(response => response.json())
+                                .then(data => {
+                                    fpsCounter.textContent = data.fps.toFixed(1);
+                                    fpsCounter.style.color = data.fps > data.target_fps * 0.65 ? '#4CAF50' : 
+                                                            (data.fps > data.target_fps * 0.35 ? '#FFC107' : '#F44336');
+                                })
+                                .catch(err => console.log('Error fetching FPS data'));
+                        }, 2000);
                     }
                     
                     // Cooldowns: refetch ready times every 15s, count down locally every second
                     const cooldownList = document.getElementById('cooldowns');
                     let cooldowns = [];
-                    let cooldownNodes = [];
 
                     function formatCooldown(secs) {
                         if (secs <= 0) return 'Ready!';
@@ -264,29 +239,20 @@ class cloudflaredStream:
                         return s + 's';
                     }
 
-                    function rebuildCooldownNodes() {
-                        cooldownNodes = cooldowns.map(c => {
+                    function renderCooldowns() {
+                        const now = Date.now();
+                        cooldownList.replaceChildren(...cooldowns.map(c => {
+                            const secs = (c.readyAt - now) / 1000;
                             const row = document.createElement('div');
+                            row.className = 'cooldown' + (secs <= 0 ? ' ready' : '');
                             const name = document.createElement('span');
                             name.textContent = c.name;
                             const time = document.createElement('span');
                             time.className = 'cooldown-time';
+                            time.textContent = formatCooldown(secs);
                             row.append(name, time);
-                            return {row, time};
-                        });
-                        cooldownList.replaceChildren(...cooldownNodes.map(n => n.row));
-                    }
-
-                    function renderCooldowns() {
-                        const now = Date.now();
-                        for (let i = 0; i < cooldowns.length; i++) {
-                            const secs = (cooldowns[i].readyAt - now) / 1000;
-                            const node = cooldownNodes[i];
-                            const cls = 'cooldown' + (secs <= 0 ? ' ready' : '');
-                            if (node.row.className !== cls) node.row.className = cls;
-                            const text = formatCooldown(secs);
-                            if (node.time.textContent !== text) node.time.textContent = text;
-                        }
+                            return row;
+                        }));
                     }
 
                     function loadCooldowns() {
@@ -295,41 +261,30 @@ class cloudflaredStream:
                             .then(response => response.json())
                             .then(data => {
                                 const now = Date.now();
-                                const prevNames = cooldowns.map(c => c.name).join('|');
                                 cooldowns = data.map(c => ({name: c.name, readyAt: now + c.ready_in * 1000}));
-                                if (cooldowns.map(c => c.name).join('|') !== prevNames) {
-                                    rebuildCooldownNodes();
-                                }
                                 renderCooldowns();
                             })
                             .catch(err => console.log('Error fetching cooldowns'));
                     }
 
-                    // Pause capture and polling whenever this tab is hidden or the phone screen locks
-                    document.addEventListener('visibilitychange', function() {
+                    // A hidden tab or locked phone closes the video, which stops the capture
+                    function updateVisibility() {
                         paused = document.hidden;
-                        if (!img) return;
-                        if (paused) {
-                            img.removeAttribute('src');
-                        } else {
-                            errorCount = 0;
-                            img.src = streamSrc();
-                            fetchFps();
-                            loadCooldowns();
-                        }
-                    });
+                        if (img && paused) img.removeAttribute('src');
+                        else if (img) img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
+                        loadCooldowns();
+                    }
 
-                    loadCooldowns();
+                    updateVisibility();
+                    document.addEventListener('visibilitychange', updateVisibility);
                     setInterval(loadCooldowns, 15000);
-                    setInterval(() => { if (!paused) renderCooldowns(); }, 1000);
+                    setInterval(renderCooldowns, 1000);
 
                     const refreshButton = document.getElementById('refresh-stream');
                     if (refreshButton) {
                         refreshButton.addEventListener('click', function() {
                             if (img) {
-                                paused = false;
-                                errorCount = 0;
-                                img.src = streamSrc();
+                                img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
                             }
                         });
                     }
@@ -346,7 +301,7 @@ class cloudflaredStream:
         </body>
         </html>
         """
-        self.HTML_STREAMING = """<img alt="Live Stream" decoding="async">
+        self.HTML_STREAMING = """<img alt="Live Stream">
                     <div class="stats">FPS: <span id="fps-counter">0.0</span></div>"""
         self.HTML_STOPPED = """<p style="text-align:center; font-size:1.2rem;">🔘 Macro Stopped</p>"""
         self.HTML_REFRESH_BUTTON = """<button id="refresh-stream" class="refresh-btn">Refresh Stream</button>"""
@@ -382,85 +337,44 @@ class cloudflaredStream:
                 .replace("%%REFRESH_BUTTON%%", self.HTML_REFRESH_BUTTON if self.videoActive else "")
                 .replace("%%KEY%%", videoKey))
 
-    COOLDOWNS_CACHE_SECONDS = 5.0
     KEEPALIVE_SECONDS = 2.0
-    VD_CACHE_SECONDS = 0.5
+    target_fps = 15
+    max_width = 1280  # 0 for no cap
+    max_quality = 60
 
-    def configure(self, resolution=None, target_fps=None, jpeg_quality=None, max_width=None):
-        """Apply user stream settings safely, including while a stream is already running."""
-        if target_fps is not None:
-            try:
-                fps = max(1, min(60, int(float(target_fps))))
-            except (TypeError, ValueError):
-                fps = 15
-            self.target_fps = fps
-        if jpeg_quality is not None:
-            try:
-                quality = max(20, min(95, int(float(jpeg_quality))))
-            except (TypeError, ValueError):
-                quality = 60
-            if quality != self._configured_quality:
-                self._configured_quality = quality
-                self.jpeg_quality = quality
-        if max_width is not None:
-            try:
-                width = max(0, min(7680, int(float(max_width))))
-            except (TypeError, ValueError):
-                width = 1280
-            self._configured_max_width = width
-        if resolution is not None:
-            try:
-                res = max(0.25, min(1.0, float(resolution)))
-            except (TypeError, ValueError):
-                res = 0.75
-            if res != self._configured_resolution:
-                self._configured_resolution = res
-                self.max_resolution = res
-                self.resolution = res
+    def configure(self, settings):
+        """Apply the stream settings, also while it is running."""
+        self.target_fps = int(settings["stream_fps"])
+        self.max_width = int(settings["stream_max_width"])
+        # The adaptive quality and resolution start over only when their setting changes.
+        if self.max_quality != int(settings["stream_quality"]):
+            self.max_quality = self.jpeg_quality = int(settings["stream_quality"])
+        if self.max_resolution != float(settings["stream_resolution"]):
+            self.max_resolution = self.resolution = float(settings["stream_resolution"])
 
     def cooldowns(self):
         # same rows as the Discord /cooldowns command; empty when nothing is enabled or the files are unreadable
-        now_mono = time.monotonic()
-        with self._cooldowns_lock:
-            cached = (self._cooldowns_cache
-                      if self._cooldowns_cache is not None and now_mono - self._cooldowns_cached_at < self.COOLDOWNS_CACHE_SECONDS
-                      else None)
-        if cached is None:
-            try:
-                cached = [(name.replace("_", " ").title(), ready_at)
-                          for name, ready_at in get_cooldown_rows()]
-            except Exception as e:
-                terminal.warn(f"Cooldowns unavailable: {e}")
-                cached = []
-            with self._cooldowns_lock:
-                self._cooldowns_cache = cached
-                self._cooldowns_cached_at = time.monotonic()
-        now = time.time()
-        return [{"name": name, "ready_in": max(0, ready_at - now)} for name, ready_at in cached]
+        try:
+            now = time.time()
+            return [{"name": name.replace("_", " ").title(), "ready_in": max(0, ready_at - now)}
+                    for name, ready_at in get_cooldown_rows()]
+        except Exception as e:
+            terminal.warn(f"Cooldowns unavailable: {e}")
+            return []
 
-    def update_fps(self, fps_history, quality_history=None, adapt=True):
+    def update_fps(self, fps_history, sent_history):
+        def rate(times):
+            return (len(times) - 1) / max(times[-1] - times[0], 0.001)
 
-        now = time.time()
-        fps_history.append(now)
-
+        fps_history.append(time.time())
         if len(fps_history) >= 2:
-            time_diff = fps_history[-1] - fps_history[0]
-            if time_diff > 0:  # Avoid division by zero
-                self.current_fps = (len(fps_history) - 1) / time_diff
-
-        if not adapt:
-            return
-
-        # Measure delivery rate separately from content FPS so slow-but-steady games stay sharp.
-        pacing = fps_history if quality_history is None else quality_history
-        if len(pacing) >= 30 and not getattr(self, "_frames_unchanged", False):
-            pacing_diff = pacing[-1] - pacing[0]
-            delivered_fps = (len(pacing) - 1) / pacing_diff if pacing_diff > 0 else self.current_fps
-            self._adjust_quality(delivered_fps)
+            self.current_fps = rate(fps_history)
+        if len(sent_history) >= 30:
+            self._adjust_quality(rate(sent_history))
     
     _qualityLock = threading.Lock()
 
-    def _adjust_quality(self, measured_fps=None):
+    def _adjust_quality(self, fps):
         with self._qualityLock:  # every viewer has its own thread
             # Runs for every frame, so give each change time to show in the frame rate before the next one.
             now = time.monotonic()
@@ -468,27 +382,18 @@ class cloudflaredStream:
                 return
             self.last_quality_change = now
 
-            fps = self.current_fps if measured_fps is None else measured_fps
-            target_fps = max(1, getattr(self, "target_fps", 60))
-            low_fps = target_fps * 0.5
-            high_fps = target_fps * (55.0 / 60.0)
-            base_quality = getattr(self, "_configured_quality", 60)
-            min_quality = min(40, base_quality)
-            max_quality = base_quality if hasattr(self, "_configured_quality") else 80
-            min_resolution = min(0.5, self.max_resolution)
+            if fps < self.target_fps * 0.5:
+                if self.jpeg_quality > 40:
+                    self.jpeg_quality -= 5
 
-            if fps < low_fps:
-                if self.jpeg_quality > min_quality:
-                    self.jpeg_quality = max(min_quality, self.jpeg_quality - 5)
+                elif self.resolution > 0.5:
+                    self.resolution = max(0.5, self.resolution - 0.1)
 
-                elif self.resolution > min_resolution:
-                    self.resolution = max(min_resolution, self.resolution - 0.1)
-
-            elif fps > high_fps:
+            elif fps > self.target_fps * 0.9:
                 if self.resolution < self.max_resolution:
                     self.resolution = min(self.max_resolution, self.resolution + 0.1)
-                elif self.jpeg_quality < max_quality:
-                    self.jpeg_quality = min(max_quality, self.jpeg_quality + 5)
+                elif self.jpeg_quality < self.max_quality:
+                    self.jpeg_quality += 5
 
     def _generate_frames_with_restart(self, videoKey):
         max_restarts = 5
@@ -520,7 +425,7 @@ class cloudflaredStream:
             if not self.videoActive or videoKey != self.videoKey:
                 return
             if self.capture_thread is None or not self.capture_thread.is_alive():
-                self.capture_thread = threading.Thread(target=self._capture_screen, args=(videoKey,), daemon=True)
+                self.capture_thread = threading.Thread(target=self._run_capture, args=(videoKey,), daemon=True)
                 self.capture_thread.start()
                 terminal.debug("Capture thread started")
     
@@ -537,6 +442,18 @@ class cloudflaredStream:
                 return False, None
         return ret, buffer
 
+    def _run_capture(self, videoKey):
+        from modules.screen import screen_stream
+        try:
+            self._capture_screen(videoKey)
+        finally:
+            with self.viewers_lock:
+                if self.capture_thread in (None, threading.current_thread()):  # no newer thread is capturing
+                    self.capture_thread = None
+                    if sys.platform == "darwin":  # Windows keeps its capture, which is slow to open
+                        screen_stream.stop()
+                        self._capture_fps = None
+
     def _capture_screen(self, videoKey):
         # imported once so the loop can tell a window that is not ready yet
         # (DisplayError) from a real capture failure
@@ -544,222 +461,89 @@ class cloudflaredStream:
         from modules.screen.mss_session import new_mss
         last_error = None
         last_screen = None
-        last_buffer = None
-        last_encode_settings = None
-        last_publish_time = 0.0
-        needs_flush = False
-        had_skip = False
-        cached_vd_active = False
-        cached_vd_monitor = None
-        cached_vd_at = 0.0
-        started_screen_stream = False
-        started_fps = 0
-
-        def _ensure_screen_stream(fps):
-            nonlocal started_screen_stream, started_fps
-            if sys.platform == "win32":
-                # Desktop Duplication probes once per process; grab() handles cheap no-op and background retry.
-                if not self._win_stream_started:
-                    self._win_stream_started = True
-                    screen_stream.start()
-                started_screen_stream = True
-                started_fps = max(1, int(fps))
-                return
-            if sys.platform != "darwin":
-                started_screen_stream = False
-                return
-            fps = max(1, int(fps))
-            if started_screen_stream and fps == started_fps:
-                return
-            started_fps = fps
-            started_screen_stream = bool(screen_stream.start(max_fps=started_fps))
-
-        def _publish_cached(kind):
-            nonlocal last_publish_time
-            with self.frame_condition:
-                if videoKey != self.videoKey or self._frame_chunk is None:
-                    return
-                self._frame_id += 1
-                self._frame_kind = kind
-                self.frame_condition.notify_all()
-                last_publish_time = time.monotonic()
-            self._frames_unchanged = True
-
-        def _sleep_remaining(iteration_start, frame_interval):
-            sleep_for = frame_interval - (time.monotonic() - iteration_start)
-            if sleep_for > 0:
-                time.sleep(sleep_for)
-
-        try:
-            with new_mss(with_cursor=True) as sct:
-                base_monitor = sct.monitors[1]
-                monitor = base_monitor
-                encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), int(self.jpeg_quality)]
-
-                with self._capture_lifecycle_lock:
-                    _ensure_screen_stream(self.target_fps)
-
-                while self.streaming and self.videoEnabled:
-                    iteration_start = time.monotonic()
-                    target_fps = max(1, int(self.target_fps))
-                    frame_interval = 1.0 / target_fps
-
-                    with self.viewers_lock:
-                        if videoKey != self.videoKey:
-                            return
-                        if self.viewers == 0:
-                            # nobody is watching; the next viewer starts a new thread
-                            self.capture_thread = None
-                            with self.frame_condition:
-                                self._frame_chunk = None
-                            break
-
-                    if sys.platform == "darwin" and started_screen_stream and not cached_vd_active and target_fps != started_fps:
-                        with self._capture_lifecycle_lock:
-                            _ensure_screen_stream(target_fps)
-
-                    try:
-                        now = iteration_start
-                        if now - cached_vd_at >= self.VD_CACHE_SECONDS:
-                            cached_vd_active = virtual_display.active()
-                            if cached_vd_active:
-                                x, y = virtual_display.origin()
-                                width, height = virtual_display.size()
-                                cached_vd_monitor = {"left": x, "top": y, "width": width, "height": height}
-                            else:
-                                cached_vd_monitor = None
-                            cached_vd_at = now
-                        monitor = cached_vd_monitor if cached_vd_active and cached_vd_monitor is not None else base_monitor
-
-                        # Fast idle skip on ScreenCaptureKit: avoid locking/copying unchanged buffers.
-                        # Skip screen_stream when the virtual display is active (same as screenshot.py).
-                        encode_settings = (int(self.jpeg_quality), float(self.resolution), int(self._configured_max_width))
-                        token = None
-                        screen = None
-                        if started_screen_stream and not cached_vd_active:
-                            if sys.platform == "darwin":
-                                token = screen_stream.latest_token(
-                                    monitor["left"], monitor["top"], monitor["width"], monitor["height"])
-                                if token is not None and token is last_buffer and encode_settings == last_encode_settings:
-                                    if needs_flush and self._frame_chunk is not None:
-                                        _publish_cached("flush")
-                                        needs_flush = False
-                                        _sleep_remaining(iteration_start, frame_interval)
-                                        continue
-                                    if now - last_publish_time < self.KEEPALIVE_SECONDS:
-                                        had_skip = True
-                                        self._frames_unchanged = True
-                                        _sleep_remaining(iteration_start, frame_interval)
-                                        continue
-                                    if self._frame_chunk is not None:
-                                        _publish_cached("keepalive")
-                                        had_skip = True
-                                        _sleep_remaining(iteration_start, frame_interval)
-                                        continue
-                            screen = screen_stream.grab(
-                                monitor["left"], monitor["top"], monitor["width"], monitor["height"])
-                        if screen is None and not cached_vd_active:
-                            screen = screen_stream.grab_without_notifications(
-                                monitor["left"], monitor["top"], monitor["width"], monitor["height"])
+        last_publish = 0.0
+        idle = False
+        with new_mss(with_cursor=True) as sct:
+            while self.streaming and self.videoEnabled:
+                iteration_start = time.monotonic()
+                with self.viewers_lock:
+                    if videoKey != self.videoKey:
+                        return
+                    if self.viewers == 0:
+                        # nobody is watching; the next viewer starts a new thread
+                        self.capture_thread = None
+                        with self.frame_condition:
+                            self._frame_chunk = None
+                        break
+                try:
+                    if self.target_fps != self._capture_fps:
+                        self._capture_fps = self.target_fps
+                        screen_stream.stop()
+                        screen_stream.start(self._capture_fps)
+                    monitor = sct.monitors[1]
+                    screen = None
+                    if virtual_display.active():
+                        x, y = virtual_display.origin()
+                        width, height = virtual_display.size()
+                        monitor = {"left": x, "top": y, "width": width, "height": height}
+                    else:
+                        area = monitor["left"], monitor["top"], monitor["width"], monitor["height"]
+                        screen = screen_stream.grab(*area)
                         if screen is None:
-                            screen = np.asarray(sct.grab(monitor), dtype=np.uint8)
+                            screen = screen_stream.grab_without_notifications(*area)
+                    if screen is None:
+                        screen = np.asarray(sct.grab(monitor), dtype=np.uint8)
 
-                        h, w = screen.shape[:2]
-                        scale = self.max_resolution
-                        max_width = self._configured_max_width
-                        if max_width:
-                            scale = min(scale, max_width / float(w))
-                        # After the cap, so slow viewers get a smaller picture on wide screens too.
-                        scale *= self.resolution / self.max_resolution
-                        if scale < 1.0:
-                            new_w = max(1, int(round(w * scale)))
-                            new_h = max(1, int(round(h * scale)))
-                            screen = cv2.resize(screen, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+                    h, w = screen.shape[:2]
+                    scale = min(self.max_resolution, self.max_width / w if self.max_width else 1.0)
+                    # After the cap, so slow viewers get a smaller picture on wide screens too.
+                    scale *= self.resolution / self.max_resolution
+                    if scale < 1.0:
+                        screen = cv2.resize(screen, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_LINEAR)
 
-                        # Skip re-encoding identical frames (covers Windows, mss, and older macOS).
-                        if (token is None and last_screen is not None
-                                and encode_settings == last_encode_settings
-                                and np.array_equal(screen, last_screen)):
-                            if needs_flush and self._frame_chunk is not None:
-                                # Re-send once right after a change so Chromium paints the latest frame immediately.
-                                _publish_cached("flush")
-                                needs_flush = False
-                                _sleep_remaining(iteration_start, frame_interval)
-                                continue
-                            if now - last_publish_time < self.KEEPALIVE_SECONDS:
-                                had_skip = True
-                                self._frames_unchanged = True
-                                _sleep_remaining(iteration_start, frame_interval)
-                                continue
-                            if self._frame_chunk is not None:
-                                _publish_cached("keepalive")
-                                had_skip = True
-                                _sleep_remaining(iteration_start, frame_interval)
-                                continue
+                    if not np.array_equal(screen, last_screen):
+                        kind = "resumed" if idle else "changed"
+                        idle = False
+                    elif self._frame_kind in ("changed", "resumed"):
+                        kind = "repeat"  # Chromium paints a frame only once the next one arrives
+                    else:
+                        idle = True
+                        kind = "keepalive" if iteration_start - last_publish >= self.KEEPALIVE_SECONDS else None
 
-                        frame_kind = "changed_after_idle" if had_skip else "changed"
-                        self._frames_unchanged = False
-                        encode_param[1] = encode_settings[0]
-                        ret, buffer = self._encode_jpeg(screen, encode_param)
+                    if kind:
+                        chunk = self._frame_chunk
+                        if kind != "repeat":
+                            # Encode BGRA directly once per frame and share the immutable multipart chunk.
+                            ret, buffer = self._encode_jpeg(screen, [int(cv2.IMWRITE_JPEG_QUALITY), int(self.jpeg_quality)])
+                            # On a failed encode, clear the slot so no viewer gets the previous frame as live.
+                            chunk = (b'--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n%b\r\n'
+                                     % (len(buffer), buffer.tobytes())) if ret else None
                         with self.frame_condition:
                             # A slow grab or encode can outlive a stop and even a restart.
                             if videoKey != self.videoKey:
                                 return
-                            if ret:
-                                jpeg = buffer.tobytes()
-                                self._frame_chunk = b"".join((
-                                    b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ",
-                                    str(len(jpeg)).encode("ascii"),
-                                    b"\r\n\r\n",
-                                    jpeg,
-                                    b"\r\n",
-                                ))
-                                self._frame_id += 1
-                                self._frame_kind = frame_kind
-                                self.frame_condition.notify_all()
-                                last_publish_time = time.monotonic()
-                                last_buffer = token
-                                last_screen = None if token is not None else screen
-                                last_encode_settings = encode_settings
-                                needs_flush = True
-                                had_skip = False
-                            else:
-                                # On a failed encode, clear the slot so no viewer gets the previous frame as live.
-                                self._frame_chunk = None
-                                self.frame_condition.notify_all()
-                                last_buffer = None
-                                last_screen = None
-                                last_encode_settings = None
-                                needs_flush = False
-                        last_error = None
+                            self._frame_chunk = chunk
+                            self._frame_kind = kind
+                            self._frame_id += 1
+                            self.frame_condition.notify_all()
+                        last_screen = screen if chunk else None
+                        last_publish = iteration_start
+                    last_error = None
 
-                    except virtual_display.DisplayError as e:
-                        cached_vd_at = 0.0
-                        msg = str(e)
-                        # "no verified game area" is normal while rejoining; a real helper
-                        # error is printed once, not once per frame.
-                        if msg != "Roblox has no verified game area on Fuzzy Display." and msg != last_error:
-                            terminal.warn(f"Capture error: {msg}")
-                            last_error = msg
-                        time.sleep(0.5)
-                        continue
-                    except Exception as e:
-                        terminal.warn(f"Capture error: {e}")
+                except virtual_display.DisplayError as e:
+                    msg = str(e)
+                    # "no verified game area" is normal while rejoining; a real helper
+                    # error is printed once, not once per frame.
+                    if msg != "Roblox has no verified game area on Fuzzy Display." and msg != last_error:
+                        terminal.warn(f"Capture error: {msg}")
+                        last_error = msg
+                    time.sleep(0.5)
+                    continue
+                except Exception as e:
+                    terminal.warn(f"Capture error: {e}")
 
-                    # no point capturing faster than frames are sent
-                    _sleep_remaining(iteration_start, frame_interval)
-        finally:
-            last_screen = None
-            last_buffer = None
-            if started_screen_stream and sys.platform == "darwin":
-                with self._capture_lifecycle_lock:
-                    with self.viewers_lock:
-                        still_idle = ((self.viewers == 0 or not self.videoActive)
-                                      and self.capture_thread in (None, threading.current_thread()))
-                        if still_idle and self.capture_thread is threading.current_thread():
-                            self.capture_thread = None
-                    if still_idle:
-                        screen_stream.stop()
+                # no point capturing faster than frames are sent
+                time.sleep(max(0.0, 1 / self.target_fps - (time.monotonic() - iteration_start)))
 
     def generateFrames(self, videoKey):
         self.start_capture_thread(videoKey)
@@ -767,8 +551,8 @@ class cloudflaredStream:
         # Frame tracking is per viewer: concurrent /video_feed clients share the capture
         # thread, so keeping these local stops one viewer from resetting another's stats.
         last_frame_id = -1
-        fps_history = deque(maxlen=30)
-        quality_history = deque(maxlen=60)
+        fps_history = deque(maxlen=30)  # frames that changed: the FPS shown on the page
+        sent_history = deque(maxlen=60)  # repeats too, so a slow game isn't taken for a slow viewer
 
         while self.videoActive:
             with self.frame_condition:
@@ -776,7 +560,7 @@ class cloudflaredStream:
                     return
                 frame_chunk = self._frame_chunk
                 frame_id = self._frame_id
-                frame_kind = self._frame_kind
+                kind = self._frame_kind
                 if frame_chunk is None or frame_id == last_frame_id:
                     # Block (rather than poll) until the capture thread publishes a frame.
                     # Waiting on the shared condition wakes every viewer, so no viewer can
@@ -785,19 +569,15 @@ class cloudflaredStream:
                     continue
                 last_frame_id = frame_id
 
-            # Track content FPS (changed frames) separately from delivery rate (changed + flush)
-            # so slow games show their real FPS without triggering quality degradation.
-            if frame_kind == "changed_after_idle":
-                quality_history.clear()
-                quality_history.append(time.time())
-                self.update_fps(fps_history, quality_history, adapt=False)
-            elif frame_kind == "flush":
-                quality_history.append(time.time())
-            elif frame_kind == "keepalive":
-                fps_history.clear()  # a still stretch must not count as slow frames once motion resumes
-            elif frame_kind == "changed":
-                quality_history.append(time.time())
-                self.update_fps(fps_history, quality_history, adapt=True)
+            # Time spent on a still screen counts as neither slow frames nor a slow viewer.
+            if kind == "keepalive":
+                fps_history.clear()
+            else:
+                if kind == "resumed":
+                    sent_history.clear()
+                sent_history.append(time.time())
+                if kind != "repeat":
+                    self.update_fps(fps_history, sent_history)
 
             yield frame_chunk
 
@@ -1279,9 +1059,8 @@ class cloudflaredStream:
         video=False brings them up for the interactive report alone.
         """
         self.resolution = self.max_resolution = resolution
-        self._configured_resolution = resolution
-        # Restore the configured quality alongside the resolution.
-        self.jpeg_quality = self._configured_quality
+        # Restore the chosen quality alongside the resolution.
+        self.jpeg_quality = self.max_quality
         with self._cfLock:
             if video and self.streaming and not self.videoEnabled and self._launch is not None:
                 # A report tunnel is already up: share the screen on the same URL.

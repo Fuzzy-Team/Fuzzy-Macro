@@ -22,7 +22,6 @@ from modules.screen import capture_timing
 
 _lock = threading.Lock()
 _enabled = False
-_atexit_registered = False
 _max_fps = 60
 _displays = None  # [(bounds, SCDisplay)] from one ScreenCaptureKit content query
 _hiddenApps = []  # SCRunningApplications the streams leave out
@@ -66,14 +65,14 @@ def problem():
 
 def start(max_fps=60):
     """Let grab() serve fast captures. Returns False where only mss is available."""
-    global _enabled, _displays, _problem, _atexit_registered, _max_fps
+    global _enabled, _displays, _problem, _max_fps
     if sys.platform == "win32":
         from modules.screen import desktop_duplication
         return desktop_duplication.start()
     if sys.platform != "darwin":
         return False
     with _lock:
-        _max_fps = max(1, int(max_fps))
+        _max_fps = max_fps
         if _displays is None:
             try:
                 _displays = _queryDisplays()
@@ -81,9 +80,8 @@ def start(max_fps=60):
                 terminal.warn(f"ScreenCaptureKit is unavailable, using mss: {error}", "screen")
                 _problem = str(error)
                 _displays = []
-        if _displays and not _atexit_registered:
+        if _displays and not _enabled:
             atexit.register(stop)
-            _atexit_registered = True
         _enabled = bool(_displays)
         return _enabled
 
@@ -119,14 +117,6 @@ def grab(x, y, w, h):
 
 
 grab = capture_timing.timed("screen stream", grab)
-
-
-def latest_token(x, y, w, h):
-    """Opaque token for the newest ScreenCaptureKit frame covering (x, y, w, h), or None."""
-    if not _enabled or sys.platform != "darwin":
-        return None
-    stream = _streamFor(int(x), int(y), int(w), int(h))
-    return stream.latest if stream is not None else None
 
 
 def grab_without_notifications(x, y, w, h):
@@ -220,40 +210,18 @@ def _streamFor(x, y, w, h):
                 if not _enabled:
                     return None  # stop() ran since grab() checked, and would never stop this stream
                 try:
-                    stream = _Stream(display, (left, top, width, height), max_fps=_max_fps)
+                    stream = _Stream(display, (left, top, width, height))
                 except Exception as error:
                     terminal.warn(f"Could not stream display {key}, using mss: {error}", "screen")
                     _problem = str(error)
                     stream = None
                 _streams[key] = stream
     if stream is not None and stream.failed:
-        with _lock:
-            if _streams.get(key) is stream:  # another thread may have replaced it already
-                _streams[key] = None
+        _streams[key] = None
         # Mid-run, so unlike stop() at exit a completion handler is safe here.
         stream.stream.stopCaptureWithCompletionHandler_(
             lambda error: terminal.warn(f"Could not stop the failed stream: {error}", "screen") if error else None)
         return None
-    old_stream = None
-    if stream is not None and getattr(stream, "max_fps", _max_fps) != _max_fps:
-        with _lock:
-            if not _enabled:
-                return None
-            current = _streams.get(key, False)
-            if current is stream and not stream.failed and getattr(stream, "max_fps", _max_fps) != _max_fps:
-                old_stream = stream
-                try:
-                    stream = _Stream(display, (left, top, width, height), max_fps=_max_fps)
-                except Exception as error:
-                    terminal.warn(f"Could not restart stream for display {key}, using mss: {error}", "screen")
-                    _problem = str(error)
-                    stream = None
-                _streams[key] = stream
-            else:
-                stream = current if current is not False else None
-    if old_stream is not None:
-        old_stream.stream.stopCaptureWithCompletionHandler_(
-            lambda error: terminal.warn(f"Could not stop the replaced stream: {error}", "screen") if error else None)
     return stream
 
 
@@ -343,7 +311,7 @@ _CROP_QUARTZ = ("CVPixelBufferGetWidth", "CVPixelBufferGetHeight", "CVPixelBuffe
 
 
 class _Stream:
-    def __init__(self, display, bounds, max_fps=60):
+    def __init__(self, display, bounds):
         import CoreMedia
         import Quartz
         import ScreenCaptureKit
@@ -353,7 +321,6 @@ class _Stream:
             getattr(Quartz, name)
         left, top, width, height = bounds
         self.left, self.top = left, top
-        self.max_fps = max(1, int(max_fps))
         self.scale = _pixelScale(left, top)
         self.width, self.height = width * self.scale, height * self.scale
         self.latest = None
@@ -364,7 +331,7 @@ class _Stream:
         config.setWidth_(self.width)
         config.setHeight_(self.height)
         config.setPixelFormat_(Quartz.kCVPixelFormatType_32BGRA)
-        config.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, self.max_fps))
+        config.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, _max_fps))
         config.setQueueDepth_(4)
         config.setShowsCursor_(False)
         contentFilter = ScreenCaptureKit.SCContentFilter.alloc().initWithDisplay_excludingApplications_exceptingWindows_(
