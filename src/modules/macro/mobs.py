@@ -12,7 +12,7 @@ from modules.gather_session import field_pattern_variables, GatherPatternRunner
 from modules.logging import terminal
 import modules.macro.pattern_environment as patternEnvironment
 from modules.macro.game_data import (
-    MOB_LOOT_ALL_TOKENS,
+    LOOT_ALL_TOKENS,
     MOB_LOOT_IGNORED_TOKENS,
     MOB_LOOT_TOKEN_PRIORITY,
     mobRespawnTimes,
@@ -455,7 +455,7 @@ class MobMixin:
         default = MOB_LOOT_TOKEN_PRIORITY.get(mob)
         if default and not preferred and not ignored:
             preferred = ",".join(default)
-            ignored = ",".join(name for name in MOB_LOOT_ALL_TOKENS if name not in default)
+            ignored = ",".join(name for name in LOOT_ALL_TOKENS if name not in default)
         return preferred, ",".join(filter(None, (self.LOOT_IGNORED_TOKENS, ignored)))
 
     def lootBySight(self, field, mob=None):
