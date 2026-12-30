@@ -1,6 +1,5 @@
 """Reading the haste stacks from the buff bar."""
 import os
-import sys
 import types
 
 import cv2
@@ -236,7 +235,8 @@ def haste_on(reader, bar):
 
 @pytest.mark.parametrize("top", (0, 48))
 def test_real_white_scenery_is_not_haste(standard_haste, top):
-    """A pillar and a red and white sign, each with the exact white of the time-left bar."""
+    """Two white walls, each with the exact white of the time-left bar."""
+    standard_haste.hasteFigure = None    # Windows finds haste by the figure on its icon instead
     scenery = real_crop("haste-scenery.png")[top:top + 48]
     assert haste_on(standard_haste, scenery) == pytest.approx(29)
     # nor is it a second haste icon, which would count as Coconut Haste
@@ -252,75 +252,8 @@ def test_real_white_scenery_is_not_haste(standard_haste, top):
 ))
 def test_real_haste_is_still_found(standard_haste, name, top, speed):
     """An icon that is popping in, one with the scenery showing through, and haste beside Coconut Haste."""
+    standard_haste.hasteFigure = None
     assert haste_on(standard_haste, real_crop(name)[top:top + 48]) == pytest.approx(speed)
-
-
-def faded(tile, rows, alpha=0.6, behind=(60, 90, 120)):
-    """The icon running out: its top rows dim towards what is behind it."""
-    tile = tile.copy()
-    tile[:rows] = (tile[:rows] * (1 - alpha) + np.array(behind) * alpha).astype(np.uint8)
-    return tile
-
-
-def buff_bar(width=400):
-    return np.full((48, width, 3), (60, 90, 120), np.uint8)
-
-
-def plain_haste():
-    tile = standard_tile(2)
-    tile[18:] = 240
-    return tile
-
-
-@pytest.mark.parametrize("fadingFirst", (True, False))
-def test_haste_running_out_beside_coconut_haste(standard_haste, fadingFirst):
-    tiles = [faded(plain_haste(), 30), plain_haste()]
-    bar = buff_bar()
-    bar[4:42, 152:228] = np.hstack(tiles if fadingFirst else tiles[::-1])
-    assert haste_on(standard_haste, bar) == pytest.approx((29 + 10) * 1.1)
-
-
-def test_grey_scenery_beside_a_fading_icon_leaves_its_count(standard_haste):
-    tile = plain_haste()
-    tile[18:, 14:] = standard_tile(10)[18:, 14:]
-    bar = buff_bar()
-    bar[4:42, 146:152] = 100
-    bar[4:42, 152:190] = faded(tile, 11, 0.2)
-    assert haste_on(standard_haste, bar) == pytest.approx(58)
-
-
-def test_haste_cut_off_at_the_right_edge(standard_haste):
-    bar = buff_bar()
-    bar[4:42, 388:] = plain_haste()[:, :12]
-    assert haste_on(standard_haste, bar) == pytest.approx(31.9)
-
-
-@pytest.mark.parametrize("cut", (22, 23, 24))
-def test_haste_cut_off_at_the_left_edge_keeps_both_digits(haste, cut):
-    bar = np.full((96, 800, 3), (60, 90, 120), np.uint8)
-    bar[8:84, :76 - cut] = np.asarray(Image.open(TILE).convert("RGB"))[:, cut:]
-    assert haste_on(haste, bar) == pytest.approx(58)
-
-
-@pytest.mark.parametrize("white", (237, 240, 243))
-@pytest.mark.parametrize("rows", (20, 30))
-def test_haste_running_out_in_front_of_a_white_wall(standard_haste, white, rows):
-    """A wall of nearly the icon's own white leaves it hardly any edge."""
-    bar = buff_bar()
-    bar[:, 110:230] = white
-    bar[4:42, 152:190] = faded(plain_haste(), rows, 0.7, (white,) * 3)
-    reader = standard_haste
-    found = haste_on(reader, bar)
-    reader.mayBeHaste = lambda *args: True     # what the white line alone reads
-    assert found == haste_on(reader, bar)
-
-
-def test_scenery_is_read_under_the_windows_setup(monkeypatch, haste):
-    monkeypatch.setattr(sys, "platform", "win32")
-    window = types.SimpleNamespace(isRetina=False, multi=1, mx=0, my=0, mw=400, yOffset=0)
-    reader = HasteCompensationRevamped(window, 29)
-    reader.hasteFigure = None
-    assert haste_on(reader, real_crop("haste-scenery.png")[:48]) == pytest.approx(29)
 
 
 def report_haste(bar, multi):

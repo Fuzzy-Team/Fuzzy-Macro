@@ -45,8 +45,6 @@ class HasteCompensationRevamped():
         # On Windows a plain white line also matches hive art, pads and name tags far from the buffs,
         # so haste is recognised by the running figure on its icon instead.
         self.hasteFigure = None
-        # elsewhere the white line is searched for, and the figure only rules out plain scenery
-        self.runnerFigure = self._loadHasteFigure()
         self.windowsDigitTemplates = []
         self._lastSteadyHaste = 0
         self._lastSteadyIcons = 0
@@ -56,7 +54,7 @@ class HasteCompensationRevamped():
         self._coconutHasteUntil = 0.0
         self._coconutHasteSeenAt = float("-inf")
         if sys.platform == "win32" and not self.robloxWindow.isRetina:
-            self.hasteFigure = self.runnerFigure
+            self.hasteFigure = self._loadHasteFigure()
             self.windowsDigitTemplates = self._loadWindowsDigitTemplates()
 
     def _loadWindowsDigitTemplates(self):
@@ -141,50 +139,6 @@ class HasteCompensationRevamped():
         if len(icons) > 1:
             icons = [x for x in icons if min(x % 38, -x % 38) <= 2]
         return sorted(icons)
-
-    def mayBeHaste(self, screen, lineX, lineY):
-        """False only where the white line clearly isn't the haste icon's. Plain scenery has the line too,
-        but its white runs on below where an icon ends, and there is no running figure near it."""
-        scale = int(self.robloxWindow.multi)
-        line = lineX // scale
-        # an icon cut off by the edge of the screen shows too little of the figure to tell
-        if line < 38 or (line + 38) * scale > screen.width:
-            return True
-        # an icon's white ends in an edge, at its bottom or at the figure. A wall behind the buffs only shades off,
-        # and on a perfectly flat white an icon can't be told apart
-        below = np.asarray(screen.crop((lineX, lineY, lineX + 10, 45 * scale)), dtype=np.int16)[:, :, :3]
-        if not 0 < np.abs(np.diff(below, axis=0)).max(initial=0) <= 2:
-            return True
-        # the line is nearly always at the icon's left edge, which is quick to check, but it can be anywhere along
-        # the icon, or just before it on a white background
-        return (self._hasRunner(screen, np.arange(line - 4, line + 5))
-                or self._hasRunner(screen, np.arange(line - 36, line + 40)))
-
-    def _hasRunner(self, screen, lefts):
-        """Whether the running figure fits an icon at any of the left edges, in points."""
-        scale = int(self.robloxWindow.multi)
-        bodyY, bodyX, shade, (surroundY, surroundX) = self.runnerFigure
-        area = screen.crop((int(lefts[0]) * scale, 0, (int(lefts[-1]) + 38) * scale, 45 * scale))
-        strip = np.asarray(area, dtype=np.int16)[::scale, ::scale, :3]
-
-        tops = np.arange(2, 7)[:, None, None]
-        columns = (lefts - lefts[0])[None, :, None]
-        pixels = strip[tops + bodyY, columns + bodyX]
-        grey = pixels.mean(axis=3)
-        difference = grey - shade
-        # the icon dims from the top as haste runs out, so each row of the figure has its own brightness
-        rows, firsts = np.unique(bodyY, return_index=True)
-        dim = np.empty_like(difference)
-        level = np.empty(difference.shape[:2] + (len(rows),))
-        for i, (start, end) in enumerate(zip(firsts, [*firsts[1:], len(bodyY)])):
-            dim[:, :, start:end] = np.median(difference[:, :, start:end], axis=2, keepdims=True)
-            level[:, :, i] = np.median(grey[:, :, start:end], axis=2)
-        body = ((np.ptp(pixels, axis=3) <= 14) & (np.abs(difference - np.clip(dim, -60, 20)) <= 12)).mean(axis=2)
-        nearestRow = np.abs(surroundY[:, None] - rows[None, :]).argmin(axis=1)
-        around = strip[tops + surroundY, columns + surroundX]
-        outline = (np.abs(around - level[:, :, nearestRow, None]).max(axis=3) > 18).mean(axis=2)
-        # real icons score 0.29 or more, even popping in, and scenery 0.14 at most
-        return bool(np.any((body >= 0.2) & (outline >= 0.5)))
 
     def _loadNatroBuffBitmap(self, encoded):
         bitmap = bitmap_matcher.create_bitmap_from_base64(encoded)
@@ -372,6 +326,13 @@ class HasteCompensationRevamped():
         above = np.median(tile[21 * scale:25 * scale, 3 * scale:13 * scale])
         return bool(head <= 60 and above - head >= 25)
 
+    def isShadedWhite(self, screen, x, y):
+        """Whether the white at (x, y) only shades off below, as a white wall or sign does.
+        An icon's white is one shade down to its bottom edge or its figure."""
+        column = screen.crop((x, y, x + 10, 42 * int(self.robloxWindow.multi)))
+        steps = np.abs(np.diff(np.asarray(column, dtype=np.int16)[:, :, :3], axis=0))
+        return 0 < steps.max(initial=0) <= 2
+
     #similar to natro's implementation for haste detection
     def getHaste(self):
         screen = self.screenshotBuff()
@@ -390,7 +351,8 @@ class HasteCompensationRevamped():
             x = res[0]
             #can't find melody, so its haste
             if not (bitmap_matcher.find_bitmap_cython(screen, self.melodyBitmap, x=x+2, w=16*self.robloxWindow.multi, variance=2)
-                    or self.isFadedMelody(screen, x)) and self.mayBeHaste(screen, x, res[1] + 4 * scale):
+                    or self.isFadedMelody(screen, x)
+                    or self.isShadedWhite(screen, x, res[1] + 4 * scale)):
                 icons.append(res[0])
             #skip this buff, whether it is melody or haste
             x+= 40*self.robloxWindow.multi
