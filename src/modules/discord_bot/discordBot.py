@@ -4224,15 +4224,19 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def requestable_task_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Suggest the tasks /runtask can start"""
         names = [(task, _format_task_name(task)) for task in requestable_tasks(get_cached_settings())]
-        return [app_commands.Choice(name=name, value=task) for task, name in names if current.lower() in name.lower()][:25]
+        return [app_commands.Choice(name=name, value=task) for task, name in names
+                if current.lower().replace(" ", "") in name.lower().replace(" ", "")][:25]
 
     async def _request_from_macro(interaction, command, confirmation):
         """Hand a command to the running macro, which leaves its current task for it."""
         if run.value != 2:
             await interaction.response.send_message("Macro is not running")
             return
-        if get_cached_settings().get("macro_mode", "normal") == "alt":
-            await interaction.response.send_message("❌ This doesn't work in Alt mode, which only gathers in its own field.")
+        mode = get_cached_settings().get("macro_mode", "normal")
+        if mode in ("alt", "night"):
+            await interaction.response.send_message(
+                "❌ This doesn't work in Alt mode, which only gathers in its own field." if mode == "alt" else
+                "❌ This doesn't work while the macro hops servers.")
             return
         planter_command_queue.put(command)
         skipTask.value = INTERRUPT_RUN_TASK

@@ -1,4 +1,6 @@
 """What /runtask and /gather may ask the running macro for, checked before it leaves its current task."""
+import re
+
 from modules.macro.game_data import (
     BEESMAS_COLLECTS,
     BEESMAS_ON,
@@ -25,9 +27,12 @@ def requestable_tasks(settings):
 
 def find_task(text, settings):
     """The task id for a name such as "wealth clock" or "kill_ladybug", or None."""
-    wanted = "_".join(text.lower().replace(":", " ").replace("_", " ").split())
+    def plain(name):
+        return re.sub(r"[\s:_]", "", name.lower())
+
+    wanted = plain(text)
     return next((task for task in requestable_tasks(settings)
-                 if wanted == task or wanted == task.partition("_")[2] and task != "ant_challenge"), None)
+                 if wanted == plain(task) or wanted == plain(task.partition("_")[2]) and task != "ant_challenge"), None)
 
 
 def mob_fields(mob, settings):
@@ -44,5 +49,6 @@ def mob_back_at(task, settings):
     mob = task[5:]
     timings = settingsManager.readSettingsFile(settingsManager.getUserDataPath("timings.txt"))
     names = [mob] if mob in bossRespawnTimes or mob == "werewolf" else [f"{mob}_{field}" for field in mob_fields(mob, settings)]
-    killedAt = min((timings.get(name, 0) for name in names), default=0)
+    # the macro reads a time that is not a number as 0 too
+    killedAt = min((time if isinstance(time, (int, float)) else 0 for time in map(timings.get, names)), default=0)
     return killedAt + {**mobRespawnTimes, **bossRespawnTimes}[mob] * mobRespawnFactor(settings)

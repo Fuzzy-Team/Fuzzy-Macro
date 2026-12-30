@@ -79,13 +79,7 @@ class CollectiblesMixin:
         return next((name for name, _ in gather_entries(self.setdat, self.fieldSettings) if name in FIREFLY_FIELDS), None)
 
     def collectWindShrine(self, reached):
-        displayName = "Wind Shrine"
         cooldownSeconds = self.collectCooldowns["wind_shrine"]
-        elapsed = time.time() - self.getTiming("wind_shrine")
-        if elapsed < cooldownSeconds:
-            remaining = int(cooldownSeconds - elapsed)
-            self.logger.webhook("", f"{displayName} is on cooldown ({timedelta(seconds=remaining)} remaining)", "orange", "screen")
-            return None
 
         def normalizeShrineItemName(value):
             text = self.convertCyrillic(str(value or "").replace("_", " ").lower())

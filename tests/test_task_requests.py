@@ -59,6 +59,7 @@ def test_every_task_offered_is_one_the_macro_can_run():
 @pytest.mark.parametrize("text, task", [
     ("Wealth Clock", "collect_wealth_clock"), ("collect_wealth_clock", "collect_wealth_clock"),
     ("Kill: King Beetle", "kill_king_beetle"), (" ladybug ", "kill_ladybug"), ("ant challenge", "ant_challenge"),
+    ("rhino beetle", "kill_rhinobeetle"), ("Kill: Rhinobeetle", "kill_rhinobeetle"),
     ("challenge", None), ("planters", None), ("", None),
 ])
 def test_a_task_is_found_by_its_name(text, task):
@@ -73,6 +74,8 @@ def test_a_mob_is_back_when_one_of_its_chosen_fields_is(monkeypatch):
     assert task_requests.mob_back_at("kill_king_beetle", {**SETTINGS, "gifted_vicious": True}) == pytest.approx(1000 + 0.85 * 86400)
     assert task_requests.mob_back_at("kill_werewolf", SETTINGS) == 3600
     assert task_requests.mob_back_at("collect_wealth_clock", SETTINGS) == 0
+    timings["king_beetle"] = "soon"  # the macro takes a time it can't read as long ago
+    assert task_requests.mob_back_at("kill_king_beetle", SETTINGS) == 86400
 
 
 def test_runtask_queues_the_task_and_interrupts(bot):
@@ -107,7 +110,18 @@ def test_requests_need_a_running_macro(bot, state):
     assert bot.commands.empty() and bot.slot.value == INTERRUPT_NONE
 
 
-def test_requests_are_refused_in_alt_mode(bot):
-    bot.settings["macro_mode"] = "alt"
-    assert "Alt mode" in bot.say("runtask", "wealth clock")
+def test_discord_gets_at_most_25_suggestions(monkeypatch, bot):
+    bot.settings["beesmas_override"] = True
+    monkeypatch.setattr(discordBot.commands.Bot, "run", lambda app, token: bots.append(app))
+    bots = []
+    discordBot.discordBot("offline", run=bot.run, status=SimpleNamespace(value=""), skipTask=None)
+    suggest = bots[0].tree.get_command("runtask")._params["task"].autocomplete
+    assert len(asyncio.run(suggest(None, ""))) == 25
+    assert [choice.value for choice in asyncio.run(suggest(None, "Rhino Beetle"))] == ["kill_rhinobeetle"]
+
+
+@pytest.mark.parametrize("mode, reply", [("alt", "Alt mode"), ("night", "hops servers")])
+def test_requests_are_refused_in_modes_that_only_do_one_thing(bot, mode, reply):
+    bot.settings["macro_mode"] = mode
+    assert reply in bot.say("runtask", "wealth clock")
     assert bot.commands.empty() and bot.slot.value == INTERRUPT_NONE

@@ -616,11 +616,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     def runRequestedTask(command):
         """Do what /runtask or /gather asked for, whatever its switch, timer and rules say."""
         nonlocal runningTask, gatherRequests
-        if is_stopped():
-            return
         name = command["field" if command["action"] == "gather" else "task"].replace("_", " ").title()
         if macro.setdat.get("macro_mode", "normal") in ("alt", "night"):
             macro.logger.webhook("Requested Task", f"{name} can't run in this macro mode", "orange")
+            return
+        if take_interrupt(skipTask, INTERRUPT_SKIP) == INTERRUPT_SKIP:
+            # sent while the character was still resetting for this request
+            macro.logger.webhook("Task Skipped", f"Skipped: {name}", "orange")
             return
         macro.logger.webhook("Requested Task", f"Starting: {name}", "orange")
         # Asked for by hand, so it does not use up a limit set in the task's rules and no quest holds it back.
@@ -649,8 +651,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if left <= 0:
                 return
             args = (field, {"mins": left / 60, "infinite_gather": False})
+            # The clock can stand still between two requests, so an earlier one may have had the same arguments.
+            skipsBefore = skippedCalls.count(("gather", args))
             runTask(macro.gather, args=args, resetAfter=False)
-            if ("gather", args) in skippedCalls:
+            if skippedCalls.count(("gather", args)) != skipsBefore:
                 return
 
     def runTaskNow(taskId):
@@ -661,10 +665,15 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         elif name in bosses:
             runTask(getattr(macro, bosses[name]))
         elif kind == "kill":
-            skipsAtStart = len(skippedCalls)
-            for field in mob_fields(name, macro.setdat):
-                if len(skippedCalls) == skipsAtStart and macro.hasMobRespawned(name, field):
-                    runTask(macro.killMob, args=(name, field), convertAfter=False)
+            fieldsLeft = [field for field in mob_fields(name, macro.setdat) if macro.hasMobRespawned(name, field)]
+            if not fieldsLeft:
+                macro.logger.webhook("Requested Task", f"{name.replace('_', ' ').title()} is not back in any of its fields yet", "orange")
+            for field in fieldsLeft:
+                kill = ("killMob", (name, field))
+                skipsBefore = skippedCalls.count(kill)
+                runTask(macro.killMob, args=kill[1], convertAfter=False)
+                if skippedCalls.count(kill) != skipsBefore or is_stopped():
+                    return
         elif name in macroModule.fieldBoosterData:
             runBooster(name)
         elif name == "sticker_printer":
@@ -777,15 +786,20 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             # Also after another action: a /skip or /reset sent right after a request replaces its interrupt.
             gathersBefore = gatherRequests
             processPlanterCommandQueue()
-            if action in REQUEST_INTERRUPTS:
-                # A newer request doesn't replace the one it cut off, except a /gather with another /gather.
-                # One with minutes goes on by itself.
+
+            def resumeRequest():
+                """Do the request that was cut off, unless a newer /gather replaced it or it goes on by itself."""
                 cutOff = activeRequests[-1] if activeRequests else {}
                 if not cutOff or cutOff.get("minutes") or cutOff["action"] == "gather" and gatherRequests != gathersBefore:
                     return None
-                if funcFinished:
+                if funcFinished and action != INTERRUPT_RESET:
                     return returnVal
+                if is_stopped():
+                    return None
                 return runTask(func, args=args, resetAfter=resetAfter, convertAfter=convertAfter, allowAFB=allowAFB, capFailures=capFailures, countsAsRun=countsAsRun)
+
+            if action in REQUEST_INTERRUPTS:
+                return resumeRequest()
             if action == INTERRUPT_STICKER_SPROUT:
                 nonlocal runningTask
                 countedBefore, interrupted = countedRuns["collect_sticker_sprout"], runningTask
@@ -795,7 +809,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 runningTask = interrupted
                 if countedRuns["collect_sticker_sprout"] != countedBefore:
                     recordRuleRun("collect_sticker_sprout")
-                return None
+                return resumeRequest()
             if action == INTERRUPT_AFB_REROLL:
                 macro.AFBLIMIT = False
                 macro.AFBglitter = False
@@ -807,7 +821,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 settingsManager.saveSettingFile("AFB_glitter_cd", time.time(), settingsManager.getUserDataPath("AFB.txt"))
                 macro.AFB(gatherInterrupt=False)
                 macro.cAFBDice = False
-                return None
+                return resumeRequest()
+            if action == INTERRUPT_RESET and activeRequests:
+                return resumeRequest()
             if action == INTERRUPT_RESET and func:
                 return runTask(func, args=args, resetAfter=resetAfter, convertAfter=convertAfter, allowAFB=allowAFB, capFailures=capFailures, countsAsRun=countsAsRun)
             return None
@@ -817,7 +833,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             # A Skip that arrived while no task was armed does not belong to this task.
             macro.logger.webhook("Task Skipped", "No active task to skip", "orange")
             pending_action = INTERRUPT_NONE
-        if pending_action == INTERRUPT_NONE and requestWaiting(planterCommandQueue) and not activeRequests and not is_stopped():
+        if pending_action == INTERRUPT_NONE and requestWaiting(planterCommandQueue) and not is_stopped():
             pending_action = INTERRUPT_RUN_TASK
         if pending_action != INTERRUPT_NONE:
             return handle_interrupt(pending_action)
