@@ -326,6 +326,15 @@ class HasteCompensationRevamped():
         above = np.median(tile[21 * scale:25 * scale, 3 * scale:13 * scale])
         return bool(head <= 60 and above - head >= 25)
 
+    def isShadedWhite(self, screen, x, y):
+        """Whether the white below (x, y) shades off steadily, as a white wall or sign does.
+        An icon's white is one shade down to its bottom edge or its figure, however little of it is left."""
+        scale = int(self.robloxWindow.multi)
+        column = np.asarray(screen.crop((x, y, x + 10, 42 * scale)), dtype=np.int16)[:, :, :3]
+        # a few rows can differ by a level without being a wall, so it has to go on for a while
+        return (len(column) >= 8 * scale and np.abs(np.diff(column, axis=0)).max() <= 2
+                and np.abs(column[-1] - column[0]).max() >= 5)
+
     #similar to natro's implementation for haste detection
     def getHaste(self):
         screen = self.screenshotBuff()
@@ -344,7 +353,8 @@ class HasteCompensationRevamped():
             x = res[0]
             #can't find melody, so its haste
             if not (bitmap_matcher.find_bitmap_cython(screen, self.melodyBitmap, x=x+2, w=16*self.robloxWindow.multi, variance=2)
-                    or self.isFadedMelody(screen, x)):
+                    or self.isFadedMelody(screen, x)
+                    or self.isShadedWhite(screen, x, res[1] + 4 * scale)):
                 icons.append(res[0])
             #skip this buff, whether it is melody or haste
             x+= 40*self.robloxWindow.multi
