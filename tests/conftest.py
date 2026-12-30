@@ -103,7 +103,7 @@ def trackAppProcesses(monkeypatch):
                 elif proc.pid is not None:
                     proc.join(5)
             app.app_log.setQueue(None)
-            for attr in ("remoteStreamControl", "remoteStatus", "remotePresence"):
+            for attr in ("remoteStreamControl", "remoteSkipTask", "remotePlanterCommands", "remoteStatus", "remotePresence"):
                 setattr(gui, attr, None)
             for manager in managers:
                 manager.shutdown()
