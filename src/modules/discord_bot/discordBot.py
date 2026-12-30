@@ -3672,7 +3672,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     @bot.tree.command(name="privateserver", description="Get or set the configured private server link")
     @requires_discord_permission("profile_access")
-    @app_commands.describe(link="Private server link to save (optional)")
+    @app_commands.describe(link='Private server link to save, or "none" to clear it (optional)')
     async def private_server(interaction: discord.Interaction, link: Optional[str] = None):
         """Get the private server link or set it when `link` is provided."""
         try:
@@ -3688,10 +3688,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
             # Accept share links — the rejoin deeplink handler supports the newer share link format.
 
-            success, message = update_setting("private_server_link", link)
+            clear = link.strip().lower() == "none"
+            success, message = update_setting("private_server_link", "" if clear else link)
             if success:
                 _refresh_app()
-                await interaction.response.send_message(f"✅ Private server link updated.\n🔗 {link}", ephemeral=True)
+                await interaction.response.send_message("✅ Private server link cleared." if clear else f"✅ Private server link updated.\n🔗 {link}", ephemeral=True)
             else:
                 await interaction.response.send_message(message)
         except Exception as e:
@@ -3777,7 +3778,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         field_list = settings.get("fields", [])
         choices = []
 
-        for field in field_list:
+        for field in dict.fromkeys(field_list):  # one field can be in several gather slots
             if current.lower() in field.lower():
                 choices.append(app_commands.Choice(name=field.title(), value=field.lower().replace(" ", "_")))
 
@@ -3862,16 +3863,22 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 )
                 return
 
-            field_index = normalized_fields.index(field)
+            slots = [slot for slot, name in enumerate(normalized_fields) if name == field and slot < len(fields_enabled)]
+            which = ""
+            if enabled and len(slots) > 1:
+                # Turning on every slot would gather the field more often than asked, and one may be on already.
+                slots = [slot for slot in slots if fields_enabled[slot]][:1] or slots[:1]
+                which = f" (gather {slots[0] + 1})"
 
-            if field_index < len(fields_enabled):
-                fields_enabled[field_index] = enabled
+            if slots:
+                for slot in slots:
+                    fields_enabled[slot] = enabled
                 if not update_setting("fields_enabled", fields_enabled)[0]:
                     await interaction.response.send_message("❌ Could not save the field setting.")
                     return
                 _refresh_app()
                 state = "Enabled" if enabled else "Disabled"
-                await interaction.response.send_message(f"✅ {state} field: {field_list[field_index].title()}")
+                await interaction.response.send_message(f"✅ {state} field: {field_list[slots[0]].title()}{which}")
             else:
                 await interaction.response.send_message("❌ Field index out of range")
 
@@ -3966,7 +3973,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         """Enable or disable a specific quest"""
         quest_mapping = {key[:-len("_quest")]: key for key, _ in QUEST_SETTINGS if key.endswith("_quest")}
 
-        quest_key = quest_mapping.get(quest.lower())
+        quest_key = quest_mapping.get(quest.strip().lower().replace(" ", "_"))
         if not quest_key:
             await interaction.response.send_message("❌ Invalid quest name. Use: polar_bear, brown_bear, black_bear, honey_bee, bucko_bee, riley_bee, panda_bear, science_bear, mother_bear, onett, or spirit_bear")
             return
@@ -4272,14 +4279,16 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message("❌ Preferred hive slot must be between 1 and 6")
                 return
             
-            # Update the preferred slot; hive_number tracks the slot currently claimed.
-            success, message = update_setting("preferred_hive_slot", slot)
+            # hive_number is the slot the macro has claimed, which it claims from the preferred one. With Always
+            # Rejoin off it claims none and walks from hive_number.
+            rejoins = get_cached_settings().get("always_rejoin", True)
+            success, message = update_setting("preferred_hive_slot" if rejoins else "hive_number", slot)
             
             if success:
                 # Trigger GUI update if updateGUI is available
                 if updateGUI is not None:
                     updateGUI.value = 1
-                await interaction.response.send_message(f"✅ Preferred hive slot changed to {slot}")
+                await interaction.response.send_message(f"✅ {'Preferred hive' if rejoins else 'Hive'} slot changed to {slot}")
             else:
                 await interaction.response.send_message(f"❌ {message}")
                 

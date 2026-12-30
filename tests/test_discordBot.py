@@ -1349,6 +1349,41 @@ def test_backup_servers_can_be_shown_set_and_cleared_privately(discord_app):
     assert settingsManager.loadAllSettings()["fallback_private_server_link_2"] == ""
 
 
+def test_field_turns_off_every_slot_with_that_field(discord_app):
+    """Only the first slot was turned off, so the macro kept gathering there."""
+    settingsManager.saveProfileSetting("fields", ["pine tree", "rose", "pine tree"])
+    settingsManager.saveProfileSetting("fields_enabled", [True, True, True])
+    discord_app.command("field", "pine_tree", "false")
+    assert settingsManager.loadAllSettings()["fields_enabled"] == [False, True, False]
+    discord_app.command("field", "pine tree", "true")
+    assert settingsManager.loadAllSettings()["fields_enabled"] == [True, True, False]
+    settingsManager.saveProfileSetting("fields_enabled", [False, True, True])
+    assert "(gather 3)" in discord_app.command("field", "pine tree", "true").send_message.await_args.args[0]
+    assert settingsManager.loadAllSettings()["fields_enabled"] == [False, True, True]  # already on, so not twice
+    suggest = discord_app.tree.get_command("field")._params["field"].autocomplete
+    assert [choice.value for choice in asyncio.run(suggest(None, ""))] == ["pine_tree", "rose"]
+
+
+def test_quest_takes_a_name_with_a_space(discord_app):
+    discord_app.command("quest", "Polar Bear", "true")
+    assert settingsManager.loadAllSettings()["polar_bear_quest"] is True
+
+
+@pytest.mark.parametrize("always_rejoin, key", [(True, "preferred_hive_slot"), (False, "hive_number")])
+def test_hiveslot_changes_the_slot_the_macro_uses(discord_app, always_rejoin, key):
+    settingsManager.saveGeneralSetting("always_rejoin", always_rejoin)
+    before = settingsManager.loadAllSettings()
+    reply = discord_app.command("hiveslot", 5).send_message.await_args.args[0]
+    after = settingsManager.loadAllSettings()
+    assert "✅" in reply and {name for name in after if after[name] != before[name]} == {key} and after[key] == 5
+
+
+def test_privateserver_none_clears_the_link(discord_app):
+    settingsManager.saveGeneralSetting("private_server_link", "https://www.roblox.com/share?code=1&type=Server")
+    reply = discord_app.command("privateserver", "None").send_message.await_args.args[0]
+    assert "cleared" in reply and settingsManager.loadAllSettings()["private_server_link"] == ""
+
+
 def test_help_lists_the_backup_server_command(discord_app):
     embed = discord_app.command("help").send_message.await_args.kwargs["embed"]
     assert any("`/backupserver" in field.value for field in embed.fields)
