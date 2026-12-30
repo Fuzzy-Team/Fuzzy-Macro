@@ -864,6 +864,9 @@ class MacroProfileStore:
             raise MacroProfileValidationError(setting, "choose one of the listed options")
         if setting == "cooldown_field" and value not in ("none", *FIELDS):
             raise MacroProfileValidationError(setting, "choose a field or None")
+        if setting == "quest_beesmas_off_tasks" and (not isinstance(value, list)
+                                                     or not all(isinstance(task, str) for task in value)):
+            raise MacroProfileValidationError(setting, "expected a list of tasks")
         property_name = None
         if setting.startswith("quest_objective_"):
             name = setting[len("quest_objective_"):]

@@ -895,6 +895,13 @@ def getQuestObjectiveTypes():
 
 
 @eel.expose
+def getBeesmasQuestTasks():
+    from modules.quest_planning import beesmas_quest_tasks
+    settings = settingsManager.loadAllSettings()
+    return beesmas_quest_tasks(settings, settingsManager.loadFields())
+
+
+@eel.expose
 def getQuestGatherDefaults(objective, settings):
     from modules.quest_planning import quest_gather_defaults
     return quest_gather_defaults(objective, settings, settingsManager.loadFields())
