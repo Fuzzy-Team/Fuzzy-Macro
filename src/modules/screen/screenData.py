@@ -28,7 +28,7 @@ def _get_reference_scale(screen_data=None):
     )
 
 
-def _primary_monitor(monitors):
+def primaryMonitor(monitors):
     """Return the primary monitor at (0, 0), falling back to the first individual monitor."""
     individual = monitors[1:] if len(monitors) > 1 else monitors
     for mon in individual:
@@ -57,14 +57,14 @@ def setScreenData():
 
     # On macOS, grab 150x150 points: a 300 px wide capture means a 2x Retina backing scale.
     # On Windows, SetProcessDpiAwareness(2) uses 1:1 physical pixels, never a 2x Retina backing scale.
-    region = {'top': 0, 'left': 0, 'width': 150, 'height': 150}
+    is_macos = sys.platform == "darwin"
     with new_mss() as sct:
-        shot = sct.grab(region)
-        sw = shot.width
-        if sys.platform != "win32" and sw == 300:
-            screenData["display_type"] = "retina"
+        if is_macos:
+            shot = sct.grab({'top': 0, 'left': 0, 'width': 150, 'height': 150})
+            if shot.width == 300:
+                screenData["display_type"] = "retina"
         try:
-            mon = _primary_monitor(sct.monitors)
+            mon = primaryMonitor(sct.monitors)
             physical_w, physical_h = mon['width'], mon['height']
         except Exception:
             # fallback: grab a full-screen shot
@@ -74,7 +74,7 @@ def setScreenData():
     if physical_w != wwd or physical_h != whd:
         screenData["screen_width"] = physical_w
         screenData["screen_height"] = physical_h
-        if sys.platform != "win32":
+        if is_macos:
             screenData["display_type"] = "retina"
 
     screenData["x_scale"], screenData["y_scale"] = _get_reference_scale(screenData)
