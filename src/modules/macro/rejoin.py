@@ -206,7 +206,7 @@ def _readJoinScreen(read, *args):
 
 
 def _imageShowing(*args):
-    return bool(locateImageOnScreen(*args))
+    return bool(locateImageOnScreen(*args, prescreen=True))
 
 
 def _signUpShowing(macro, image):
@@ -217,6 +217,12 @@ def _signUpShowing(macro, image):
 def _sprinklerShowing(macro, image):
     w = macro.robloxWindow
     return _imageShowing(image, w.mx, w.my + w.mh * 3 / 4, w.mw, w.mh / 4, 0.75)
+
+
+def _disconnectShowing(macro, image):
+    w = macro.robloxWindow
+    # Roblox centres the box and its title is at the top. Searching the whole of a retina window takes over two seconds.
+    return _imageShowing(image, w.mx + w.mw / 4, w.my + w.mh / 8, w.mw / 2, w.mh / 2, 0.75)
 
 
 def _signedIn(macro, signUpImage, sprinklerImage):
@@ -940,8 +946,7 @@ class RejoinMixin:
                             break
 
                     if time.time() >= joinErrorScanAfter and _readJoinScreen(
-                        _imageShowing, disconnectImage, self.robloxWindow.mx, self.robloxWindow.my,
-                        self.robloxWindow.mw, self.robloxWindow.mh, 0.75,
+                        _disconnectShowing, self, disconnectImage,
                     ):
                         # The dialog may have opened after the read above, and its message decides what to do.
                         joinError = _readJoinScreen(self._detectJoinError)
@@ -1025,12 +1030,15 @@ class RejoinMixin:
                     signInAllowanceEnd += paused_seconds() - pausedBefore
                 if self.signInPending.value:
                     gameLoaded = rejoinSuccess = False  # only a new try can confirm the join
+            if gameLoaded and rejoinSuccess:
+                terminal.info("The game has loaded")
 
             # A failed join shows the loading screen and then the Roblox home
             # screen, so a confirmed load is only trusted once the home screen
             # has stayed away for a few seconds. Roblox's log can rule the home
             # screen out, but being in the server doesn't mean the game is ready:
-            # its loading screen has to stay away for those seconds as well.
+            # its loading screen has to be gone before and after those seconds.
+            detectStarted = False
             if gameLoaded and rejoinSuccess and not skipRequested() and not is_stopped():
                 if not virtual_display.active() and not appManager.isAppFocused("Roblox") and not is_stopped():
                     appManager.openApp("Roblox")
@@ -1056,8 +1064,16 @@ class RejoinMixin:
                         gameLoaded = False
                         rejoinSuccess = False
                         break
+                    if joinLog.inGame and not detectStarted and not _noWindowWhileJoining():
+                        # Its three seconds of waiting are needed anyway, so they replace the wait between the checks.
+                        self.setRobloxWindowInfo(setYOffset=True)
+                        self.startDetect()
+                        detectStarted = True
+                        clearChecks = 2
+                        continue
                     clearChecks += 1
-                    time.sleep(1)
+                    if not detectStarted or clearChecks < 3:
+                        time.sleep(1)
                 else:
                     gameLoaded = clearChecks >= 3 # the loading screen came back and stayed
 
@@ -1140,14 +1156,7 @@ class RejoinMixin:
                         if is_stopped():
                             break
                         try:
-                            disconnected = bool(locateImageOnScreen(
-                                disconnectImage,
-                                self.robloxWindow.mx,
-                                self.robloxWindow.my,
-                                self.robloxWindow.mw,
-                                self.robloxWindow.mh,
-                                0.75,
-                            ))
+                            disconnected = _disconnectShowing(self, disconnectImage)
                             break
                         except InterruptRequested:
                             raise
@@ -1205,7 +1214,8 @@ class RejoinMixin:
             self.lastJoinLoaded = True
             backOnline(self)
 
-            self.startDetect()
+            if not detectStarted:
+                self.startDetect()
             if nightOnly:
                 if self.checkPauseAndWait():
                     return self._finish_rejoin(False)

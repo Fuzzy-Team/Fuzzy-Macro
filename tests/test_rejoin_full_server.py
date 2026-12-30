@@ -1,7 +1,7 @@
 """A full private server keeps Roblox on its loading screen in a queue; the rejoin leaves for a public server."""
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -51,6 +51,7 @@ def rejoining(monkeypatch):
     macro._detectJoinError.return_value = macro._joinErrorFromDialog.return_value = None
     macro._loadingCard = False
     macro._finish_rejoin.side_effect = lambda result, **kwargs: result
+    macro.startDetect.side_effect = lambda: sleep(3)
     return macro, now, links, reads, strips, loadedAt
 
 
@@ -190,11 +191,12 @@ def test_a_loading_screen_that_comes_back_is_waited_out(monkeypatch, inGame):
     monkeypatch.setattr(rejoin, "JoinLog", lambda placeId: FakeLog(now, inGame=inGame))
     # up, gone just long enough to count as loaded, then up again for the game's own loading
     macro._loadingScreenShowing.side_effect = lambda: now[0] < 4 or 7 <= now[0] < 20
-    started = []
-    macro.startDetect.side_effect = lambda: started.append(now[0])
+    claimed = []
+    monkeypatch.setattr(rejoin, "acquire_hive", lambda *a, **k: claimed.append(now[0]) or (3, None))
 
     assert rejoin_now(macro)
-    assert len(links) == 1 and started and started[0] >= 23
+    assert len(links) == 1 and len(claimed) == 1 and claimed[0] >= 22
+    macro.startDetect.assert_called_once()
 
 
 @pytest.mark.parametrize("loading", [
@@ -207,9 +209,88 @@ def test_being_in_the_server_is_not_a_finished_load(monkeypatch, loading):
     monkeypatch.setattr(rejoin, "JoinLog", lambda placeId: FakeLog(now, inGame=1))
     macro._loadingScreenShowing.side_effect = lambda: loading(now[0] - links[-1][1])
 
+    claim = MagicMock()
+    monkeypatch.setattr(rejoin, "acquire_hive", claim)
+
     assert not rejoin_now(macro)
-    macro.startDetect.assert_not_called()
+    claim.assert_not_called()
     assert "was not confirmed" in messages(macro)[-1][1]
+
+
+@pytest.mark.parametrize("inGame, claimAt", [(1, 8.35), (float("inf"), 11.35)])
+def test_the_checks_after_a_load_use_the_wait_that_is_needed_anyway(monkeypatch, inGame, claimAt):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro.setdat = {}
+    monkeypatch.setattr(rejoin, "JoinLog", lambda placeId: FakeLog(now, inGame=inGame))
+    claimed = []
+    monkeypatch.setattr(rejoin, "acquire_hive", lambda *a, **k: claimed.append(now[0]) or (3, None))
+
+    assert rejoin_now(macro)
+    assert claimed == [pytest.approx(claimAt)]
+    macro.startDetect.assert_called_once()
+    calls = [call for call in macro.mock_calls if call[0] in ("setRobloxWindowInfo", "startDetect")]
+    assert calls[calls.index(call.startDetect()) - 1] == call.setRobloxWindowInfo(setYOffset=True)
+
+
+def test_every_join_gets_its_own_start_detect_and_loaded_line(monkeypatch):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro.setdat = {}
+    # the first join is in the server and sent home again while startDetect runs
+    macro._loadingScreenShowing.side_effect = lambda: now[0] - links[-1][1] < 4
+    log = SimpleNamespace(read=lambda: None, queued=lambda: False, queuePosition=None, inGame=True)
+    monkeypatch.setattr(rejoin, "JoinLog", lambda placeId: log)
+
+    def startDetect():
+        now[0] += 3
+        log.inGame = len(links) > 1
+
+    macro.startDetect.side_effect = startDetect
+    macro._robloxHomeShowing.side_effect = lambda: not log.inGame
+    monkeypatch.setattr(rejoin.terminal, "info", MagicMock())
+    rejoin.appManager.openDeeplink.side_effect = lambda link, **kwargs: (links.append((link, now[0])), setattr(log, "inGame", True))
+
+    assert rejoin_now(macro)
+    assert len(links) == 2 and macro.startDetect.call_count == 2
+    assert [args for args in rejoin.terminal.info.call_args_list if args == call("The game has loaded")] == [call("The game has loaded")] * 2
+
+
+@pytest.mark.parametrize("missing", [0.5, 1.5])
+def test_a_moment_without_the_fuzzy_display_window_after_the_load_does_not_end_the_join(monkeypatch, missing):
+    macro, now, links, reads, strips, loadedAt = rejoining(monkeypatch)
+    macro.setdat = {}
+    monkeypatch.setattr(rejoin, "JoinLog", lambda placeId: FakeLog(now, inGame=1))
+    gone = []
+
+    def ready():
+        # from the first check after the load
+        if macro._bringBack and not gone:
+            gone.append(now[0])
+        return not gone or now[0] >= gone[0] + missing
+
+    macro._bringBack = False
+    monkeypatch.setattr(rejoin.terminal, "info", lambda text: setattr(macro, "_bringBack", True) if "has loaded" in text else None)
+    monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(
+        active=lambda: True, state=lambda: {"window_ready": ready()}, roblox_closed=lambda: False, DisplayError=OSError,
+        DisplayWaitStopped=OSError))
+
+    def windowInfo(setYOffset=True):
+        if setYOffset and not ready():
+            raise OSError("Roblox has no verified game area on Fuzzy Display.")
+
+    macro.setRobloxWindowInfo.side_effect = windowInfo
+
+    assert rejoin_now(macro)
+    assert gone and len(links) == 1
+    macro.startDetect.assert_called_once()
+
+
+def test_the_disconnect_picture_is_looked_for_where_the_box_has_its_title(monkeypatch):
+    macro, *_ = rejoining(monkeypatch)
+    areas = []
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda *a, **k: areas.append((a, k)) or (0.9, (0, 0)))
+
+    assert rejoin._disconnectShowing(macro, "disconnect")
+    assert areas == [(("disconnect", 500, 156.25, 1000, 625, 0.75), {"prescreen": True})]
 
 
 def test_stop_while_the_loading_screen_is_back_ends_the_join(monkeypatch):

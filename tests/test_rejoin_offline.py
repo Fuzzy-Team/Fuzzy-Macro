@@ -900,11 +900,11 @@ def test_a_disconnect_after_switching_apps_sends_no_picture(monkeypatch):
     macro._loadingScreenShowing.side_effect = lambda: len(links) == 1 and 1 <= now[0] < 4
     locate = rejoin.locateImageOnScreen
 
-    def capture(name, *args):
+    def capture(name, *args, **kwargs):
         if name == "disconnect" and len(links) == 2:
             rejoin.appManager.isRobloxPlayerFocused.return_value = False
             return True
-        return locate(name, *args)
+        return locate(name, *args, **kwargs)
 
     monkeypatch.setattr(rejoin, "locateImageOnScreen", capture)
     monkeypatch.setattr(rejoin, "is_stopped", lambda: len(links) > 2)
@@ -919,10 +919,10 @@ def test_capture_failures_in_the_poll_do_not_end_sign_in(monkeypatch, image):
     macro._loadingScreenShowing.side_effect = lambda: False
     locate = rejoin.locateImageOnScreen
 
-    def capture(name, *args):
+    def capture(name, *args, **kwargs):
         if name == image and now[0] in (1, 6, 7, 8):
             raise OSError("capture failed")
-        return locate(name, *args)
+        return locate(name, *args, **kwargs)
 
     monkeypatch.setattr(rejoin, "locateImageOnScreen", capture)
     monkeypatch.setattr(rejoin, "is_stopped", lambda: now[0] >= 15)
@@ -939,10 +939,10 @@ def test_control_errors_are_not_bad_frames(monkeypatch, when, error):
     locate = rejoin.locateImageOnScreen
     pending = error(1)
 
-    def capture(name, *args):
+    def capture(name, *args, **kwargs):
         if name == "signup" and now[0] == when:
             raise pending
-        return locate(name, *args)
+        return locate(name, *args, **kwargs)
 
     monkeypatch.setattr(rejoin, "locateImageOnScreen", capture)
     with pytest.raises(error) as raised:
@@ -1292,7 +1292,7 @@ def test_a_moment_without_the_fuzzy_display_window_does_not_end_the_join(monkeyp
     elif lostIn == "home":
         macro._robloxHomeShowing.side_effect = lambda: lose(False)
     else:
-        monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a: lose(False) if image == "signup" else False)
+        monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: lose(False) if image == "signup" else False)
     sleep = rejoin.time.sleep
     monkeypatch.setattr(rejoin.time, "sleep", lambda seconds: (sleep(seconds), window.__setitem__(0, True)))
 
@@ -1310,7 +1310,7 @@ def test_a_failed_fuzzy_display_still_ends_the_sign_in_wait(monkeypatch):
         return {"window_ready": True}
 
     locate = rejoin.locateImageOnScreen
-    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda *a: state() and locate(*a))
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda *a, **k: state() and locate(*a, **k))
     monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(
         active=lambda: True, state=state, roblox_closed=lambda: False,
         DisplayError=virtual_display.DisplayError, DisplayWaitStopped=virtual_display.DisplayWaitStopped))

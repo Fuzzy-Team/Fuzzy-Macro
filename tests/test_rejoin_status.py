@@ -236,7 +236,7 @@ def test_a_kick_that_opens_after_the_error_read_is_read_before_retrying(monkeypa
     macro._loadingScreenShowing.side_effect = None
     macro._loadingScreenShowing.return_value = False
     macro.adjustImage.side_effect = lambda path, name: name
-    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a: image == "disconnect")
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: image == "disconnect")
     saving = rejoin.RejoinMixin._joinErrorFromText(STILL_SAVING)
     macro._detectJoinError.side_effect = itertools.chain([None, saving], itertools.repeat(None))
 
@@ -285,7 +285,7 @@ def test_a_kick_that_opens_after_the_last_read_without_a_hive_claim_still_waits(
     # Nothing in the first read, then the picture check finds the dialog and its message is read.
     macro._joinErrorFromDialog.side_effect = itertools.chain([None, saving], itertools.repeat(None))
     monkeypatch.setattr(rejoin, "locateImageOnScreen",
-                        lambda image, *a: image == "disconnect" and macro._joinErrorFromDialog.call_count == 1)
+                        lambda image, *a, **k: image == "disconnect" and macro._joinErrorFromDialog.call_count == 1)
 
     assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, False, False, False, True)
     # The wait belongs to the first join, so it is over before the second one starts.
