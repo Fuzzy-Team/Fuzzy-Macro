@@ -134,9 +134,9 @@
         type: { name: "button", text: "Choose", triggerFunction: `openRewardPicker('${id}', this)` },
       })));
 
-      const windShrineItemsArray = toImgArray(blenderIcons);
+      const windShrineItemsArray = toImgArray(windShrineIcons);
       buildTaskSection(parentCollectActivities, "Wind Shrine", settingSwitch("wind_shrine", "Enable Task", "Donate an item to the Wind Shrine"), [
-        settingDropdown("wind_shrine_item", "Offering", "Item to offer to the Wind Shrine", windShrineItemsArray),
+        settingSearchDropdown("wind_shrine_item", "Offering", "Item to offer to the Wind Shrine", windShrineItemsArray),
         settingTextbox("wind_shrine_quantity", "Quantity", "Quantity to offer", "int", 4),
       ]);
 

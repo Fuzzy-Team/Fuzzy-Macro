@@ -1,7 +1,7 @@
 from modules.misc.imageManipulation import average_hash
 import math
 import re
-from difflib import SequenceMatcher
+from difflib import SequenceMatcher, get_close_matches
 import sys
 import threading
 from datetime import timedelta
@@ -230,18 +230,23 @@ class CollectiblesMixin:
         nameH = shrineScaleY(70)
         nextX = selectorCenterX + shrineScaleX(157)
         nextY = selectorCenterY - shrineScaleY(45)
+        knownNames = [normalizeShrineItemName(known) for known in windShrineDonationItems]
         for _ in range(80):
             selectedItemText = readSelectedShrineItem(nameX, nameY, nameW, nameH)
-            knownNames = [normalizeShrineItemName(known) for known in windShrineDonationItems]
-            # "treat" is not the selected item when the shrine shows "star treat".
-            if selectedItemText in itemAliases or not wholeName and len(selectedItemText) >= 3 and any(
-                (alias in selectedItemText or selectedItemText in alias)
-                and not any(alias in known and known != alias and known in selectedItemText for known in knownNames)
-                for alias in itemAliases
+            # The offering on show: the name closest to the text, else the longest name in it, so that
+            # "gifted gold egg" is never taken for "gold egg", not even with a misread letter.
+            shownItem = next(iter(get_close_matches(selectedItemText, knownNames, 1, 0.8)), None) or max(
+                (known for known in knownNames if known in selectedItemText), key=len, default=None)
+            if selectedItemText in itemAliases or not wholeName and len(selectedItemText) >= 3 and (
+                any(shownItem.startswith(alias) for alias in itemAliases) if shownItem else
+                any(alias in selectedItemText for alias in itemAliases)
+                # Part of a name only counts when no other offering has it too
+                or all(any(known.startswith(alias) for alias in itemAliases) for known in knownNames if selectedItemText in known)
+                and any(selectedItemText in alias for alias in itemAliases)
             ):
                 foundItem = True
                 break
-            if itemImg is not None and not wholeName:
+            if itemImg is not None and not wholeName and not shownItem:
                 itemMatch = locateImageOnScreen(itemImg, searchX, searchY, searchW, searchH, 0.62)
                 if itemMatch and itemMatch[0] > 0.62:
                     foundItem = True

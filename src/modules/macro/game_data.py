@@ -139,6 +139,7 @@ windShrineDonationItems = [
     "gifted mythic egg", "gifted mythic eggs",
     "royal jelly", "royal jellies",
     "star jelly", "star jellies",
+    "super smoothie", "super smoothies",
 ]
 
 #werewolf is a unique one. There is only one, but it can be triggered from pine, pumpkin or cactus

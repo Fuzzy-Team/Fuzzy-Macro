@@ -1035,6 +1035,39 @@ select:focus {
   color: var(--on-primary);
 }
 
+/* replaces the value while a searchable menu is open */
+.custom-select .dropdown-search {
+  display: none;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.custom-select .select-area[aria-expanded="true"] .dropdown-search {
+  display: block;
+}
+
+.searchable .select-area[aria-expanded="true"] .value {
+  display: none;
+}
+
+/* the one Enter picks */
+.searchable .option.hovered {
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.custom-select .no-matches::after {
+  content: "No matches";
+  display: block;
+  padding: 0.5rem;
+  color: var(--text-dim);
+}
+
 .custom-select .chevron {
   margin: 0 0.2rem 0 0.5rem;
   font-size: 0;

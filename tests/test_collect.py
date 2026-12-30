@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
@@ -313,30 +314,72 @@ def test_a_failed_wreath_does_not_give_the_dispenser_three_tries_again(monkeypat
     assert visit() == (1, 0)
 
 
-@pytest.mark.parametrize("quest, stopAfter, waits", [(False, None, True), (True, None, False), (False, 3, False)],
-                         ids=["used-up", "quest-item", "stopped"])
-def test_a_missing_wind_shrine_offering_waits_before_the_next_trip(monkeypatch, quest, stopAfter, waits):
-    """It saved no time, so every pass went back to the shrine for an item that had run out."""
-    macro = MagicMock(collectBackedOff=None, questItemShort={}, collectCooldowns={"wind_shrine": 3600})
+def _wind_shrine(monkeypatch, item, read, quest=False, stopped=lambda: False):
+    """A macro at the open shrine. `read` returns the name of the offering on show."""
+    macro = MagicMock(collectBackedOff=None, questItemShort={}, collectCooldowns={"wind_shrine": 3600}, questItemUses={})
     macro.getTiming.return_value = 0
-    macro.setdat = {"wind_shrine_item": "field_dice", "wind_shrine_quantity": 1}
+    macro.setdat = {"wind_shrine_item": item, "wind_shrine_quantity": 1}
     macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, mh=1080, multi=1, yOffset=0)
     macro.pendingQuestObjectives.return_value = [{"id": "row", "action": "donate_5_treat"}] if quest else []
     macro.questItemsLeft.return_value = 5
     macro.convertCyrillic = lambda text: text
     macro.adjustImage.side_effect = FileNotFoundError
-    seen = []  # one entry for each item looked at in the list
-    monkeypatch.setattr(collectibles, "is_stopped", lambda: stopAfter is not None and len(seen) >= stopAfter)
+    monkeypatch.setattr(collectibles, "is_stopped", stopped)
     monkeypatch.setattr(collectibles.sys, "platform", "darwin")
     monkeypatch.setattr(collectibles, "mouse", MagicMock())
     monkeypatch.setattr(collectibles, "time", SimpleNamespace(time=lambda: 100_000.0, sleep=lambda seconds: None))
     monkeypatch.setattr(collectibles, "mssScreenshot", MagicMock())
     monkeypatch.setattr(collectibles, "locateImageOnScreen", lambda *a, **k: None)
     monkeypatch.setattr(collectibles, "locateTransparentImageOnScreen", lambda *a, **k: None, raising=False)
-    monkeypatch.setattr(collectibles.ocr, "ocrRead", lambda *a, **k: seen.append(1) or [(None, ("Royal Jelly", 0.99))])
+    monkeypatch.setattr(collectibles.ocr, "ocrRead", lambda *a, **k: [(None, (read(), 0.99))])
+    return macro
+
+
+@pytest.mark.parametrize("quest, stopAfter, waits", [(False, None, True), (True, None, False), (False, 3, False)],
+                         ids=["used-up", "quest-item", "stopped"])
+def test_a_missing_wind_shrine_offering_waits_before_the_next_trip(monkeypatch, quest, stopAfter, waits):
+    """It saved no time, so every pass went back to the shrine for an item that had run out."""
+    seen = []  # one entry for each item looked at in the list
+    macro = _wind_shrine(monkeypatch, "field_dice", lambda: seen.append(1) or "Royal Jelly", quest,
+                         lambda: stopAfter is not None and len(seen) >= stopAfter)
 
     assert collectibles.CollectiblesMixin.collectWindShrine(macro, "inspect the wind shrine") is None
     assert macro.saveTiming.call_args_list == ([call("wind_shrine", remaining=30 * 60)] if waits else [])
     assert macro.collectBackedOff == ("wind_shrine" if waits else None)
     assert list(macro.questItemShort) == (["row"] if quest else [])
     assert stopAfter is None or (len(seen) == stopAfter and not macro.logger.webhook.called)
+
+
+def _wind_shrine_options():
+    """The offerings the Collect tab lists, with the icon of each."""
+    source = (SRC / "webapp/scripts/emojis.js").read_text(encoding="utf8")
+    body = source[source.index("const windShrineIcons = {"):]
+    return dict(re.findall(r'^    (\w+): "?([^",]+)', body[:body.index("\n}")], re.M))
+
+
+def test_every_wind_shrine_option_is_an_offering_with_an_icon():
+    options = _wind_shrine_options()
+    plain = lambda name: name.replace("_", " ").replace("-", " ")
+    known = {plain(name) for name in game_data.windShrineDonationItems}
+    assert {plain(name) for name in options} <= known
+    # what is left are plurals and other spellings
+    assert {name for name in known - {plain(name) for name in options} if not re.search("s$|^boxes", name)} == {"honey bee egg"}
+    assert not [icon for icon in options.values() if not (SRC / "webapp/assets/icons" / f"{icon}.png").is_file()]
+
+
+@pytest.mark.parametrize("item", _wind_shrine_options())
+def test_the_wind_shrine_only_donates_the_chosen_item(monkeypatch, item):
+    """The list goes past every other offering first, also with a letter misread, and more than one of each."""
+    shown = [name.replace("_", " ").title() for name in _wind_shrine_options()]
+    chosen = item.replace("_", " ").title()
+    misread = lambda name: name[:2] + "?" + name[3:]
+    others = [text for name in shown if name != chosen for text in (name, name + " (12)", misread(name))]
+    # "Oi?" is too short to be sure of
+    for text in (chosen, chosen + " (12)", chosen + "s", misread(chosen) if len(chosen) > 3 else chosen):
+        listed, looks = others[:70] + [text], []
+        macro = _wind_shrine(monkeypatch, item, lambda: looks.append(1) or (listed + ["Nothing"] * 20)[len(looks) - 1])
+        macro.adjustImage = MagicMock()
+        assert collectibles.CollectiblesMixin.collectWindShrine(macro, "inspect the wind shrine") == 3600, text
+        # the message box that follows is looked for three times
+        assert len(looks) == len(listed) + 3, (text, listed[len(looks) - 4])
+        others = others[70:] + others[:70]
