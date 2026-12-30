@@ -62,6 +62,14 @@ def keptStickerIn(text, keptLetters):
     return next((name for name, letters in bestNames if letters in keptLetters), "")
 
 
+def showsCooldown(prompt):
+    """Return whether the brackets in a prompt hold a time left, not an amount like "(50 Royal Jellies)"."""
+    if "(" not in prompt or ":" not in prompt:
+        return False
+    inside = prompt.rpartition("(")[2].partition(")")[0]
+    return bool(re.search(r"\d\s*:\s*\d", inside)) or not re.search(r"[a-z]{3}", inside.lower())
+
+
 class CollectiblesMixin:
     def fireflyField(self, field):
         """With Fireflies on and night detected, the first firefly field in the gather list to gather in
@@ -653,7 +661,7 @@ class CollectiblesMixin:
                     updateHourlyTime()
                     return
                 self.collectBackedOff = None
-                if "(" in reached and ":" in reached:
+                if showsCooldown(reached):
                     cooldownSeconds = objectiveData[2]
                     cd = self.cdTextToSecs(reached, True, cooldownSeconds)
                     if cd:
@@ -790,7 +798,7 @@ class CollectiblesMixin:
                     self.saveTiming(objective)
                 updateHourlyTime()
                 return
-            if "(" in reachedText and ":" in reachedText:
+            if showsCooldown(reachedText):
                 cd = self.cdTextToSecs(reachedText, True, self.collectCooldowns[objective])
                 if cd:
                     cooldownFormat = timedelta(seconds=cd)
@@ -801,7 +809,7 @@ class CollectiblesMixin:
         cooldownSeconds = objectiveData[2]
         remaining = None
         returnVal = None
-        if "(" in reached and ":" in reached:
+        if showsCooldown(reached):
             cd = self.cdTextToSecs(reached, True, self.collectCooldowns[objective])
             if cd: cooldownSeconds = remaining = cd
             cooldownFormat = timedelta(seconds=cooldownSeconds)

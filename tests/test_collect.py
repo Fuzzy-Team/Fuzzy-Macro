@@ -6,6 +6,7 @@ import cv2
 import pytest
 
 from modules.macro import collectibles, game_data
+from modules.macro.screen import ScreenMixin
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateTransparentImage
 
@@ -47,6 +48,29 @@ def test_a_full_stock_of_passes_counts_as_arrived(objective, prompt, maxed, monk
     said = " ".join(str(call.args[1]) for call in macro.logger.webhook.call_args_list)
     assert ("already have the most" in said) is maxed
     assert not any(call.args[:1] == ("e",) for call in macro.keyboard.press.call_args_list)
+
+
+@pytest.mark.parametrize("prompt, cooldown", [
+    # a misread comma in the honey count above the prompt is where the ":" comes from
+    ("02,475:668,986epollen0/291,707,145claim 1 royal jelly per giftedbee (50 royal jellies).", False),
+    ("claim 1 royal jelly per giftedbee (50 royal jellies:", False),
+    ("claim 1 royal jelly per giftedbee (50 royal jellies).", False),
+    ("claim 1 royal jelly per giftedbee (50 royal jellies)(21:59:10)", True),
+    ("claim 1 royal jelly per giftedbee (21:59:10)", True),
+    ("claim 1 royal jelly per giftedbee (21:59:1o", True),
+    ("02,475:668,986claim 1 royal jelly per giftedbee (45s)", True),
+])
+def test_an_amount_in_brackets_is_not_a_cooldown(monkeypatch, prompt, cooldown):
+    """"(50 Royal Jellies)" counted as 50 seconds left, so the free jelly was never claimed."""
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    monkeypatch.setattr(collectibles, "sleep", lambda seconds: None)
+    macro = MagicMock(setdat={}, collectCooldowns={"royal_jelly_dispenser": 22 * 60 * 60})
+    macro.isBesideE.return_value = prompt
+    macro.cdTextToSecs = lambda *args: ScreenMixin.cdTextToSecs(None, *args)
+    collectibles.CollectiblesMixin.collect(macro, "royal_jelly_dispenser")
+    said = " ".join(str(call.args[1]) for call in macro.logger.webhook.call_args_list)
+    assert ("is on cooldown" in said) is cooldown
+    assert (call("e") in macro.keyboard.press.call_args_list) is not cooldown
 
 
 def test_another_prompt_saying_already_is_not_a_full_stock():
