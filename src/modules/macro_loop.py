@@ -1,5 +1,6 @@
 import ast
 import json
+import math
 import sys
 import time
 from collections import Counter
@@ -641,7 +642,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             macro.completedQuestWatchTasks = watched
 
     def gatherInField(field, minutes, request):
-        """Gather until the minutes are over, a Skip or a newer request. Without minutes, gather once with the field's own settings."""
+        """Gather until the minutes are over, a Skip or a newer request. Without minutes, gather once with the field's
+        own settings. Infinite minutes repeat that, so the macro still converts and does what comes between tasks."""
         if not minutes:
             runTask(macro.gather, args=(field,), resetAfter=False)
             return
@@ -650,7 +652,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             left = minutes * 60 - (time.time() - startedAt - (paused_seconds() - pausedAtStart))
             if left <= 0:
                 return
-            args = (field, {"mins": left / 60, "infinite_gather": False})
+            # Planting is off, as each repeat would use another Magic Bean.
+            args = (field, {"plant_sprout": False, **({} if minutes == math.inf else {"mins": left / 60, "infinite_gather": False})})
             # The clock can stand still between two requests, so an earlier one may have had the same arguments.
             skipsBefore = skippedCalls.count(("gather", args))
             runTask(macro.gather, args=args, resetAfter=False)

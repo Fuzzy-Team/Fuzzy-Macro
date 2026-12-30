@@ -1,6 +1,7 @@
 """What /runtask and /gather accept, and what they hand to the running macro."""
 import asyncio
 import inspect
+import math
 import time
 from queue import Queue
 from types import SimpleNamespace
@@ -39,7 +40,7 @@ def bot(request, tmp_path, monkeypatch):
             # discord.py passes the last text parameter by its name
             named = {name: arg for (name, param), arg in zip(list(inspect.signature(command.callback).parameters.items())[1:], args)
                      if param.kind == param.KEYWORD_ONLY}
-            asyncio.run(command.callback(ctx, *([] if named else args), **named))
+            asyncio.run(command.callback(ctx, *args[:len(args) - len(named)], **named))
         else:
             response = SimpleNamespace(send_message=send, is_done=lambda: False)
             asyncio.run(bots[0].tree.get_command(name).callback(SimpleNamespace(user=SimpleNamespace(id=1), response=response), *args))
@@ -85,16 +86,19 @@ def test_runtask_queues_the_task_and_interrupts(bot):
 
 
 def test_gather_takes_any_field_and_an_optional_time(bot):
-    assert "Gathering in Pine Tree for 30 minutes" in bot.say("gather", "pine_tree", 30)
+    assert "Gathering in Pine Tree for 30 minutes" in bot.say("gather", "pine_tree", "30")
     assert bot.commands.get_nowait() == {"action": "gather", "field": "pine tree", "minutes": 30}
     assert bot.slot.value == INTERRUPT_RUN_TASK
     assert "Gathering in Rose. " in bot.say("gather", "Rose")
     assert bot.commands.get_nowait() == {"action": "gather", "field": "rose", "minutes": None}
+    assert "until you send /skip" in bot.say("gather", "rose", "Infinite")
+    assert bot.commands.get_nowait() == {"action": "gather", "field": "rose", "minutes": math.inf}
 
 
 @pytest.mark.parametrize("command, reply", [
     (("runtask", "planters"), "can't be run on request"), (("runtask", "ladybug"), "not back yet"),
-    (("gather", "moon"), "not found"), (("gather", "rose", 0), "from 1 to 180"), (("gather", "rose", 181), "from 1 to 180"),
+    (("gather", "moon"), "not found"), (("gather", "rose", "0"), "from 1 to 180"), (("gather", "rose", "181"), "from 1 to 180"),
+    (("gather", "rose", "-5"), "from 1 to 180"), (("gather", "rose", "soon"), "from 1 to 180"),
 ])
 def test_a_refused_request_leaves_the_current_task_alone(bot, command, reply):
     bot.timings.update({f"ladybug_{field}": time.time() for field in ("strawberry", "mushroom", "clover")})

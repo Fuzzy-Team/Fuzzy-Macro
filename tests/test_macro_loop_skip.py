@@ -1,3 +1,4 @@
+import math
 import queue
 from types import SimpleNamespace
 from unittest import mock
@@ -564,6 +565,35 @@ def test_a_requested_gather_repeats_until_its_minutes_are_over(monkeypatch):
     assert minutes == [25, 15, 5]
 
 
+@pytest.mark.parametrize("ends", ["skip", "newer", "stop"])
+def test_an_infinite_gather_repeats_with_the_fields_own_time_until_it_is_ended(monkeypatch, ends):
+    """A reset and another request in between do not end it."""
+    seen, made, requests = [], [], queue.Queue()
+
+    def gather(_self, field, settings=None):
+        seen.append((field, settings))
+        now = macro_loop.time.time() + 86400.0
+        monkeypatch.setattr(macro_loop, "time", SimpleNamespace(time=lambda: now, sleep=lambda _s: None))
+        if len(seen) == 2:
+            raise InterruptRequested(INTERRUPT_RESET)
+        if len(seen) == 4:
+            requests.put({"action": "task", "task": "collect_treat_dispenser"})
+            raise InterruptRequested(INTERRUPT_RUN_TASK)
+        if len(seen) == 6 and ends == "skip":
+            raise InterruptRequested(INTERRUPT_SKIP)
+        if len(seen) == 6 and ends == "newer":
+            requests.put({"action": "gather", "field": "clover", "minutes": None})
+            raise InterruptRequested(INTERRUPT_RUN_TASK)
+        if len(seen) == 6 and ends == "stop":
+            made[0].value = 0
+            monkeypatch.setattr(macro_loop, "is_stopped", lambda: True)
+
+    calls, _webhooks, _ = _run_requests(monkeypatch, [{"action": "gather", "field": "rose", "minutes": math.inf}], {},
+                                        requests=requests, macro_attributes={"gather": gather}, made=made)
+    assert seen == [("rose", {"plant_sprout": False})] * 6 + [("clover", None)] * (ends == "newer")
+    assert calls == [("collect", "treat_dispenser")]
+
+
 def test_a_skip_or_a_newer_gather_ends_a_requested_one(monkeypatch):
     def skip(*_args):
         raise InterruptRequested(INTERRUPT_SKIP)
@@ -787,7 +817,7 @@ def test_a_requested_gather_leaves_out_pauses_and_the_endless_switch(monkeypatch
         monkeypatch.setattr(macro_loop, "paused_seconds", lambda: paused[0])
 
     _run_requests(monkeypatch, [{"action": "gather", "field": "rose", "minutes": 10}], {}, macro_attributes={"gather": gather})
-    assert seen == [{"mins": 10, "infinite_gather": False}, {"mins": 5, "infinite_gather": False}]
+    assert seen == [{"plant_sprout": False, "mins": 10, "infinite_gather": False}, {"plant_sprout": False, "mins": 5, "infinite_gather": False}]
 
 
 def test_a_reset_during_a_requested_gather_keeps_its_time_left(monkeypatch):

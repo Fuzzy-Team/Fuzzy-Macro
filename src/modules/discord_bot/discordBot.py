@@ -4259,21 +4259,31 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             return
         await _request_from_macro(interaction, {"action": "task", "task": task_id}, f"Running {_format_task_name(task_id)}.")
 
+    async def gather_minutes_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
+        """Infinite and some common times. Any other number can be typed."""
+        times = [("Infinite, until you skip it", "infinite")] + [(f"{n} minutes", str(n)) for n in (15, 30, 60, 120, MAX_GATHER_MINUTES)]
+        return [app_commands.Choice(name=name, value=value) for name, value in times if value.startswith(current.strip().lower())]
+
     @bot.tree.command(name="gather", description="Interrupt the macro and gather in a field now")
     @requires_discord_permission("task_interrupts")
-    @app_commands.describe(field="Field to gather in (e.g., pine_tree)", minutes=f"How long, 1 to {MAX_GATHER_MINUTES}. Leave out for one gather with the field's own settings")
-    @app_commands.autocomplete(field=all_fields_autocomplete)
-    async def gather_now(interaction: discord.Interaction, field: str, minutes: Optional[int] = None):
+    @app_commands.describe(field="Field to gather in (e.g., pine_tree)", minutes=f"1 to {MAX_GATHER_MINUTES}, or infinite. Leave out for one gather with the field's own settings")
+    @app_commands.autocomplete(field=all_fields_autocomplete, minutes=gather_minutes_autocomplete)
+    async def gather_now(interaction: discord.Interaction, field: str, minutes: Optional[str] = None):
         """Queue a gather in any field, whether or not it is in the gather list."""
         name = field.lower().replace("_", " ").strip()
         if name not in _load_field_map():
             await interaction.response.send_message(f"❌ Field '{field[:100]}' not found. Pick one from the suggestions.")
             return
-        if minutes is not None and not 1 <= minutes <= MAX_GATHER_MINUTES:
-            await interaction.response.send_message(f"❌ Minutes must be from 1 to {MAX_GATHER_MINUTES}.")
-            return
-        length = f" for {minutes} minute{'s' if minutes != 1 else ''}" if minutes else ""
-        await _request_from_macro(interaction, {"action": "gather", "field": name, "minutes": minutes}, f"Gathering in {name.title()}{length}.")
+        length, time_left = "", None
+        if (minutes or "").strip().lower() == "infinite":
+            length, time_left = " until you send /skip or another /gather", math.inf
+        elif minutes:
+            time_left = int(minutes) if minutes.strip().isdecimal() else 0
+            if not 1 <= time_left <= MAX_GATHER_MINUTES:
+                await interaction.response.send_message(f"❌ Minutes must be from 1 to {MAX_GATHER_MINUTES}, or `infinite`.")
+                return
+            length = f" for {time_left} minute{'s' if time_left != 1 else ''}"
+        await _request_from_macro(interaction, {"action": "gather", "field": name, "minutes": time_left}, f"Gathering in {name.title()}{length}.")
 
     # === MOB RUN COMMANDS ===
 
@@ -4458,7 +4468,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Planters**", value="`/plantertimers` - View active planter timers\n`/planterreset <planter>` - Reset the timer for one active enabled planter\n`/collectplanter <planter>` - Interrupt the macro and collect one active planter", inline=False)
 
-        embed.add_field(name="**Do It Now**", value="`/runtask <task>` - Interrupt the macro and run one task, even if it is turned off\n`/gather <field> [minutes]` - Interrupt the macro and gather in a field", inline=False)
+        embed.add_field(name="**Do It Now**", value="`/runtask <task>` - Interrupt the macro and run one task, even if it is turned off\n`/gather <field> [minutes/infinite]` - Interrupt the macro and gather in a field", inline=False)
 
         embed.add_field(name="**Mob Runs**", value="`/mobs` - View mob configuration\n`/mob <mob> <true/false>` - Enable or disable mob run", inline=False)
 
