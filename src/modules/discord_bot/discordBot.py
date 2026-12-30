@@ -3949,7 +3949,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     # Lowest and highest number where a typo would do harm, such as every mob counting as back. (0, 99999) for the others.
     SETTING_LIMITS = {
         "AFB_attempts": (0, 999), "AFB_rebuff": (0.1, 9999), "AFB_wait": (0, 999), "auto_max_planters": (0, 9), "auto_upkeep_nectars": (0, 5),
-        "bees": (0, 50), "buff_sound_volume": (0, 100), "convert_max_backpack": (0, 100), "convert_min_backpack": (0, 100), "convert_wait": (0, 999),
+        "bees": (0, 50), "buff_sound_volume": (0, 100), "convert_max_backpack": (0, 999), "convert_min_backpack": (0, 100), "convert_wait": (0, 999),
         "icicles_beequip": (0, 99), "movespeed": (1, 999), "rejoin_attempts": (0, 99), "server_hop_limit": (1, 100), "stick_bug_amulet": (0, 99),
     }
 
