@@ -19,6 +19,7 @@ PORTABLE_TESTS = [
     "tests/test_diagnostics.py",
     "tests/test_hive_colors.py",
     "tests/test_macro_profile.py",
+    "tests/test_windows_key_timing.py",
     "tests/test_mini_window.py",
     "tests/test_natro_import.py",
     "tests/test_onnx_ocr.py",
