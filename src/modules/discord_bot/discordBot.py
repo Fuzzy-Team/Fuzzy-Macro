@@ -3615,7 +3615,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @requires_discord_permission("reports")
     async def interactive_report(interaction: discord.Interaction):
         if getattr(standby_state, "active", False):
-            await interaction.response.send_message("The interactive report can't be opened in standby. Send /standby again to end it first.", ephemeral=True)
+            await interaction.response.send_message("The interactive report can't be opened in standby. End standby first.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
         try:
