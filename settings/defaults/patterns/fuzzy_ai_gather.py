@@ -492,9 +492,14 @@ def _execute_active_sweep(runtime):
     current_y = runtime["current_y"]
     current_dist = math.hypot(current_x, current_y)
     if NO_SPRINKLER:
-        # Nothing to stay near, so walk a square, a tile at a time to turn off for a token.
-        reach = metrics["soft_leash"] * 0.7
-        corner_x, corner_y = ((reach, reach), (-reach, reach), (-reach, -reach), (reach, -reach))[sweep_index % 4]
+        # Nothing to stay near, so walk between the middle and the corners of a square, a tile at a time to turn off
+        # for a token. After a token further out, go through the middle first.
+        if current_dist > metrics["soft_leash"]:
+            sweep_index |= 1
+        reach = 0 if sweep_index % 2 else metrics["soft_leash"] * 0.7
+        side_x, side_y = ((1, 1), (-1, 1), (-1, -1), (1, -1))[sweep_index // 2 % 4]
+        corner_x, corner_y = side_x * reach, side_y * reach
+        runtime["sweep_index"] = sweep_index + 1
         tx, ty = corner_x - current_x, corner_y - current_y
         distance = math.hypot(tx, ty)
         if distance > 1:

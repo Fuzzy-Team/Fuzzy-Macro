@@ -62,6 +62,7 @@ def test_in_the_hive_hub_it_walks_around_until_it_sees_a_token(run):
         hub = pool.submit(_hive_hub_variables).result()
     result = run(seed=0, seconds=60, tokens=[], overrides=hub)
     assert 2 < result["max_sprinkler_distance"] < 6
+    assert result["mean_sprinkler_distance"] < 2.5  # it keeps coming back through the middle
     assert result["distance_walked"] > 100
     result = run(seed=0, seconds=20, tokens=[sim.Token("Token Link", 4.0, 4.0, 5.0, 1000.0)], overrides=hub)
     assert result["collected"] == 1
