@@ -1526,7 +1526,7 @@ async function clearPatternResults() {
 }
 
 const FINDER_PAGE_SIZE = 25;
-const serverFinder = { servers: [], version: null, started: false, starting: false, joining: false, open: "", shown: FINDER_PAGE_SIZE, busy: false, loading: false, error: "", message: "", filterKey: null, linkKey: "", profile: "" };
+const serverFinder = { servers: [], version: null, started: false, starting: false, joining: false, open: "", shown: FINDER_PAGE_SIZE, busy: false, loading: false, error: "", message: "", filterKey: null, saved: [], profile: "" };
 
 function finderElement(tag, className, text) {
   const element = document.createElement(tag);
@@ -1698,33 +1698,12 @@ function finderNeeds(server) {
   return needs.length ? needs.join(", ") : "no minimum";
 }
 
-function finderLinkKeys() {
-  return ["private_server_link", "fallback_private_server_link_1", "fallback_private_server_link_2", "fallback_private_server_link_3"];
-}
-
-function finderLinkKey() {
-  return finderLinkKeys().map((key) => cachedSettings[key] || "").join("\n");
-}
-
-// where rejoining goes with a link, so a server saved from the website's longer link is recognised
-function finderLinkTarget(link) {
-  try {
-    const url = new URL(link.trim());
-    const query = {};
-    url.searchParams.forEach((value, key) => {
-      if (value && !query[key.toLowerCase()]) query[key.toLowerCase()] = value;
-    });
-    const key = ["code", "privateserverlinkcode", "privateserverlink", "linkcode"].find((name) => query[name]);
-    if (key) return `${key === "code" || /share/i.test(url.pathname) ? "share" : "place"} ${query[key]}`;
-  } catch (error) { /* not a link */ }
-  return link;
-}
-
 function finderDetails(server) {
   const panel = finderElement("div", "server-finder-details");
   const facts = document.createElement("dl");
   const gear = [server.sprinkler, server.ssa ? (server.passive ? `SSA with ${server.passive}` : "Supreme Star Amulet") : server.passive];
   for (const [label, items] of [
+    ["Made for", [server.type === "Macro" ? "" : server.type]],
     ["Needs", gear],
     ["Bees", server.requiredBees],
     ["You must", server.requiredTasks],
@@ -1745,8 +1724,6 @@ function finderDetails(server) {
   panel.append(facts);
   if (server.notes) panel.append(finderElement("p", "server-finder-notes", server.notes));
 
-  const links = finderLinkKeys().map((key) => finderLinkTarget(cachedSettings[key] || ""));
-  const target = finderLinkTarget(server.link);
   const actions = finderElement("div", "server-hop-actions");
   const button = (text, className, onClick, disabled = false) => {
     const element = finderElement("button", className, text);
@@ -1755,11 +1732,11 @@ function finderDetails(server) {
     element.addEventListener("click", onClick);
     actions.append(element);
   };
-  const isMain = links[0] === target;
-  const isBackup = links.slice(1).includes(target);
-  button(isMain ? "In use" : "Use this server", "purple-button", () => useFinderServer(server), isMain);
+  const isMain = serverFinder.saved[0] === server.target;
+  const isBackup = serverFinder.saved.slice(1).includes(server.target);
+  button(isMain ? "In use" : "Use this server", "purple-button", () => saveFinderLink(server), isMain);
   if (!isMain) {
-    button(isBackup ? "Saved as backup" : "Add as backup", "bar-button", () => backUpFinderServer(server), isBackup);
+    button(isBackup ? "Saved as backup" : "Add as backup", "bar-button", () => saveFinderLink(server, true), isBackup);
   }
   const cannotJoin = server.hives === 0;
   button(cannotJoin ? "Server full" : "Join now", "bar-button", () => joinFinderServer(server),
@@ -1810,7 +1787,6 @@ function renderServerFinder() {
   const filterKey = finderFilterKey();
   if (serverFinder.filterKey !== null && serverFinder.filterKey !== filterKey) serverFinder.shown = FINDER_PAGE_SIZE;
   serverFinder.filterKey = filterKey;
-  serverFinder.linkKey = finderLinkKey();
   const matches = finderMatches();
   const profile = finderProfile();
   const hasProfile = finderProfileIsSet(profile);
@@ -1880,15 +1856,16 @@ function fillFinderOptions(id, values) {
 }
 
 function applyFinderState(state) {
-  let changed = state.busy !== serverFinder.busy || state.loading !== serverFinder.loading || state.error !== serverFinder.error;
-  Object.assign(serverFinder, { busy: state.busy, loading: state.loading, error: state.error, version: state.version });
+  let changed = state.busy !== serverFinder.busy || state.loading !== serverFinder.loading || state.error !== serverFinder.error ||
+    String(state.saved) !== String(serverFinder.saved);
+  Object.assign(serverFinder, { busy: state.busy, loading: state.loading, error: state.error, version: state.version, saved: state.saved });
   if (state.servers) {
     serverFinder.servers = state.servers;
     fillFinderFields(state.servers.map((server) => server.field));
     fillFinderOptions("server-finder-region", state.servers.map((server) => server.region));
     changed = true;
   }
-  if (changed || finderFilterKey() !== serverFinder.filterKey || finderLinkKey() !== serverFinder.linkKey) renderServerFinder();
+  if (changed || finderFilterKey() !== serverFinder.filterKey) renderServerFinder();
 }
 
 // hive colour, bees and level are the same settings as the filters on the page
@@ -1988,40 +1965,22 @@ async function toggleFinderServer(serverId) {
   renderServerFinder();
 }
 
-async function saveFinderLink(changes, profile, message) {
-  if (!(await saveFinderSettings("The server link", changes, profile))) return;
-  loadInputs(changes);
-  serverFinder.message = message;
-  renderServerFinder();
-}
-
-// the links are read again first, because Config or Discord may have changed them since the row was drawn
-function useFinderServer(server) {
+// the macro picks the slot, because Config or Discord may have changed the links since the row was drawn
+function saveFinderLink(server, backup = false) {
   return trackSave((async () => {
-    const profile = await eel.getCurrentProfile()();
-    const settings = await loadAllSettings();
-    const target = finderLinkTarget(server.link);
-    if (finderLinkTarget(settings.private_server_link || "") === target) return renderServerFinder();
-    if (settings.private_server_link && !confirm("Replace your current private server link with this one?")) return;
-    const changes = { private_server_link: server.link };
-    // a backup that becomes the main server isn't its own backup
-    for (const key of finderLinkKeys().slice(1)) if (finderLinkTarget(settings[key] || "") === target) changes[key] = "";
-    await saveFinderLink(changes, profile, "Saved. The macro rejoins this server from now on.");
-  })());
-}
-
-function backUpFinderServer(server) {
-  return trackSave((async () => {
-    const profile = await eel.getCurrentProfile()();
-    const settings = await loadAllSettings();
-    const target = finderLinkTarget(server.link);
-    if (finderLinkKeys().some((key) => finderLinkTarget(settings[key] || "") === target)) return renderServerFinder();
-    const key = finderLinkKeys().slice(1).find((name) => !settings[name]);
-    if (!key) {
-      serverFinder.message = "All three backup slots are full. Clear one in Config, under Rejoin.";
-      return renderServerFinder();
+    try {
+      let result = await eel.saveFinderLink(server.id, backup)();
+      while (result.confirm) {
+        if (!confirm("Replace your current private server link with this one?")) return;
+        result = await eel.saveFinderLink(server.id, backup, result.confirm)();
+      }
+      if (result.changes) loadInputs(result.changes);
+      serverFinder.message = result.message;
+      applyFinderState(await eel.getServerFinderState(serverFinder.version)());
+    } catch (error) {
+      serverFinder.message = String(error?.errorText || error);
     }
-    await saveFinderLink({ [key]: server.link }, profile, "Added to your backup servers.");
+    renderServerFinder();
   })());
 }
 

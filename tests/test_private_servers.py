@@ -2,12 +2,13 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import requests
 
 from modules import private_servers
-from modules.private_servers import ServerFinder, canonicalLink, deeplink, isPrivateServerLink, parseServers
+from modules.private_servers import ServerFinder, canonicalLink, deeplink, isPrivateServerLink, parseServers, savedLinkTarget
 
 LINK = "https://www.roblox.com/games/1537690962/Bee-Swarm-Simulator?privateServerLinkCode=12345678"
 SHARE = "https://www.roblox.com/share?code=abc123&type=Server"
@@ -58,7 +59,7 @@ def test_deeplinks():
 
 def test_parses_a_listing():
     server = parseServers({"servers": [row(
-        field="Pine Tree", hive_color="Blue", region="NA", slots={"available": 5},
+        field="Pine Tree", server_type="Stick Bug", hive_color="Blue", region="NA", slots={"available": 5},
         requirements={"minimum_bees": 35, "minimum_level": 16, "minimum_sprinkler": "None", "ssa_required": True,
                       "ssa_passive": "Pop Star", "required_bees": [
                           {"name": "Buoyant Bee", "count": 17, "gifted": 2},
@@ -70,6 +71,7 @@ def test_parses_a_listing():
     assert server["requiredBees"] == [
         "17x Buoyant Bee (2 gifted)", "No Demon Bee", "1x gifted Fuzzy Bee", "Gifted Vector Bee"]
     assert server["allowedTasks"] == ["Quests"]
+    assert server["type"] == "Stick Bug"
     assert server["beeRules"][-1] == {"name": "Vector Bee", "count": 0, "gifted": 1, "banned": False}
 
 
@@ -205,89 +207,124 @@ console.log(JSON.stringify([...[full, empty, short, filtersOnly].map((profile) =
     assert vector == "Check 1 gifted Vector"
 
 
+@pytest.mark.parametrize("link", [
+    LINK, SHARE, canonicalLink(LINK), canonicalLink(SHARE), LINK.replace("Link", ""), LINK.replace("privateServerLinkCode", "linkCode"),
+    LINK.replace("https://", ""), LINK + "&code=x", "https://www.roblox.com/games/1537690962/share?privateServerLinkCode=5",
+    "https://www.roblox.com/share?code=&type=Server", "junk", "",
+])
+def test_a_saved_link_is_read_as_rejoining_reads_it(link):
+    from modules.macro.rejoin import RejoinMixin
+    joined = RejoinMixin._privateServerDeeplink(None, 1537690962, link)
+    if joined is None:
+        assert savedLinkTarget(link) == link
+        return
+    kind, code = savedLinkTarget(link).split(" ")
+    assert joined == (f"roblox://navigation/share_links?code={code}&type=Server" if kind == "share"
+                      else f"roblox://placeID=1537690962&linkCode={code}")
+
+
+MAIN, FIRST, SECOND, THIRD = private_servers.LINK_SETTINGS
+
+
+@pytest.fixture
+def links(monkeypatch, tmp_path):
+    """The real gui saving to real profiles in a temporary folder, with one server listed."""
+    pytest.importorskip("eel")
+    pytest.importorskip("pyautogui")
+    import gui
+    from modules.misc import settingsManager
+    monkeypatch.setattr(settingsManager, "getProfilesDir", lambda: str(tmp_path / "profiles"))
+    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(tmp_path / "current_profile.txt"))
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    monkeypatch.setattr(settingsManager, "profileName", "a")
+    for name in "ab":
+        settingsManager.ensureProfileFiles(name)
+
+    def switch(name):
+        (tmp_path / "current_profile.txt").write_text(name)
+
+    def saved():
+        settings = settingsManager.loadAllSettings()
+        return {key: settings[key] for key in private_servers.LINK_SETTINGS if settings[key]}
+
+    switch("a")
+    server = parseServers({"servers": [row()]})[0]
+    monkeypatch.setattr(gui._server_finder, "find", lambda serverId: server if serverId == "a1" else None)
+    return SimpleNamespace(save=gui.saveFinderLink, set=settingsManager.saveGeneralSetting, saved=saved, switch=switch,
+                           link=server["link"])
+
+
+@pytest.mark.parametrize("key", [MAIN, SECOND])
+@pytest.mark.parametrize("link", [LINK, LINK.replace("Link", "")])
+def test_a_server_already_saved_is_not_added_as_a_backup(links, key, link):
+    links.set(key, link)
+    assert links.save("a1", True)["changes"] == {}
+    assert links.saved() == {key: link}
+
+
+def test_using_and_backing_up_one_server_saves_it_once(links):
+    assert links.save("a1", True)["ok"] and links.save("a1")["ok"]
+    assert links.saved() == {MAIN: links.link}
+    links.save("a1", True)
+    assert links.saved() == {MAIN: links.link}
+
+
+def test_a_backup_replaced_while_the_question_is_open_is_kept(links):
+    links.set(MAIN, SHARE)
+    links.set(FIRST, LINK)
+    question = links.save("a1")
+    assert links.saved() == {MAIN: SHARE, FIRST: LINK}
+    newer = SHARE.replace("abc123", "newer")
+    links.set(FIRST, newer)
+    assert links.save("a1", False, question["confirm"])["ok"]
+    assert links.saved() == {MAIN: links.link, FIRST: newer}
+
+
+def test_the_question_is_asked_again_if_the_main_server_changed(links):
+    links.set(MAIN, SHARE)
+    question = links.save("a1")
+    newer = SHARE.replace("abc123", "newer")
+    links.set(MAIN, newer)
+    assert links.save("a1", False, question["confirm"])["confirm"]["link"] == newer
+    assert links.saved() == {MAIN: newer}
+
+
+def test_an_answer_is_not_saved_to_a_profile_switched_to_in_between(links):
+    links.set(MAIN, SHARE)
+    question = links.save("a1")
+    links.switch("b")
+    result = links.save("a1", False, question["confirm"])
+    assert not result["ok"] and "profile changed" in result["message"]
+    assert links.saved() == {}
+
+
+def test_full_backup_slots_are_left_alone(links):
+    full = {key: SHARE.replace("abc123", f"full{n}") for n, key in enumerate((FIRST, SECOND, THIRD))}
+    for key, link in full.items():
+        links.set(key, link)
+    assert not links.save("a1", True)["ok"]
+    assert links.saved() == full
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
-def test_a_saved_link_is_recognised_however_it_was_written():
+def test_the_game_profile_is_one_save_to_the_profile_it_was_opened_in():
     source = (Path(__file__).parents[1] / "src/webapp/scripts/tabs/tools.js").read_text(encoding="utf-8")
-    start = source.index("function finderLinkTarget")
-    script = source[start:source.index("function finderDetails", start)] + (
-        f"console.log(JSON.stringify({json.dumps([LINK, canonicalLink(LINK), SHARE, canonicalLink(SHARE), 'junk', ''])}"
-        ".map(finderLinkTarget)))")
-    targets = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
-    assert targets == ["place 12345678"] * 2 + ["share abc123"] * 2 + ["junk", ""]
-
-
-FINDER_SAVES = """
-const saves = [], alerts = [], messages = [];
-let current = "A", cachedSettings = {}, tracked = 0;
-const FINDER_PAGE_SIZE = 5, serverFinder = {};
-const eel = {
-  getCurrentProfile: () => async () => current,
-  saveDictProfileSettings: (changes, profile) => async () => {
-    if (profile !== current) throw new Error("The profile changed.");
-    saves.push([profile, changes]);
-    Object.assign(profiles[profile], changes);
-  },
-};
-const loadAllSettings = async () => (cachedSettings = {...profiles[current]});
-const trackSave = (save) => { tracked++; return save; };
-const alert = (text) => alerts.push(text), confirm = () => true, loadInputs = () => {}, renderServerFinder = () => {};
-const run = async (work) => {
-  await work();
-  console.log(JSON.stringify({saves, alerts, tracked, message: serverFinder.message || ""}));
-};
+    code = source[source.index("const FINDER_PROFILE_FILTERS"):source.index("async function refreshServerFinderStatus")]
+    script = code + """
+const saves = [], FINDER_PAGE_SIZE = 5, serverFinder = {profile: "a"};
+const values = {"server-finder-profile-color": "Blue", "server-finder-profile-bees": "45",
+  "server-finder-profile-level": "", "server-finder-ssa": "yes"};
+const box = {style: {}};
+const document = {getElementById: (id) => id === "server-finder-profile" ? box
+  : {id, max: "50", value: values[id], type: /bees|level/.test(id) ? "number" : "div"}};
+const eel = {saveDictProfileSettings: (...save) => async () => saves.push(save)};
+const finderValue = (id) => values[id], finderGearInputs = () => ["ssa"], trackSave = (save) => save;
+const setFinderValue = () => {}, renderServerFinder = () => {}, loadAllSettings = async () => ({});
+saveFinderProfile().then(() => console.log(JSON.stringify(saves)));
 """
-
-
-def finderSaves(profiles, work):
-    source = (Path(__file__).parents[1] / "src/webapp/scripts/tabs/tools.js").read_text(encoding="utf-8")
-    parts = [("function finderLinkKeys", "function finderDetails"),
-             ("const FINDER_PROFILE_FILTERS", "async function refreshServerFinderStatus"),
-             ("async function saveFinderLink", "async function joinFinderServer")]
-    code = "".join(source[source.index(start):source.index(end)] for start, end in parts)
-    script = f"const profiles = {json.dumps(profiles)};" + FINDER_SAVES + code + f"run(async () => {{ {work} }});"
-    return json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
-def test_a_server_saved_in_config_since_is_not_added_as_a_backup_again():
-    server = json.dumps({"link": canonicalLink(LINK)})
-    for key in ("private_server_link", "fallback_private_server_link_2"):
-        assert finderSaves({"A": {key: LINK}}, f"await backUpFinderServer({server});")["saves"] == []
-    added = finderSaves({"A": {"private_server_link": SHARE}}, f"await backUpFinderServer({server});")
-    assert added["saves"] == [["A", {"fallback_private_server_link_1": canonicalLink(LINK)}]]
-    assert added["tracked"] == 1
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
-def test_a_backup_that_becomes_the_main_server_leaves_its_slot():
-    result = finderSaves({"A": {"private_server_link": SHARE, "fallback_private_server_link_2": LINK}},
-                         f"await useFinderServer({json.dumps({'link': canonicalLink(LINK)})});")
-    assert result["saves"] == [["A", {"private_server_link": canonicalLink(LINK), "fallback_private_server_link_2": ""}]]
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
-def test_nothing_is_saved_to_a_profile_switched_to_in_between():
-    link = finderSaves({"A": {}, "B": {}}, f"""
-        const load = eel.getCurrentProfile;
-        eel.getCurrentProfile = () => async () => {{ const name = await load()(); current = "B"; return name; }};
-        await backUpFinderServer({json.dumps({"link": LINK})});""")
-    assert link["saves"] == [] and "The profile changed." in link["alerts"][0]
-    profile = """
-        const values = {"server-finder-profile-color": "Blue", "server-finder-profile-bees": "45",
-          "server-finder-profile-level": "", "server-finder-ssa": "yes"};
-        const box = {style: {}};
-        const document = {getElementById: (id) => id === "server-finder-profile" ? box
-          : {id, max: "50", value: values[id], type: /bees|level/.test(id) ? "number" : "div"}};
-        const finderValue = (id) => values[id], finderGearInputs = () => ["ssa"];
-        const setFinderValue = () => {};
-        Object.assign(globalThis, {document, finderValue, finderGearInputs, setFinderValue});
-        serverFinder.profile = "A";
-        """
-    saved = finderSaves({"A": {}, "B": {}}, profile + "await saveFinderProfile();")
-    assert saved["saves"] == [["A", {"server_finder_gear": {"ssa": "yes"}, "server_finder_hive_color": "Blue",
-                                     "server_finder_bees": 45, "server_finder_level": 0}]]
-    switched = finderSaves({"A": {}, "B": {}}, profile + 'current = "B"; await saveFinderProfile();')
-    assert switched["saves"] == [] and switched["alerts"]
+    saves = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+    assert saves == [[{"server_finder_gear": {"ssa": "yes"}, "server_finder_hive_color": "Blue",
+                       "server_finder_bees": 45, "server_finder_level": 0}, "a"]]
 
 
 @pytest.mark.parametrize("link", [

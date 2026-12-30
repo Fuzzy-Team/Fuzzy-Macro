@@ -79,6 +79,45 @@ def deeplink(link):
     return f"roblox://placeID={MAIN_GAME_PLACE_ID}&linkCode={code}"
 
 
+# the main server, then the backups in the order rejoining tries them
+LINK_SETTINGS = ("private_server_link", "fallback_private_server_link_1",
+                 "fallback_private_server_link_2", "fallback_private_server_link_3")
+
+
+def savedLinkTarget(link):
+    """Where rejoining goes with a saved link, so one server is recognised however its link was written.
+
+    Reads the link as RejoinMixin._privateServerDeeplink does, which is looser than _linkTarget."""
+    link = str(link or "").strip()
+    try:
+        parsed = urlparse(link)
+    except ValueError:
+        return link
+    query = {key.lower(): values for key, values in parse_qs(parsed.query).items()}
+    key = next((key for key in ("code", "privateserverlinkcode", "privateserverlink", "linkcode") if query.get(key)), None)
+    code = query[key][0] if key else link.rsplit("=", 1)[-1].split("&", 1)[0] if "=" in link else ""
+    if not code:
+        return link
+    return f"{'share' if key == 'code' or 'share' in parsed.path.lower() else 'place'} {code}"
+
+
+def useLinkChanges(settings, link):
+    """The settings to change to make a link the main server. A backup that moves up leaves its slot."""
+    target = savedLinkTarget(link)
+    if savedLinkTarget(settings.get(LINK_SETTINGS[0])) == target:
+        return {}
+    changes = {key: "" for key in LINK_SETTINGS[1:] if savedLinkTarget(settings.get(key)) == target}
+    return {LINK_SETTINGS[0]: link, **changes}
+
+
+def backupLinkChanges(settings, link):
+    """The settings to change to add a link as a backup, or None when every slot is full."""
+    if savedLinkTarget(link) in [savedLinkTarget(settings.get(key)) for key in LINK_SETTINGS]:
+        return {}
+    free = next((key for key in LINK_SETTINGS[1:] if not str(settings.get(key) or "").strip()), None)
+    return {free: link} if free else None
+
+
 def _text(value, limit=60):
     return value.strip()[:limit] if isinstance(value, str) else ""
 
@@ -160,6 +199,8 @@ def parseServers(payload):
         servers.append({
             "id": serverId,
             "link": link,
+            "target": savedLinkTarget(link),
+            "type": _text(row.get("server_type")),
             "field": _text(row.get("field")) or "Any",
             "hiveColor": _text(row.get("hive_color")) or "Any",
             "region": _text(row.get("region")),

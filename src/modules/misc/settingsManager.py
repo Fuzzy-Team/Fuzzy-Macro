@@ -1443,12 +1443,12 @@ def saveProfileSettingIfCurrent(profile, setting, value):
     _getMacroProfileStore().apply_change(profile, "profile", setting, value)
     return True
 
-def saveDictProfileSettings(dict, expected_profile=None):
+def saveDictProfileSettings(dict, expected_profile=None, scope="profile"):
     loadCurrentProfile()
     target = profileName
     if expected_profile is not None and target != expected_profile:
         raise MacroProfileError("The profile changed. Reopen the settings and try again.")
-    _getMacroProfileStore().apply_changes(target, "profile", dict)
+    _getMacroProfileStore().apply_changes(target, scope, dict)
 
 #increment a setting, and return all settings after the change
 def incrementProfileSetting(setting, incrValue):

@@ -227,6 +227,8 @@ def test_a_macro_start_ends_a_server_finder_join_and_waits_for_it(tools, monkeyp
         assert gui.joinFinderServer("a")["ok"]
         assert opening.wait(10)
         assert not gui.joinFinderServer("a")["ok"]
+        assert gui.startAutoClickerTool() == {"ok": False, "message": "Roblox is still opening."}
+        assert not gui.isAnyToolRunning()
         gui.stopAllTools()  # what a macro start does, whether it came from the app, a hotkey or Discord
         assert gui.waitForToolsToStop(timeout=0.2) is False
     finally:

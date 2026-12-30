@@ -871,14 +871,48 @@ def refreshServerFinder():
 def getServerFinderState(version=None):
     state = _server_finder.state(version)
     state["busy"] = run.value != 3 or isAnyToolRunning() or isFinderJoining()
+    settings = settingsManager.loadAllSettings()
+    state["saved"] = [privateServers.savedLinkTarget(settings.get(key)) for key in privateServers.LINK_SETTINGS]
     return state
+
+@eel.expose
+def saveFinderLink(serverId, backup=False, confirmed=None):
+    """Save a listed server for rejoining. Replacing another main server first answers with a `confirm`,
+    which the page sends back as `confirmed` once the user agrees."""
+    server = _server_finder.find(serverId)
+    if not server:
+        return {"ok": False, "message": "That server is no longer listed."}
+    result = {"ok": True, "message": ""}
+
+    def choose(settings):
+        # runs under the settings lock, so a link saved from Config or Discord meanwhile is seen
+        if backup:
+            changes = privateServers.backupLinkChanges(settings, server["link"])
+            if changes is None:
+                result.update(ok=False, message="All three backup slots are full. Clear one in Config, under Rejoin.")
+            elif changes:
+                result["message"] = "Added to your backup servers."
+        else:
+            changes = privateServers.useLinkChanges(settings, server["link"])
+            current = settings.get("private_server_link")
+            if changes and current and current != (confirmed or {}).get("link"):
+                result.update(ok=False, confirm={"link": current, "profile": settingsManager.getCurrentProfile()})
+                return {}
+            if changes:
+                result["message"] = "Saved. The macro rejoins this server from now on."
+        result["changes"] = changes or {}
+        return result["changes"]
+
+    try:
+        settingsManager.saveDictProfileSettings(choose, (confirmed or {}).get("profile"), "general")
+    except settingsManager.MacroProfileError as exc:
+        return {"ok": False, "message": f"The link was not saved: {exc}"}
+    return result
 
 @eel.expose
 def joinFinderServer(serverId):
     if run.value != 3 or isAnyToolRunning():
         return {"ok": False, "message": "Stop the macro and any running tool before joining."}
-    if isFinderJoining():
-        return {"ok": False, "message": "Roblox is still opening."}
     server = _server_finder.find(serverId)
     if not server:
         return {"ok": False, "message": "That server is no longer listed."}
@@ -1925,6 +1959,8 @@ def _startToolBesideNoMacro(start):
     if not _tool_start_claim.acquire(blocking=False):
         return {"ok": False, "message": "Stop the macro before starting this tool."}
     try:
+        if isFinderJoining():
+            return {"ok": False, "message": "Roblox is still opening."}
         return start()
     finally:
         _tool_start_claim.release()
