@@ -3,7 +3,7 @@
 The AI gather patterns call publish() with the boxes they just detected. A helper process
 (this file run as a script) owns the window, because a window needs its own main loop:
 AppKit on macOS, a layered window on Windows. publish() writes boxes.json in a temp folder and the helper redraws from it.
-The helper starts with a gather's first boxes and stop() ends it with the gather.
+It takes about half a second to open, so start() opens it ahead of a gather's first boxes. stop() ends it with the gather.
 """
 import atexit
 import json
@@ -14,13 +14,13 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 
 # Seconds a box stays on screen after the last publish, so a stalled scanner clears the overlay.
 HOLD = 1.0
 FILE = "boxes.json"
-# Seconds between the helper's looks for new boxes, while some are showing and while none are.
-TICK = 1 / 30.0
-IDLE_TICK = 0.1
+# Seconds between the helper's looks for new boxes.
+TICK = 1 / 60.0
 # Per box kind: RGB colour, opacity and line width.
 STYLES = {
     "token": ((246, 236, 222), 0.85, 1.5),
@@ -35,6 +35,17 @@ BASE_WIDTH = 1280.0
 
 _helper = {"directory": None, "process": None, "failed": False, "reader": None, "errors": []}
 _lock = threading.Lock()
+
+
+def start():
+    """Open the helper before there are boxes to show, so the first ones appear right away."""
+    with _lock:
+        if _helper["failed"] or _helper["process"] is not None:
+            return
+        try:
+            _start()
+        except (OSError, RuntimeError) as error:
+            _fail(str(error))
 
 
 def publish(origin, size, boxes, wanted=None):
@@ -77,6 +88,15 @@ def stop():
             _fail(_helper_errors() or "the helper exited")
         else:
             _stop()
+
+
+@contextmanager
+def closed_after():
+    """End the helper however a gather ends, also when it never reached its first scan."""
+    try:
+        yield
+    finally:
+        stop()
 
 
 def _fail(reason):
@@ -204,7 +224,7 @@ def _frames(directory, tick, parent_alive):
     path = os.path.join(directory, FILE)
     modified = data = shown = None
     while True:
-        tick(IDLE_TICK if shown is None else TICK)
+        tick(TICK)
         if not parent_alive():
             break
         try:

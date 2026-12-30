@@ -19,6 +19,7 @@ from modules.macro.game_data import (
     regularMobQuantitiesInFields,
     regularMobTypesInFields,
 )
+from modules.screen import overlay
 from modules.screen.imageSearch import locateImageInScreen, locateImageOnScreen
 
 
@@ -501,6 +502,8 @@ class MobMixin:
                 runner.mark_failed(state.get("error") or "initialisation failed")
             if runner.active_pattern != "fuzzy_ai_gather":
                 return False
+            if self.setdat.get("ai_detection_overlay", False):
+                overlay.start()
             self.configureAIGatherCamera()
             nameSpace["pattern_ai_warmup_only"] = False
             lastSeen = time.time()
@@ -833,6 +836,8 @@ class MobMixin:
                 if runner.active_pattern != "fuzzy_ai_gather":
                     runner.finish(nameSpace)
                     return None
+                if self.setdat.get("ai_detection_overlay", False):
+                    overlay.start()
                 self.configureAIGatherCamera()
             except BaseException:
                 runner.finish(nameSpace)

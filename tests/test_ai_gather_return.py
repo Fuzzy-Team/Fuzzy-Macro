@@ -464,6 +464,7 @@ def test_the_walk_home_undoes_the_patterns_own_turn(turn, times, target):
     turns = "" if target is None else f"setPatternYaw({target})\nsetPatternYaw(5)\n"
     gather.body = gather.body[first:last + 1] + [walk] + ast.parse(turns + "walkToHive()").body
     gather.args = ast.parse("def f(self): pass").body[0].args
+    gather.decorator_list = []
     env = dict(fieldSetting={"turn": turn, "turn_times": times}, pattern="target_sense", aiPatternLabels=set(),
                gatherNameSpace={}, field="pepper", is_stopped=lambda: False, os=os,
                contextlib=contextlib, WalkBlocked=WalkBlocked)
@@ -546,6 +547,7 @@ def test_whirligig_return(monkeypatch, pattern, used, slot, outcome):
     gather = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "gather")
     start = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
     gather.body = gather.body[start:]
+    gather.decorator_list = []
     env = dict(time=clock, os=os, contextlib=contextlib, WalkBlocked=WalkBlocked, is_stopped=lambda: False, pattern=pattern, aiPatternLabels={"blooms_ai"},
                patternYawTurn=0, returnType="whirligig", hotbar_slot_for=hotbar_slot_for, fieldSetting={"turn": "none"}, honeyWreathPending=False, readyQuestMobs=[],
                gatherNameSpace=dict(tcfbkey="w", afcfbkey="s", tclrkey="a", afclrkey="d"))
@@ -584,6 +586,7 @@ def test_every_gather_converts_the_balloon_on_each_way_home(returnType, wreath, 
     gather = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "gather")
     start = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
     gather.body = gather.body[start + 1:]
+    gather.decorator_list = []
     env = dict(walkToHive=lambda **kwargs: True, honeyWreathPending=wreath, readyQuestMobs=[], returnType=returnType,
                is_stopped=lambda: False, convert_due=lambda *args: True, time=types.SimpleNamespace(time=lambda: 0),
                endedForBalloon=False, endedForFullBag=False, isHiveHubField=False,
@@ -616,6 +619,7 @@ def test_wreath_claim_keeps_the_full_backpack():
     gather = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "gather")
     start = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
     gather.body = gather.body[start + 1:]
+    gather.decorator_list = []
     env = dict(walkToHive=lambda **kwargs: True, honeyWreathPending=True, readyQuestMobs=[], returnType="walk",
                is_stopped=lambda: False, convert_due=lambda *args: True, time=types.SimpleNamespace(),
                balloonSetting="", endedForBalloon=False, endedForFullBag=False, isHiveHubField=False,

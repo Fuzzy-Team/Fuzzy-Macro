@@ -14,7 +14,7 @@ from modules.gather_session import (
 )
 from modules.quest_planning import BEESMAS_QUESTS, quest_check_due, kill_objective_mob
 from modules.reports import pattern_trips
-from modules.screen import virtual_display
+from modules.screen import overlay, virtual_display
 from modules.screen.screenshot import mssScreenshot
 from modules.submacros import patternSync
 from modules.submacros.focus_pause import FocusPauseWatcher
@@ -362,6 +362,7 @@ class GatherMixin:
         if fought and not is_stopped():
             self.reset(convert=False)
 
+    @overlay.closed_after()
     def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None, fromGatherList=False):
         if fromGatherList and self.setdat.get("macro_mode", "normal") != "alt":
             comparisonSettings = {**self.fieldSettings[field.replace('_', ' ')], **settingsOverride}
@@ -561,6 +562,8 @@ class GatherMixin:
             patternYawApplied = True
             patternYawTurn = delta
         if pattern in aiPatternLabels:
+            if self.setdat.get("ai_detection_overlay", False):
+                overlay.start()
             self.configureAIGatherCamera()
         sproutFinalLootStart = None
         sproutFinalLootSeconds = self._sproutFinalLootSeconds()

@@ -102,6 +102,25 @@ def test_the_helper_runs_only_during_a_gather(helper, started, run_state):
     assert len(started) == 2 and published(helper)
 
 
+def test_the_helper_opens_before_the_first_scan(helper, started, run_state):
+    overlay.start()
+    overlay.start()
+    assert len(started) == 1 and not os.listdir(helper["directory"])  # nothing to show yet
+    scan(gather_runtime())
+    assert len(started) == 1 and published(helper)
+
+
+def test_a_gather_that_ends_before_its_first_scan_closes_it(helper, started):
+    @overlay.closed_after()
+    def gather():
+        overlay.start()
+        raise KeyboardInterrupt
+    for _ in range(2):
+        with pytest.raises(KeyboardInterrupt):
+            gather()
+    assert [process.calls for process in started] == [["terminate"]] * 2 and helper["process"] is None
+
+
 @pytest.mark.parametrize("state", [6, 0])
 def test_nothing_is_published_while_paused_or_stopping(helper, started, run_state, state):
     runtime = gather_runtime()
@@ -142,7 +161,6 @@ def test_the_helper_only_redraws_when_what_it_shows_changes(monkeypatch, tmp_pat
     frames = overlay._frames(directory, tick, lambda: len(ticks) <= 11)
     drawn = [frame and frame["boxes"] for frame in frames]
     assert drawn == [[box], [moved], None, [box], None]
-    assert ticks[0] == overlay.IDLE_TICK and ticks[2] == overlay.TICK and ticks[-1] == overlay.IDLE_TICK
     assert not os.path.exists(directory)
 
 
