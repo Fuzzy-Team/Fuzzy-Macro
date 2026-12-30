@@ -65,7 +65,7 @@ function updateToolCards() {
 
   const link = toolStates.link;
   const linked = link?.live?.state === "connected";
-  describeToolCard("tools-linked", !link?.config.enabled ? "Off" : linked ? "Linked" : "Not linked", linked);
+  describeToolCard("tools-linked", !link?.config.enabled ? "Off" : linked ? "Linked" : link.config.take_commands && !link.altError ? "Takes Alt Sync" : "Not linked", linked);
 
   describeToolCard("tools-bond-calculator", `Level ${value("bond-calc-start-level")} to ${value("bond-calc-end-level")}`);
   describeToolCard("tools-ticket-calculator", `Next costs ${formatCompactHoney(normalizeTicketPrice(value("ticket-calc-next-price"), value("ticket-calc-next-price-unit")))}`);
@@ -1531,7 +1531,7 @@ async function clearPatternResults() {
 function renderLinkState(state) {
   const config = state.config;
   toolStates.link = state;
-  for (const name of ["enabled", "hand_off", "take_mondo"]) {
+  for (const name of ["enabled", "hand_off", "take_mondo", "take_commands"]) {
     document.getElementById(`link-${name.replace("_", "-")}`).checked = config[name];
   }
   setDropdownValue(document.getElementById("link-role"), config.role);
@@ -1549,10 +1549,20 @@ function renderLinkState(state) {
     ? `Others join at ${state.addresses.join(" or ")}, port ${config.port}.`
     : "No home network address found. Connect this computer to your network.";
 
+  const alt = document.getElementById("link-alt-address");
+  alt.style.display = config.take_commands ? "" : "none";
+  if (state.altError) alt.textContent = `${state.altError}.`;
+  else if (config.key.length < 8) alt.textContent = "Enter the host's shared key to take Alt Sync commands.";
+  else if (state.addresses.length) alt.textContent = `On the host, enter ${state.addresses[0]}:${state.altPort} as this alt under Boost, Alt Sync.`;
+  else alt.textContent = "No home network address found. Connect this computer to your network.";
+  // an alt with no host to join has no Mondo link to report on
+  const commandsOnly = config.take_commands && !hosting && !config.address;
+
   const live = state.live;
   let status = "";
   if (!config.enabled) status = state.running && live ? "Stop the macro to close the current link." : "Linking is off.";
   else if (state.problem) status = `${state.problem}.`;
+  else if (commandsOnly) status = "Not joined to a host for Mondo finds.";
   else if (!state.running) status = "Press Start to link.";
   else if (!live) status = "Starting. If you just turned linking on, stop and start the macro.";
   else if (live.state === "connected") status = hosting ? "Hosting" : "Connected to the host";

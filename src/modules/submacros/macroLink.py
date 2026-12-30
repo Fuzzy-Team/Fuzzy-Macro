@@ -1,7 +1,9 @@
-"""Linked macros: a hopping macro hands a Mondo Chick server to another macro.
+"""Linked macros: a hopping macro hands a Mondo Chick server to another macro, and Alt Sync can
+reach its alts without Discord.
 
 One macro on the home network hosts, and every macro (the host's own included) joins it as a peer.
-The link runs in the macro process, so nothing listens or sends unless the macro is running.
+The Mondo link runs in the macro process, so it closes with the macro. An alt that takes Alt Sync
+commands listens from the app instead, because it has to hear ?start while stopped.
 
 Both ends prove they know the shared key with an HMAC over fresh random values, so the key is never
 sent. Each later message carries an HMAC with a per-connection key and a sequence number. Messages
@@ -24,6 +26,7 @@ from modules.misc import settingsManager
 
 PROTOCOL = 1
 DEFAULT_PORT = 47652
+RECEIVER_POLL_SECONDS = 2  # how often the app checks whether this alt should be listening
 CONFIG_FILE = "link_macros.json"  # outside the profiles, so exports and Discord never see the key
 STATUS_FILE = "link_status.json"  # written by the macro process, read by the GUI
 MIN_KEY_LENGTH = 8
@@ -54,6 +57,7 @@ DEFAULT_CONFIG = {
     "id": "",
     "hand_off": False,
     "take_mondo": False,
+    "take_commands": False,
 }
 
 
@@ -92,7 +96,7 @@ def config_problem(config):
     """Why an enabled link can't start, or an empty string."""
     if len(config["key"]) < MIN_KEY_LENGTH:
         return f"The key needs at least {MIN_KEY_LENGTH} characters"
-    if config["role"] == "join" and not config["address"]:
+    if config["role"] == "join" and not config["address"] and not config["take_commands"]:
         return "Enter the host's address"
     return ""
 
@@ -128,6 +132,16 @@ def save_config(changes):
 def new_key():
     alphabet = "abcdefghjkmnpqrstuvwxyz23456789"  # no look-alikes, since it gets typed on another computer
     return "-".join("".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(4))
+
+
+def alt_port(port):
+    """An alt takes commands one port along from the link's, so a host on the same computer keeps its own."""
+    return port + 1 if port < 65535 else port - 1
+
+
+def is_address(target):
+    """Whether an Alt Sync slot holds a linked alt's address and not a webhook URL."""
+    return bool(target) and "/" not in target
 
 
 def read_status():
@@ -198,6 +212,12 @@ SCHEMAS = {
         "status": _PEER,
         "find": {"ref": _REF, "kind": _one_of(KINDS), "server": _SERVER},
         "result": {"ref": _REF, "outcome": _one_of(OUTCOMES)},
+    },
+    "controller": {
+        "command": {"command": _text(2000, r"\?[^\r\n]+")},
+    },
+    "alt": {
+        "reply": {"ok": lambda value: type(value) is bool},
     },
     "host": {
         "roster": {"peers": _ROSTER},
@@ -599,6 +619,126 @@ class Hub:
                     self._dispatch(find)
                 if now - find["at"] > REMEMBER_SECONDS and (find["closed"] or not find["fighter"]):
                     self.finds.pop(key, None)
+
+
+# ---- Alt Sync over the link ----
+
+class AltListener(Hub):
+    """The alt's side: one command per connection, from anyone who proves they know the key."""
+
+    def __init__(self, key, port, handle, running=lambda: True, address="0.0.0.0"):
+        super().__init__(key, port, running, address)
+        self.handle = handle  # (command) -> True if this macro acted on it
+
+    def _client(self, channel, ip):
+        try:
+            try:
+                host_handshake(channel, self.key, self.alive)
+            except WrongKey:
+                with self.lock:
+                    self._failures[ip].append(time.monotonic())
+                return
+            deadline = time.monotonic() + ANSWER_SECONDS
+            line = None
+            while line is None and self.alive() and time.monotonic() < deadline:
+                line = channel.receive()
+            if line is not None:
+                command = parse(line, "controller")[1]["command"]
+                try:
+                    ok = bool(self.handle(command))
+                except Exception as error:
+                    print(f"Linked Macros could not run a command: {type(error).__name__}: {error}")
+                    ok = False
+                channel.send({"type": "reply", "ok": ok})
+        except (LinkError, OSError):
+            pass  # a dropped or misbehaving sender is routine
+        finally:
+            channel.close()
+            with self.lock:
+                self._connections.discard(channel)
+
+
+class AltReceiver:
+    """What the app runs: listens while the saved settings ask for it, even with the macro stopped."""
+
+    def __init__(self, handle):
+        self.handle = handle
+        self.listener = None
+        self._settings = None  # what the listener was started with
+        self._closed = threading.Event()
+
+    def start(self):
+        threading.Thread(target=self._run, name="link-alt", daemon=True).start()
+
+    def refresh(self):
+        config = load_config()
+        wanted = None
+        if config["enabled"] and config["take_commands"] and len(config["key"]) >= MIN_KEY_LENGTH:
+            wanted = (config["key"], alt_port(config["port"]))
+        if wanted == self._settings:
+            return
+        if self.listener:
+            self.listener.close()
+        self.listener = AltListener(wanted[0], wanted[1], self.handle) if wanted else None
+        if self.listener:
+            self.listener.start()
+        self._settings = wanted
+
+    @property
+    def error(self):
+        listener = self.listener
+        return listener.error if listener else ""
+
+    def close(self):
+        self._closed.set()
+        if self.listener:
+            self.listener.close()
+
+    def _run(self):
+        while not self._closed.is_set():
+            try:
+                self.refresh()
+            except Exception as error:  # a broken settings file must not end the thread
+                print(f"Linked Macros could not listen for Alt Sync: {type(error).__name__}: {error}")
+            self._closed.wait(RECEIVER_POLL_SECONDS)
+
+
+receiver = None  # the app's AltReceiver, so the settings page can show why it isn't listening
+
+
+def start_receiver(handle):
+    global receiver
+    receiver = AltReceiver(handle)
+    receiver.start()
+
+
+def send_command(target, command):
+    """Send one Alt Sync command to a linked alt at "address" or "address:port". Raises if it wasn't run."""
+    config = load_config()
+    if not config["enabled"] or len(config["key"]) < MIN_KEY_LENGTH:
+        raise LinkError("turn on Linked Macros and set the shared key first")
+    host, colon, port = target.strip().partition(":")
+    port = int(port) if colon else alt_port(config["port"])
+    addresses = [info[4][0] for info in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)]
+    if not all(is_home_address(address) for address in addresses):
+        raise LinkError("that address isn't on your home network")
+    message = {"command": command}
+    if not _matches(message, SCHEMAS["controller"]["command"]):
+        raise LinkError("that command can't be sent")
+    channel = Channel(socket.create_connection((addresses[0], port), timeout=5))
+    try:
+        peer_handshake(channel, derive_key(config["key"]), lambda: True)
+        channel.send({"type": "command", **message})
+        deadline = time.monotonic() + ANSWER_SECONDS
+        line = None
+        while line is None and time.monotonic() < deadline:
+            line = channel.receive()
+        if line is None:
+            raise LinkError("the alt didn't answer")
+        if not parse(line, "alt")[1]["ok"]:
+            raise LinkError("the alt refused it. Is it in Alt Mode?")
+    finally:
+        channel.close()
 
 
 # ---- every macro ----

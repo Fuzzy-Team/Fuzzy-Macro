@@ -21,8 +21,9 @@ class LinkMixin:
         try:
             from modules.submacros import macroLink
             config = macroLink.load_config()
-            if not config["enabled"]:
-                return
+            if not config["enabled"] or (config["role"] == "join" and not config["address"]
+                                         and config["take_commands"]):
+                return  # an alt that only takes Alt Sync commands has no Mondo link
             problem = macroLink.config_problem(config)
             if problem:
                 self.logger.webhook("Linked Macros", f"Not started. {problem}.", "orange", route_category="system")

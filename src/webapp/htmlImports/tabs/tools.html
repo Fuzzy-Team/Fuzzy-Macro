@@ -419,13 +419,13 @@
     <div class="split-settings">
       <div class="poppins-medium standard-container">
         <p>
-          Macros on the same home network share Mondo finds. A macro that is Mondo hopping hands the server to another that is free, then keeps hopping.
+          Macros on the same home network share Mondo finds. A macro that is Mondo hopping hands the server to another that is free, then keeps hopping. Alt Sync can also reach an alt this way, without a Discord webhook.
           One computer hosts and the others join it with the same key. Changes apply the next time you press Start.
         </p>
         <form onsubmit="return false">
           <div>
             <label for="link-enabled">Link This Macro</label>
-            <p>Nothing listens or is sent while the macro is stopped</p>
+            <p>An alt that takes Alt Sync commands listens while the app is open. Everything else only runs with the macro</p>
           </div>
           <label class="checkbox-container switch">
             <input type="checkbox" role="switch" id="link-enabled" aria-label="Link This Macro" onchange="saveLinkSetting('enabled', this.checked)">
@@ -487,6 +487,17 @@
               <span class="checkmark"></span>
             </label>
           </form>
+          <form onsubmit="return false">
+            <div>
+              <label for="link-take-commands">Take Alt Sync Commands</label>
+              <p>For an alt in Alt Mode. The host can start and stop it and choose its field and pattern</p>
+            </div>
+            <label class="checkbox-container switch">
+              <input type="checkbox" role="switch" id="link-take-commands" aria-label="Take Alt Sync Commands" onchange="saveLinkSetting('take_commands', this.checked)">
+              <span class="checkmark"></span>
+            </label>
+          </form>
+          <p id="link-alt-address" class="link-note"></p>
           <p class="link-note">
             Hosting may bring up a firewall prompt: on Windows, allow Python on private networks; on macOS, allow incoming connections.
             On macOS 15 or later, also allow Local Network access for Terminal if asked.

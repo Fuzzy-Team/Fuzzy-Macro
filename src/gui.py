@@ -2276,13 +2276,17 @@ def getLinkState():
     running = run.value not in (0, 3)
     fresh = running and isinstance(status.get("at"), (int, float)) and time.time() - status["at"] < 5
     hosting = config["enabled"] and config["role"] == "host"
+    listening = config["enabled"] and config["take_commands"]
+    receiver = macroLink.receiver
     return {
         "config": config,
         "running": running,
         "live": status if fresh else None,
         "counts": status.get("counts"),
         "problem": macroLink.config_problem(config) if config["enabled"] else "",
-        "addresses": macroLink.lan_addresses() if hosting else [],
+        "addresses": macroLink.lan_addresses() if hosting or listening else [],
+        "altPort": macroLink.alt_port(config["port"]),
+        "altError": receiver.error if receiver and listening else "",
     }
 
 

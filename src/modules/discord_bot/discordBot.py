@@ -15,7 +15,6 @@ import os
 import re
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-import json
 import ast
 import math
 import threading
@@ -31,6 +30,7 @@ from modules.logging import webhook as logWebhook
 from modules.logging import app_log, terminal
 from modules.misc.planter_clock import planterTime
 from modules.macro.planter_plan import dueTimes
+from modules.submacros.altCommands import apply_alt_command, parse_tad_alt_sync_command
 from modules.submacros.tadAltSync import record_alt_buff_state, record_material_request
 from modules.misc.cooldowns import get_cooldown_rows, reset_cooldown
 from modules.submacros import patternSync
@@ -240,61 +240,6 @@ TAD_ALT_SYNC_HELP_SUMMARY = (
     "or a Fuzzy host, to run this macro as an alt. Send `?help` in the channel for the full list."
 )
 
-
-def parse_tad_alt_sync_command(content: str):
-    """Parse the webhook commands emitted by the Alt Sync tool."""
-    command = str(content or "").strip()
-    lowered = command.lower()
-    if lowered == "?help":
-        return "help", None
-    if lowered == "?start":
-        return "start", None
-    if lowered == "?stop":
-        return "stop", None
-
-    buff_parts = lowered.split()
-    if len(buff_parts) == 3 and buff_parts[0] == "?buff" and buff_parts[2] in ("on", "off"):
-        return "set_buff_state", (buff_parts[1], buff_parts[2] == "on")
-
-    prefix = "?set fieldname1 "
-    if lowered.startswith(prefix):
-        field = " ".join(command[len(prefix):].strip().lower().replace("_", " ").split())
-        if field:
-            return "set_field_1", field
-    settings_prefix = "?set altgathersettings "
-    if lowered.startswith(settings_prefix):
-        payload = command[len(settings_prefix):].strip()
-        if payload:
-            return "set_alt_gather_settings", payload
-    return None, None
-
-
-def normalize_tad_alt_gather_settings(payload):
-    if not isinstance(payload, dict):
-        return {}
-    out = {}
-    bool_keys = ("shift_lock", "field_drift_compensation", "invert_lr", "invert_fb", "goo")
-    for key in bool_keys:
-        if isinstance(payload.get(key), bool):
-            out[key] = payload[key]
-    enums = {
-        "size": {"xs", "s", "m", "l", "xl"},
-        "turn": {"none", "left", "right"},
-        "start_location": {"center", "upper right", "right", "lower right", "bottom", "lower left", "left", "upper left", "top"},
-    }
-    for key, allowed in enums.items():
-        value = str(payload.get(key, "")).strip().lower()
-        if value in allowed:
-            out[key] = value
-    ranges = {"width": (1, 8), "turn_times": (1, 4), "distance": (1, 10), "goo_interval": (3, 300)}
-    for key, (minimum, maximum) in ranges.items():
-        value = payload.get(key)
-        if isinstance(value, int) and not isinstance(value, bool):
-            out[key] = max(minimum, min(maximum, value))
-    shape = str(payload.get("shape", "")).strip()
-    if shape and len(shape) <= 64:
-        out["shape"] = shape
-    return out
 
 AUTO_PLANTER_OPTIONS = [
     ("paper", "auto_planter_paper", "Paper"),
@@ -1025,46 +970,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             # Only an alt takes commands from the host's webhook.
             if get_cached_settings().get("macro_mode") != "alt":
                 return
-            if action == "stop":
-                if run.value != 3:
-                    run.value = 0
-                return
-            if action == "start":
-                if run.value == 3:
-                    run.value = 1
-                return
             if action == "set_buff_state":
                 record_alt_buff_state(*value)
                 return
-            if action == "set_field_1":
-                valid_fields = settingsManager.loadFields()
-                if value not in valid_fields:
-                    terminal.warn(f"Ignored Alt Sync field: {value}")
-                    return
-                settingsManager.ensureGatherEntry(2)
-                # the entry takes the new field's settings, not the ones it had for the old field
-                settingsManager.setGatherEntryField(0, value, restore=False)
-                settingsManager.saveProfileSetting("alt_mode_field", value)
-                settingsManager.saveProfileSetting("alt_mode_field_pending", True)
-                clear_settings_cache()
-                return
-            if action == "set_alt_gather_settings":
-                try:
-                    payload = json.loads(value)
-                except (TypeError, ValueError, json.JSONDecodeError):
-                    return
-                gather_settings = normalize_tad_alt_gather_settings(payload)
-                field = str(settingsManager.loadSettings().get("alt_mode_field", "") or "").strip()
-                valid_fields = settingsManager.loadFields()
-                if field not in valid_fields or not gather_settings:
-                    return
-                field_settings = dict(valid_fields[field])
-                # saveField brings back what the alt last used with this pattern, so the host's choices go in there too.
-                shape = gather_settings.get("shape", field_settings.get("shape"))
-                presets = field_settings.pop("pattern_presets", None) or {}
-                field_settings.update({**presets.get(shape, {}), **gather_settings, "infinite_gather": True})
-                field_settings["pattern_presets"] = {**presets, shape: dict(field_settings)}
-                settingsManager.saveField(field, field_settings)
+            if action in ("start", "stop", "set_field_1", "set_alt_gather_settings"):
+                if apply_alt_command(action, value, run):
+                    clear_settings_cache()
                 return
 
         await bot.process_commands(message)
