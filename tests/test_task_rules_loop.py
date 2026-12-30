@@ -610,6 +610,19 @@ def test_a_badge_scan_that_finds_it_done_does_not_count_a_run(monkeypatch, tmp_p
     assert "badge_sunflower" not in saved
 
 
+@pytest.mark.parametrize("status, tier, expected", [("done", "grandmaster", 1), ("not_found", None, 3)])
+def test_only_a_finished_badge_is_not_scanned_again(monkeypatch, tmp_path, status, tier, expected):
+    scans = []
+
+    def findBadge(self, badgeId, keepBadgeMenuOpen=True):
+        scans.append(badgeId)
+        return {"status": status, "tier": tier}
+
+    stubs = {"findBadge": findBadge, "moveMouseToDefault": lambda self: None}
+    _run(monkeypatch, tmp_path, _settings(["badge_sunflower"], {}, sunflower_badge=True), passes=3, stubs=stubs)
+    assert scans == ["sunflower"] * expected
+
+
 def test_a_reset_during_a_badge_scan_does_not_count_a_run(monkeypatch, tmp_path):
     saved = {}
     scans = [0]
