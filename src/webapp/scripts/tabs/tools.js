@@ -1526,7 +1526,7 @@ async function clearPatternResults() {
 }
 
 const FINDER_PAGE_SIZE = 25;
-const serverFinder = { servers: [], version: null, started: false, starting: false, joining: false, open: "", shown: FINDER_PAGE_SIZE, busy: false, loading: false, error: "", message: "", messageHolds: null, filterKey: null, saved: [], profile: "" };
+const serverFinder = { servers: [], version: null, started: false, starting: false, joining: false, open: "", shown: FINDER_PAGE_SIZE, busy: false, loading: false, error: "", message: "", messageHolds: null, messageServer: "", filterKey: null, saved: [], profile: "" };
 
 function finderElement(tag, className, text) {
   const element = document.createElement(tag);
@@ -1751,7 +1751,7 @@ function finderDetails(server) {
     serverFinder.busy || serverFinder.joining || cannotJoin);
   button("Report on the website", "server-finder-link", () => eel.openFinderPage(server.id));
   panel.append(actions);
-  if (serverFinder.message) {
+  if (serverFinder.message && serverFinder.messageServer === server.id) {
     const message = finderElement("p", "server-finder-message", serverFinder.message);
     message.setAttribute("role", "status");
     panel.append(message);
@@ -1874,8 +1874,8 @@ function fillFinderOptions(id, values) {
 }
 
 // holds answers from the macro's state whether the message is still true; without it, it stays until the next action
-function setFinderMessage(message, holds = null) {
-  Object.assign(serverFinder, { message, messageHolds: holds });
+function setFinderMessage(server, message, holds = null) {
+  Object.assign(serverFinder, { message, messageHolds: holds, messageServer: server.id });
 }
 
 function applyFinderState(state) {
@@ -1897,7 +1897,10 @@ function applyFinderState(state) {
 // hive colour, bees and level are the same settings as the filters on the page
 const FINDER_PROFILE_FILTERS = { "profile-color": "server_finder_hive_color", "profile-bees": "server_finder_bees", "profile-level": "server_finder_level" };
 
+let finderProfileOpener = null;
+
 async function openFinderProfile() {
+  finderProfileOpener = document.activeElement;
   serverFinder.profile = await eel.getCurrentProfile()();
   const settings = await loadAllSettings();
   const gear = settings.server_finder_gear || {};
@@ -1905,12 +1908,34 @@ async function openFinderProfile() {
   for (const [name, key] of Object.entries(FINDER_PROFILE_FILTERS)) {
     setFinderValue(`server-finder-${name}`, settings[key] || "");
   }
-  document.getElementById("server-finder-profile").style.display = "flex";
+  const modal = document.getElementById("server-finder-profile");
+  modal.style.display = "flex";
+  modal.querySelector(".modal-dialog").focus();
 }
 
 function closeFinderProfile() {
   document.getElementById("server-finder-profile").style.display = "none";
+  finderProfileOpener?.focus();
 }
+
+// on the document, because focus can fall back to the page behind while the dialog is open
+document.addEventListener("keydown", (event) => {
+  const modal = document.getElementById("server-finder-profile");
+  if (!modal?.offsetWidth || event.isComposing) return;
+  if (event.key === "Escape" && !dropdownOpen) { // with a menu open, Escape only closes the menu
+    event.preventDefault();
+    closeFinderProfile();
+  } else if (event.key === "Tab") {
+    const items = [...modal.querySelectorAll("input, button, .select-area")];
+    const inside = items.includes(document.activeElement);
+    const edge = event.shiftKey ? items[0] : items[items.length - 1];
+    if (inside && document.activeElement !== edge) return;
+    event.preventDefault();
+    if (dropdownOpen) closeAllDropdowns();
+    dropdownOpen = false;
+    (event.shiftKey ? items[items.length - 1] : items[0]).focus();
+  }
+}, true);
 
 //saves everything at once to the profile it was read from, so a profile switched from Discord can't get part of it
 async function saveFinderSettings(what, changes, profile) {
@@ -2002,10 +2027,10 @@ function saveFinderLink(server, backup = false) {
       }
       if (result.changes) loadInputs(result.changes);
       const state = await eel.getServerFinderState(serverFinder.version)();
-      setFinderMessage(result.message, ({ saved }) => String(saved) === String(state.saved));
+      setFinderMessage(server, result.message, ({ saved }) => String(saved) === String(state.saved));
       applyFinderState(state);
     } catch (error) {
-      setFinderMessage(String(error?.errorText || error));
+      setFinderMessage(server, String(error?.errorText || error));
     }
     renderServerFinder();
   })());
@@ -2019,7 +2044,8 @@ async function joinFinderServer(server) {
   try {
     const result = await eel.joinFinderServer(server.id)();
     const opening = result?.ok || result?.joining;
-    setFinderMessage(result?.message || "Could not open Roblox.", opening ? (state) => state.joining : null);
+    const holds = opening ? (state) => state.joining : result?.busy ? (state) => state.busy : null;
+    setFinderMessage(server, result?.message || "Could not open Roblox.", holds);
     if (opening) serverFinder.busy = true; // the next status check says when it's done
   } catch (error) {
     setFinderMessage(String(error?.errorText || error));

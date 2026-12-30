@@ -2987,6 +2987,11 @@ select:focus {
   gap: 0.5rem;
 }
 
+/* takes the keyboard focus when it opens, but isn't a control */
+#server-finder-profile .modal-dialog {
+  outline: none;
+}
+
 /* set by layoutFinderList when the columns don't fit */
 .server-finder-list.stacked .server-finder-row {
   grid-template-columns: 1fr 1fr;

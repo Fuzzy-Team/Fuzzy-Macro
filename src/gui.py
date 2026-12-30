@@ -913,7 +913,7 @@ def saveFinderLink(serverId, backup=False, confirmed=None):
 @eel.expose
 def joinFinderServer(serverId):
     if run.value != 3 or isAnyToolRunning():
-        return {"ok": False, "message": "Stop the macro and any running tool before joining."}
+        return {"ok": False, "message": "Stop the macro and any running tool before joining.", "busy": True}
     server = _server_finder.find(serverId)
     if not server:
         return {"ok": False, "message": "That server is no longer listed."}
@@ -925,7 +925,8 @@ def joinFinderServer(serverId):
         _finder_join = threading.Thread(target=appManager.openDeeplink, args=(link, _toolStopWatch()), daemon=True)
         _finder_join.start()
         return {"ok": True, "message": "Opening Roblox"}
-    return _startToolBesideNoMacro(join)
+    result = _startToolBesideNoMacro(join)
+    return dict(result, busy=not result["ok"])
 
 # Reporting and submitting need a Discord sign-in, so they happen on the website.
 @eel.expose

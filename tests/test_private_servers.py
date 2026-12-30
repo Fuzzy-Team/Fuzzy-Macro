@@ -349,18 +349,17 @@ def test_full_backup_slots_are_left_alone(links):
 def test_the_game_profile_is_one_save_to_the_profile_it_was_opened_in():
     source = (Path(__file__).parents[1] / "src/webapp/scripts/tabs/tools.js").read_text(encoding="utf-8")
     code = source[source.index("const FINDER_PROFILE_FILTERS"):source.index("async function refreshServerFinderStatus")]
-    script = code + """
+    script = """
 const saves = [], FINDER_PAGE_SIZE = 5, serverFinder = {profile: "a"};
 const values = {"server-finder-profile-color": "Blue", "server-finder-profile-bees": "45",
   "server-finder-profile-level": "", "server-finder-ssa": "yes"};
 const box = {style: {}};
 const document = {getElementById: (id) => id === "server-finder-profile" ? box
-  : {id, max: "50", value: values[id], type: /bees|level/.test(id) ? "number" : "div"}};
+  : {id, max: "50", value: values[id], type: /bees|level/.test(id) ? "number" : "div"}, addEventListener: () => {}};
 const eel = {saveDictProfileSettings: (...save) => async () => saves.push(save)};
 const finderValue = (id) => values[id], finderGearInputs = () => ["ssa"], trackSave = (save) => save;
 const setFinderValue = () => {}, renderServerFinder = () => {}, loadAllSettings = async () => ({});
-saveFinderProfile().then(() => console.log(JSON.stringify(saves)));
-"""
+""" + code + "saveFinderProfile().then(() => console.log(JSON.stringify(saves)));"
     saves = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
     assert saves == [[{"server_finder_gear": {"ssa": "yes"}, "server_finder_hive_color": "Blue",
                        "server_finder_bees": 45, "server_finder_level": 0}, "a"]]
