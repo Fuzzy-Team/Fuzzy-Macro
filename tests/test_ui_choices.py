@@ -122,3 +122,26 @@ def test_every_pollen_objective_has_a_color_or_an_icon():
     assert {name for name in pollen if f"pollen_{name}" not in icons} == {"any", "blue", "red", "white"}
     missing = [icon for icon in icons.values() if not (SCRIPTS.parent / "assets/items" / f"{icon}.png").is_file()]
     assert missing == []
+
+
+@pytest.mark.parametrize("typed, shown, picked", [
+    ("", ["None", "Gifted Gold Egg", "Gold Egg", "Box O Frogs"], None),
+    ("Egg gold", ["Gifted Gold Egg", "Gold Egg"], "Gifted Gold Egg"),
+    # what Enter picks starts with the text, even below another match
+    ("gold egg", ["Gifted Gold Egg", "Gold Egg"], "Gold Egg"),
+    ("box-o", ["Box O Frogs"], "Box O Frogs"),
+    ("honey", [], None),
+])
+def test_a_searchable_dropdown_shows_what_is_typed(typed, shown, picked):
+    html = run('buildInput("x", settingSearchDropdown("x", "Name", "", ["None"]).type)')
+    assert "dropdown-search" in html and "dropdown-search" not in run('buildInput("x", settingDropdown("x", "Name", "", ["None"]).type)')
+    source = (SCRIPTS / "script.js").read_text(encoding="utf8")
+    start, end = source.index("function filterDropdown("), source.index("function highlightDropdownOption(")
+    result = run(source[start:end] + """;
+        let picked = null, none = false;
+        globalThis.highlightDropdownOption = (area, options, option) => { picked = option?.textContent ?? null; };
+        const options = ["None", "Gifted Gold Egg", "Gold Egg", "Box O Frogs"].map((textContent) => ({ textContent, style: {} }));
+        const area = { nextElementSibling: { firstElementChild: { children: options, classList: { toggle: (_, on) => { none = on; } } } } };
+        filterDropdown({ value: """ + json.dumps(typed) + """, closest: () => area, removeAttribute() {} });
+        [options.filter((x) => x.style.display !== "none").map((x) => x.textContent), picked, none]""")
+    assert result == [shown, picked, not shown]

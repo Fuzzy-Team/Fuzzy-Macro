@@ -37,8 +37,18 @@ def rejoining(monkeypatch, online, joins=None):
     monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(active=lambda: False, DisplayError=virtual_display.DisplayError))
     monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda *a, **k: None)
 
-    macro = MagicMock(setdat={}, skipServer=None, offline=False, stuckPlayers=set())
+    macro = MagicMock(
+        setdat={},
+        skipServer=None,
+        offline=False,
+        stuckPlayers=set(),
+        robloxWindow=SimpleNamespace(mx=0, my=0, mw=800, mh=600),
+    )
     rejoin.appManager.robloxPlayers.return_value = {(42, 1.0)}
+    # Plain bools stop MagicMock from recording a child .__bool__() call on every loop tick.
+    rejoin.appManager.isAppOpen.return_value = True
+    rejoin.appManager.isRobloxPlayerFocused.return_value = True
+    rejoin.appManager.isAppFocused.return_value = True
     monkeypatch.setattr(rejoin, "wait_while_paused", lambda: False)
     monkeypatch.setattr(rejoin, "_check", None)
     macro._getRejoinServerLinks.return_value = []
