@@ -668,6 +668,16 @@ def _press_shift_lock_input():
     keyboard.pagPress("shift")
     time.sleep(0.35)
 
+def _keys_would_miss_roblox():
+    """Bring Roblox to the front for a key press. Returns why that failed, or None when keys reach it."""
+    from modules.misc import appManager
+    from modules.submacros.player_list import focusRoblox
+    if not appManager.isAppOpen("roblox"):
+        return "Roblox isn't open, so no key was pressed."
+    if not focusRoblox():
+        return "Could not bring Roblox to the front, so no key was pressed."
+    return None
+
 def _set_shift_lock_mode(mode: str):
     desired_states = {"on": True, "off": False}
 
@@ -4130,12 +4140,18 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             skipTask.value = INTERRUPT_FIND_ITEM
             await interaction.response.send_message(f"Searching the inventory for {name}. The macro will interrupt its current task.")
             return
+        state = run.value
+        def allowed():
+            return run.value == state and not getattr(remote_state, "toolRunning", False)
+        if getattr(remote_state, "toolRunning", False):
+            await interaction.response.send_message("❌ A tool is running and would share the mouse with the search. Try again once the tool has stopped.")
+            return
         # Not running: this process focuses Roblox (joining the game first if it isn't open) and clicks through the inventory itself
         await interaction.response.defer()
         try:
             def _find_item():
                 from modules.macro.inventory import findItemWithoutMacro
-                return findItemWithoutMacro(name, discord_message_queue)
+                return findItemWithoutMacro(name, discord_message_queue, allowed)
 
             message, image = await asyncio.get_running_loop().run_in_executor(None, _find_item)
             if image is None:
@@ -4298,6 +4314,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
             def use_slot():
                 from modules.controls.keyboard import keyboard
+                missed = _keys_would_miss_roblox()
+                if missed:
+                    return f"was not used. {missed}"
                 try:
                     hotbarSlotTimings = settingsManager.loadUserLiteral("hotbar_timings.txt")
                     if isinstance(hotbarSlotTimings, dict):
@@ -4353,7 +4372,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         await interaction.response.defer()
         try:
             # presses keys and waits on screen checks, so keep it off the event loop
-            message = await asyncio.get_running_loop().run_in_executor(None, _set_shift_lock_mode, mode)
+            loop = asyncio.get_running_loop()
+            missed = await loop.run_in_executor(None, _keys_would_miss_roblox)
+            message = f"❌ {missed}" if missed else await loop.run_in_executor(None, _set_shift_lock_mode, mode)
             await interaction.followup.send(message)
         except Exception as e:
             await interaction.followup.send(f"❌ Error controlling shift lock: {str(e)}")

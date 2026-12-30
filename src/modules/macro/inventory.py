@@ -13,7 +13,7 @@ import modules.misc.appManager as appManager
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.logging import terminal
-from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time, sleep
+from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time, set_run_state, sleep
 from modules.macro.planters import compactText
 from modules.misc import hotbar_limit
 from modules.misc.settings_defaults import hotbar_slot_for
@@ -607,23 +607,38 @@ class InventoryMixin:
 
 _standaloneSearchLock = threading.Lock()
 
-def findItemWithoutMacro(query, discordMessageQueue=None):
+class _WhileAllowed:
+    """A run state that reads as running, then as stopped once allowed() is False. That ends every wait."""
+    def __init__(self, allowed):
+        self._allowed = allowed
+
+    @property
+    def value(self):
+        return 2 if self._allowed() else 0
+
+def findItemWithoutMacro(query, discordMessageQueue=None, allowed=lambda: True):
     """/finditem while the macro is stopped or paused, run in the Discord bot process.
     Focuses Roblox, or joins Bee Swarm with the macro's own rejoin (private servers, failover, join errors)
-    if it isn't open, then searches. Returns (message, image or None)."""
+    if it isn't open, then searches. Returns (message, image or None).
+    allowed() turning False ends it, so it never shares the mouse with the macro or a tool."""
     if not _standaloneSearchLock.acquire(blocking=False):
         return "Already searching the inventory", None
     try:
         from modules.macro.core import macro
-        # No run state or interrupt, so nothing in this macro waits on a pause. Status and logs stay local
-        # so they don't overwrite a paused macro's, but its messages still reach Discord.
+        # Not the macro's own run state or interrupt, so nothing in this macro waits on a pause. Status and logs
+        # stay local so they don't overwrite a paused macro's, but its messages still reach Discord.
         host = macro(SimpleNamespace(value=""), queue.Queue(), SimpleNamespace(value=0), discordMessageQueue=discordMessageQueue)
+        set_run_state(_WhileAllowed(allowed))
+        host.checkPauseAndWait = lambda stop_event=None: is_stopped()
+        interrupted = "The search ended because the macro or a tool started, stopped or resumed. Use /finditem again."
         if appManager.isAppOpen("roblox"):
             appManager.openApp("Roblox")
             raw_time.sleep(0.5)
             host.setRobloxWindowInfo()
         elif not host.rejoin("Opening Roblox for /finditem", claimHive=False):
-            return "Could not join Bee Swarm", None
-        return host.findItemReport(query)
+            return interrupted if is_stopped() else "Could not join Bee Swarm", None
+        message, image = host.findItemReport(query)
+        return (interrupted, None) if image is None and is_stopped() else (message, image)
     finally:
+        set_run_state(None)
         _standaloneSearchLock.release()

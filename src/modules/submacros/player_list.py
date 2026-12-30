@@ -42,7 +42,8 @@ def _inFront():
     return appManager.isRobloxPlayerFocused()
 
 
-def _focusRoblox():
+def focusRoblox():
+    """Bring Roblox to the front. False when keys would still go to another app."""
     from modules.misc import appManager
     if _inFront():
         return True
@@ -69,7 +70,7 @@ def _capture():
 
 def _pressEsc(kind="key", allowed=None):
     from modules.controls.keyboard import keyboard
-    if not _focusRoblox() or not keyboard.pagPress("esc", allowed=allowed, kind=kind):
+    if not focusRoblox() or not keyboard.pagPress("esc", allowed=allowed, kind=kind):
         return False
     time.sleep(TOGGLE_SECONDS)
     return True
@@ -122,7 +123,7 @@ def capturePlayerList(allowed=None):
     if not appManager.isAppOpen("roblox"):
         return "Roblox isn't open, so there is no player list to show.", []
     with _lock:
-        if not _focusRoblox():
+        if not focusRoblox():
             return "Could not bring Roblox to the front, so no keys were pressed.", []
         if not _windowVisible():
             return "Roblox's window isn't visible, so no keys were pressed and nothing was sent.", []
