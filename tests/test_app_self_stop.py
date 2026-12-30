@@ -84,7 +84,7 @@ class Done(BaseException):
 
 
 @pytest.fixture
-def runPlan(monkeypatch, tmp_path):
+def runPlan(monkeypatch, tmp_path, trackAppProcesses):
     pytest.importorskip("eel")
     pytest.importorskip("pyautogui")
     from modules import app
@@ -147,6 +147,7 @@ def runPlan(monkeypatch, tmp_path):
     monkeypatch.setenv("FUZZY_AUTOSTART", "1")
     plan = tmp_path / "plan.json"
     monkeypatch.setenv(PLAN, str(plan))
+    trackAppProcesses(app, gui)
 
     def runUntil(steps, finished):
         """Run the app until finished(run, steps left) is true."""

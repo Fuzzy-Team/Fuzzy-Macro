@@ -228,7 +228,7 @@ class Done(BaseException):
 
 
 @pytest.fixture
-def appLoop(monkeypatch, tmp_path):
+def appLoop(monkeypatch, tmp_path, trackAppProcesses):
     """The real app loop next to a macro process that records its own start."""
     pytest.importorskip("eel")
     pytest.importorskip("pyautogui")
@@ -280,6 +280,7 @@ def appLoop(monkeypatch, tmp_path):
     monkeypatch.setenv("FUZZY_AUTOSTART", "1")
     plan = tmp_path / "plan.json"
     monkeypatch.setenv(PLAN, str(plan))
+    trackAppProcesses(app, gui)
 
     def runUntil(finished, target=fakeMacro):
         plan.write_text("[]")
