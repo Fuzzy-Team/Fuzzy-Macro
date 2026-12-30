@@ -1,6 +1,7 @@
 from modules.macro.game_data import (
     allPlanters,
     autoPlanterRankings,
+    bossRespawnTimes,
     collectData,
     fieldBoosterData,
     nectarFields,
@@ -11,6 +12,7 @@ from modules.macro.game_data import (
 __all__ = [
     "allPlanters",
     "autoPlanterRankings",
+    "bossRespawnTimes",
     "collectData",
     "fieldBoosterData",
     "nectarFields",

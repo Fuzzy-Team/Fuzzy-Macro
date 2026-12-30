@@ -918,7 +918,39 @@ def delete_model_path(model_path, debug_log_fn=None):
             )
 
 
+# A model this slow keeps the processor busy, and Roblox needs it too.
+SLOW_SCAN_SECONDS = 0.06
+MAX_SCAN_REST = 1.0  # or the last sprinkler sighting is too old to walk by
+
+
 def run_model(runtime, prefix, image):
+    """Run a model. A pattern with "scan_rests" also rests that many times as long as a slow scan took."""
+    def rest_after(seconds):
+        times = runtime.get("scan_rests", {}).get(prefix, 0)
+        return min(seconds * times, MAX_SCAN_REST) if seconds > SLOW_SCAN_SECONDS else 0
+
+    started = time.monotonic()
+    expected = runtime.get(f"{prefix}_scan_seconds", 0)
+    if rest_after(expected):
+        # Two threads look for the sprinkler. Without this, one starts while the other's slow scan still runs.
+        runtime[f"{prefix}_rest_until"] = started + expected + rest_after(expected)
+    output = _run_model(runtime, prefix, image)
+    ended = time.monotonic()
+    runtime[f"{prefix}_scan_seconds"] = ended - started
+    runtime[f"{prefix}_rest_until"] = ended + rest_after(ended - started)
+    return output
+
+
+def rest_left(runtime, prefix):
+    """Seconds left of the rest after the last scan with this model."""
+    now = time.monotonic()
+    lost = runtime.get("_lost_sprinkler") if prefix == "sprinkler" else None
+    if lost and now - lost["found"] < _LOST_POSITION_MAX_GAP_S:
+        return 0.0  # the sightings that correct a wrong position have to follow each other closely
+    return max(0.0, runtime.get(f"{prefix}_rest_until", 0.0) - now)
+
+
+def _run_model(runtime, prefix, image):
     if runtime.get(f"{prefix}_model_kind") == "opencv_onnx":
         session = runtime[f"{prefix}_session"]
         session.setInput(image)
@@ -1145,12 +1177,13 @@ def _confirm_lost_position(runtime, seen_x, seen_y, when, tracked_outside):
         if seen is None:
             # Only asked at the first sighting: the gather walks back towards the field straight away.
             if tracked_outside:
-                runtime["_lost_sprinkler"] = {"x": seen_x, "y": seen_y, "first": when, "last": when, "count": 1}
+                runtime["_lost_sprinkler"] = {"x": seen_x, "y": seen_y, "first": when, "last": when, "count": 1,
+                                              "found": time.monotonic()}  # a slow scan ends long after its frame
             else:
                 runtime.pop("_lost_sprinkler", None)
             return False
         if when > seen["last"]:
-            seen.update(last=when, count=seen["count"] + 1)
+            seen.update(last=when, count=seen["count"] + 1, found=time.monotonic())
         return seen["count"] >= LOST_POSITION_MIN_SIGHTINGS and when - seen["first"] >= LOST_POSITION_CONFIRM_S
 
 
@@ -1691,6 +1724,9 @@ def scanner_loop(runtime, scan_fn, interval, debug_log_fn=None, on_error=None):
             return
         remaining = interval - (time.time() - scan_started)
         time.sleep(max(remaining, 0.01))
+        rest = rest_left(runtime, "bloom")
+        if rest:
+            stop_event.wait(rest)
 
 
 def ensure_scanner_thread(runtime, scan_fn, interval, debug_log_fn=None, on_error=None):
@@ -1743,6 +1779,12 @@ def sprinkler_scanner_loop(
                 anchor_refresh_interval=anchor_kwargs["anchor_refresh_interval"],
             ):
                 time.sleep(max(interval, 0.05))
+                continue
+
+            # The pattern also scans for the sprinkler itself, so look again after waiting.
+            rest = rest_left(runtime, "sprinkler")
+            if rest:
+                stop_event.wait(rest)
                 continue
 
             ort_backend.wait_turn(runtime["sprinkler_session"])

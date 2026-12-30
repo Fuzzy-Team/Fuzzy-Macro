@@ -2327,7 +2327,7 @@ def launch():
 
     def openInDefaultBrowser():
         eel.start('index.html', block=False, mode=None, port=port)
-        time.sleep(2)
+        eel.sleep(2)  # lets the page start; time.sleep would hold it back until after the browser looked for it
         webbrowser.open(start_url, new=2)
 
     browser = appBrowser.find()
