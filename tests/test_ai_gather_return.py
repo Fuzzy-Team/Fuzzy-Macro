@@ -32,7 +32,7 @@ class FakeKeyboard:
         if key in self.held:
             self.held.remove(key)
 
-    def press(self, key):
+    def press(self, key, delay=0.02):
         self.events.append(("press", key))
 
 

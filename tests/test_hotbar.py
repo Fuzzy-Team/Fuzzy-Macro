@@ -496,7 +496,7 @@ def test_only_a_night_without_a_hunt_ends_a_gather(monkeypatch, hunted):
 
 
 @pytest.mark.parametrize("convert_balloon, hunted, expected", [
-    ("always", None, [False, False, True]), ("never", None, [False]), ("always", True, [False, False, True]), ("always", False, [False])])
+    ("always", None, [False, False, True]), ("never", None, [False, False]), ("always", True, [False, False, True]), ("always", False, [False])])
 def test_a_conversion_marks_only_the_balloon_part(monkeypatch, convert_balloon, hunted, expected):
     """At night (hunted isn't None) only a Stinger Hunt still to come ends the conversion."""
     from modules.macro import hive, vicious
@@ -510,7 +510,7 @@ def test_a_conversion_marks_only_the_balloon_part(monkeypatch, convert_balloon, 
     host.convertingBalloon = True  # left on by a conversion this one interrupted
     host.startHoneyUnchecked = host.enableNightDetection = False
     host.night, host.huntedThisNight, host.vicFields = hunted is not None, hunted, ["rose"]
-    host.keyboard = types.SimpleNamespace(press=lambda key: None)
+    host.keyboard = types.SimpleNamespace(press=lambda key, *_: None)
     host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
     host.hourlyReport = types.SimpleNamespace(addHourlyStat=lambda *args: None)
     host.buffDetector = types.SimpleNamespace(getBuffsWithImage=lambda buffs: [0])
