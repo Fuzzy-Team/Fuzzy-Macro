@@ -1733,8 +1733,9 @@ function finderDetails(server) {
   if (server.notes) panel.append(finderElement("p", "server-finder-notes", server.notes));
 
   const actions = finderElement("div", "server-hop-actions");
-  const button = (text, className, onClick, disabled = false) => {
+  const button = (action, text, className, onClick, disabled = false) => {
     const element = finderElement("button", className, text);
+    element.dataset.action = action;
     element.type = "button";
     element.disabled = disabled;
     element.addEventListener("click", onClick);
@@ -1742,14 +1743,14 @@ function finderDetails(server) {
   };
   const isMain = serverFinder.saved[0] === server.target;
   const isBackup = serverFinder.saved.slice(1).includes(server.target);
-  button(isMain ? "In use" : "Use this server", "purple-button", () => saveFinderLink(server), isMain);
+  button("use", isMain ? "In use" : "Use this server", "purple-button", () => saveFinderLink(server), isMain);
   if (!isMain) {
-    button(isBackup ? "Saved as backup" : "Add as backup", "bar-button", () => saveFinderLink(server, true), isBackup);
+    button("backup", isBackup ? "Saved as backup" : "Add as backup", "bar-button", () => saveFinderLink(server, true), isBackup);
   }
   const cannotJoin = server.hives === 0;
-  button(cannotJoin ? "Server full" : "Join now", "bar-button", () => joinFinderServer(server),
+  button("join", cannotJoin ? "Server full" : "Join now", "bar-button", () => joinFinderServer(server),
     serverFinder.busy || serverFinder.joining || cannotJoin);
-  button("Report on the website", "server-finder-link", () => eel.openFinderPage(server.id));
+  button("report", "Report on the website", "server-finder-link", () => eel.openFinderPage(server.id));
   panel.append(actions);
   if (serverFinder.message && serverFinder.messageServer === server.id) {
     const message = finderElement("p", "server-finder-message", serverFinder.message);
@@ -1833,12 +1834,15 @@ function renderServerFinder() {
     if (open) row.append(finderDetails(server));
     return row;
   });
-  // rebuilding the list would drop keyboard focus, so put it back on the same row
-  const focused = list.contains(document.activeElement)
-    ? document.activeElement.closest("li")?.firstChild.dataset.serverId
-    : "";
+  // rebuilding the list would drop keyboard focus, so put it back on the same button, or its row if that button is gone
+  const active = list.contains(document.activeElement) ? document.activeElement : null;
+  const focused = active?.closest("li")?.firstChild.dataset.serverId;
   list.replaceChildren(...rows);
-  if (focused) list.querySelector(`[data-server-id="${focused}"]`)?.focus();
+  if (focused) {
+    const row = list.querySelector(`[data-server-id="${focused}"]`);
+    const action = active.dataset.action && row?.parentNode.querySelector(`[data-action="${active.dataset.action}"]:not(:disabled)`);
+    (action || row)?.focus();
+  }
 
   document.getElementById("server-finder-more").style.display = matches.length > serverFinder.shown ? "" : "none";
   document.getElementById("server-finder-refresh").disabled = serverFinder.loading;
@@ -1937,16 +1941,16 @@ document.addEventListener("keydown", (event) => {
   }
 }, true);
 
-//saves everything at once to the profile it was read from, so a profile switched from Discord can't get part of it
+//saves everything at once to the profile it was read from, so a profile switched from Discord can't get part of it.
+//answers with the selected profile's settings, which are another profile's if it was switched meanwhile
 async function saveFinderSettings(what, changes, profile) {
   try {
     await eel.saveDictProfileSettings(changes, profile)();
   } catch (error) {
     alert(`${what} was not saved: ${error?.errorText || error}`);
-    return false;
+    return null;
   }
-  await loadAllSettings();
-  return true;
+  return loadAllSettings();
 }
 
 function saveFinderProfile() {
@@ -1962,9 +1966,10 @@ async function saveFinderProfileNow() {
   const gear = Object.fromEntries(finderGearInputs().map((name) => [name, read(name)]).filter(([, value]) => value !== ""));
   const filters = Object.fromEntries(Object.entries(FINDER_PROFILE_FILTERS).map(([name, key]) =>
     [key, document.getElementById(key).type === "number" ? Number(read(name)) : read(name)]));
-  if (!(await saveFinderSettings("Your game profile", { server_finder_gear: gear, ...filters }, serverFinder.profile))) return;
+  const settings = await saveFinderSettings("Your game profile", { server_finder_gear: gear, ...filters }, serverFinder.profile);
+  if (!settings) return;
   closeFinderProfile();
-  for (const [key, value] of Object.entries(filters)) setFinderValue(key, value);
+  for (const key of Object.keys(filters)) setFinderValue(key, settings[key]);
   serverFinder.shown = FINDER_PAGE_SIZE;
   renderServerFinder();
 }
@@ -2025,7 +2030,10 @@ function saveFinderLink(server, backup = false) {
         if (!confirm("Replace your current private server link with this one?")) return;
         result = await eel.saveFinderLink(server.id, backup, result.confirm)();
       }
-      if (result.changes) loadInputs(result.changes);
+      if (result.changes) {
+        const settings = await loadAllSettings(); // the profile may have been switched during the save
+        loadInputs(Object.fromEntries(Object.keys(result.changes).map((key) => [key, settings[key]])));
+      }
       const state = await eel.getServerFinderState(serverFinder.version)();
       setFinderMessage(server, result.message, ({ saved }) => String(saved) === String(state.saved));
       applyFinderState(state);
@@ -2063,6 +2071,8 @@ function switchToolsTab(target) {
 let toolStatusTimer = null;
 
 async function refreshToolStatuses() {
+  const finderOpen = !!document.getElementById("tools-server-finder-tab").offsetParent;
+  if (!finderOpen) serverFinder.started = false; //opening it again reads the list again
   await Promise.all([
     refreshAutoClickerStatus(),
     refreshHotbarBuffStatus(),
@@ -2073,7 +2083,7 @@ async function refreshToolStatuses() {
     refreshSsaRollerStatus(),
     document.getElementById("tools-compare-patterns-tab").offsetParent && refreshPatternResults(),
     //only read the list once the page is opened
-    document.getElementById("tools-server-finder-tab").offsetParent && refreshServerFinderStatus(),
+    finderOpen && refreshServerFinderStatus(),
   ]);
   updateToolCards();
 }
@@ -2087,6 +2097,7 @@ function syncToolStatusPollers() {
     return;
   }
   if (!toolStatusTimer) {
+    serverFinder.started = false;
     refreshToolStopHotkey(); //the hotkeys may have been changed in Config
     toolStatusTimer = setInterval(refreshToolStatuses, 1000);
   }

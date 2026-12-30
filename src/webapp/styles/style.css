@@ -2962,6 +2962,17 @@ select:focus {
   background: var(--surface-hover);
 }
 
+.server-finder-row:focus-visible,
+.server-finder-link:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* inside the item, which clips what is outside it */
+.server-finder-row:focus-visible {
+  outline-offset: -2px;
+}
+
 .server-finder-cell {
   display: flex;
   align-items: center;

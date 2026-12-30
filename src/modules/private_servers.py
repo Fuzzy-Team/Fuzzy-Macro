@@ -152,6 +152,7 @@ def _requiredBees(requirements):
 def _bees(requirements):
     """The bee requirements as short phrases, such as "17x Buoyant Bee"."""
     phrases = []
+    named = {}  # how many gifted ones each bee's own phrase already asks for
     rows = requirements.get("required_bees")
     for row in rows[:30] if isinstance(rows, list) else []:
         name = _text(_dict(row).get("name"))
@@ -163,12 +164,13 @@ def _bees(requirements):
         phrase = f"{_count(row.get('count'))}x {name}" if _count(row.get("count")) else name
         if _gifted(row):
             phrase += f" ({_gifted(row)} gifted)"
+            named[name] = max(_gifted(row), named.get(name, 0))
         phrases.append(phrase)
     gifted = _dict(requirements.get("gifted_bees"))
     for kind in ("fuzzy", "tadpole", "buoyant"):
-        if _count(gifted.get(kind)):
+        if _count(gifted.get(kind)) > named.get(f"{kind.title()} Bee", 0):
             phrases.append(f"{gifted[kind]}x gifted {kind.title()} Bee")
-    phrases += [f"Gifted {name}" for name in _texts(gifted.get("other"))]
+    phrases += [f"Gifted {name}" for name in _texts(gifted.get("other")) if name not in named]
     return phrases
 
 

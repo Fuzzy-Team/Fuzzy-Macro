@@ -237,6 +237,28 @@ def test_a_macro_start_ends_a_server_finder_join_and_waits_for_it(tools, monkeyp
     assert seen == [True]
 
 
+@pytest.mark.parametrize("started", ["tool", "macro"])
+def test_a_server_finder_join_gives_way_to_a_start_just_before_it(tools, monkeypatch, started):
+    from modules.misc import appManager
+    gui = tools.gui
+    run = SimpleNamespace(value=3)
+    opened = []
+
+    def find(serverId):  # the last step before the join asks for its turn
+        if started == "tool":
+            monkeypatch.setattr(gui._hotbar_buff_runner, "is_active", lambda: True)
+        else:
+            run.value = 2
+        return {"link": "https://www.roblox.com/games/1537690962?privateServerLinkCode=1"}
+
+    monkeypatch.setattr(appManager, "openDeeplink", lambda *args: opened.append(args))
+    monkeypatch.setattr(gui._server_finder, "find", find)
+    monkeypatch.setattr(gui, "run", run)
+    answer = gui.joinFinderServer("a")
+    assert not answer["ok"] and answer["busy"]
+    assert not gui.isFinderJoining() and opened == []
+
+
 def test_the_gate_is_free_when_no_tool_is_running(tools):
     started = time.monotonic()
     assert tools.gui.waitForToolsToStop() is True

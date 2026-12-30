@@ -884,6 +884,12 @@ def saveFinderLink(serverId, backup=False, confirmed=None):
     if not server:
         return {"ok": False, "message": "That server is no longer listed."}
     result = {"ok": True, "message": ""}
+    # one profile for the question and the save, so a switch at any moment can't move the answer to another
+    if confirmed:
+        profile = confirmed.get("profile")
+    else:
+        settingsManager.loadCurrentProfile()
+        profile = settingsManager.getCurrentProfile()
 
     def choose(settings):
         # runs under the settings lock, so a link saved from Config or Discord meanwhile is seen
@@ -897,7 +903,7 @@ def saveFinderLink(serverId, backup=False, confirmed=None):
             changes = privateServers.useLinkChanges(settings, server["link"])
             current = settings.get("private_server_link")
             if changes and current and current != (confirmed or {}).get("link"):
-                result.update(ok=False, confirm={"link": current, "profile": settingsManager.getCurrentProfile()})
+                result.update(ok=False, confirm={"link": current, "profile": profile})
                 return {}
             if changes:
                 result["message"] = "Saved. The macro rejoins this server from now on."
@@ -905,15 +911,13 @@ def saveFinderLink(serverId, backup=False, confirmed=None):
         return result["changes"]
 
     try:
-        settingsManager.saveDictProfileSettings(choose, (confirmed or {}).get("profile"), "general")
+        settingsManager.saveDictProfileSettings(choose, profile, "general")
     except settingsManager.MacroProfileError as exc:
         return {"ok": False, "message": f"The link was not saved: {exc}"}
     return result
 
 @eel.expose
 def joinFinderServer(serverId):
-    if run.value != 3 or isAnyToolRunning():
-        return {"ok": False, "message": "Stop the macro and any running tool before joining.", "busy": True}
     server = _server_finder.find(serverId)
     if not server:
         return {"ok": False, "message": "That server is no longer listed."}
@@ -921,6 +925,9 @@ def joinFinderServer(serverId):
     link = privateServers.deeplink(server["link"])
     def join():
         global _finder_join
+        # checked in here so a hotkey can't start a tool between the check and the join
+        if run.value != 3 or isAnyToolRunning():
+            return {"ok": False, "message": "Stop the macro and any running tool before joining."}
         # opening retries for a while, so another join waits until this one is done, and a macro start ends it
         _finder_join = threading.Thread(target=appManager.openDeeplink, args=(link, _toolStopWatch()), daemon=True)
         _finder_join.start()

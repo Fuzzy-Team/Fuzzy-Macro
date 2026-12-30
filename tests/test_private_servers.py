@@ -337,6 +337,26 @@ def test_an_answer_is_not_saved_to_a_profile_switched_to_in_between(links):
     assert links.saved() == {}
 
 
+def test_a_switch_while_the_question_is_made_does_not_move_it(links, monkeypatch):
+    import gui
+    links.set(MAIN, SHARE)
+    links.switch("b")
+    links.set(MAIN, SHARE)
+    links.switch("a")
+    choose = private_servers.useLinkChanges
+
+    def switchFirst(settings, link):
+        monkeypatch.setattr(gui.settingsManager, "profileName", "b")
+        return choose(settings, link)
+
+    monkeypatch.setattr(private_servers, "useLinkChanges", switchFirst)
+    question = links.save("a1")
+    assert question["confirm"]["profile"] == "a"
+    links.switch("b")
+    assert not links.save("a1", False, question["confirm"])["ok"]
+    assert links.saved() == {MAIN: SHARE}
+
+
 def test_full_backup_slots_are_left_alone(links):
     full = {key: SHARE.replace("abc123", f"full{n}") for n, key in enumerate((FIRST, SECOND, THIRD))}
     for key, link in full.items():
@@ -358,11 +378,24 @@ const document = {getElementById: (id) => id === "server-finder-profile" ? box
   : {id, max: "50", value: values[id], type: /bees|level/.test(id) ? "number" : "div"}, addEventListener: () => {}};
 const eel = {saveDictProfileSettings: (...save) => async () => saves.push(save)};
 const finderValue = (id) => values[id], finderGearInputs = () => ["ssa"], trackSave = (save) => save;
-const setFinderValue = () => {}, renderServerFinder = () => {}, loadAllSettings = async () => ({});
-""" + code + "saveFinderProfile().then(() => console.log(JSON.stringify(saves)));"
-    saves = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
+const shown = {}, setFinderValue = (id, value) => { shown[id] = value; }, renderServerFinder = () => {};
+// another profile was selected while this one was saved
+const loadAllSettings = async () => ({server_finder_hive_color: "Red", server_finder_bees: 30, server_finder_level: 9});
+""" + code + "saveFinderProfile().then(() => console.log(JSON.stringify([saves, shown])));"
+    saves, shown = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
     assert saves == [[{"server_finder_gear": {"ssa": "yes"}, "server_finder_hive_color": "Blue",
                        "server_finder_bees": 45, "server_finder_level": 0}, "a"]]
+    assert shown == {"server_finder_hive_color": "Red", "server_finder_bees": 30, "server_finder_level": 9}
+
+
+def test_a_gifted_bee_is_named_once():
+    def bees(required, gifted):
+        rows = [{"name": name, "count": count, "gifted": needed} for name, count, needed in required]
+        return parseServers({"servers": [row(requirements={"required_bees": rows, "gifted_bees": gifted})]})[0]["requiredBees"]
+    assert bees([("Fuzzy Bee", 1, 1), ("Vector Bee", 2, 1)], {"fuzzy": 1, "other": ["Vector Bee"]}) == [
+        "1x Fuzzy Bee (1 gifted)", "2x Vector Bee (1 gifted)"]
+    assert bees([("Fuzzy Bee", 1, 0)], {"fuzzy": 1}) == ["1x Fuzzy Bee", "1x gifted Fuzzy Bee"]
+    assert bees([("Fuzzy Bee", 3, 1)], {"fuzzy": 2}) == ["3x Fuzzy Bee (1 gifted)", "2x gifted Fuzzy Bee"]
 
 
 @pytest.mark.parametrize("link", [
