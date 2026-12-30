@@ -663,20 +663,24 @@ def _detect_shift_lock_state_with_retries():
 
     return detect_shift_lock_with_retries(detect, log_failures=True)
 
-def _press_shift_lock_input():
-    from modules.controls.keyboard import keyboard
-    keyboard.pagPress("shift")
-    time.sleep(0.35)
-
 def _keys_would_miss_roblox():
     """Bring Roblox to the front for a key press. Returns why that failed, or None when keys reach it."""
     from modules.misc import appManager
     from modules.submacros.player_list import focusRoblox
     if not appManager.isAppOpen("roblox"):
         return "Roblox isn't open, so no key was pressed."
-    if not focusRoblox():
+    if not focusRoblox(trustDisplay=False):
         return "Could not bring Roblox to the front, so no key was pressed."
     return None
+
+def _press_shift_lock_input():
+    """Returns why the key was not pressed, or None. The screen was read since the last check, which takes a while."""
+    from modules.controls.keyboard import keyboard
+    missed = _keys_would_miss_roblox()
+    if missed is None:
+        keyboard.pagPress("shift")
+        time.sleep(0.35)
+    return missed
 
 def _set_shift_lock_mode(mode: str):
     desired_states = {"on": True, "off": False}
@@ -688,7 +692,9 @@ def _set_shift_lock_mode(mode: str):
         except Exception:
             pass
 
-        _press_shift_lock_input()
+        missed = _press_shift_lock_input()
+        if missed:
+            return f"❌ {missed}"
 
         after = None
         try:
@@ -714,7 +720,9 @@ def _set_shift_lock_mode(mode: str):
         if last_detection and last_detection.get("state") is desired_state:
             return f"✅ Shift lock is already {'on' if desired_state else 'off'}."
 
-        _press_shift_lock_input()
+        missed = _press_shift_lock_input()
+        if missed:
+            return f"❌ {missed}"
         attempts += 1
 
         try:
@@ -4128,19 +4136,23 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     @app_commands.autocomplete(item=find_item_autocomplete)
     async def find_item(interaction: discord.Interaction, item: str):
         """Running macro: queue the search, the macro posts the result. Stopped or paused: search here."""
-        if run.value not in (2, 3, 6):
+        state = run.value
+        if state not in (2, 3, 6):
             await interaction.response.send_message("Macro is starting, stopping or reconnecting. Try again in a moment.")
             return
         name = next((n for n in FIND_ITEM_NAMES if _find_item_key(n) == _find_item_key(item)), None)
         if name is None:
             await interaction.response.send_message(f"❌ No item called \"{item}\". Pick one from the suggestions.")
             return
-        if run.value == 2:
+        if state == 2:
             planter_command_queue.put({"action": "finditem", "item": name})
             skipTask.value = INTERRUPT_FIND_ITEM
             await interaction.response.send_message(f"Searching the inventory for {name}. The macro will interrupt its current task.")
             return
-        state = run.value
+        from modules.screen import virtual_display
+        if virtual_display.active():
+            await interaction.response.send_message("❌ The virtual display is on, so the inventory can only be searched while the macro is running.")
+            return
         def allowed():
             return run.value == state and not getattr(remote_state, "toolRunning", False)
         if getattr(remote_state, "toolRunning", False):

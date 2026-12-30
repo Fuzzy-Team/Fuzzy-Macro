@@ -630,7 +630,7 @@ def findItemWithoutMacro(query, discordMessageQueue=None, allowed=lambda: True):
         host = macro(SimpleNamespace(value=""), queue.Queue(), SimpleNamespace(value=0), discordMessageQueue=discordMessageQueue)
         set_run_state(_WhileAllowed(allowed))
         host.checkPauseAndWait = lambda stop_event=None: is_stopped()
-        interrupted = "The search ended because the macro or a tool started, stopped or resumed. Use /finditem again."
+        interrupted = "The search ended because the macro or a tool started, stopped or resumed. The inventory may still be open. Use /finditem again."
         if appManager.isAppOpen("roblox"):
             appManager.openApp("Roblox")
             raw_time.sleep(0.5)

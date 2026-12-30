@@ -9,6 +9,7 @@ from modules.controls import sleep
 from modules.discord_bot import discordBot
 from modules.macro import inventory
 from modules.misc import appManager
+from modules.screen import virtual_display
 from modules.submacros import player_list
 
 
@@ -41,15 +42,39 @@ def bot(monkeypatch):
 @pytest.mark.parametrize("is_open, in_front, said", [
     (False, False, "isn't open"), (True, False, "to the front"), (True, True, None),
 ], ids=["closed", "behind", "in front"])
-def test_a_key_is_only_pressed_when_it_reaches_roblox(bot, monkeypatch, command, is_open, in_front, said):
-    """The key went to whatever app was in front, and the reply said it worked."""
+@pytest.mark.parametrize("display", [False, True], ids=["", "virtual display"])
+def test_a_key_is_only_pressed_when_it_reaches_roblox(bot, monkeypatch, command, is_open, in_front, said, display):
+    """The key went to whatever app was in front, and the reply said it worked. Only the macro's own process can
+    count on the virtual display for that."""
     monkeypatch.setattr(appManager, "isAppOpen", lambda _app: is_open)
-    monkeypatch.setattr(player_list, "focusRoblox", lambda: in_front)
+    monkeypatch.setattr(player_list, "_robloxHasFocus", lambda: in_front)
+    monkeypatch.setattr(appManager, "openApp", lambda _app: None)
+    monkeypatch.setattr(virtual_display, "active", lambda: display)
     reply = bot.reply(*command)
     if said:
         assert said in reply and "❌" in reply and bot.pressed == []
     else:
         assert "❌" not in reply and bot.pressed
+
+
+@pytest.mark.parametrize("mode", ["toggle", "on"])
+def test_shift_is_not_pressed_when_roblox_lost_the_front_during_the_check(monkeypatch, mode):
+    from modules.controls.keyboard import keyboard
+    front, pressed = [True], []
+    monkeypatch.setattr(appManager, "isAppOpen", lambda _app: True)
+    monkeypatch.setattr(appManager, "openApp", lambda _app: None)
+    monkeypatch.setattr(player_list, "_robloxHasFocus", lambda: front[0])
+    monkeypatch.setattr(discordBot, "_detect_shift_lock_state_with_retries", lambda: front.__setitem__(0, False))
+    monkeypatch.setattr(discordBot.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(keyboard, "pagPress", lambda *args, **_kwargs: pressed.append(args))
+    assert "to the front" in discordBot._set_shift_lock_mode(mode) and pressed == []
+
+
+def test_finditem_waits_for_the_macro_while_the_virtual_display_is_on(bot, monkeypatch):
+    monkeypatch.setattr(virtual_display, "active", lambda: True)
+    monkeypatch.setattr(inventory, "findItemWithoutMacro", lambda *_args: pytest.fail("searched"))
+    bot.run.value = 6
+    assert "virtual display" in bot.reply("finditem", "Cog")
 
 
 def test_finditem_does_not_share_the_mouse_with_a_tool(bot, monkeypatch):
