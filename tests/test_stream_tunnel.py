@@ -208,3 +208,149 @@ def test_simultaneous_starts_take_one_port(monkeypatch, stream_module):
         for server in servers:
             server.shutdown()
             server.server_close()
+
+
+def test_stream_configure_clamps_and_scales_quality_thresholds(monkeypatch, stream_module):
+    """Low FPS targets keep adaptive quality scaled to target_fps and skip idle screens."""
+    clock = [100.0]
+    monkeypatch.setattr(stream_module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(stream_module.cloudflaredStream, "_clearStreamURLFile", lambda self: None)
+    stream = stream_module.cloudflaredStream()
+    assert stream.target_fps == 15
+    assert stream._configured_max_width == 1280
+
+    stream.configure(resolution=0.35, target_fps=10, jpeg_quality=50, max_width=960)
+    assert (stream.target_fps, stream.max_resolution, stream.resolution, stream.jpeg_quality, stream._configured_max_width) == (10, 0.35, 0.35, 50, 960)
+
+    # At 10 FPS target, 9.5 FPS is above the high threshold (9.17) and must not exceed configured quality/resolution.
+    stream.current_fps = 9.5
+    stream._adjust_quality()
+    assert stream.jpeg_quality == 50 and stream.resolution == 0.35
+
+    # Below half of target FPS (5.0) steps quality down; static frames skip degradation.
+    clock[0] += 3
+    stream.current_fps = 3.0
+    stream._adjust_quality()
+    assert stream.jpeg_quality == 45
+
+    stream._frames_unchanged = True
+    clock[0] += 3
+    stream.update_fps(stream_module.deque([0.0] * 30, maxlen=60))
+    assert stream.jpeg_quality == 45
+
+    # Out-of-range values clamp safely.
+    stream.configure(resolution=5.0, target_fps=500, jpeg_quality=1, max_width=-10)
+    assert (stream.target_fps, stream.max_resolution, stream.jpeg_quality, stream._configured_max_width) == (60, 1.0, 20, 0)
+
+
+def test_stream_cooldowns_cache_reuses_recent_read(monkeypatch, stream_module):
+    """Repeated /cooldowns polls within the TTL reuse one disk read."""
+    clock = [10.0]
+    calls = []
+    monkeypatch.setattr(stream_module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(stream_module.time, "time", lambda: 100.0)
+    monkeypatch.setattr(stream_module, "get_cooldown_rows", lambda: calls.append(1) or [("wealth_clock", 130.0)])
+    monkeypatch.setattr(stream_module.cloudflaredStream, "_clearStreamURLFile", lambda self: None)
+    stream = stream_module.cloudflaredStream()
+
+    first = stream.cooldowns()
+    clock[0] += 2.0
+    second = stream.cooldowns()
+    clock[0] += 4.0
+    third = stream.cooldowns()
+
+    assert len(calls) == 2
+    assert first == second == third == [{"name": "Wealth Clock", "ready_in": 30.0}]
+
+
+def test_stream_html_pauses_when_hidden_and_parses_as_js(monkeypatch, stream_module):
+    """The viewer page pauses capture/polling when hidden and contains valid JS."""
+    import re
+    import shutil
+    import subprocess
+
+    monkeypatch.setattr(stream_module.cloudflaredStream, "_clearStreamURLFile", lambda self: None)
+    stream = stream_module.cloudflaredStream()
+    stream.streaming = True
+    page = stream.index("test-key")
+    assert "visibilitychange" in page
+    assert "removeAttribute('src')" in page
+    assert "%%" not in page
+
+    node = shutil.which("node")
+    if node:
+        match = re.search(r"<script>(.*)</script>", page, re.S)
+        assert match is not None
+        result = subprocess.run([node, "--check"], input=match.group(1), text=True, capture_output=True)
+        assert result.returncode == 0, result.stderr
+
+
+def test_capture_screen_skips_unchanged_and_caps_width(monkeypatch, stream_module):
+    """Identical frames skip re-encoding and frames wider than max_width are downscaled."""
+    import types
+    import modules.screen as screen_pkg
+
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    monkeypatch.setattr(stream_module.cloudflaredStream, "_clearStreamURLFile", lambda self: None)
+    stream = stream_module.cloudflaredStream()
+    stream.streaming = True
+    stream.videoEnabled = True
+    stream.viewers = 1
+    stream.configure(resolution=1.0, target_fps=60, jpeg_quality=60, max_width=100)
+
+    raw_frame = np.zeros((100, 200, 4), dtype=np.uint8)
+    raw_frame[:, :, 3] = 255
+    encode_shapes = []
+
+    def fake_encode(screen, _param):
+        encode_shapes.append(screen.shape)
+        if len(encode_shapes) >= 2:
+            stream.streaming = False
+        return True, np.frombuffer(b"fakejpg", dtype=np.uint8)
+
+    grabs = [0]
+
+    class FakeMss:
+        monitors = [{}, {"left": 0, "top": 0, "width": 200, "height": 100}]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def grab(self, _monitor):
+            grabs[0] += 1
+            if grabs[0] == 3:
+                # Mutate a pixel on the 3rd frame so it must re-encode.
+                changed = raw_frame.copy()
+                changed[0, 0, 0] = 255
+                return changed
+            return raw_frame
+
+    fake_ss = types.SimpleNamespace(
+        start=lambda max_fps=60: False,
+        stop=lambda: None,
+        latest_token=lambda *_a: None,
+        grab=lambda *_a: None,
+        grab_without_notifications=lambda *_a: None,
+    )
+    fake_vd = types.SimpleNamespace(active=lambda: False, DisplayError=RuntimeError)
+    fake_mss_mod = types.SimpleNamespace(new_mss=lambda **_kw: FakeMss())
+
+    monkeypatch.setattr(stream, "_encode_jpeg", fake_encode)
+    monkeypatch.setattr(screen_pkg, "screen_stream", fake_ss)
+    monkeypatch.setattr(screen_pkg, "virtual_display", fake_vd)
+    monkeypatch.setitem(sys.modules, "modules.screen.screen_stream", fake_ss)
+    monkeypatch.setitem(sys.modules, "modules.screen.virtual_display", fake_vd)
+    monkeypatch.setitem(sys.modules, "modules.screen.mss_session", fake_mss_mod)
+    monkeypatch.setattr(stream_module.time, "sleep", lambda _s: None)
+
+    stream._capture_screen(stream.videoKey)
+
+    # Frame 1 encoded (capped 200x100 -> 100x50), frame 2 skipped (identical), frame 3 re-encoded.
+    assert grabs[0] == 3
+    assert encode_shapes == [(50, 100, 4), (50, 100, 4)]
+    assert stream._frame_id == 2
+    assert b"Content-Length: 7\r\n\r\nfakejpg\r\n" in stream._frame_chunk

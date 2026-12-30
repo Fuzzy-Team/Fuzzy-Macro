@@ -22,6 +22,12 @@ from modules.screen import capture_timing
 
 _lock = threading.Lock()
 _enabled = False
+_atexit_registered = False
+_max_fps = 60
+_hidden_pids = set()
+_hidden_pids_at = 0.0
+_HIDDEN_PIDS_TTL = 5.0
+_quartz_api = None
 _displays = None  # [(bounds, SCDisplay)] from one ScreenCaptureKit content query
 _hiddenApps = []  # SCRunningApplications the streams leave out
 # Apps whose windows the streams leave out: macOS notification banners.
@@ -62,15 +68,16 @@ def problem():
     return _problem if supported() else None
 
 
-def start():
+def start(max_fps=60):
     """Let grab() serve fast captures. Returns False where only mss is available."""
-    global _enabled, _displays, _problem
+    global _enabled, _displays, _problem, _atexit_registered, _max_fps
     if sys.platform == "win32":
         from modules.screen import desktop_duplication
         return desktop_duplication.start()
     if sys.platform != "darwin":
         return False
     with _lock:
+        _max_fps = max(1, int(max_fps))
         if _displays is None:
             try:
                 _displays = _queryDisplays()
@@ -78,8 +85,9 @@ def start():
                 terminal.warn(f"ScreenCaptureKit is unavailable, using mss: {error}", "screen")
                 _problem = str(error)
                 _displays = []
-        if _displays and not _enabled:
+        if _displays and not _atexit_registered:
             atexit.register(stop)
+            _atexit_registered = True
         _enabled = bool(_displays)
         return _enabled
 
@@ -117,6 +125,28 @@ def grab(x, y, w, h):
 grab = capture_timing.timed("screen stream", grab)
 
 
+def latest_token(x, y, w, h):
+    """Opaque token for the newest ScreenCaptureKit frame covering (x, y, w, h), or None."""
+    if not _enabled or sys.platform != "darwin":
+        return None
+    stream = _streamFor(int(x), int(y), int(w), int(h))
+    return stream.latest if stream is not None else None
+
+
+def _hidden_banner_pids():
+    """PIDs of notification banner apps, cached briefly to avoid per-frame AppKit queries."""
+    global _hidden_pids, _hidden_pids_at
+    now = time.monotonic()
+    if _hidden_pids and now - _hidden_pids_at < _HIDDEN_PIDS_TTL:
+        return _hidden_pids
+    from AppKit import NSRunningApplication
+    pids = {app.processIdentifier() for bundleId in HIDDEN_BUNDLE_IDS
+            for app in NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundleId)}
+    _hidden_pids = pids
+    _hidden_pids_at = now
+    return pids
+
+
 def grab_without_notifications(x, y, w, h):
     """BGRA array of a global-coordinate region with notification banners left out, or None.
 
@@ -126,18 +156,14 @@ def grab_without_notifications(x, y, w, h):
     if sys.platform != "darwin":
         return None
     try:
-        import numpy as np
         import objc
         import Quartz
-        from AppKit import NSRunningApplication
         with objc.autorelease_pool():
-            hidden = {app.processIdentifier() for bundleId in HIDDEN_BUNDLE_IDS
-                      for app in NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundleId)}
+            hidden = _hidden_banner_pids()
             windows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
             ids = [window[Quartz.kCGWindowNumber] for window in windows
                    if window[Quartz.kCGWindowOwnerPID] not in hidden]
-        pixels, width, height, rowBytes = _compositeWindows(ids, int(x), int(y), int(w), int(h))
-        return np.frombuffer(pixels, dtype=np.uint8).reshape(height, rowBytes // 4, 4)[:, :width].copy()
+        return _compositeWindows(ids, int(x), int(y), int(w), int(h))
     except Exception as error:
         terminal.warn(f"Could not leave notifications out of a capture: {error}", "screen")
         capture_timing.failed("no-banner", error)
@@ -147,9 +173,11 @@ def grab_without_notifications(x, y, w, h):
 grab_without_notifications = capture_timing.timed("no-banner", grab_without_notifications)
 
 
-def _compositeWindows(ids, x, y, w, h):
-    """(bytes, width, height, bytes per row) of the listed windows. pyobjc can't pass the
-    CFArray of raw window ids that CGWindowListCreateImageFromArray takes, so this uses ctypes."""
+def _get_quartz_api():
+    """Cached ctypes bindings for CoreFoundation/CoreGraphics window compositing."""
+    global _quartz_api
+    if _quartz_api is not None:
+        return _quartz_api
     import ctypes
 
     class CGRect(ctypes.Structure):
@@ -164,10 +192,31 @@ def _compositeWindows(ids, x, y, w, h):
         found.restype, found.argtypes = result, arguments
         return found
 
-    release = function(cf, "CFRelease", None, ref)
-    createArray = function(cf, "CFArrayCreate", ref, ref, ctypes.POINTER(ref), ctypes.c_long, ref)
-    createImage = function(cg, "CGWindowListCreateImageFromArray", ref, CGRect, ref, ctypes.c_uint32)
-    copyData = function(cg, "CGDataProviderCopyData", ref, ref)
+    _quartz_api = (
+        ctypes,
+        CGRect,
+        ref,
+        function(cf, "CFRelease", None, ref),
+        function(cf, "CFArrayCreate", ref, ref, ctypes.POINTER(ref), ctypes.c_long, ref),
+        function(cg, "CGWindowListCreateImageFromArray", ref, CGRect, ref, ctypes.c_uint32),
+        function(cg, "CGImageGetDataProvider", ref, ref),
+        function(cg, "CGDataProviderCopyData", ref, ref),
+        function(cf, "CFDataGetBytePtr", ref, ref),
+        function(cf, "CFDataGetLength", ctypes.c_long, ref),
+        function(cg, "CGImageGetWidth", size, ref),
+        function(cg, "CGImageGetHeight", size, ref),
+        function(cg, "CGImageGetBytesPerRow", size, ref),
+    )
+    return _quartz_api
+
+
+def _compositeWindows(ids, x, y, w, h):
+    """Writable BGRA (height, width, 4) uint8 array of the listed windows. pyobjc can't pass the
+    CFArray of raw window ids that CGWindowListCreateImageFromArray takes, so this uses ctypes."""
+    import numpy as np
+    (ctypes, CGRect, ref, release, createArray, createImage,
+     getDataProvider, copyData, getBytePtr, getLength,
+     getWidth, getHeight, getBytesPerRow) = _get_quartz_api()
 
     array = createArray(None, (ref * len(ids))(*ids), len(ids), None)
     try:
@@ -177,17 +226,26 @@ def _compositeWindows(ids, x, y, w, h):
     if not image:
         raise RuntimeError("Quartz returned no image")
     try:
-        data = copyData(function(cg, "CGImageGetDataProvider", ref, ref)(image))
+        data = copyData(getDataProvider(image))
         if not data:
             raise RuntimeError("Quartz returned no pixels")
         try:
-            pixels = ctypes.string_at(function(cf, "CFDataGetBytePtr", ref, ref)(data),
-                                      function(cf, "CFDataGetLength", ctypes.c_long, ref)(data))
+            width = int(getWidth(image))
+            height = int(getHeight(image))
+            rowBytes = int(getBytesPerRow(image))
+            ptr = getBytePtr(data)
+            length = int(getLength(data))
+            needed = rowBytes * height
+            if not ptr or width <= 0 or height <= 0 or rowBytes < width * 4 or rowBytes % 4 or length < needed:
+                raise RuntimeError("Quartz returned invalid pixel buffer")
+            if rowBytes == width * 4:
+                out = np.empty((height, width, 4), dtype=np.uint8)
+                ctypes.memmove(out.ctypes.data, ptr, needed)
+                return out
+            raw = (ctypes.c_uint8 * needed).from_address(ptr)
+            return np.frombuffer(raw, dtype=np.uint8).reshape(height, rowBytes // 4, 4)[:, :width].copy()
         finally:
             release(data)
-        width, height, rowBytes = (function(cg, name, size, ref)(image) for name in
-                                   ("CGImageGetWidth", "CGImageGetHeight", "CGImageGetBytesPerRow"))
-        return pixels[:rowBytes * height], width, height, rowBytes
     finally:
         release(image)
 
@@ -208,7 +266,7 @@ def _streamFor(x, y, w, h):
                 if not _enabled:
                     return None  # stop() ran since grab() checked, and would never stop this stream
                 try:
-                    stream = _Stream(display, (left, top, width, height))
+                    stream = _Stream(display, (left, top, width, height), max_fps=_max_fps)
                 except Exception as error:
                     terminal.warn(f"Could not stream display {key}, using mss: {error}", "screen")
                     _problem = str(error)
@@ -309,7 +367,7 @@ _CROP_QUARTZ = ("CVPixelBufferGetWidth", "CVPixelBufferGetHeight", "CVPixelBuffe
 
 
 class _Stream:
-    def __init__(self, display, bounds):
+    def __init__(self, display, bounds, max_fps=60):
         import CoreMedia
         import Quartz
         import ScreenCaptureKit
@@ -329,7 +387,7 @@ class _Stream:
         config.setWidth_(self.width)
         config.setHeight_(self.height)
         config.setPixelFormat_(Quartz.kCVPixelFormatType_32BGRA)
-        config.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, 60))
+        config.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, max(1, int(max_fps))))
         config.setQueueDepth_(4)
         config.setShowsCursor_(False)
         contentFilter = ScreenCaptureKit.SCContentFilter.alloc().initWithDisplay_excludingApplications_exceptingWindows_(
