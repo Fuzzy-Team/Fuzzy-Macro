@@ -3824,7 +3824,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def collectible_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for collectible names"""
         return [app_commands.Choice(name=label, value=key) for key, label in COLLECTIBLE_SETTINGS + BEESMAS_SETTINGS
-                if current.lower() in label.lower()][:25]
+                if current.lower() in label.lower() or current.lower().replace(" ", "_") in key][:25]
 
     async def mob_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for mob names"""
@@ -3940,23 +3940,34 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     # The number settings whose text box in the app takes decimals. The macro counts with the others.
     DECIMAL_SETTINGS = {
-        "AFB_limit", "AFB_rebuff", "auto_degradation_weight", "auto_stop_after", "badge_gather_mins",
-        "convert_max_minutes", "convert_min_minutes", "mondo_buff_wait", "movespeed", "pause_when_unfocused_limit",
+        "AFB_limit", "AFB_rebuff", "auto_degradation_weight", "auto_planters_collect_every", "auto_stop_after", "badge_gather_mins",
+        "convert_max_minutes", "convert_min_minutes", "manual_planters_collect_every", "mondo_buff_wait", "movespeed", "pause_when_unfocused_limit",
         "petal_quest_gather_mins", "pine_tap_duration_mult", "planter_rule_nectar", "quest_progress_check_seconds",
         "rejoin_every", "stump_tap_duration_mult", "tad_alt_boost_duration", "tad_alt_glitter_lead_seconds",
         "tad_alt_restart_delay",
+    }
+    # Lowest and highest number where a typo would do harm, such as every mob counting as back. (0, 99999) for the others.
+    SETTING_LIMITS = {
+        "AFB_attempts": (0, 999), "AFB_rebuff": (0.1, 9999), "AFB_wait": (0, 999), "auto_max_planters": (0, 9), "auto_upkeep_nectars": (0, 5),
+        "bees": (0, 50), "buff_sound_volume": (0, 100), "convert_max_backpack": (0, 100), "convert_min_backpack": (0, 100), "convert_wait": (0, 999),
+        "icicles_beequip": (0, 99), "movespeed": (1, 999), "rejoin_attempts": (0, 99), "server_hop_limit": (1, 100), "stick_bug_amulet": (0, 99),
     }
 
     def _remote_settings() -> Dict:
         """The on/off and number settings /setting can change, each with its default."""
         # Left out: hotbar and planter options the app keeps in step with each other, the stream, which has its
         # own permission, choices saved as numbers, the page's text size, and the switch that turns this bot off.
+        # Also the report limits, as a lower one deletes old reports, times the macro notes down for itself, and
+        # settings nothing reads any more or that only count without a newer one.
         left_out = {"discord_bot", "alt_mode_field_pending", "hive_number", "planters_mode", "font_scale",
-                    "auto_planters_collect_auto", "auto_planters_collect_full"}
+                    "auto_planters_collect_auto", "auto_planters_collect_full",
+                    "mondo_loot_times", "sprouts_pattern_width", "tad_alt_gather_width", "tad_alt_gather_turn_times", "tad_alt_gather_distance",
+                    "report_history_sessions", "report_history_hours", "main_boosted_field_time", "field_alt_move_time",
+                    "attempts", "enable_webhook", "planters_fast_paths"}
         defaults = {**DEFAULT_GENERAL_SETTINGS, **DEFAULT_PROFILE_SETTINGS}
         return {key: value for key, value in defaults.items()
                 if isinstance(value, (bool, int, float)) and key not in left_out
-                and not any(part in key for part in ("hotbar", "slot", "stream", "time_format"))}
+                and not any(part in key for part in ("hotbar", "slot", "stream", "time_format", "target_sense_"))}
 
     def _setting_name(key: str) -> str:
         return key.replace("_", " ").capitalize()
@@ -3977,7 +3988,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         wanted = setting.strip().lower().replace(" ", "_")
         key = next((key for key in defaults if key.lower() == wanted), None)
         if key is None:
-            await interaction.response.send_message(f"❌ No setting called \"{setting[:100]}\" can be changed here. Pick one from the suggestions.")
+            await interaction.response.send_message(f"❌ No setting called \"{setting[:100]}\" can be changed here. "
+                                                    + (f"Write its name with underscores, such as `{legacyCommands.PREFIX}setting rejoin_every 3`." if prefixMode else "Pick one from the suggestions."))
             return
         is_switch = isinstance(defaults[key], bool)
 
@@ -3990,7 +4002,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if is_switch:
             parsed, error = _parse_required_bool(value, _setting_name(key))
         else:
-            parsed, error = _parse_required_float(value, _setting_name(key), min_value=1 if key in ("movespeed", "AFB_rebuff") else 0)
+            lowest, highest = SETTING_LIMITS.get(key, (0, 99999))
+            parsed, error = _parse_required_float(value, _setting_name(key), min_value=lowest, max_value=highest)
             if error is None and parsed == int(parsed):
                 parsed = int(parsed)
             elif error is None and key not in DECIMAL_SETTINGS:

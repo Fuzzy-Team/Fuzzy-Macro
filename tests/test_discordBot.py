@@ -1382,12 +1382,33 @@ def test_setting_changes_a_switch_or_a_number(discord_app, name, value, key, sav
     ("enable_stream", "on", "No setting called"), ("sprinkler_slot", "2", "No setting called"),
     ("rejoin_every", "soon", "Enter a number"), ("rejoin_every", "nan", "Enter a number"), ("rejoin_every", "-1", "Must be >= 0"),
     ("movespeed", "0", "Must be >= 1"), ("bees", "2.5", "whole number"), ("gather_boosted", "maybe", "Invalid value"),
-    ("max_cannon_attempts", "99", "between 0 and 25"),
+    ("max_cannon_attempts", "99", "between 0 and 25"), ("stick_bug_amulet", "150", "Must be <= 99"), ("AFB_rebuff", "0", "Must be >= 0.1"),
 ])
 def test_setting_refuses_what_it_should_not_save(discord_app, name, value, reply):
     before = settingsManager.loadAllSettings()
     assert reply in reply_to(discord_app, "setting", name, value)
     assert settingsManager.loadAllSettings() == before and discord_app.updateGUI.value == 0
+
+
+def test_setting_leaves_out_what_would_break_when_changed_alone(discord_app):
+    for name in ("planters_mode", "hive_number", "alt_mode_field_pending", "font_scale", "auto_planters_collect_auto", "auto_planters_collect_full",
+                 "mondo_loot_times", "sprouts_pattern_width", "tad_alt_gather_width", "tad_alt_gather_turn_times", "tad_alt_gather_distance",
+                 "report_history_sessions", "report_history_hours", "main_boosted_field_time", "field_alt_move_time", "attempts", "enable_webhook",
+                 "planter_hotbar_paper_slot", "webhook_time_format", "stream_fps", "target_sense_hit_wait"):
+        assert name in settingsManager.loadAllSettings(), name
+        assert "No setting called" in reply_to(discord_app, "setting", name), name
+
+
+def test_setting_takes_decimals_where_the_app_does(discord_app):
+    import re
+    from pathlib import Path
+
+    pages = [path.read_text(encoding="utf-8") for path in Path("webapp").rglob("*") if path.suffix in (".html", ".js")]
+    boxes = {name for page in pages for name in re.findall(r'settingTextbox\("(\w+)",.*?"float"', page)}
+    assert {"rejoin_every", "AFB_rebuff"} <= boxes
+    # a field's own settings aren't in the profile
+    for name in boxes & set(settingsManager.loadAllSettings()) | {"auto_planters_collect_every", "manual_planters_collect_every"}:
+        assert "is now 2.5" in reply_to(discord_app, "setting", name, "2.5"), name
 
 
 def test_setting_shows_the_value_and_finds_names_by_their_words(discord_app):
