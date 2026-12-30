@@ -13,6 +13,7 @@ import modules.misc.appManager as appManager
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.misc.docs import guide
+from modules.misc.roblox_log import JoinLog
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import InterruptRequested, heartbeat, is_stopped, paused_seconds, pause_aware_time as time, wait_while_paused
 from modules.hive_acquisition import acquire_hive
@@ -205,7 +206,7 @@ def _readJoinScreen(read, *args):
 
 
 def _imageShowing(*args):
-    return bool(locateImageOnScreen(*args))
+    return bool(locateImageOnScreen(*args, prescreen=True))
 
 
 def _signUpShowing(macro, image):
@@ -216,6 +217,12 @@ def _signUpShowing(macro, image):
 def _sprinklerShowing(macro, image):
     w = macro.robloxWindow
     return _imageShowing(image, w.mx, w.my + w.mh * 3 / 4, w.mw, w.mh / 4, 0.75)
+
+
+def _disconnectShowing(macro, image):
+    w = macro.robloxWindow
+    # Roblox centres the box and its title is at the top. Searching the whole of a retina window takes over two seconds.
+    return _imageShowing(image, w.mx + w.mw / 4, w.my + w.mh / 8, w.mw / 2, w.mh / 2, 0.75)
 
 
 def _signedIn(macro, signUpImage, sprinklerImage):
@@ -331,11 +338,12 @@ class RejoinMixin:
         # whole words: an error box's "internet connection", often cut off, and "Connecting" are not the home menu
         return bool(re.search(r"\b(connect(ions)?|charts)\b", text))
 
-    def _watchLoadingScreen(self, loaded, stop_event):
-        """Set `loaded` once the loading screen has been up and is gone."""
+    def _watchLoadingScreen(self, loaded, stop_event, joinLog):
+        """Set `loaded` once the loading screen has been up and is gone, and keep joinLog up to date."""
         seen = False
         goneChecks = 0
         while not stop_event.wait(0.5):
+            joinLog.read()
             # Fuzzy Display captures its own screen, so Roblox need not be the
             # frontmost app there; the join loop skips the focus check for the
             # same reason.
@@ -774,6 +782,7 @@ class RejoinMixin:
             if wait_while_paused():
                 return self._finish_rejoin(False)
             clientAlreadyOpen = appManager.isAppOpen("roblox")
+            joinLog = JoinLog(placeId)
             appManager.openDeeplink(deeplink, cancelled=lambda: is_stopped() or skipRequested())
             if is_stopped():
                 return self._finish_rejoin(False)
@@ -809,7 +818,16 @@ class RejoinMixin:
             # loading screen can be up for only 2, so it is also watched on its own thread.
             watchedLoad = threading.Event()
             watchFinished = self._loadWatchFinished = threading.Event()
-            threading.Thread(target=self._watchLoadingScreen, args=(watchedLoad, watchFinished), daemon=True).start()
+            threading.Thread(target=self._watchLoadingScreen, args=(watchedLoad, watchFinished, joinLog), daemon=True).start()
+
+            def serverFull():
+                # Only a join that has a public server to fall back on leaves the queue.
+                return joinPS and allowPublicFallback and joinLog.queued()
+
+            def look(read, *args):
+                """_readJoinScreen, or None without the slow read once the watching thread knows how the join went."""
+                return None if watchedLoad.is_set() or serverFull() else _readJoinScreen(read, *args)
+
             # Joins from a closed Roblox have taken up to 43 seconds on Windows, and a slow Mac took
             # longer than 36 seconds.
             loadTimeout = 90 if sys.platform == "win32" else 60
@@ -849,13 +867,15 @@ class RejoinMixin:
                         if lastJoinErrorScan:
                             lastJoinErrorScan += pausedFor
                     continue
+                # In the game, a kick shows the disconnect picture below, so the text reads can be left out.
                 if (
                     robloxOpenTime
+                    and not joinLog.inGame
                     and time.time() >= joinErrorScanAfter
                     and time.time() - lastJoinErrorScan >= 2
                 ):
                     lastJoinErrorScan = time.time()
-                    joinError = _readJoinScreen(self._detectJoinError)
+                    joinError = look(self._detectJoinError)
                     if joinError:
                         if self._applyJoinError(joinError, joinPS, psLink, invalidServerLinks):
                             return self._finish_rejoin(False)
@@ -871,7 +891,7 @@ class RejoinMixin:
                             appManager.openApp("Roblox")
                             if is_stopped():
                                 return self._finish_rejoin(False)
-                        loadingScreen = _readJoinScreen(self._loadingScreenShowing)
+                        loadingScreen = look(self._loadingScreenShowing)
                         if loadingScreen is None:
                             # A failed capture is not evidence the loading screen is gone.
                             loadingGoneChecks = 0
@@ -885,13 +905,18 @@ class RejoinMixin:
                                 gameLoaded = True
                                 break
                         # A full private server keeps the loading screen up and queues the player instead
-                        # of loading. Only a join that has a public server to fall back on looks for that,
-                        # and only while the loading screen is up: by its colour, or by the card the join-error
-                        # scan last read in the middle of the window.
-                        queuePosition = _readJoinScreen(self._queuePosition) if joinPS and allowPublicFallback and (loadingScreen or self._loadingCard) else None
+                        # of loading. Roblox's log says so first. The screen is the backup, read only while the
+                        # loading screen is up: by its colour, or by the card the join-error scan last read in
+                        # the middle of the window.
+                        if serverFull():
+                            queuePosition = joinLog.queuePosition
+                        elif joinPS and allowPublicFallback and not joinLog.inGame and (loadingScreen or self._loadingCard):
+                            queuePosition = look(self._queuePosition)
+                        else:
+                            queuePosition = None
                         # Two passes in a row, so one noisy frame cannot end the join.
                         queueReads = queueReads + 1 if queuePosition is not None else 0
-                        if queueReads >= 2:
+                        if queueReads >= 2 or serverFull():
                             position = f" (position in line: {queuePosition})" if queuePosition else ""
                             self.logger.webhook("", f"The private server is full{position}; joining a public server", "orange", _joinScreenshot(self))
                             # A backup private link can be full as well, so this rejoin goes straight to a
@@ -900,7 +925,7 @@ class RejoinMixin:
                             fullServerFallback = True
                             rejoinSuccess = False
                             break
-                        sprinklerVisible = _readJoinScreen(_sprinklerShowing, self, sprinklerImg)
+                        sprinklerVisible = look(_sprinklerShowing, self, sprinklerImg)
                         if sprinklerVisible is False:
                             sawSprinklerGap = True
                         elif sprinklerVisible and sawSprinklerGap:
@@ -908,21 +933,20 @@ class RejoinMixin:
                             break
                     # Check if the user is stuck on the sign-up screen. Rejoining
                     # always uses the Roblox app deeplink, so prompt them to sign in.
-                    signUpShowing = robloxOpenTime and _readJoinScreen(_signUpShowing, self, signUpImage)
+                    signUpShowing = robloxOpenTime and look(_signUpShowing, self, signUpImage)
                     if signUpShowing and not self.signInPending.value:
                         _askToSignIn(self)
                         if self.run is None:
                             return self._finish_rejoin(False) # nothing could stop the wait, as in waitOutOffline
                         loadTimeout += SIGN_IN_SECS
-                    if robloxOpenTime and signUpShowing is False and time.time() - robloxOpenTime > 5:
-                        if _readJoinScreen(self._robloxHomeShowing):
+                    if robloxOpenTime and signUpShowing is False and not joinLog.inGame and time.time() - robloxOpenTime > 5:
+                        if look(self._robloxHomeShowing):
                             self.logger.webhook("", "Roblox Home Page is open", "brown", _joinScreenshot(self))
                             rejoinSuccess = False
                             break
 
                     if time.time() >= joinErrorScanAfter and _readJoinScreen(
-                        _imageShowing, disconnectImage, self.robloxWindow.mx, self.robloxWindow.my,
-                        self.robloxWindow.mw, self.robloxWindow.mh, 0.75,
+                        _disconnectShowing, self, disconnectImage,
                     ):
                         # The dialog may have opened after the read above, and its message decides what to do.
                         joinError = _readJoinScreen(self._detectJoinError)
@@ -1006,30 +1030,61 @@ class RejoinMixin:
                     signInAllowanceEnd += paused_seconds() - pausedBefore
                 if self.signInPending.value:
                     gameLoaded = rejoinSuccess = False  # only a new try can confirm the join
+            if gameLoaded and rejoinSuccess:
+                terminal.info("The game has loaded")
 
             # A failed join shows the loading screen and then the Roblox home
             # screen, so a confirmed load is only trusted once the home screen
-            # has stayed away for a few seconds.
+            # has stayed away for a few seconds. Roblox's log can rule the home
+            # screen out, but being in the server doesn't mean the game is ready:
+            # its loading screen has to be gone before and after those seconds.
+            detectStarted = False
             if gameLoaded and rejoinSuccess and not skipRequested() and not is_stopped():
                 if not virtual_display.active() and not appManager.isAppFocused("Roblox") and not is_stopped():
                     appManager.openApp("Roblox")
-                for _ in range(3):
-                    if is_stopped() or skipRequested():
+                clearChecks = 0
+                checksStart = time.time() - paused_seconds()
+                for _ in range(loadTimeout):
+                    if clearChecks >= 3 or is_stopped() or skipRequested():
                         break
+                    joinLog.read() # the watching thread has ended, and the player can still be sent home
+                    loadingScreen = None
                     try:
                         self.setRobloxWindowInfo(setYOffset=False)
-                        homeShowing = self._robloxHomeShowing()
+                        loadingScreen = self._loadingScreenShowing()
+                        homeShowing = loadingScreen is False and not joinLog.inGame and self._robloxHomeShowing()
                     except InterruptRequested:
                         raise
                     except Exception:
                         # A failed capture is not evidence of the home screen.
                         homeShowing = False
+                    if loadingScreen is not False:
+                        # A failed capture is not evidence the loading screen is gone. With Fuzzy Display it can take seconds.
+                        if (time.time() - paused_seconds() - checksStart >= loadTimeout
+                                or loadingScreen is None and virtual_display.active() and virtual_display.roblox_closed(wait=0)):
+                            gameLoaded = False
+                            break
+                        # Three seconds again. The last check has no wait after it once startDetect has run.
+                        clearChecks = -1 if detectStarted else 0
+                        time.sleep(1)
+                        continue
                     if homeShowing:
                         self.logger.webhook("", "Roblox Home Page is open", "brown", _joinScreenshot(self))
                         gameLoaded = False
                         rejoinSuccess = False
                         break
-                    time.sleep(1)
+                    if joinLog.inGame and not detectStarted and not _noWindowWhileJoining():
+                        # Its three seconds of waiting are needed anyway, so they replace the wait between the checks.
+                        self.setRobloxWindowInfo(setYOffset=True)
+                        self.startDetect()
+                        detectStarted = True
+                        clearChecks = 2
+                        continue
+                    clearChecks += 1
+                    if not detectStarted or clearChecks < 3:
+                        time.sleep(1)
+                else:
+                    gameLoaded = clearChecks >= 3 # the loading screen came back and stayed
 
             # The watcher can finish in the same poll as a skip. Consume it before
             # closing the command slot, even when a sign-in wait ended that poll.
@@ -1110,14 +1165,7 @@ class RejoinMixin:
                         if is_stopped():
                             break
                         try:
-                            disconnected = bool(locateImageOnScreen(
-                                disconnectImage,
-                                self.robloxWindow.mx,
-                                self.robloxWindow.my,
-                                self.robloxWindow.mw,
-                                self.robloxWindow.mh,
-                                0.75,
-                            ))
+                            disconnected = _disconnectShowing(self, disconnectImage)
                             break
                         except InterruptRequested:
                             raise
@@ -1175,7 +1223,8 @@ class RejoinMixin:
             self.lastJoinLoaded = True
             backOnline(self)
 
-            self.startDetect()
+            if not detectStarted:
+                self.startDetect()
             if nightOnly:
                 if self.checkPauseAndWait():
                     return self._finish_rejoin(False)
