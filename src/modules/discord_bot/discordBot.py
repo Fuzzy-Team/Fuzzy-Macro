@@ -721,6 +721,8 @@ def _set_shift_lock_mode(mode: str):
             return f"✅ Shift lock is already {'on' if desired_state else 'off'}."
 
         missed = _press_shift_lock_input()
+        if missed and attempts:
+            return "⚠️ Pressed Shift once, but could not check the result. Roblox is no longer in front."
         if missed:
             return f"❌ {missed}"
         attempts += 1

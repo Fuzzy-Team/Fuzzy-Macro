@@ -70,6 +70,16 @@ def test_shift_is_not_pressed_when_roblox_lost_the_front_during_the_check(monkey
     assert "to the front" in discordBot._set_shift_lock_mode(mode) and pressed == []
 
 
+def test_a_shift_that_was_pressed_is_not_denied(monkeypatch):
+    from modules.controls.keyboard import keyboard
+    pressed = []
+    monkeypatch.setattr(discordBot, "_keys_would_miss_roblox", lambda: "so no key was pressed" if pressed else None)
+    monkeypatch.setattr(discordBot, "_detect_shift_lock_state_with_retries", lambda: None)
+    monkeypatch.setattr(discordBot.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(keyboard, "pagPress", lambda *args, **_kwargs: pressed.append(args))
+    assert "Pressed Shift once" in discordBot._set_shift_lock_mode("on") and len(pressed) == 1
+
+
 def test_finditem_waits_for_the_macro_while_the_virtual_display_is_on(bot, monkeypatch):
     monkeypatch.setattr(virtual_display, "active", lambda: True)
     monkeypatch.setattr(inventory, "findItemWithoutMacro", lambda *_args: pytest.fail("searched"))
