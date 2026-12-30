@@ -9,6 +9,7 @@
         "Run while you play",
         ["autoclicker", "icons/cursor.svg", "Auto Clicker"],
         ["hotbar-buff", "icons/sprinkler_builder.png", "Hotbar Buff"],
+        ["boost-tracker", "icons/glitter.png", "Boost Tracker"],
         ["alarms", "wealth_clock", "Alarms"],
         ["compare-patterns", "honey", "Compare Patterns"],
         "Roll and hop",
@@ -67,6 +68,24 @@
         settingDropdown("compare-patterns-field", "Field", "Which field's results to show", gatherFields.map(fieldLabel), "refreshPatternResults()"),
       ]);
       comparePatternsParent.lastElementChild.insertAdjacentHTML("beforeend", `<div id="pattern-results" class="pattern-results poppins-regular"></div>`);
+    </script>
+  </div>
+
+  <div id="tools-boost-tracker-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Boost Tracker</h2>
+    </div>
+    <div class="split-settings untitled"></div>
+    <div class="tool-bar">
+      <div class="tool-status">
+        <span id="boost-tracker-message"></span>
+      </div>
+      <button type="button" id="boost-tracker-window" class="bar-button" onclick="openBoostTrackerWindow()">Open Window</button>
+      <button type="button" id="boost-tracker-start" class="purple-button" onclick="startBoostTrackerTool()"><span>Start</span></button>
+      <button type="button" id="boost-tracker-stop" class="purple-button" onclick="stopBoostTrackerTool()" style="display:none;"><span>Stop</span></button>
+    </div>
+    <script>
+      buildStandardContainer(document.querySelector("#tools-boost-tracker-tab .split-settings"), "Boost Tracker", "Reads the buff bar about once a second and shows your boosts in a small window: Precision, Super Smoothie, Scorching Star, Pop Star, Gummy Star, Focus, Bomb Combo and Balloon Aura, with stacks and how long each has been up. Roblox has to be in front. It keeps running while the macro does, so open its window before you start the macro. The window stops staying on top during a run, so it never covers what the macro reads.", []);
     </script>
   </div>
 
