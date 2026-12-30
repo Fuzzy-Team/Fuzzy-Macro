@@ -1,0 +1,14 @@
+{
+  "id": "red_ai",
+  "prefix": "RED-AI",
+  "name": "Red AI Gather",
+  "api": 1,
+  "icon": "red_boost_token",
+  "summary": "Gathers for a red hive by playing Precise Bee's targets.",
+  "instructions": "Open Gather, pick a field and turn on Use Red AI in this Field. It replaces that field's pattern while it is on, and the pattern you had comes back when you turn it off. Best in Pepper, Rose or Strawberry with Precise Bee. Check that it walks over the targets, stands in Precise Marks and stays inside the field.",
+  "issues": [
+    "Quests, badges and sprouts keep their own patterns.",
+    "Compare Patterns skips fields that use Red AI.",
+    "Precision and Precise Mark are not in the hourly report yet."
+  ]
+}

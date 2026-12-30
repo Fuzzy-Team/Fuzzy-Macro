@@ -4,6 +4,12 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Publish test runs these checks on the exact commit it is about to publish
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -22,6 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref }} # empty outside workflow_call, which checks out the event's commit
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -55,6 +62,9 @@ jobs:
           python .github/scripts/build_release.py --out dist
           # The release folder leaves out the .fuzzignore files
           test ! -e dist/Fuzzy-Macro-dev/tests && test -f dist/Fuzzy-Macro-dev/src/main.py
+      - name: Nightly and test packages
+        if: ${{ !cancelled() }}
+        run: python .github/scripts/publish.py package --out dist/packages
 
   windows:
     name: Windows portable tests
@@ -62,6 +72,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref }} # empty outside workflow_call, which checks out the event's commit
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:

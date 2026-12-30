@@ -74,7 +74,7 @@ if errorlevel 1 goto :onnx_restore
 "%PYTHON_EXE%" -m pip install --no-index --find-links "%ONNX_DIR%" "numpy<2" onnxruntime-directml
 if errorlevel 1 goto :onnx_restore
 :onnx_clean
-"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 "numpy<2" "opencv-python-headless<4.11" %ONNX_PACKAGE% pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests pynput psutil certifi
+"%PYTHON_EXE%" -m pip install --prefer-binary --default-timeout=100 "numpy<2" "opencv-python-headless<4.11" %ONNX_PACKAGE% pyautogui pydirectinput mss pillow discord-webhook discord.py aiohttp==3.10.5 pypresence fuzzywuzzy python-Levenshtein "pyscreeze<0.1.29" gevent eel requests cryptography pynput psutil certifi
 if errorlevel 1 goto :failed
 
 :: Text reading runs on onnxruntime, which needs the Microsoft Visual C++ runtime. Windows doesn't always have it.

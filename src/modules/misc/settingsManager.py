@@ -1516,6 +1516,10 @@ def exportProfile(profile_name):
             "fields": fields_data,
             "generalsettings": generalsettings_data
         }
+        from modules.misc import pilot_features
+        features = pilot_features.exportSettings(profile_path)
+        if features:
+            export_data["features"] = features
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         filename = f"profile_{profile_name}_{timestamp}.json"
@@ -1638,6 +1642,8 @@ def _importProfileData(import_data, new_profile_name=None):
             store._write_file(os.path.join(temp_path, "settings.txt"), settings_data)
             store._write_file(os.path.join(temp_path, "fields.txt"), fields_data, fields=True)
             store._write_file(os.path.join(temp_path, "generalsettings.txt"), generalsettings_data)
+            from modules.misc import pilot_features
+            skipped.extend(pilot_features.importSettings(temp_path, import_data.get("features")))
             os.rename(temp_path, new_profile_path)
         except Exception:
             shutil.rmtree(temp_path, ignore_errors=True)

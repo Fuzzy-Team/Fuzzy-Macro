@@ -13,6 +13,11 @@ tests/
 # Developer tools
 tools/
 
+# Tests in development, which players get from the Testing Library. To ship one with the macro,
+# list its ID in features/bundled.json and include its folder, e.g. !features/red_ai/.
+features/*
+!features/bundled.json
+
 # Contributor docs
 AGENTS.md
 ARCHITECTURE.md

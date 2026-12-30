@@ -7,6 +7,7 @@ DIR/Fuzzy-Macro-<TAG>/ and zips that folder next to it. The updater expects
 the zip to hold exactly one top-level folder.
 """
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -70,6 +71,9 @@ def main():
         os.makedirs(os.path.dirname(destination), exist_ok=True)
         shutil.copy2(path, destination)
 
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    with open(os.path.join(folder, "src/webapp/build.json"), "w", encoding="utf-8") as stamp:
+        json.dump({"commit": commit}, stamp)
     archive = shutil.make_archive(folder, "zip", root_dir=args.out, base_dir=name)
     print(f"Built {archive}: {len(files)} files, {len(left_out)} left out by .fuzzignore")
 

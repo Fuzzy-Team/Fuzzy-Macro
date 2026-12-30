@@ -46,6 +46,11 @@ async function checkForUpdatesOnStartup() {
     }
 
     const updateInfo = await eel.checkForUpdates()();
+    if (updateInfo?.test_notice && !document.getElementById("testing-library") &&
+        confirm(updateInfo.test_notice + "\n\nOpen the Testing Library?")) {
+      await openTestingLibrary();
+      return;
+    }
     if (updateInfo && updateInfo.available) {
       showUpdateModal(updateInfo);
     }
@@ -105,8 +110,10 @@ async function startUpdate() {
 
   const updateBtn = document.getElementById("update-btn");
   if (updateBtn && !updateBtn.classList.contains("active")) {
+    await finishSettingSaves();
     window.updateProgress(0, "Starting update");
-    await eel.update();
+    const result = await eel.update()();
+    if (result?.error) alert(result.error);
   }
 }
 
@@ -635,10 +642,6 @@ function loadInputs(obj, save = "") {
   }
   loadCustomColors(obj);
   try { updateDependentFields(); } catch (e) { /* ignore */ }
-
-  // Ensure the beta commit input is never pre-filled from saved settings
-  const betaEl = document.getElementById("beta_commit_hash");
-  if (betaEl) betaEl.value = "";
 }
 
 let dependentFieldsBatchDepth = 0;

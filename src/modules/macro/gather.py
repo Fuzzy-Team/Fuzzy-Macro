@@ -5,7 +5,7 @@ import modules.controls.mouse as mouse
 from modules.misc import hotbar_limit
 from modules.logging import terminal
 import modules.misc.settingsManager as settingsManager
-from modules.misc import hive_colors
+from modules.misc import hive_colors, pilot_features
 from modules.misc.docs import guide
 from modules.misc.settings_defaults import FUZZY_AI_RUNTIME_DEFAULTS, hotbar_slot_for
 from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_stopped, pause_aware_time as time, paused_seconds, sleep
@@ -363,7 +363,11 @@ class GatherMixin:
             self.reset(convert=False)
 
     def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None, fromGatherList=False):
-        if fromGatherList and self.setdat.get("macro_mode", "normal") != "alt":
+        featurePattern = None
+        if fromGatherList or "shape" not in settingsOverride: #quests, badges and sprouts pick their own pattern
+            listedField = field.replace('_', ' ')
+            featurePattern = pilot_features.gatherPattern(listedField, {**self.fieldSettings[listedField], **settingsOverride})
+        if fromGatherList and not featurePattern and self.setdat.get("macro_mode", "normal") != "alt":
             comparisonSettings = {**self.fieldSettings[field.replace('_', ' ')], **settingsOverride}
             tool = settingsManager.loadAllSettings() #read now, so the tool can be switched while the macro runs
             if (tool.get("compare_patterns") and not comparisonSettings.get("infinite_gather")
@@ -383,6 +387,8 @@ class GatherMixin:
         altMode = self.setdat.get("macro_mode", "normal") == "alt"
         isHiveHubField = normalized_field == "hive hub"
         fieldSetting = {**self.fieldSettings[normalized_field], **settingsOverride}
+        if featurePattern:
+            fieldSetting.update(featurePattern.settings, shape=featurePattern.name)
         isSproutGather = not altMode and bool(fieldSetting.get("plant_sprout", False))
         skipTravel = bool(fieldSetting.get("skip_travel", False)) and self.location == normalized_field and not isHiveHubField
         pattern = fieldSetting['shape']
@@ -398,12 +404,17 @@ class GatherMixin:
                 route_category="gathering",
             ),
             fatal_exceptions=(InterruptRequested,),
+            feature_pattern=featurePattern,
         )
         if not self.setdat.get("show_disabled_patterns", False) and not pattern_supports_field(pattern, normalized_field):
             patternRunner.mark_failed(f"Pattern cannot run in {normalized_field}")
             pattern = patternRunner.active_pattern
             fieldSetting["shape"] = pattern
         aiPatternLabels = {"fuzzy_ai_gather", "blooms_ai"}
+        featureVariables = {}
+        if featurePattern:
+            aiPatternLabels.add(featurePattern.name)
+            featureVariables = featurePattern.variables
         def shouldUseHoneyWreathReturn():
             if altMode or not fieldSetting.get("honey_wreath_return", True):
                 return False
@@ -425,9 +436,9 @@ class GatherMixin:
             return self.hasRespawned("wreath", cooldown) and not getattr(self, "taskHeld", lambda _id: False)("collect_wreath")
 
         preloadedAIGatherNameSpace = None
-        if pattern == "fuzzy_ai_gather":
+        if pattern == "fuzzy_ai_gather" or (featurePattern and pattern == featurePattern.name):
             try:
-                aiPatternVariables = self.aiGatherPatternVariables(normalized_field, fieldSetting, isSproutGather)
+                aiPatternVariables = {**self.aiGatherPatternVariables(normalized_field, fieldSetting, isSproutGather), **featureVariables}
                 pattern_ai_warmup_only = True
                 if isSproutGather and pattern == "fuzzy_ai_gather":
                     self._fuzzy_ai_gather_state = {}
@@ -625,7 +636,7 @@ class GatherMixin:
         returnType = "rejoin" if isHiveHubField else fieldSetting["return"]
         pattern_blooms_ai_model = str(self.setdat.get("blooms_ai_model", "Standard"))
         pattern_pine_dupe_detection = str(fieldSetting.get("pine_dupe_detection", "Pixel"))
-        aiPatternVariables = self.aiGatherPatternVariables(field, fieldSetting, isSproutGather)
+        aiPatternVariables = {**self.aiGatherPatternVariables(field, fieldSetting, isSproutGather), **featureVariables}
         # The pattern frame is camera-relative: the camera turn above rotates its axes, so a
         # field centre measured before the turn is in the old frame and the off-field check
         # would compare sprinkler detections against the wrong axes. Leave the centre unknown

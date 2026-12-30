@@ -38,6 +38,8 @@ PORTABLE_TESTS = [
     "tests/test_task_rules.py",
     "tests/test_terminal.py",
     "tests/test_terminal_log.py",
+    "tests/test_testing_library.py",
+    "tests/test_publish.py",
 ]
 
 
@@ -69,6 +71,7 @@ def lint():
         "--target-version", "py39", "src", ".github/scripts", "tools", "check.py")
     run(PYTHON, ".github/scripts/check_eel_bridge.py")
     scripts = sorted((ROOT / "src/webapp").rglob("*.js"))
+    scripts.extend((ROOT / "features").glob("*/panel.js"))
     if scripts:
         with ThreadPoolExecutor(max_workers=4) as executor:
             try:
@@ -86,7 +89,7 @@ def lint():
                 failed_code = result.returncode
         if failed_code:
             sys.exit(failed_code)
-    run("shellcheck", "-S", "warning", "run_macro.command", "install_dependencies.command")
+    run("shellcheck", "-S", "warning", "run_macro.command", "install_dependencies.command", "Recover.command")
 
 
 if __name__ == "__main__":
@@ -97,7 +100,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.group in ("all", "compile"):
         run(PYTHON, "-W", "error::SyntaxWarning", "-m", "compileall", "-q",
-            "src", "paths", "settings")
+            "src", "paths", "settings", "features")
     if args.group in ("all", "lint"):
         lint()
     if args.group in ("all", "test"):

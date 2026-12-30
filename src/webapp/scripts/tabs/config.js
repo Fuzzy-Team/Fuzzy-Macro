@@ -29,6 +29,7 @@ async function loadConfig() {
 
   // Restore the open page. A remembered one that no longer exists (from the old Config tabs) opens the first
   switchConfigTab(document.getElementById(getActiveSubtab("activeConfigSubtab", "config-hive")));
+  await initializeTestingLibrary();
 }
 
 async function savePatternSelectorSetting(ele) {
@@ -1081,29 +1082,6 @@ function showProfileStatus(elementId, message, type, stay = false) {
     statusElement.replaceChildren();
     profileStatusTimer = null;
   }, 5000);
-}
-
-// Trigger beta update from commit hash
-async function triggerBetaUpdate() {
-  const el = document.getElementById("beta_commit_hash");
-  const hash = el.value.trim();
-  const isLatest = hash.toLowerCase() === "latest";
-  if (!isLatest && !/^[0-9a-fA-F]{7}$/.test(hash)) {
-    return alert('Please enter a valid 7-character hex commit hash, or "latest".');
-  }
-
-  const target = isLatest ? "the latest main" : `commit ${hash}`;
-  if (!confirm(`Update macro from ${target}? This will backup and apply files.`)) return;
-
-  try {
-    if (window.updateProgress) window.updateProgress(0, `Starting update to ${hash}`);
-    // The app closes on success, so returning at all means the update failed.
-    await eel.updateFromHash(hash)();
-    alert("Update failed or was aborted. Check logs for details.");
-  } catch (e) {
-    console.error(e);
-    alert("Error initiating update: " + e);
-  }
 }
 
 let diagnosticsRunning = false;

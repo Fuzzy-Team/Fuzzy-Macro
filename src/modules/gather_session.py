@@ -229,12 +229,14 @@ class GatherSession:
 class GatherPatternRunner:
     """Runs one session's selected pattern and owns its permanent fallback."""
 
-    def __init__(self, project_root, selected_pattern, alert, fatal_exceptions=()):
+    def __init__(self, project_root, selected_pattern, alert, fatal_exceptions=(), feature_pattern=None):
+        """feature_pattern: the pilot_features.GatherPattern to run as selected_pattern, from its own file."""
         self._project_root = os.path.abspath(project_root)
         self._patterns_dir = os.path.join(self._project_root, "settings", "patterns")
         self._defaults_dir = os.path.join(self._project_root, "settings", "defaults", "patterns")
         self._alert = alert
         self._fatal_exceptions = fatal_exceptions
+        self._feature_pattern = feature_pattern
         self.active_pattern = str(selected_pattern)
         self._fallback_active = False
         self._code_cache = {}
@@ -284,7 +286,10 @@ class GatherPatternRunner:
     def _run(self, pattern, namespace):
         # the fallback runs the shipped e_lol, so a broken edit of e_lol can't break it too
         directory = self._defaults_dir if pattern == FALLBACK_PATTERN and self._fallback_active else self._patterns_dir
-        path = self._path(directory, pattern)
+        if self._is_feature(pattern):
+            path = self._feature_pattern.path
+        else:
+            path = self._path(directory, pattern)
         stat = os.stat(path)
         signature = (stat.st_mtime_ns, stat.st_size)
         cached = self._code_cache.get(path)
@@ -296,22 +301,20 @@ class GatherPatternRunner:
             code = cached[1]
         exec(code, namespace)
 
+    def _is_feature(self, pattern):
+        return self._feature_pattern is not None and pattern == self._feature_pattern.name
+
     def _activate_fallback(self, failed_pattern, error):
         self.active_pattern = FALLBACK_PATTERN
         self._fallback_active = True
         self._alert(failed_pattern, str(error))
 
     def _ai_runtime_error(self, namespace, owner):
-        if self.active_pattern not in AI_PATTERNS:
+        if self.active_pattern not in AI_PATTERNS and not self._is_feature(self.active_pattern):
             return ""
-        state_names = {
-            "fuzzy_ai_gather": ("_FUZZY_AI_GATHER_STATE", "_fuzzy_ai_gather_state"),
-            "blooms_ai": ("_BLOOMS_AI_STATE", "_blooms_ai_state"),
-        }
-        global_name, attribute_name = state_names[self.active_pattern]
-        state = namespace.get(global_name)
+        state = namespace.get(f"_{self.active_pattern.upper()}_STATE")
         if not isinstance(state, dict) and owner is not None:
-            state = getattr(owner, attribute_name, {})
+            state = getattr(owner, f"_{self.active_pattern}_state", {})
         if not isinstance(state, dict) or state.get("ready"):
             return ""
         return str(state.get("error", "") or "")

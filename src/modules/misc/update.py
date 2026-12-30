@@ -1,4 +1,6 @@
 import stat
+import io
+from pathlib import Path
 import os
 import re
 import hashlib
@@ -88,12 +90,16 @@ def _select_release(releases, update_channel):
 
     The beta channel takes any release; stable skips prereleases.
     """
+    best = None
     for release in releases or []:
-        if not release.get("tag_name"):
+        tag = release.get("tag_name", "")
+        if release.get("draft") or not re.fullmatch(r"v?\d+\.\d+\.\d+[a-z]?", tag or ""):
             continue
-        if update_channel == "beta" or not release.get("prerelease"):
-            return release
-    return None
+        if update_channel != "beta" and (release.get("prerelease") or tag[-1].isalpha()):
+            continue
+        if best is None or _is_remote_newer(best["tag_name"].lstrip("v"), tag.lstrip("v")):
+            best = release
+    return best
 
 
 def _release_zip_link(release):
@@ -178,10 +184,15 @@ def _extract_update_zip(zipf):
     temp_dir = tempfile.mkdtemp(prefix="fuzzy-update-")
     try:
         # extractall silently rewrites unsafe paths; don't install a renamed file.
+        seen = set()
+        total = 0
         for member in zipf.infolist():
             name = member.filename.rstrip("/")
-            if "\\" in name or ":" in name or any(part in {"", ".", ".."} for part in name.split("/")):
+            total += member.file_size
+            if (name.casefold() in seen or stat.S_ISLNK(member.external_attr >> 16) or total > 512 * 1024 * 1024
+                    or "\\" in name or ":" in name or any(part in {"", ".", ".."} for part in name.split("/"))):
                 raise ValueError(f"Unsafe update archive path: {member.filename}")
+            seen.add(name.casefold())
         zipf.extractall(temp_dir)
         entries = os.listdir(temp_dir)
         extracted = os.path.join(temp_dir, entries[0]) if len(entries) == 1 else None
@@ -811,6 +822,7 @@ def _create_backup(destination, backup_path, protected_folders, protected_files)
     # them makes the updater appear stuck at 30% while it compresses videos.
     excluded_folders = set(protected_folders)
     excluded_folders.update({
+        os.path.join("src", "data", "user", "updates"),
         ".git",
         os.path.join("src", "data", "user", "fuzzy_ai_recordings"),
     })
@@ -1001,8 +1013,10 @@ def _apply_downloaded_update(destination, extracted, temp_dir, progress_callback
             # Leftover .newN files are optional cleanup after the update already applied.
             pass
 
-        run_macroPath = os.path.join(destination, "run_macro.command")
-        if os.path.exists(run_macroPath):
+        for command in ("run_macro.command", "Recover.command"):
+            run_macroPath = os.path.join(destination, command)
+            if not os.path.exists(run_macroPath):
+                continue
             try:
                 st = os.stat(run_macroPath)
                 os.chmod(run_macroPath, st.st_mode | stat.S_IEXEC)
@@ -1045,7 +1059,100 @@ def _run_install_script(destination):
         pass  # Dependency setup is best-effort after the application files have been updated.
 
 
-def update(t="main", update_channel="stable", progress_callback=None):
+def _managed(destination):
+    # Older versions fetch this file alone before installing their first managed release.
+    return os.path.isfile(os.path.join(destination, "src", "modules", "misc", "testing_library.py"))
+
+
+def _target(destination, channel):
+    if channel == "nightly":
+        from modules.misc import testing_library
+        item = testing_library.catalog(True).get("nightly")
+        if not item:
+            raise ValueError("No checked Nightly build is available yet.")
+        return dict(item, channel=channel, label="Nightly " + item["date"] + " · " + item["commit"][:7])
+    if channel not in ("stable", "beta"):
+        raise ValueError("Unknown update channel.")
+    r = requests.get(GITHUB_RELEASES_API, timeout=10, headers=_GITHUB_HEADERS)
+    r.raise_for_status()
+    release = _select_release(r.json(), channel)
+    if not release:
+        raise ValueError("No release is available for this channel.")
+    version = release["tag_name"].lstrip("v")
+    link = _release_zip_link(release)
+    target = dict(version=version, label=version, channel=channel, url=link)
+    for asset in release.get("assets") or []:
+        if asset.get("browser_download_url") == link:
+            digest = asset.get("digest") or ""
+            if re.fullmatch("sha256:[0-9a-f]{64}", digest):
+                target["sha256"] = digest[7:]
+    tag = release["tag_name"]
+    if _managed(destination) and ("sha256" not in target or link != f"{RELEASE_DOWNLOAD_PREFIX}{tag}/Fuzzy-Macro-{tag}.zip"):
+        raise ValueError("The official release package is not ready. Try again later.")
+    return target
+
+
+def _available(destination, target, switching=False):
+    local = _read_local_version(destination)
+    if _managed(destination):
+        import recover
+        current = recover.state(destination).get("build") or {}
+        if target["channel"] == "nightly":
+            return target["sha256"] != current.get("sha256")
+        if current.get("channel") == "nightly" or os.path.isfile(os.path.join(destination, "src/webapp/updated_commit.txt")):
+            return True
+    if switching:
+        return local != target["version"]
+    return _is_remote_newer(local, target["version"])
+
+
+def _record_build(destination, extracted, target):
+    import recover
+    from modules.misc import testing_library
+    previous = recover.state(destination)
+    enabled = previous["enabled"]
+    builtins = testing_library.bundled(extracted)
+    testing_library.resolve(testing_library.EMPTY, [], target["version"], builtins)
+    if enabled:
+        data = testing_library.catalog()
+        graduated = [t["code"] for t in data["tests"] if t["id"] in builtins and t["code"] in enabled]
+        if graduated and not msgBoxOkCancel("Now included in Fuzzy Macro",
+                "Use the built-in versions instead of " + ", ".join(graduated) + "? Your settings will be kept."):
+            raise ValueError("Update cancelled. Your tests are unchanged.")
+        enabled = [code for code in enabled if code not in graduated]
+        try:
+            testing_library.resolve(data, enabled, target["version"], builtins)
+        except ValueError as error:
+            if not msgBoxOkCancel("Incompatible tests", str(error) + "\nContinue with these tests off? " + ", ".join(enabled)):
+                raise ValueError("Update cancelled. Your tests are unchanged.")
+            enabled = []
+    if not (Path(extracted) / "src/modules/misc/testing_library.py").is_file():
+        raise ValueError("This build predates the Testing Library. Use recovery to restore your saved version.")
+    # A release may include a build stamp. Nightly identity comes from the signed catalog.
+    stamp = Path(extracted) / "src/webapp/build.json"
+    if stamp.is_file() and "commit" not in target:
+        target["commit"] = json.loads(stamp.read_text(encoding="utf-8"))["commit"]
+    changes = recover.profile_changes(destination, extracted)
+    if changes and not msgBoxOkCancel("Use earlier profile settings?",
+            "This version needs an older copy of these profiles: " + ", ".join(Path(p).name for p in changes) +
+            ". Newer settings will be saved for recovery. Continue?"):
+        raise ValueError("Update cancelled. Your profiles are unchanged.")
+    recover.prepare(destination, dict(previous, enabled=enabled, channel=target["channel"], build=target),
+                    base=True, extracted=extracted)
+    try:
+        checkpoint = recover.checkpoint_path(destination, recover.state(destination))
+        for name, copy in changes.items():
+            dest = recover.safe_path(destination, name)
+            moved = checkpoint / "newer" / name
+            moved.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(dest, moved)
+            shutil.copytree(str(copy), str(dest))
+    except Exception:
+        recover.restore(destination)
+        raise
+
+
+def update(t="main", update_channel="stable", progress_callback=None, switching=False):
     """Install the latest release from the selected update channel."""
     _report_update_progress(progress_callback, 0, "Starting update")
     try:
@@ -1055,45 +1162,36 @@ def update(t="main", update_channel="stable", progress_callback=None):
         _report_update_progress(progress_callback, 100, "Update failed: invalid installation folder")
         return False
 
-    refreshed_result = _run_refreshed_updater(
-        destination,
-        "update",
-        t=t,
-        update_channel=update_channel,
-        progress_callback=progress_callback,
-    )
-    if refreshed_result is not None:
-        return refreshed_result[1]
+    managed = _managed(destination)
+    if not managed:
+        refreshed_result = _run_refreshed_updater(
+            destination, "update", t=t, update_channel=update_channel, progress_callback=progress_callback,
+        )
+        if refreshed_result is not None:
+            return refreshed_result[1]
 
     backup_path = os.path.join(destination, "backup_macro.zip")
-    local_version = _read_local_version(destination)
-
-    release = None
     try:
         _report_update_progress(progress_callback, 25, "Checking latest version")
-        r = requests.get(GITHUB_RELEASES_API, timeout=10, headers=_GITHUB_HEADERS)
-        r.raise_for_status()
-        release = _select_release(r.json(), update_channel)
-    except Exception:
-        pass
-
-    if not release:
+        target = _target(destination, update_channel)
+    except Exception as exc:
         _report_update_progress(progress_callback, 100, "Update failed: could not fetch remote version")
-        msgBox("Update failed", "Could not fetch remote version. Update aborted.")
+        msgBox("Update failed", str(exc))
         return False
 
-    remote_version = release["tag_name"].lstrip("v")
-    zip_link = _release_zip_link(release)
-
-    if not _is_remote_newer(local_version, remote_version):
-        _report_update_progress(progress_callback, 100, "No update available")
-        msgBox("Up to date", "No update available. Remote version is not newer.")
+    remote_version = target["label"]
+    if not _available(destination, target, switching):
+        if managed and switching:
+            import recover
+            recover.save(destination, dict(recover.state(destination), channel=update_channel))
+            _report_update_progress(progress_callback, 100, "Channel changed")
+        else:
+            _report_update_progress(progress_callback, 100, "No update available")
+            msgBox("Up to date", "No update available.")
         return False
 
-    # At this point we know an update is available — prompt the user to
-    # start the update. This is intentionally shown after checking so
-    # the dialog doesn't appear during the version check.
-    if not msgBoxOkCancel("Update available", f"Press OK to update to {remote_version}. Do not close the terminal while it updates."):
+    if not msgBoxOkCancel("Update available", f"Install {remote_version} from {update_channel.title()}? "
+                          "Fuzzy will save your current files and profiles first. Keep the terminal open."):
         _report_update_progress(progress_callback, 100, "Update cancelled")
         return False
 
@@ -1101,7 +1199,8 @@ def update(t="main", update_channel="stable", progress_callback=None):
     # that an update will be applied.
     try:
         _report_update_progress(progress_callback, 30, "Creating backup")
-        _create_backup(destination, backup_path, [], _UPDATE_PROTECTED_FILES)
+        _create_backup(destination, backup_path, [os.path.join("src", "data", "models")] if managed else [],
+                       _UPDATE_PROTECTED_FILES)
         _mark_backup_pending(destination)
     except Exception as exc:
         terminal.error(f"Backup failed: {exc}", "updater")
@@ -1112,12 +1211,32 @@ def update(t="main", update_channel="stable", progress_callback=None):
     zipf = None
     try:
         _report_update_progress(progress_callback, 35, f"Downloading v{remote_version}")
-        zipf = _download_update_zip(zip_link, progress_callback, 35, 65)
+        if update_channel == "nightly":
+            from modules.misc import testing_library
+            zipf = zipfile.ZipFile(io.BytesIO(testing_library.package(target, download=True)))
+        else:
+            zipf = _download_update_zip(target["url"], progress_callback, 35, 65)
+            if managed:
+                digest = hashlib.sha256()
+                zipf.fp.seek(0)
+                for chunk in iter(lambda: zipf.fp.read(131072), b""):
+                    digest.update(chunk)
+                if target["sha256"] != digest.hexdigest():
+                    raise ValueError("The release download did not match its checksum.")
+                target["sha256"] = digest.hexdigest()
         _report_update_progress(progress_callback, 68, "Extracting update")
         temp_dir, extracted = _extract_update_zip(zipf)
-    except Exception:
+        if managed:
+            try:
+                if _read_local_version(extracted) != target["version"]:
+                    raise ValueError("The download has a different version than expected.")
+                _record_build(destination, extracted, target)
+            except Exception:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                raise
+    except Exception as exc:
         _report_update_progress(progress_callback, 100, "Update failed: could not download or extract")
-        msgBox("Update failed", "Could not download or extract update zip.")
+        msgBox("Update failed", str(exc))
         return False
     finally:
         _close_zip(zipf)
@@ -1130,7 +1249,14 @@ def update(t="main", update_channel="stable", progress_callback=None):
         except Exception:
             pass
 
-    return _apply_downloaded_update(destination, extracted, temp_dir, progress_callback, _clear_commit_marker)
+    result = _apply_downloaded_update(destination, extracted, temp_dir, progress_callback, _clear_commit_marker)
+    if managed:
+        import recover
+        if result:
+            recover.save(destination, dict(recover.state(destination), pending="ready"))
+        else:
+            recover.restore(destination)
+    return result
 
 
 def update_from_commit(commit_hash, progress_callback=None):
@@ -1146,6 +1272,11 @@ def update_from_commit(commit_hash, progress_callback=None):
         _report_update_progress(progress_callback, 100, "Update failed: invalid installation folder")
         return False
 
+    if _managed(destination):
+        msgBox("Testing Library", "Open the Testing Library and enter an approved test code or commit ID.")
+        return False
+    if not re.fullmatch(r"[0-9a-fA-F]{7,40}|latest", commit_hash, re.IGNORECASE):
+        return False
     refreshed_result = _run_refreshed_updater(
         destination,
         "update_from_commit",
@@ -1201,33 +1332,12 @@ def update_from_commit(commit_hash, progress_callback=None):
 
 
 def check_for_updates_silent(update_channel="stable"):
-    """
-    Silently check if an update is available without downloading or showing popups.
-    Uses GitHub releases API to find the latest version based on the update channel.
-    
-    Args:
-        update_channel: "stable" (non-prerelease) or "beta" (includes prerelease)
-    
-    Returns a dict with 'available' (bool), 'current_version' (str), and 'latest_version' (str).
-    Returns None on error.
-    """
+    """Use the same channel and build comparison as manual updates."""
     try:
         destination = _installation_root()
-        local_version = _read_local_version(destination)
-        r = requests.get(GITHUB_RELEASES_API, timeout=10, headers=_GITHUB_HEADERS)
-        r.raise_for_status()
-        release = _select_release(r.json(), update_channel)
-        if not release:
-            return None
-        remote_version = release["tag_name"].lstrip("v")
-
-        is_newer = _is_remote_newer(local_version, remote_version)
-        
-        return {
-            'available': is_newer,
-            'current_version': local_version,
-            'latest_version': remote_version
-        }
+        target = _target(destination, update_channel)
+        return {"available": _available(destination, target),
+                "current_version": _read_local_version(destination), "latest_version": target["label"]}
     except Exception as e:
         terminal.warn(f"Could not check for updates: {e}", "updater")
         return None
