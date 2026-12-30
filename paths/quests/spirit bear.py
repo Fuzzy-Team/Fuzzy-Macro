@@ -24,12 +24,11 @@ self.keyboard.slowPress('space')
 sleep(0.2)
 self.keyboard.keyUp("w")
 sleep(0.5)
-# Spirit Bear's white disk is on the ledge to the right of the palm: hop right onto the ledge and along it until his prompt shows.
-for _ in range(10):
-    if self.isBesideE(["talk", "spirit"]):
+# Spirit Bear's white disk is on the ledge to the right of the palm: hop right onto the ledge
+# in haste-compensated steps so high movespeed (Haste/Oil/Bear Morph) cannot vault past the disk.
+for _ in range(24):
+    if is_stopped() or self.isBesideE(["talk", "spirit"]) or is_stopped():
         break
-    self.keyboard.keyDown("d")
-    self.keyboard.slowPress("space")
-    sleep(0.3)
-    self.keyboard.keyUp("d")
-    sleep(0.4)
+    self.keyboard.press("space", 0.08)
+    self.keyboard.tileWalk("d", 1.5)
+    sleep(0.55)
