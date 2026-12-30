@@ -667,7 +667,9 @@ def robloxRunsAsAdmin():
     """True when Windows ignores the macro's clicks and keys because only Roblox runs as administrator."""
     if not IS_WINDOWS or ctypes.windll.shell32.IsUserAnAdmin():
         return False
-    return any(_isElevated(pid) for pid in _robloxPids())
+    # A copy left in the tray only matters when no Roblox window is open.
+    pids = {_windowPid(hwnd) for hwnd in _robloxWindows()} or _robloxPids()
+    return any(_isElevated(pid) for pid in pids)
 
 def _isElevated(pid):
     process = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
