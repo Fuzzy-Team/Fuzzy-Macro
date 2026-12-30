@@ -24,7 +24,6 @@ COREML_MODELS = (
     "bloom_detection_light.mlmodelc",
     "bloom_detection_mini.mlmodelc",
     "sprinkler_detection_standard.mlmodelc",
-    "bubble_detection.mlmodelc",
 )
 ONNX_MODELS = (
     "token_detection_standard.onnx",
@@ -32,7 +31,6 @@ ONNX_MODELS = (
     "bloom_detection_standard.onnx",
     "bloom_detection_light.onnx",
     "bloom_detection_mini.onnx",
-    "bubble_detection.onnx",
 )
 VICIOUS_MODEL = "vicious_bee.onnx"
 # Text reading where Apple Vision isn't used (modules/screen/onnx_ocr.py)
