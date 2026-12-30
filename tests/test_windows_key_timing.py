@@ -63,9 +63,10 @@ def load_keyboard(monkeypatch, system):
     return module, clock, events
 
 
-def glider_delay(monkeypatch, system, path):
+def glider_delay(monkeypatch, system, path, speed=28):
     """Seconds from firing the cannon to the Space that opens the glider."""
     module, clock, events = load_keyboard(monkeypatch, system)
+    monkeypatch.setattr(module.keyboard, "currentSpeed", lambda self: speed)
     player = SimpleNamespace(keyboard=object.__new__(module.keyboard), setdat={})
     exec((ROOT / "paths" / path).read_text(encoding="utf-8"), {"self": player, "time": clock, "sleep": clock.sleep})
     fired = next(at for key, down, at in events if key == "e" and down)
@@ -83,6 +84,11 @@ def test_the_glider_opens_as_long_after_the_cannon_on_windows_as_on_a_mac(monkey
 @pytest.mark.parametrize("path", PATHS)
 def test_rounded_up_sleeps_do_not_open_the_glider_too_late(monkeypatch, path):
     assert glider_delay(monkeypatch, "old windows", path) <= glider_delay(monkeypatch, "mac", path)
+
+
+def test_a_fast_character_opens_the_glider_to_polar_bear_sooner(monkeypatch):
+    normal, haste = (glider_delay(monkeypatch, "mac", "quests/polar bear.py", speed) for speed in (36.68, 58.69))
+    assert normal - haste == pytest.approx(0.17, abs=0.01)
 
 
 def test_a_key_the_game_refuses_is_still_reported(monkeypatch):
