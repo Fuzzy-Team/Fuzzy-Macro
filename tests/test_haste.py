@@ -256,6 +256,21 @@ def test_real_haste_is_still_found(standard_haste, name, top, speed):
     assert haste_on(standard_haste, real_crop(name)[top:top + 48]) == pytest.approx(speed)
 
 
+@pytest.mark.parametrize("scale, speed", ((1, (29 + 10) * 1.2), (2, (29 + 10) * 2)))
+def test_haste_about_to_run_out_is_still_found(haste, standard_haste, scale, speed):
+    """Only the last rows of the white are left, and they differ by a level."""
+    reader = haste if scale == 2 else standard_haste
+    reader.hasteFigure = None
+    tile = np.asarray(Image.open(TILE).convert("RGB")).copy() if scale == 2 else standard_tile(2)
+    white = (tile == 240).all(axis=2)
+    white[-2 * scale:] = False
+    tile[white] = 150
+    tile[-scale:][(tile[-scale:] == 240).all(axis=2)] = 241
+    bar = np.full((48 * scale, 400 * scale, 3), (60, 90, 120), np.uint8)
+    bar[4 * scale:42 * scale, 76 * scale:152 * scale] = np.hstack((tile, tile))    # and Coconut Haste
+    assert haste_on(reader, bar) == pytest.approx(speed)
+
+
 def report_haste(bar, multi):
     """Where the report's sampler finds the first haste icon."""
     color, size = UPTIME_BUFF_COLORS["haste"]

@@ -327,11 +327,13 @@ class HasteCompensationRevamped():
         return bool(head <= 60 and above - head >= 25)
 
     def isShadedWhite(self, screen, x, y):
-        """Whether the white at (x, y) only shades off below, as a white wall or sign does.
-        An icon's white is one shade down to its bottom edge or its figure."""
-        column = screen.crop((x, y, x + 10, 42 * int(self.robloxWindow.multi)))
-        steps = np.abs(np.diff(np.asarray(column, dtype=np.int16)[:, :, :3], axis=0))
-        return 0 < steps.max(initial=0) <= 2
+        """Whether the white below (x, y) shades off steadily, as a white wall or sign does.
+        An icon's white is one shade down to its bottom edge or its figure, however little of it is left."""
+        scale = int(self.robloxWindow.multi)
+        column = np.asarray(screen.crop((x, y, x + 10, 42 * scale)), dtype=np.int16)[:, :, :3]
+        # a few rows can differ by a level without being a wall, so it has to go on for a while
+        return (len(column) >= 8 * scale and np.abs(np.diff(column, axis=0)).max() <= 2
+                and np.abs(column[-1] - column[0]).max() >= 5)
 
     #similar to natro's implementation for haste detection
     def getHaste(self):
