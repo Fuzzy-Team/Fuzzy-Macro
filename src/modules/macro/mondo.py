@@ -102,8 +102,9 @@ class MondoMixin:
 
     def mondoFight(self, endTime=None):
         """Attack mondo until it is defeated. Mondo is found by its health bar and walked up to; when
-        the bar is lost a small search runs around the spot, then again from the sprinkler. Returns why it ended: "defeated",
-        "time" (minute 15 or endTime), "died", "lost" (the bar was not found for too long) or "stopped".
+        the bar is lost a small search runs around the spot, then again from the sprinkler. Returns
+        why it ended: "defeated", "time" (minute 15 or endTime), "died", "lost" (the bar was not found
+        for too long) or "stopped".
         self.mondoSeen says whether mondo or its message was seen."""
         window = self.robloxWindow
         self.mondoSeen = False
