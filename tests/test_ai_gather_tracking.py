@@ -1246,6 +1246,22 @@ def test_only_a_slow_scan_is_followed_by_a_rest(monkeypatch, seconds, rests, exp
     assert agc.rest_left(runtime, "sprinkler") == 0
 
 
+def test_a_second_thread_waits_for_a_slow_scan_that_is_still_running(monkeypatch):
+    clock, waits = [100.0], []
+    runtime = {"scan_rests": {"sprinkler": 3}}
+    monkeypatch.setattr(agc.time, "monotonic", lambda: clock[0])
+
+    def scan(*_):
+        waits.append(agc.rest_left(runtime, "sprinkler"))
+        clock[0] += 1.5
+
+    monkeypatch.setattr(agc, "_run_model", scan)
+    for _ in range(2):
+        agc.run_model(runtime, "sprinkler", None)
+        clock[0] += 1
+    assert waits == [0, 2.5]
+
+
 @pytest.mark.parametrize("seconds", [0.6, 1.6, 2.2])
 def test_a_wrong_position_is_still_corrected_when_sprinkler_scans_are_slow(monkeypatch, seconds):
     clock = [200.0]

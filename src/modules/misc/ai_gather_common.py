@@ -925,12 +925,19 @@ MAX_SCAN_REST = 1.0  # or the last sprinkler sighting is too old to walk by
 
 def run_model(runtime, prefix, image):
     """Run a model. A pattern with "scan_rests" also rests that many times as long as a slow scan took."""
+    def rest_after(seconds):
+        times = runtime.get("scan_rests", {}).get(prefix, 0)
+        return min(seconds * times, MAX_SCAN_REST) if seconds > SLOW_SCAN_SECONDS else 0
+
     started = time.monotonic()
+    expected = runtime.get(f"{prefix}_scan_seconds", 0)
+    if rest_after(expected):
+        # Two threads look for the sprinkler. Without this, one starts while the other's slow scan still runs.
+        runtime[f"{prefix}_rest_until"] = started + expected + rest_after(expected)
     output = _run_model(runtime, prefix, image)
     ended = time.monotonic()
-    slow = ended - started > SLOW_SCAN_SECONDS
-    rest = (ended - started) * runtime.get("scan_rests", {}).get(prefix, 0) if slow else 0
-    runtime[f"{prefix}_rest_until"] = ended + min(rest, MAX_SCAN_REST)
+    runtime[f"{prefix}_scan_seconds"] = ended - started
+    runtime[f"{prefix}_rest_until"] = ended + rest_after(ended - started)
     return output
 
 
