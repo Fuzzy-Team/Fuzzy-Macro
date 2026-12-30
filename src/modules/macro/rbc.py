@@ -26,6 +26,8 @@ SNAPSHOTS_KEPT = 20
 START_QUESTION = ("pass",)
 BUY_QUESTION = ("ticket",)
 QUIT_QUESTION = ("quit", "leave", "giveup", "endthechallenge", "endyourchallenge")
+SHOP_BUTTONS = ("craft", "craftitem", "buy", "purchase")
+HASTY_BEE_SPEED = 1.15
 
 # A round lasts 5 minutes and the hive only has a few bees, so nothing else may cut in
 CHALLENGE_SETTINGS = {
@@ -73,12 +75,25 @@ class RoboBearMixin:
                     break
         finally:
             self.setdat, self.questGatherInterruptMobs = saved, savedMobs
+            self._rbcSetSpeed(None)
             self.clear_task_status()
             if self._rbcAltField is not None:
                 self._rbcAltField = None
                 # After Stop the alts stay where they are
                 if not is_stopped():
                     self.tadAltSync.initialize_alts()
+
+    def _rbcSetSpeed(self, record):
+        """The challenge swaps the hive out, so Hasty Bee's speed is gone until it is picked. None restores."""
+        normal = getattr(self, "_rbcNormalSpeed", None)
+        if normal is None:
+            if record is None or not self.setdat.get("rbc_hasty_bee", False):
+                return
+            normal = self._rbcNormalSpeed = (self.keyboard.ws, self.keyboard.hasteCompensation.baseMoveSpeed)
+        slower = 1 if record is None or "hasty" in record.bees else HASTY_BEE_SPEED
+        self.keyboard.ws, self.keyboard.hasteCompensation.baseMoveSpeed = (speed / slower for speed in normal)
+        if record is None:
+            self._rbcNormalSpeed = None
 
     # Reading the screen
 
@@ -282,6 +297,7 @@ class RoboBearMixin:
                 # Only a started round has a Quit button, and the shop still takes the Cogs that are left
                 record.result = f"Reached round {options.target}"
                 if options.buyDrives and options.drive in rules.DRIVES:
+                    self._rbcSetSpeed(record)
                     self._buyDrives(record, options)
                 break
         normal = record.failed or done
@@ -297,6 +313,7 @@ class RoboBearMixin:
         if is_stopped():
             return
         self._quitChallenge()
+        self._rbcSetSpeed(None)
         self._closeRewards()
         self.location = "quest"  # the next task returns to the hive first
         self._rbcLog(record.summary(time.time(), options.target), "red" if record.failed else "bright green", screen=True)
@@ -512,6 +529,7 @@ class RoboBearMixin:
         """Work on the round's quest: "complete", "failed", "ended" or "stopped"."""
         deadline = time.time() + rules.ROUND_SECONDS + 15
         blank = 0
+        self._rbcSetSpeed(record)
         self._useDrive(record, options)
         while True:
             panel = self._panelStatus()
@@ -580,7 +598,7 @@ class RoboBearMixin:
             lines = self._rbcMiddle()
             text = rules.compact(" ".join(line.text for line in lines))
             # With two buttons there's no telling which item each one buys, and a Robux box has a Buy button too
-            buttons = [line for line in lines if rules.compact(line.text) in ("buy", "purchase")]
+            buttons = [line for line in lines if rules.compact(line.text) in SHOP_BUTTONS]
             if len(buttons) != 1 or f"{options.drive}drive" not in text or "cog" not in text or "robux" in text:
                 self._rbcProblem(f"Not buying: the shop screen isn't a clear {options.drive.title()} Drive offer")
                 break

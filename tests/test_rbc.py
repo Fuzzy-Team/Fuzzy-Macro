@@ -375,11 +375,38 @@ def shop(monkeypatch, lines, cogsAfter):
 
 def test_only_a_clear_drive_offer_is_bought(monkeypatch):
     offer = [Line("Red Drive", 1, 1), Line("50 Cogs", 1, 2), Line("Purchase", 3, 3)]
-    game, record = shop(monkeypatch, offer, lambda cogs: cogs - 50)
-    assert record.drives_bought == 2 and len(game.clicks) == 2
+    for button in ("Purchase", "Craft", "Craft Item"):
+        game, record = shop(monkeypatch, offer[:2] + [Line(button, 3, 3)], lambda cogs: cogs - 50)
+        assert record.drives_bought == 2 and len(game.clicks) == 2
     # One click is all it risks when the Cogs don't go down
     game, record = shop(monkeypatch, offer, lambda cogs: cogs)
     assert record.drives_bought == 0 and len(game.clicks) == 1
     for lines in (offer + [Line("Buy", 4, 4)], offer + [Line("Robux", 4, 4)], [Line("Buy", 3, 3)]):
         game, record = shop(monkeypatch, lines, lambda cogs: cogs - 50)
         assert game.clicks == []
+
+
+def test_walks_are_slower_until_hasty_bee_is_picked():
+    game = rbc.RoboBearMixin()
+    game.setdat = {"rbc_hasty_bee": True}
+    game.keyboard = SimpleNamespace(ws=29.9, hasteCompensation=SimpleNamespace(baseMoveSpeed=29.9))
+    record = rules.RunRecord()
+    game._rbcSetSpeed(record)
+    game._rbcSetSpeed(record)
+    assert game.keyboard.ws == pytest.approx(26)
+    assert game.keyboard.hasteCompensation.baseMoveSpeed == pytest.approx(26)
+    record.bees.append("hasty")
+    game._rbcSetSpeed(record)
+    assert game.keyboard.ws == pytest.approx(29.9)
+    record.bees.clear()
+    game._rbcSetSpeed(record)
+    game._rbcSetSpeed(None)
+    assert game.keyboard.ws == pytest.approx(29.9)
+
+
+def test_walk_speed_is_left_alone_without_the_hasty_bee_setting():
+    game = rbc.RoboBearMixin()
+    game.setdat = {}
+    game.keyboard = SimpleNamespace(ws=29.9, hasteCompensation=SimpleNamespace(baseMoveSpeed=29.9))
+    game._rbcSetSpeed(rules.RunRecord())
+    assert game.keyboard.ws == 29.9
