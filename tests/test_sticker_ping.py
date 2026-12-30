@@ -217,6 +217,29 @@ def test_the_capture_is_read_at_retina_size(monkeypatch, retina):
 
 
 @pytest.mark.parametrize("retina", [True, False])
+def test_a_narrow_window_is_captured_as_far_as_it_goes(monkeypatch, retina):
+    scale = 2 if retina else 1
+    monkeypatch.setattr(item_monitor, "mssScreenshotPillowRGBA", lambda left, top, w, h: Image.new("RGBA", (w, h)))
+    window = SimpleNamespace(isRetina=retina, multi=scale, mx=0, my=0, mw=500 * scale, mh=260 * scale)
+    haystack = item_monitor.ItemMonitor(window)._create_haystack(True)
+    assert haystack.size == (500 * scale, 199 * scale)
+    assert item_monitor._template_width(haystack) == 349 * scale
+
+
+def test_a_thin_blue_strip_does_not_hide_the_pop_ups():
+    """A wide, short strip of blue scenery beside two pop-ups won the search and nothing was read."""
+    monitor = item_monitor.ItemMonitor(SimpleNamespace(isRetina=True, multi=2))
+    frame = Image.new("RGBA", (698, 398), (30, 90, 40, 255))
+    frame.paste((*item_monitor.BANNER_RGB, 255), (0, 330, 400, 338))
+    for top in (300, 345):
+        frame.paste((*item_monitor.BANNER_RGB, 255), (460, top, 690, top + 24))
+        for x in range(470, 680, 20):
+            frame.paste((255, 255, 255, 255), (x, top + 4, x + 4, top + 20))
+    banner = monitor._isolate_ocr_banner(frame)
+    assert banner is not None and banner.width == 230
+
+
+@pytest.mark.parametrize("retina", [True, False])
 @pytest.mark.parametrize("others", [0, 2, 9])
 def test_a_long_sticker_message_keeps_its_start(retina, others):
     """A real "+1 Traffic Light Sticker (from Shocked Bee) (Sent To Sticker Inbox)" row was 365 px wide and lost its +."""
