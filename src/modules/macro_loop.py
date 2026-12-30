@@ -1469,6 +1469,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             runTask(macro.closeQuestMenu, resetAfter=False, allowAFB=False)
         return gathered
 
+    # Grandmaster is the last tier, so a badge that has it isn't scanned again until the next start.
+    finishedBadges = set()
+    # Grandmaster claims that couldn't be confirmed. They get one more try in case the click missed.
+    claimedGrandmasters = set()
+
     def handleBadge(badgeId):
         """Claim a badge tier if it's ready, then gather in its field per the Badges tab."""
         entry = get_badge(badgeId)
@@ -1483,11 +1488,17 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if info is None:
                 return
             beforeTier = info["tier"]
+            confirmed = True
             if info["status"] == "claimable":
                 info = macro.claimBadgeReward(badgeId, info)
                 # Grandmaster stays Complete! after its claim, so it counts as finished.
-                if info["status"] == "claimable" and (beforeTier == "grandmaster" or info["tier"] == "grandmaster"):
+                # A Hotshot claim can leave Grandmaster ready to claim, which isn't finished yet.
+                if info["status"] == "claimable" and beforeTier == "grandmaster":
+                    confirmed = badgeId in claimedGrandmasters
+                    claimedGrandmasters.add(badgeId)
                     info = {**info, "status": "done"}
+            if info["status"] == "done" and confirmed:
+                finishedBadges.add(badgeId)
             macro.closeQuestMenu()
             macro.moveMouseToDefault()
             return info
@@ -1499,7 +1510,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             macro.logger.webhook("Badge", f"{display} not found in the badge menu", "orange", "screen", route_category="badges")
             return
         if info["status"] == "done":
-            macro.logger.webhook("Badge", f"{display} is complete", "light green", route_category="badges")
+            macro.logger.webhook("Badge", f"{display} is complete" + (", so it won't be checked again until the next start" if badgeId in finishedBadges else ""), "light green", route_category="badges")
             return
         startTier = info["tier"]
         # Badge level gathers again, after each backpack, until the tier changes.
@@ -2138,7 +2149,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
             if taskId.startswith("badge_"):
                 badgeId = badge_id_from_task(taskId)
-                if not macro.setdat.get(setting_key(badgeId)):
+                if not macro.setdat.get(setting_key(badgeId)) or badgeId in finishedBadges:
                     return False
                 handleBadge(badgeId)
                 executedTasks.add(taskId)
