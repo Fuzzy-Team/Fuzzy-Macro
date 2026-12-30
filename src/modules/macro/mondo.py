@@ -131,7 +131,9 @@ class MondoMixin:
                     lastSeen = min(time.monotonic(), lastSeen + paused)     # only the pause doesn't count
                 loops += 1
                 screen = self.blueTextScreen()
-                if self.blueTextImageSearch("defeated", screen=screen) and self.blueTextImageSearch("mondo", screen=screen):
+                # "Mantis" can match the picture of "Mondo", so the message itself is read too
+                if (self.blueTextImageSearch("defeated", screen=screen) and self.blueTextImageSearch("mondo", screen=screen)
+                        and not self.defeatNamesOtherMob("mondo", screen)):
                     self.mondoSeen = True
                     return "defeated"
                 if self.blueTextImageSearch("died", screen=screen):

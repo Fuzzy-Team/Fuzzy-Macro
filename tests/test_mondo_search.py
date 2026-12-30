@@ -14,7 +14,7 @@ def walked(tiles):
     return keyboard.tileWait(SimpleNamespace(_walkDistance=lambda studs, *args: studs), tiles) / 4
 
 
-def search(monkeypatch, sprinkler=None, pauses=(), minute=5, stopAfter=None, seen=None, stall=None):
+def search(monkeypatch, sprinkler=None, pauses=(), minute=5, stopAfter=None, seen=None, stall=None, texts=(), otherMob=False):
     """The real mondoFight() with the health bar never on screen. Returns the result and what was walked.
     pauses are (leg number, seconds) pairs."""
     clock = SimpleNamespace(now=0.0, paused=0.0)
@@ -46,7 +46,8 @@ def search(monkeypatch, sprinkler=None, pauses=(), minute=5, stopAfter=None, see
         placeSprinkler = lambda self: True
         checkPauseAndWait = lambda self: False
         blueTextScreen = lambda self: None
-        blueTextImageSearch = lambda self, name, screen=None: False
+        blueTextImageSearch = lambda self, name, screen=None: name in texts
+        defeatNamesOtherMob = lambda self, mob, screen: otherMob
         mondoFrame = lambda self: None
         mondoHealthBar = lambda self, frame, withGreen: None
         mondoSprinkler = lambda self: seen.append(len(reached)) or sprinkler if seen is not None else sprinkler
@@ -71,6 +72,12 @@ def test_only_paused_time_is_left_out_of_the_minute(monkeypatch, pauses):
     """Each resume started the minute again, so pausing often enough kept the search going."""
     result, seconds, _, _ = search(monkeypatch, pauses=pauses)
     assert result == "lost" and 60 < seconds < 65
+
+
+@pytest.mark.parametrize("otherMob, expected", [(False, "defeated"), (True, "lost")])
+def test_another_mobs_defeat_is_not_mondos(monkeypatch, otherMob, expected):
+    result, *_ = search(monkeypatch, texts=("defeated", "mondo"), otherMob=otherMob)
+    assert result == expected
 
 
 def test_a_stop_on_the_last_leg_does_not_go_to_the_sprinkler(monkeypatch):
