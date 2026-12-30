@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import sys
@@ -99,14 +100,13 @@ def test_stream_quality_changes_slowly_and_stays_in_range(monkeypatch, stream_mo
     tunnel.resolution = tunnel.max_resolution = 0.75
     tunnel.last_quality_change = 0
     tunnel.jpeg_quality = 60
-    tunnel.current_fps = 10
-    tunnel._adjust_quality()
-    tunnel._adjust_quality()
+    tunnel.target_fps = 60
+    tunnel._adjust_quality(10)
+    tunnel._adjust_quality(10)
     assert tunnel.jpeg_quality == 55
     for fps in [10] * 20 + [60] * 40:
         clock[0] += 3
-        tunnel.current_fps = fps
-        tunnel._adjust_quality()
+        tunnel._adjust_quality(fps)
         assert 0.5 <= tunnel.resolution <= 0.75
     assert tunnel.resolution == 0.75
 
@@ -208,3 +208,116 @@ def test_simultaneous_starts_take_one_port(monkeypatch, stream_module):
         for server in servers:
             server.shutdown()
             server.server_close()
+
+
+@pytest.fixture
+def stream(monkeypatch, stream_module):
+    """A stream with a viewer, on a clock that only sleeping moves."""
+    monkeypatch.setattr(stream_module.cloudflaredStream, "_clearStreamURLFile", lambda self: None)
+    stream = stream_module.cloudflaredStream()
+    stream.streaming = True
+    stream.viewers = 1
+    stream.clock = [100.0]
+    monkeypatch.setattr(stream_module, "time", types.SimpleNamespace(
+        monotonic=lambda: stream.clock[0], time=lambda: stream.clock[0],
+        sleep=lambda seconds: stream.clock.__setitem__(0, stream.clock[0] + seconds)))
+    return stream
+
+
+def _fake_capture(monkeypatch, stream, grab):
+    """Capture from grab() instead of the screen. Returns the screen_stream starts and stops."""
+    import modules.screen as screen_pkg
+    np = pytest.importorskip("numpy")
+    calls = []
+    fake = types.SimpleNamespace(start=calls.append, stop=lambda: calls.append("stop"), grab=grab)
+    display = types.SimpleNamespace(active=lambda: False, DisplayError=RuntimeError)
+    sct = types.SimpleNamespace(monitors=[{}, dict(left=0, top=0, width=200, height=100)])
+    monkeypatch.setitem(sys.modules, "modules.screen.mss_session",
+                        types.SimpleNamespace(new_mss=lambda **_: contextlib.nullcontext(sct)))
+    for name, module in (("screen_stream", fake), ("virtual_display", display)):
+        monkeypatch.setattr(screen_pkg, name, module, raising=False)
+        monkeypatch.setitem(sys.modules, "modules.screen." + name, module)
+    monkeypatch.setattr(stream, "_encode_jpeg", lambda screen, _: (True, np.zeros(7, np.uint8)))
+    return calls
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_capture_sends_only_what_changed(monkeypatch, stream_module, stream, platform):
+    """A still screen is sent once more, then only every 2 s; wide screens are capped and still shrink."""
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    monkeypatch.setattr(stream_module.sys, "platform", platform)
+    still, moved = np.zeros((100, 200, 4), dtype=np.uint8), np.full((100, 200, 4), 9, dtype=np.uint8)
+    frames = [still] * 25 + [moved]
+    shapes, sent = [], []
+
+    def grab(*_area):
+        if len(frames) == 20:
+            stream.target_fps = 5
+        if len(frames) == 1:
+            stream.streaming = False
+            stream.resolution = 0.5  # what a slow viewer causes
+        return frames.pop(0)
+
+    calls = _fake_capture(monkeypatch, stream, grab)
+    monkeypatch.setattr(stream, "_encode_jpeg", lambda screen, _: (shapes.append(screen.shape[:2]) or True, np.zeros(7, np.uint8)))
+    monkeypatch.setattr(stream.frame_condition, "notify_all", lambda: sent.append(stream._frame_kind))
+    stream.max_width = 100
+
+    stream._run_capture(stream.videoKey)
+
+    assert sent == ["changed", "repeat", "keepalive", "resumed"]
+    assert shapes == [(50, 100), (50, 100), (25, 50)]
+    assert b"Content-Length: 7\r\n\r\n" in stream._frame_chunk
+    assert calls == ["stop", 15, "stop", 5] + ["stop"] * (platform == "darwin")
+
+
+@pytest.mark.parametrize("fps", [15, 30, 60])
+def test_late_wakeups_do_not_slow_the_capture(monkeypatch, stream, fps):
+    """Windows can sleep in 15.6 ms steps; the rate must stay high enough for quality to recover."""
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    tick, grabs = 1 / 64, []
+
+    def grab(*_area):
+        stream.clock[0] += 0.005
+        grabs.append(stream.clock[0])
+        stream.streaming = len(grabs) < 200
+        return np.full((10, 20, 4), len(grabs), dtype=np.uint8)
+
+    def sleep(seconds):
+        if seconds:
+            stream.clock[0] = ((stream.clock[0] + seconds) // tick + 1) * tick
+
+    _fake_capture(monkeypatch, stream, grab)
+    monkeypatch.setattr(sys.modules[type(stream).__module__].time, "sleep", sleep)
+    stream.target_fps = fps
+    stream._run_capture(stream.videoKey)
+    assert fps * 0.9 < (len(grabs) - 1) / (grabs[-1] - grabs[0]) < fps * 1.05
+
+
+@pytest.mark.parametrize("kinds, target, shown, quality", [
+    (["changed"] * 40 + ["repeat"] + ["keepalive"] * 12 + ["resumed"] + ["changed"] * 40, 15, 15, 60),
+    (["changed", "repeat"] * 40, 60, 30, 60),  # a 30 FPS game
+    (["changed"] * 40, 60, 15, 55),  # a viewer or encoder that can't keep up
+])
+def test_only_slow_delivery_lowers_quality(monkeypatch, stream, kinds, target, shown, quality):
+    monkeypatch.setattr(stream, "start_capture_thread", lambda _key: None)
+    stream.target_fps = target
+    viewer = stream.generateFrames(stream.videoKey)
+    for kind in kinds:
+        stream.clock[0] += 2 if kind == "keepalive" else 1 / (60 if "repeat" in kinds[:2] else 15)
+        stream._frame_chunk, stream._frame_kind = b"frame", kind
+        stream._frame_id += 1
+        next(viewer)
+    assert round(stream.current_fps) == shown
+    assert stream.jpeg_quality == quality
+
+
+def test_settings_apply_without_undoing_the_adaptive_quality(stream):
+    settings = dict(stream_fps=30, stream_max_width=0, stream_quality=80, stream_resolution=0.75)
+    stream.configure(settings)
+    assert (stream.target_fps, stream.max_width, stream.jpeg_quality, stream.resolution) == (30, 0, 80, 0.75)
+    stream.jpeg_quality, stream.resolution = 40, 0.5
+    stream.configure(settings)
+    assert (stream.jpeg_quality, stream.resolution) == (40, 0.5)

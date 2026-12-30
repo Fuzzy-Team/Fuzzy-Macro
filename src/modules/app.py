@@ -159,6 +159,7 @@ def runApp(macroTarget):
     macroProc = None
     nightHopRun = False
     sessionWatch = session_end.SessionWatch()
+    setdat = {}  # onExit reads it, and the app can close before the main loop loads the settings
     macroProcStartedAt = 0.0
     nextRestartAt = 0.0
     crashRestartCount = 0
@@ -677,6 +678,7 @@ def runApp(macroTarget):
 
     def processStreamControlCommands(settings):
         stream.expireReport()
+        stream.configure(settings)
         while not streamControlQueue.empty():
             try:
                 command = streamControlQueue.get_nowait()

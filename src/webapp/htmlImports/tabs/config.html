@@ -331,9 +331,29 @@
       buildStandardContainer(configDiscord, "Stream", "Stream your screen in real-time through a web link. The guide explains how to set it up.", [
         withSubSettings(settingSwitch("enable_stream", "Enable Stream", "Start streaming when the macro starts", saveGeneralTriggerFunction), true, [
           settingSwitch("pin_stream_url", "Pin Stream URL in Discord", "Pin the stream link after it is posted. Needs Discord Bot or Both, and the bot must be able to read messages and pin them in that channel", saveGeneralTriggerFunction),
+          settingDropdown("stream_fps", "Frame Rate (FPS)", "Maximum frames per second sent to viewers. Lower values use much less CPU, battery and upload bandwidth", [5, 10, 15, 30, 60], saveGeneralTriggerFunction),
+          settingDropdown("stream_max_width", "Max Width", "Caps the streamed width in pixels on Retina and high-resolution displays. Full disables the cap", [
+            { label: "960", value: 960 },
+            { label: "1280", value: 1280 },
+            { label: "1920", value: 1920 },
+            { label: "Full", value: 0 },
+          ], saveGeneralTriggerFunction),
+          settingDropdown("stream_resolution", "Resolution Scale", "Fraction of the screen resolution before applying Max Width. Lower values are lighter on your device", [
+            { label: "35%", value: 0.35 },
+            { label: "50%", value: 0.5 },
+            { label: "75%", value: 0.75 },
+            { label: "100%", value: 1.0 },
+          ], saveGeneralTriggerFunction),
+          settingDropdown("stream_quality", "JPEG Quality", "Image compression quality. Lower values produce smaller frames and reduce bandwidth", [
+            { label: "Low", value: 40 },
+            { label: "Medium", value: 60 },
+            { label: "High", value: 80 },
+          ], saveGeneralTriggerFunction),
         ]),
       ]);
 
+      // Digits only: a pasted "1,000" would save as 1 and delete old reports.
+      const saveReportHistoryLimit = "this.value = this.value.replace(/\\D/g, ''); " + saveGeneralTriggerFunction;
       const configReports = splitPanel("config-reports", { docs: "discord-setup/reports-and-pings", untitled: true });
       buildStandardContainer(configReports, "Hourly / Session Reports", "", [
         {
@@ -347,6 +367,8 @@
             triggerFunction: saveGeneralTriggerFunction,
           },
         },
+        settingTextbox("report_history_sessions", "Past Sessions to Keep", "How many finished sessions stay in the interactive report. 0 keeps them all. Lowering it deletes the oldest ones when the next session is saved. All profiles share these reports, so the profile that keeps the most decides", "int", 5, saveReportHistoryLimit),
+        settingTextbox("report_history_hours", "Past Hours to Keep", "How many finished hours stay in the interactive report. Works the same way as Past Sessions to Keep", "int", 5, saveReportHistoryLimit),
         settingSwitch("hourly_report_card_layout", "Card Report Layout", "Show the first 9 tracked buffs on their own graph cards with a larger honey chart. Turn off for the original report layout", saveGeneralTriggerFunction),
         settingSwitch("item_monitor", "Item Monitor", "Track loot toast popups (+N Item) and send a separate Item Monitor report with hourly/session reports", saveGeneralTriggerFunction),
         {
