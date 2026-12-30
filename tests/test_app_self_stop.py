@@ -462,18 +462,20 @@ def test_a_start_from_discord_that_is_refused_is_answered_and_the_macro_stays_st
     assert closed == 0
 
 
-@pytest.mark.parametrize("webhook, dialogs", [("", 1), ("https://discord.com/api/webhooks/1/x", 0)], ids=["no Discord", "Discord"])
-def test_a_start_without_cloudflared_does_not_wait_for_its_dialog(runPlan, monkeypatch, webhook, dialogs):
+@pytest.mark.parametrize("sent, dialogs", [(False, 1), (True, 0)], ids=["not sent to Discord", "sent to Discord"])
+def test_a_start_without_cloudflared_does_not_wait_for_its_dialog(runPlan, monkeypatch, sent, dialogs):
     """/stream enable and /start from a phone froze the app, and /stop with it, until someone clicked OK."""
     import threading
 
     import gevent
+    import modules.logging.log as logModule
     import modules.misc.settingsManager as settingsManager
     import modules.submacros.stream as stream
     from modules import app
 
     monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {
-        "blender_enable": False, "blender_slots": 0, "discord_rich_presence": False, "enable_stream": True, "webhook_link": webhook})
+        "blender_enable": False, "blender_slots": 0, "discord_rich_presence": False, "enable_stream": True})
+    logModule.log().can_send.return_value = sent
     stream.cloudflaredStream.return_value.videoActive = False
     stream.cloudflaredStream.return_value.isCloudflaredInstalled = lambda: False
     shown, clicked, click = [], [], threading.Event()

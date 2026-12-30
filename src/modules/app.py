@@ -584,10 +584,9 @@ def runApp(macroTarget):
             return 0.0
         return max(0.0, hours)
 
-    cloudflaredDialog = None  # the thread showing that it is missing
+    cloudflaredDialogs = []  # threads showing that it is missing
 
     def startStreamIfNeeded(settings):
-        nonlocal cloudflaredDialog
         # Retry a failed URL file write before an already-active video skips the start.
         stream.retryStreamURLSync()
         if stream.videoActive:
@@ -663,8 +662,8 @@ def runApp(macroTarget):
         logger.webhook(title, text, "red", route_category="system")
         # The dialog stays over the game until someone clicks OK, so it is only for those who don't get the message
         # in Discord, and only one is open at a time.
-        if not logModule.get_default_delivery_route(settings) and not (cloudflaredDialog and cloudflaredDialog.is_alive()):
-            cloudflaredDialog = showMessageBoxLater(title, text)
+        if not logger.can_send(title, "system") and not any(dialog.is_alive() for dialog in cloudflaredDialogs):
+            cloudflaredDialogs.append(showMessageBoxLater(title, text))
         return False
 
     def retireUnpublishedReport(launch):
