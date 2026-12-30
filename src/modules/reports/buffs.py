@@ -171,6 +171,8 @@ TILE_FILL_COLORS = {
     "festive_blessing": 0x17b52d,
     "beesmas_cheer": 0x17b52d,
     "science_enhancement": 0xf4a90d,
+    # the purple of the images/buffs/precision_*.png crops
+    "precision": 0x8f4eb4,
 }
 
 # Stacks shown with a decimal point. Their crops are left wide: a narrower strip can make the reader

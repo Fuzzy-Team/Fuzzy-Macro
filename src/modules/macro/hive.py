@@ -1098,8 +1098,6 @@ class HiveMixin:
                     f"Open hives from spawn: {', '.join(str(s) for s in available)}",
                     "dark brown",
                 )
-                for slot in available:
-                    self.logger.webhook("", f"Hive {slot} detected as available", "light green")
             else:
                 self.logger.webhook("", "no open hives were detected from spawn", "orange")
 

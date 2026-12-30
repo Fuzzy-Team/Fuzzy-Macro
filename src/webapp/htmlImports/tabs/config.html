@@ -399,6 +399,7 @@
         settingSwitch("ping_gummyball", "Gummyball Buff", "Ping when the 8x or 9x Gummyball buff appears", saveGeneralTriggerFunction),
         settingSwitch("ping_guiding_star", "Guiding Star", "Ping when a Guiding Star field announcement is detected", saveGeneralTriggerFunction),
         settingSwitch("ping_night", "Night Detected", "Ping when night is detected (requires Stinger Hunt)", saveGeneralTriggerFunction),
+        settingSwitch("ping_sticker_pickup", "Sticker Picked Up", "Send the name and a screenshot, and ping, when you pick up a sticker, hive skin, cub or voucher while gathering. Works with Item Monitor off", saveGeneralTriggerFunction),
       ]);
 
       buildStandardContainer(configPings, "Buff Sounds", "Play a sound on this computer when a buff appears. Separate from the Discord pings.", [
@@ -456,7 +457,7 @@
         [
           "discord_permission_task_interrupt_ids",
           "Task Interrupts",
-          "Commands: /amulet, /collectplanter, /planterreset, /reroll, /reset, /skip, /usehotbar",
+          "Commands: /amulet, /collectplanter, /cooldownreset, /planterreset, /reroll, /reset, /skip, /usehotbar",
         ],
         [
           "discord_permission_configuration_ids",
