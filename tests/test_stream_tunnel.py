@@ -211,7 +211,7 @@ def test_simultaneous_starts_take_one_port(monkeypatch, stream_module):
 
 
 @pytest.mark.parametrize("sent", ["fresh", "old", "broken"])
-def test_the_stream_draws_the_ai_detections_it_was_sent(monkeypatch, tmp_path, stream_module, sent):
+def test_the_stream_draws_the_ai_detections_it_was_sent(monkeypatch, tmp_path, stream, sent):
     cv2, np = pytest.importorskip("cv2"), pytest.importorskip("numpy")
     from modules.screen import mss_session, overlay, screen_stream, virtual_display
 
@@ -221,15 +221,15 @@ def test_the_stream_draws_the_ai_detections_it_was_sent(monkeypatch, tmp_path, s
         __exit__ = lambda self, *args: None
         grab = lambda self, monitor: np.zeros((600, 800, 4), np.uint8)  # Retina
 
-    tunnel = stream_module.cloudflaredStream()
-    encode = tunnel._encode_jpeg
+    encode = stream._encode_jpeg
 
     def encode_once(screen, options):
-        tunnel.streaming = False
+        stream.streaming = False
         return encode(screen, options)
 
     monkeypatch.setattr(mss_session, "new_mss", lambda **options: Screen())
-    monkeypatch.setattr(screen_stream, "grab_without_notifications", lambda *area: None)
+    for name in ("start", "stop", "grab", "grab_without_notifications"):
+        monkeypatch.setattr(screen_stream, name, lambda *args: None)
     monkeypatch.setattr(virtual_display, "active", lambda: False)
     monkeypatch.setattr(overlay, "STREAM_FILE", str(tmp_path / "stream_boxes.json"))
     overlay.publish_to_stream((0, 0), (400, 300), [(100, 100, 200, 200, "Haste", "target")], lambda: True)
@@ -237,10 +237,9 @@ def test_the_stream_draws_the_ai_detections_it_was_sent(monkeypatch, tmp_path, s
         monkeypatch.setattr(overlay, "HOLD", -1)
     elif sent == "broken":  # the stream goes on without the boxes
         (tmp_path / "stream_boxes.json").write_text("{}")
-    monkeypatch.setattr(tunnel, "_encode_jpeg", encode_once)
-    tunnel.streaming, tunnel.viewers = True, 1
-    tunnel._capture_screen(tunnel.videoKey)
-    jpeg = tunnel._frame_chunk.split(b"\r\n\r\n", 1)[1]
+    monkeypatch.setattr(stream, "_encode_jpeg", encode_once)
+    stream._capture_screen(stream.videoKey)
+    jpeg = stream._frame_chunk.split(b"\r\n\r\n", 1)[1]
     frame = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
     assert bool(frame[300, 198:203].max() > 150) is (sent == "fresh")
     assert frame[500, 700].max() < 20
