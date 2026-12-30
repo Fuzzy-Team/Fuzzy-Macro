@@ -1,0 +1,16 @@
+# From Mushroom to Blue Flower. The camera starts and ends the way goToField leaves it.
+self.keyboard.multiTileWalk(["d", "w"], 20)
+self.keyboard.tileWalk("d", 10)
+self.keyboard.tileWalk("w", 10)
+self.keyboard.multiTileWalk(["s", "a"], 1)
+self.rbcGlide("s")
+self.rbcGlide("d")
+self.keyboard.tileWalk("d", 7)
+self.keyboard.tileWalk("a", 7)
+self.keyboard.tileWalk("d", 1)
+self.rbcGlide("w")
+self.keyboard.tileWalk("w", 5)
+self.rbcGlide("s", "d")
+self.rbcGlide("d")
+for _ in range(2):
+    self.keyboard.press(".")

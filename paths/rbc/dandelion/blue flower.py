@@ -1,0 +1,13 @@
+# From Dandelion to Blue Flower. The camera starts and ends the way goToField leaves it.
+self.rbcGlide("w")
+self.keyboard.multiTileWalk(["w", "d"], 10)
+self.keyboard.tileWalk("w", 10)
+self.keyboard.tileWalk("d", 5)
+self.keyboard.multiTileWalk(["s", "a"], 3)
+self.rbcGlide("a")
+self.rbcGlide("a")
+self.rbcGlide("a")
+self.keyboard.tileWalk("a", 5)
+self.keyboard.tileWalk("d", 10)
+self.rbcGlide("w")
+self.keyboard.tileWalk("w", 7)

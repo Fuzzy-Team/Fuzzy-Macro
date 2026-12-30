@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -6,6 +7,7 @@ import pytest
 
 from modules import rbc_rules as rules
 from modules.macro import rbc
+from modules.macro.game_data import fieldFaceNorthKeys
 from modules.rbc_rules import Line, Objective, Quest, Screen, Upgrade
 
 QUESTS = [
@@ -410,3 +412,47 @@ def test_walk_speed_is_left_alone_without_the_hasty_bee_setting():
     game.keyboard = SimpleNamespace(ws=29.9, hasteCompensation=SimpleNamespace(baseMoveSpeed=29.9))
     game._rbcSetSpeed(rules.RunRecord())
     assert game.keyboard.ws == 29.9
+
+
+def test_walk_paths_leave_the_camera_the_way_the_next_field_expects():
+    # Periods turned from the hive's camera after goToField; north is 4
+    headings = {field: (4 - sum(1 if key == "." else -1 for key in fieldFaceNorthKeys[field] or [])) % 8
+                for field in fieldFaceNorthKeys}
+    paths = sorted((Path(__file__).parents[1] / "paths" / "rbc").glob("*/*.py"))
+    assert len(paths) == 42
+    for path in paths:
+        macro = MagicMock()
+        exec(compile(path.read_text(), str(path), "exec"), {"self": macro, "sleep": lambda _: None})
+        turned = sum(1 if call.args[0] == "." else -1 for call in macro.keyboard.press.call_args_list)
+        source = headings["rose"] if path.parent.name == "robo bear" else headings[path.parent.name]
+        assert (source + turned - headings[path.stem]) % 8 == 0, path
+        held = [call.args[0] for call in macro.keyboard.keyDown.call_args_list]
+        assert held == [call.args[0] for call in macro.keyboard.keyUp.call_args_list], path
+
+
+def test_walks_between_quest_fields_only_when_turned_on(monkeypatch):
+    monkeypatch.chdir(Path(__file__).parents[1] / "src")
+    for direct, route in ((False, None), (True, ["rbc/robo bear/rose"])):
+        game = Game(monkeypatch, rbc_direct_routes=direct)
+        overrides = []
+        finish = game.gather
+
+        def gather(field, settings, stopWhen=None):
+            overrides.append(dict(settings))
+            finish(field, {**settings, "return": "reset"}, stopWhen)
+
+        game.gather = gather
+        game.roboBearChallenge()
+        assert [settings.get("direct_route") for settings in overrides] == [route, route]
+        assert overrides[0]["return"] == ("stay" if direct else "reset")
+
+
+def test_a_field_without_a_walk_goes_by_the_hive(monkeypatch):
+    monkeypatch.chdir(Path(__file__).parents[1] / "src")
+    game = Game(monkeypatch)
+    game.location = "rose"
+    assert game._rbcRoute("pine tree") == ["rbc/rose/pine tree"]
+    assert game._rbcRoute("pumpkin") is None
+    game.location, game._rbcAtRoboBear = "quest", True
+    assert game._rbcRoute("pine tree") == ["rbc/robo bear/rose", "rbc/rose/pine tree"]
+    assert game._rbcRoute("pumpkin") is None

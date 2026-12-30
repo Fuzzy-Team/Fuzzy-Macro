@@ -2,7 +2,8 @@
 
 Start it with Fuzzy's Python, go back to Roblox and play one challenge: talk to Robo Bear, pick the quest, bees and
 upgrades, play a round, open his shop, then quit and take the rewards. Press Ctrl+C here when you are done.
-Each picture is saved with what Fuzzy read from it, so a wrong read is easy to find.
+Each picture is saved with what Fuzzy read from it, so a wrong read is easy to find. While a round is running, plain
+full-size pictures for training the mob detector are also saved in the "frames" folder.
 """
 
 import argparse
@@ -29,9 +30,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", default=str(Path.home() / "fuzzy-rbc-captures"), help="folder for the pictures")
     parser.add_argument("--every", type=float, default=1.0, help="seconds between looks at the screen")
+    parser.add_argument("--frames", type=float, default=2.0,
+                        help="seconds between training pictures during a round, 0 for none")
     args = parser.parse_args()
     folder = Path(args.out).expanduser().resolve() / time.strftime("%Y-%m-%d_%H-%M-%S")
-    folder.mkdir(parents=True)
+    (folder / "frames").mkdir(parents=True)
     os.chdir(SRC)
 
     import cv2
@@ -48,14 +51,20 @@ def main():
 
     print(f"Saving to {folder}\nPlay your challenge now. Press Ctrl+C here to finish.")
     last, lastStatus, lastWords, saved, lastSave = None, None, set(), 0, 0
+    frames, lastFrame = 0, 0
     try:
         while True:
-            time.sleep(args.every)
+            time.sleep(min(args.every, args.frames or args.every))
             window.setRobloxWindowBounds(setYOffset=False)
             image = cv2.cvtColor(mssScreenshotNP(window.mx, window.my, window.mw, window.mh), cv2.COLOR_BGRA2BGR)
             small = cv2.cvtColor(cv2.resize(image, (96, 54), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
             panel = reader.readRoundPanel()
             status = panel.status if panel else None
+            if panel is not None and args.frames and time.time() - lastFrame >= args.frames:
+                lastFrame = time.time()
+                frames += 1
+                # JPEG, as full-size PNGs would take about a gigabyte per round
+                cv2.imwrite(str(folder / "frames" / f"{frames:05d}.jpg"), image, [cv2.IMWRITE_JPEG_QUALITY, 95])
             middle = [line.text for line in reader._rbcMiddle()]
             words = {word for word in WANTED if any(word in rules.compact(text) for text in middle)}
             # During a round the picture always moves, so then only a new prompt or status is worth a picture at once
@@ -75,7 +84,7 @@ def main():
                 encoding="utf-8")
             print(f"{name}: {screen.state if screen else 'round panel' if panel else 'other'}")
     except KeyboardInterrupt:
-        print(f"\nSaved {saved} pictures in {folder}")
+        print(f"\nSaved {saved} screen pictures and {frames} training pictures in {folder}")
 
 
 if __name__ == "__main__":

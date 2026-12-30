@@ -57,6 +57,7 @@ GATHER_SETTINGS = {
 class RoboBearMixin:
     rbcRecord = None  # the challenge in progress, kept so a Reset picks it up again
     _rbcAltField = None
+    _rbcAtRoboBear = False  # still standing where the last talk with Robo Bear left the player
 
     def roboBearChallengeDue(self):
         """False only while there is no Robo Pass left and nowhere to get one."""
@@ -362,6 +363,7 @@ class RoboBearMixin:
             if self.checkPauseAndWait():
                 return None
             if self.readChallengeWindow() is not None:
+                self._rbcAtRoboBear = True
                 return True
             step, line = rules.dialogue_step(self._rbcMiddle())
             noPassReads = noPassReads + 1 if step == "no pass" else 0
@@ -530,7 +532,10 @@ class RoboBearMixin:
         deadline = time.time() + rules.ROUND_SECONDS + 15
         blank = 0
         self._rbcSetSpeed(record)
+        drivesUsed = record.drives_used
         self._useDrive(record, options)
+        if record.drives_used != drivesUsed:
+            self._rbcAtRoboBear = False  # a drive may move the player
         while True:
             panel = self._panelStatus()
             if is_stopped():
@@ -557,9 +562,40 @@ class RoboBearMixin:
             # An unreadable quest still gets pollen from the hive's own color
             objective, field = job or (rules.Objective("other"), options.fields[options.color])
             self._sendAltsToChallengeField(field)
-            if self.location != "spawn" and not self.reset(convert=objective.kind in ("convert", "honey")):
+            settings = dict(GATHER_SETTINGS)
+            route = None
+            if self.setdat.get("rbc_direct_routes", False):
+                settings.update({"return": "stay", "start_location": "center"})  # the walks start mid-field
+                if objective.kind not in ("convert", "honey"):
+                    route = self._rbcRoute(field)
+            self._rbcAtRoboBear = False
+            if route:
+                settings["direct_route"] = route
+            elif self.location != "spawn" and not self.reset(convert=objective.kind in ("convert", "honey")):
                 return "stopped"
-            self.gather(field, dict(GATHER_SETTINGS), stopWhen=_RoundWatch(self, options, field, deadline))
+            self.gather(field, settings, stopWhen=_RoundWatch(self, options, field, deadline))
+
+    def _rbcRoute(self, field):
+        """The paths that walk to a field from here, or None to go by the hive."""
+        if self._rbcAtRoboBear and self.location == "quest":
+            route = ["rbc/robo bear/rose"] + ([] if field == "rose" else [f"rbc/rose/{field}"])
+        else:
+            route = [f"rbc/{self.location}/{field}"]
+        return route if all(os.path.isfile(f"../paths/{name}.py") for name in route) else None
+
+    def rbcGlide(self, *keys):
+        """Jump and open the glider while holding these movement keys."""
+        try:
+            for key in keys:
+                self.keyboard.keyDown(key)
+            time.sleep(0.05)
+            self.keyboard.slowPress("space")
+            time.sleep(0.3)
+            self.keyboard.slowPress("space")
+            time.sleep(0.8)
+        finally:
+            for key in keys:
+                self.keyboard.keyUp(key)
 
     def _sendAltsToChallengeField(self, field):
         if not self.setdat.get("rbc_sync_alts", False) or field == self._rbcAltField or not enabled_alt_webhooks(self.setdat):

@@ -41,6 +41,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'rbc_clear_mobs': False,
  'rbc_sync_alts': False,
  'rbc_hasty_bee': False,
+ 'rbc_direct_routes': False,
  'ant_pass_dispenser': False,
  'buy_ant_pass': False,
  'robo_pass_dispenser': False,

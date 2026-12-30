@@ -1,0 +1,18 @@
+# From Bamboo to Pineapple. The camera starts and ends the way goToField leaves it.
+self.keyboard.tileWalk("a", 20)
+self.rbcGlide("w")
+self.keyboard.tileWalk("w", 5)
+self.keyboard.tileWalk("s", 0.5)
+self.rbcGlide("d")
+self.keyboard.tileWalk("d", 13)
+self.keyboard.keyDown("space")
+sleep(0.1)
+self.keyboard.keyDown("w")
+self.keyboard.keyUp("space")
+sleep(1.5)
+self.keyboard.keyUp("w")
+self.keyboard.tileWalk("a", 30)
+self.rbcGlide("a")
+self.rbcGlide("a")
+for _ in range(2):
+    self.keyboard.press(",")

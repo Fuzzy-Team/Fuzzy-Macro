@@ -1,0 +1,10 @@
+# From Bamboo to Blue Flower. The camera starts and ends the way goToField leaves it.
+self.keyboard.tileWalk("a", 20)
+self.keyboard.tileWalk("d", 10)
+self.rbcGlide("w")
+self.keyboard.tileWalk("w", 15)
+self.keyboard.tileWalk("s", 5)
+self.rbcGlide("d")
+self.keyboard.tileWalk("d", 30)
+self.keyboard.tileWalk("a", 5)
+self.rbcGlide("s")
