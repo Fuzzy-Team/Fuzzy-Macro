@@ -371,7 +371,7 @@ def sessionSummary():
 # compared later. Sessions are written by the app, hours by the macro process,
 # so each kind has its own index file.
 
-HISTORY_LIMITS = {"session": 10, "hourly": 24}
+HISTORY_SETTINGS = {"session": "report_history_sessions", "hourly": "report_history_hours"}
 MIN_SESSION_SECONDS = 300
 ENTRY_ID = re.compile(r"^(session|hourly)-\d+$")
 _historyLock = threading.Lock()
@@ -379,6 +379,27 @@ _historyLock = threading.Lock()
 
 def _historyDir():
     return os.path.join(settingsManager.getUserDataDir(), "report_history")
+
+
+def historyLimit(kind):
+    """How many past reports to keep, or None to keep them all.
+
+    Every profile adds to the same history, so the highest limit of any profile counts: switching to a
+    profile with a lower one must not delete reports another profile keeps.
+    """
+    setting = HISTORY_SETTINGS[kind]
+    default = settingsManager.getDefaultGeneralSettings()[setting]
+    limits = []
+    try:
+        for profile in settingsManager.listProfiles():
+            path = os.path.join(settingsManager.getProfilePath(profile), "generalsettings.txt")
+            limits.append(int(settingsManager.readSettingsFile(path).get(setting, default)))
+    except Exception as error:
+        terminal.warn(f"Could not read how many past reports to keep, so none are removed: {error}")
+        return None
+    if not limits:
+        return default
+    return None if min(limits) <= 0 else max(limits)
 
 
 def _writeJson(path, value):
@@ -419,9 +440,9 @@ def _saveEntry(kind, entry):
         _writeJson(os.path.join(_historyDir(), entry["id"] + ".json"), entry)
         index = [item for item in _readIndex(kind) if item.get("id") != entry["id"]] + [_summary(entry)]
         index.sort(key=lambda item: item.get("start", 0), reverse=True)
-        limit = HISTORY_LIMITS[kind]
+        limit = historyLimit(kind)
         _writeJson(os.path.join(_historyDir(), f"{kind}.index.json"), index[:limit])
-        for old in index[limit:]:
+        for old in index[limit:] if limit else []:
             try:
                 os.remove(os.path.join(_historyDir(), old["id"] + ".json"))
             except OSError:
@@ -468,7 +489,8 @@ def archiveHour(report, setdat=None, hourStart=None):
 
 
 def listHistory():
-    return {"sessions": _readIndex("session"), "hours": _readIndex("hourly")}
+    return {"sessions": _readIndex("session"), "hours": _readIndex("hourly"),
+            "limits": {"sessions": historyLimit("session"), "hours": historyLimit("hourly")}}
 
 
 def loadEntry(entryId):
