@@ -249,61 +249,83 @@ LOADING_SCREEN_PERCENT = 0.5
 LOADING_SCREEN_TOLERANCE = 12
 
 
-SPROUT_FIELD_TOKEN_PRIORITY = {
-    "sunflower": ["Sunflower Seed"],
-    "pineapple": ["Pineapple"],
-    "strawberry": ["Strawberry"],
-    "coconut": ["Coconut"],
-    "blue flower": ["Blueberry"],
-    "bamboo": ["Blueberry"],
-    "pine tree": ["Blueberry"],
-    "stump": ["Blueberry"],
-    "mushroom": ["Strawberry"],
-    "rose": ["Strawberry"],
-    "pepper": ["Strawberry"],
+# Everything a sprout drops, rarest first, from the wiki.
+_SPROUT_DROPS = (
+    "Star Egg", "Gifted Diamond Egg", "Diamond Egg", "Gifted Silver Egg", "Gold Egg", "Silver Egg", "Sticker Planter",
+    "Sticker", "Swirled Wax", "Caustic Wax", "Hard Wax", "Soft Wax", "Atomic Treat", "Star Jelly", "Moon Charm",
+    "Neonberry", "Bitterberry", "Festive Blessing Token", "Beesmas Cheer Token", "Gingerbread Bear", "Tropical Drink",
+    "Glitter", "Glue", "Enzymes", "Oil", "Red Extract", "Blue Extract", "Ticket", "Royal Jelly", "Gumdrops", "Snowflake",
+    "Coconut", "Jelly Bean", "Sunflower Seed", "Pineapple", "Blueberry", "Strawberry", "Treat",
+)
+# the drop a field's sprouts spawn several times more of than others do
+SPROUT_FIELD_DROPS = {
+    "sunflower": "Sunflower Seed",
+    "pineapple": "Pineapple",
+    "strawberry": "Strawberry",
+    "blue flower": "Blueberry",
+    "bamboo": "Blueberry",
+    "pine tree": "Blueberry",
+    "stump": "Blueberry",
+    "mushroom": "Strawberry",
+    "rose": "Strawberry",
+    "pepper": "Strawberry",
 }
 
-# loot first; Token Link only links ability tokens, so it comes after
-SPROUT_BASE_TOKEN_PRIORITY = [
-    "Festive Blessing Token",
-    "Beesmas Cheer Token",
-    "Treat",
-    "Sunflower Seed",
-    "Pineapple",
-    "Strawberry",
-    "Blueberry",
-    "Jelly Bean",
-    "Snowflake",
-    "Coconut",
-    "Honey Token",
-    "Token Link",
-]
+
+def _loot_order(drops):
+    """The drops the token model can see. Everything drops honey, and Token Link only links ability tokens, so they end it."""
+    seen = hive_colors.SINGLE_TOKENS + hive_colors.DUPEABLE_TOKENS
+    return [name for name in drops if name in seen] + ["Honey Token", "Token Link"]
+
+
+def sprout_token_priority(field):
+    """What a sprout's loot is collected in, rarest first, until the profile has its own list."""
+    own = SPROUT_FIELD_DROPS.get(field)
+    drops = [name for name in _SPROUT_DROPS if name != own]
+    return _loot_order(drops + [own] if own else drops)
+
 
 # the AI also detects targets and mark stations, which aren't drops
 MOB_LOOT_IGNORED_TOKENS = ("Activated Target,Unactivated Target,Fully Collected Target,Precise Mark Target,"
                            "Honey Mark Station,Pollen Mark Station,Precise Mark Station,Festive Mark Station")
 
 
-# What each regular mob drops that loot can be walked to, from the wiki. The token model has no Gingerbread Bear yet.
+# Everything each regular mob drops, rarest first, from the wiki.
 _MOB_DROPS = {
-    "ladybug": ("Gingerbread Bear", "Treat", "Strawberry"),
-    "rhinobeetle": ("Snowflake", "Treat", "Blueberry"),
-    "scorpion": ("Gingerbread Bear", "Treat", "Pineapple", "Strawberry"),
-    "mantis": ("Snowflake", "Treat", "Pineapple", "Blueberry"),
-    "spider": ("Snowflake", "Treat", "Pineapple"),
-    "werewolf": ("Gingerbread Bear", "Treat", "Sunflower Seed", "Pineapple"),
+    "ladybug": (
+        "Pink Balloon", "Rascal Bee Egg", "Neonberry", "Ant Pass", "Elf Cap", "Gingerbread Bear", "Robo Pass", "Magic Bean",
+        "Red Extract", "Field Dice", "Honeysuckle", "Bitterberry", "Ticket", "Royal Jelly", "Gumdrops", "Strawberry", "Treat",
+    ),
+    "rhinobeetle": (
+        "Bumble Bee Egg", "Neonberry", "Bubble Light", "Robo Pass", "Whirligig", "Magic Bean", "Micro-Converter",
+        "Blue Extract", "Ticket", "Royal Jelly", "Single Mitten", "Snowflake", "Gumdrops", "Blueberry", "Treat",
+    ),
+    "scorpion": (
+        "Gifted Silver Egg", "Little Scorpion Sticker", "Gold Egg", "Red Balloon", "Warm Scarf", "Gingerbread Bear",
+        "Robo Pass", "Glitter", "Enzymes", "Red Extract", "Ticket", "Stinger", "Field Dice", "Bitterberry", "Royal Jelly",
+        "Gumdrops", "Pineapple", "Strawberry", "Treat",
+    ),
+    "mantis": (
+        "Pink Balloon", "Gifted Gold Egg", "Diamond Egg", "Silver Egg", "Menacing Mantis Sticker", "Beesmas Top",
+        "Moon Charm", "Robo Pass", "Smooth Dice", "Neonberry", "Whirligig", "Glitter", "Oil", "Micro-Converter", "Ticket",
+        "Royal Jelly", "Snowflake", "Gumdrops", "Pineapple", "Blueberry", "Treat",
+    ),
+    "spider": (
+        "Black Balloon", "Diamond Egg", "Gold Egg", "Snow Tiara", "Forward Facing Spider Sticker", "White Balloon",
+        "Star Jelly", "Stinger", "Bubble Light", "Robo Pass", "Field Dice", "Bitterberry", "Ticket", "Royal Jelly",
+        "Magic Bean", "Glue", "Enzymes", "Snowflake", "Gumdrops", "Pineapple", "Treat",
+    ),
+    "werewolf": (
+        "Gifted Silver Egg", "Diamond Egg", "Night Bell", "Star Jelly", "Loaded Dice", "Pinecone", "Robo Pass",
+        "Gingerbread Bear", "Micro-Converter", "Royal Jelly", "Ticket", "Glue", "Oil", "Gumdrops", "Sunflower Seed",
+        "Pineapple", "Treat",
+    ),
 }
-# the sprout order with snowflakes and gingerbread bears moved to the front
-_MOB_LOOT_ORDER = ["Snowflake", "Gingerbread Bear"] + [name for name in SPROUT_BASE_TOKEN_PRIORITY if name != "Snowflake"]
-
-# what a mob's loot is collected in, first to last, until it has its own list. Every mob drops honey tokens.
-MOB_LOOT_TOKEN_PRIORITY = {
-    mob: [name for name in _MOB_LOOT_ORDER if name in (*drops, "Honey Token", "Token Link")]
-    for mob, drops in _MOB_DROPS.items()
-}
+# what a mob's loot is collected in, first to last, until it has its own list
+MOB_LOOT_TOKEN_PRIORITY = {mob: _loot_order(drops) for mob, drops in _MOB_DROPS.items()}
 # every token the model can report, so a default list can turn the rest off
-MOB_LOOT_ALL_TOKENS = (hive_colors.SINGLE_TOKENS + hive_colors.DUPEABLE_TOKENS
-                       + tuple(f"Duped {name}" for name in hive_colors.DUPEABLE_TOKENS))
+LOOT_ALL_TOKENS = (hive_colors.SINGLE_TOKENS + hive_colors.DUPEABLE_TOKENS
+                   + tuple(f"Duped {name}" for name in hive_colors.DUPEABLE_TOKENS))
 
 #a list of keys to press to face north after running the cannon_to_field path
 

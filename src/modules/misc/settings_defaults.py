@@ -6,11 +6,6 @@ from modules.quest_planning import OBJECTIVE_SETTING_CHOICES, gather_objective_t
 # the most blender_item_N slots a profile can hold (one per recipe); blender_slots is how many are in use
 BLENDER_ITEM_SLOTS = 20
 
-_SPROUT_PREFERRED_TOKENS = ('Festive Blessing Token,Beesmas Cheer Token,Treat,Sunflower Seed,Pineapple,Strawberry,Blueberry,Jelly '
-                            'Bean,Snowflake,Coconut,Honey Token,Token Link')
-
-_DUPEABLE_AND_DUPED_TOKENS = hive_colors.DUPEABLE_TOKENS + tuple(f'Duped {name}' for name in hive_colors.DUPEABLE_TOKENS)
-
 DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False],
  'fields': ['pine tree', 'sunflower', 'dandelion', 'pine tree', 'sunflower'],
  # each gather-list entry's own field settings, by index. Filled from the field settings when an entry is added
@@ -287,10 +282,9 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'moon_sprouts_count': 5,
  'fireflies': False,
  'ai_token_hive_color': 'all',
- 'sprouts_preferred_tokens': _SPROUT_PREFERRED_TOKENS,
- 'sprouts_ignored_tokens': ','.join(
-     name for name in hive_colors.SINGLE_TOKENS + _DUPEABLE_AND_DUPED_TOKENS
-     if name not in _SPROUT_PREFERRED_TOKENS.split(',')),
+ # empty lists mean the default loot order for the field
+ 'sprouts_preferred_tokens': '',
+ 'sprouts_ignored_tokens': '',
  'sticker_sprout_watch': False,
  'sticker_sprout_gather_minutes': 8,
  'bucko_bee_quest': False,

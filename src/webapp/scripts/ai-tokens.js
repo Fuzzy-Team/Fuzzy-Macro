@@ -17,16 +17,15 @@ const NOT_TOKENS = [
   "ComboCoconut", "Falling Star", "TennisBall",
 ];
 
-// drops that aren't ability tokens, most wanted first. Loot Only chases just these.
+// drops that aren't ability tokens, rarest first. Loot Only chases just these.
 const LOOT_TOKENS = [
-  "Festive Blessing Token", "Beesmas Cheer Token", "Treat", "Sunflower Seed", "Pineapple", "Strawberry",
-  "Blueberry", "Jelly Bean", "Snowflake", "Coconut", "Honey Token",
+  "Festive Blessing Token", "Beesmas Cheer Token", "Snowflake", "Coconut", "Jelly Bean", "Sunflower Seed",
+  "Pineapple", "Blueberry", "Strawberry", "Treat", "Honey Token",
 ];
 const FIELD_LOOT_TOKENS = {
   "sunflower": "Sunflower Seed",
   "pineapple": "Pineapple",
   "strawberry": "Strawberry",
-  "coconut": "Coconut",
   "blue flower": "Blueberry",
   "bamboo": "Blueberry",
   "pine tree": "Blueberry",
@@ -36,9 +35,12 @@ const FIELD_LOOT_TOKENS = {
   "pepper": "Strawberry",
 };
 
-// the field's own drop leads, since the field spawns the most of it
+// the field's own drop goes last before honey, since the field spawns the most of it
 function lootTokens(field) {
-  return Array.from(new Set([FIELD_LOOT_TOKENS[field], ...LOOT_TOKENS].filter(Boolean)));
+  const own = FIELD_LOOT_TOKENS[field];
+  const tokens = LOOT_TOKENS.filter((token) => token !== own);
+  if (own) tokens.splice(-1, 0, own);
+  return tokens;
 }
 
 const HIVE_NAMES = { red: "Red", blue: "Blue", white: "White" };
