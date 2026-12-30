@@ -32,7 +32,7 @@ from modules.logging import app_log, terminal
 from modules.misc.planter_clock import planterTime
 from modules.macro.planter_plan import dueTimes
 from modules.submacros.tadAltSync import record_alt_buff_state, record_material_request
-from modules.misc.cooldowns import get_cooldown_rows
+from modules.misc.cooldowns import get_cooldown_rows, reset_cooldown
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import field_alt_update, is_field_alt
 from modules.gather_session import gather_entries, gather_task_id
@@ -353,7 +353,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
     "task_interrupts": {
         "label": "Task Interrupts",
         "setting": "discord_permission_task_interrupt_ids",
-        "commands": ["amulet", "collectplanter", "finditem", "planterreset", "reroll", "reset", "skip", "ssa", "usehotbar"],
+        "commands": ["amulet", "collectplanter", "cooldownreset", "finditem", "planterreset", "reroll", "reset", "skip", "ssa", "usehotbar"],
     },
     "configuration": {
         "label": "Configuration",
@@ -4199,6 +4199,24 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             await interaction.response.send_message(f"❌ Error retrieving cooldowns: {str(e)}")
 
+    async def cooldown_reset_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
+        """Auto-complete enabled items whose cooldown is still running"""
+        now = time.time()
+        waiting = [name for name, ready_at in get_cooldown_rows(get_cached_settings()) if ready_at > now]
+        return _name_autocomplete(waiting, current.strip().replace(" ", "_"))
+
+    @bot.tree.command(name="cooldownreset", description="Make the macro try a collectible or machine again now")
+    @requires_discord_permission("task_interrupts")
+    @app_commands.describe(item="Choose an enabled item that is on cooldown")
+    @app_commands.autocomplete(item=cooldown_reset_autocomplete)
+    async def cooldown_reset(interaction: discord.Interaction, item: str):
+        """Clear the macro's own timer for one item"""
+        try:
+            _, message = reset_cooldown(item, get_cached_settings())
+            await interaction.response.send_message(message)
+        except Exception as e:
+            await interaction.response.send_message(f"❌ Error resetting cooldown: {str(e)}")
+
     # === MOB RUN COMMANDS ===
 
     @bot.tree.command(name="mobs", description="View mob run configuration")
@@ -4386,7 +4404,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Profile Management**", value="`/swapprofile <name>` - Switch to a different profile (macro must be stopped)\n`/backupserver [slot] [link]` - Show, set or clear the backup private servers", inline=False)
 
-        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/movetask <task> <position>` - Move a task in the task list\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
+        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/movetask <task> <position>` - Move a task in the task list\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/cooldownreset <item>` - Make the macro try an item again now\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
         
         embed.add_field(name="**Advanced**", value="`/amulet <keep/replace>` - Choose amulet action\n`/close <both/roblox/macro>` - Close both, Roblox only, or macro only", inline=False)
 
