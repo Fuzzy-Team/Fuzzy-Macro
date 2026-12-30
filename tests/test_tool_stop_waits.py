@@ -48,6 +48,8 @@ class Input:
 
     def mouse(self):
         return SimpleNamespace(
+            IS_WINDOWS=False,
+            teleport=lambda *a, **k: self.record("teleport"),
             moveTo=lambda *a, **k: self.record("moveTo"),
             moveBy=lambda *a, **k: self.record("moveBy"),
             click=lambda *a, **k: self.record("click"),

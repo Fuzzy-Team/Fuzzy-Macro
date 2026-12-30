@@ -43,7 +43,10 @@ class AutoGiftedBasicBeeRunner:
         self._roblox_window = None
         # Scroll steps from the top at which each item was last found, and the current step.
         self._cached_inventory_positions = {}
+        self._cached_bottom_items = set()
         self._scroll_steps = None
+        self._scroll_at_bottom = False
+        self._scroll_focused_pos = None
         self._templates = {}
         self._inventory_open = False
         self._event_callback = event_callback
@@ -151,7 +154,10 @@ class AutoGiftedBasicBeeRunner:
                 return {"ok": False, "message": "The tool was stopped before it could start."}
             self._final_event_sent = False
             self._cached_inventory_positions = {}
+            self._cached_bottom_items = set()
             self._scroll_steps = None
+            self._scroll_at_bottom = False
+            self._scroll_focused_pos = None
             self._roblox_window = None
             self._inventory_open = False
             self._status = self._fresh_status()
@@ -212,6 +218,7 @@ class AutoGiftedBasicBeeRunner:
         self._prepare_templates()
 
     def _move_mouse_to_default(self):
+        self._scroll_focused_pos = None
         mouse.moveTo(
             self._roblox_window.mx + 370,
             self._roblox_window.my + self._roblox_window.yOffset + 110,
@@ -236,6 +243,8 @@ class AutoGiftedBasicBeeRunner:
             time.sleep(0.3)
             self._inventory_open = True
             self._scroll_steps = None
+            self._scroll_at_bottom = False
+            self._scroll_focused_pos = None
             uncheckGridView(self._roblox_window)
         else:
             click_inventory_button()
@@ -244,16 +253,20 @@ class AutoGiftedBasicBeeRunner:
         time.sleep(0.3)
 
     def _focus_inventory_scroll_area(self):
-        mouse.moveTo(self._roblox_window.mx + 150, self._roblox_window.my + 300)
-        time.sleep(0.03)
+        target = (self._roblox_window.mx + 150, self._roblox_window.my + 300)
+        if getattr(self, "_scroll_focused_pos", None) == target:
+            return
+        getattr(mouse, "teleport", mouse.moveTo)(*target)
+        self._scroll_focused_pos = target
+        time.sleep(0.02)
 
     def _scroll_inventory_to_top(self):
+        self._focus_inventory_scroll_area()
         previous_hash = None
         unchanged = 0
         for _ in range(40):
-            self._focus_inventory_scroll_area()
             mouse.scroll(100)
-            time.sleep(0.05)
+            time.sleep(0.04)
             screen = cv2.cvtColor(
                 mssScreenshotNP(self._roblox_window.mx, self._roblox_window.my + 100, 100, 200),
                 cv2.COLOR_BGRA2RGB,
@@ -267,13 +280,33 @@ class AutoGiftedBasicBeeRunner:
                 unchanged = 0
             previous_hash = current_hash
         self._scroll_steps = 0
+        self._scroll_at_bottom = False
+
+    def _scroll_step_amount(self):
+        # On Windows -2 is more than three wheel notches, which skips past several items at once.
+        return -0.6 if getattr(mouse, "IS_WINDOWS", False) else -2
 
     def _scroll_inventory_down(self, steps=1):
         self._focus_inventory_scroll_area()
-        # On Windows -2 is more than three wheel notches, which skips past several items at once.
-        mouse.scroll(steps * (-0.6 if mouse.IS_WINDOWS else -2), True)
-        self._scroll_steps += steps
-        time.sleep(0.06)
+        mouse.scroll(steps * self._scroll_step_amount(), False)
+        if self._scroll_steps is not None:
+            self._scroll_steps += steps
+        time.sleep(0.04)
+
+    def _jump_inventory_steps(self, delta):
+        """Move delta scroll notches rapidly without re-running OCR on each tick."""
+        if not delta:
+            return
+        self._focus_inventory_scroll_area()
+        direction = 1 if delta > 0 else -1
+        amount = direction * self._scroll_step_amount()
+        delay = 0.015 if getattr(mouse, "IS_WINDOWS", False) else 0.025
+        for _ in range(abs(delta)):
+            self._raise_if_stopped()
+            mouse.scroll(amount, False)
+            if self._scroll_steps is not None:
+                self._scroll_steps += direction
+            time.sleep(delay)
 
     def _normalize_text(self, text):
         lowered = (text or "").lower()
@@ -349,42 +382,72 @@ class AutoGiftedBasicBeeRunner:
     def _find_item_after_scrolling(self, item_name):
         """Look once the list has stopped moving, so the drag can't pick up the item next to it."""
         time.sleep(0.3)
-        return self._find_item_in_visible_inventory(item_name) or self._find_item_in_visible_inventory(
-            item_name, whole_list=True
-        )
+        return self._find_item_in_visible_inventory(item_name, whole_list=True)
 
     def _find_item_in_inventory(self, item_name):
         if not self._inventory_open:
             self._toggle_inventory("open")
             time.sleep(0.3)
 
-        mouse.moveTo(self._roblox_window.mx + 312, self._roblox_window.my + 200)
+        self._scroll_focused_pos = None
+        getattr(mouse, "teleport", mouse.moveTo)(self._roblox_window.mx + 312, self._roblox_window.my + 200)
         mouse.click()
 
         def found(position):
             if self._scroll_steps is not None:
                 self._cached_inventory_positions[item_name] = self._scroll_steps
+                bottom_items = getattr(self, "_cached_bottom_items", None)
+                if bottom_items is not None:
+                    if getattr(self, "_scroll_at_bottom", False):
+                        bottom_items.add(item_name)
+                    else:
+                        bottom_items.discard(item_name)
             return position
 
-        visible_position = self._find_item_in_visible_inventory(item_name)
+        def forget_cached():
+            self._cached_inventory_positions.pop(item_name, None)
+            bottom_items = getattr(self, "_cached_bottom_items", None)
+            if bottom_items is not None:
+                bottom_items.discard(item_name)
+
+        visible_position = self._find_item_in_visible_inventory(item_name, whole_list=True)
         if visible_position:
             return found(visible_position)
 
+        # Jump straight to where the item was last found; move relatively when our current
+        # offset is known and not clamped at the bottom, avoiding a full scroll back to the top.
+        cached_steps = self._cached_inventory_positions.get(item_name)
+        if cached_steps is not None:
+            if cached_steps == 0:
+                if self._scroll_steps != 0:
+                    self._scroll_inventory_to_top()
+                    time.sleep(0.12)
+                    visible_position = self._find_item_in_visible_inventory(item_name, whole_list=True)
+                    if visible_position:
+                        return found(visible_position)
+                forget_cached()
+            else:
+                can_jump_relative = (
+                    self._scroll_steps is not None
+                    and (not getattr(self, "_scroll_at_bottom", False) or cached_steps >= self._scroll_steps)
+                )
+                if can_jump_relative:
+                    delta = cached_steps - self._scroll_steps
+                else:
+                    self._scroll_inventory_to_top()
+                    time.sleep(0.12)
+                    delta = cached_steps
+                if delta != 0:
+                    self._jump_inventory_steps(delta)
+                    if delta > 0 and item_name in getattr(self, "_cached_bottom_items", ()):
+                        self._scroll_at_bottom = True
+                    visible_position = self._find_item_after_scrolling(item_name)
+                    if visible_position:
+                        return found(visible_position)
+                forget_cached()
+
         self._scroll_inventory_to_top()
         time.sleep(0.12)
-
-        # Jump straight to where the item was last found; one check replaces the step-by-step scan.
-        cached_steps = self._cached_inventory_positions.get(item_name)
-        if cached_steps:
-            for _ in range(cached_steps):
-                self._raise_if_stopped()
-                self._scroll_inventory_down()
-            visible_position = self._find_item_after_scrolling(item_name)
-            if visible_position:
-                return found(visible_position)
-            self._cached_inventory_positions.pop(item_name, None)
-            self._scroll_inventory_to_top()
-            time.sleep(0.12)
 
         visible_position = self._find_item_in_visible_inventory(item_name)
         if visible_position:
@@ -408,6 +471,7 @@ class AutoGiftedBasicBeeRunner:
             # One lagged frame looks like the end of the list, so wait for three.
             unchanged = unchanged + 1 if current_hash == previous_hash else 0
             if unchanged >= 3:
+                self._scroll_at_bottom = True
                 break
             previous_hash = current_hash
 
@@ -420,6 +484,7 @@ class AutoGiftedBasicBeeRunner:
         return found(visible_position) if visible_position else None
 
     def _drag_item_to_bee_slot(self, item_pos, bee_slot):
+        self._scroll_focused_pos = None
         item_x = self._roblox_window.mx + item_pos[0]
         item_y = self._roblox_window.my + item_pos[1]
         mouse.moveTo(item_x, item_y)
@@ -476,6 +541,7 @@ class AutoGiftedBasicBeeRunner:
         return None
 
     def _click_yes_button(self):
+        self._scroll_focused_pos = None
         ocr_result = self._get_confirm_prompt_ocr()
         button_pos = self._find_yes_button_ocr(ocr_result=ocr_result)
         if not button_pos:
