@@ -189,8 +189,7 @@ function getInputValueFromElement(ele) {
     )
       return 0;
     if (!value) return "";
-    // A pasted "1,000" or "1.000" is a thousand, not 1.
-    if (ele.dataset.inputType == "int") return parseInt(value.replace(/[,.\s](?=\d{3}(\D|$))/g, ""), 10);
+    if (ele.dataset.inputType == "int") return parseInt(value, 10);
     if (ele.dataset.inputType == "float") return parseFloat(value);
     return value;
   } else if (ele.tagName == "DIV" && ele.className.includes("custom-select")) {
