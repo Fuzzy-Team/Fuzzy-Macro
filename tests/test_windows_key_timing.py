@@ -66,9 +66,9 @@ def load_keyboard(monkeypatch, system):
 def glider_delay(monkeypatch, system, path, speed=28):
     """Seconds from firing the cannon to the Space that opens the glider."""
     module, clock, events = load_keyboard(monkeypatch, system)
-    monkeypatch.setattr(module.keyboard, "currentSpeed", lambda self: speed)
+    monkeypatch.setattr(module.keyboard, "getMoveSpeed", lambda self: speed)
     player = SimpleNamespace(keyboard=object.__new__(module.keyboard), setdat={})
-    exec((ROOT / "paths" / path).read_text(encoding="utf-8"), {"self": player, "time": clock, "sleep": clock.sleep})
+    exec((ROOT / "paths" / path).read_text(encoding="utf-8"), {"self": player, "time": clock, "sleep": clock.sleep, "is_stopped": lambda: False})
     fired = next(at for key, down, at in events if key == "e" and down)
     return [at - fired for key, down, at in events if key == "space" and down and at > fired][1]
 
