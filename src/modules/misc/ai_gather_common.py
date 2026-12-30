@@ -2326,11 +2326,12 @@ def overlay_label(name):
 
 
 def publish_live_overlay(runtime, enabled, detections, target, labels, ignored_tokens):
-    """Show the current detections, target and sprinkler over the game when the overlay setting is on."""
-    if not enabled:
-        return
+    """Show the current detections, target and sprinkler over the game when the overlay setting is on,
+    and on the stream when its setting is on."""
     try:
         from modules.screen import overlay
+        if not (enabled or overlay.on_stream):
+            return
         capture = runtime["capture"]
         width, height = capture["width"], capture["height"]
         boxes = [
@@ -2345,8 +2346,12 @@ def publish_live_overlay(runtime, enabled, detections, target, labels, ignored_t
             boxes.append((*sprinkler[:4], name if name == "Sprinkler" else f"{name} Sprinkler", sprinkler[5]))
         stop_event = runtime.get("scanner_stop_event")
         # The scanner carries on through a pause, so the boxes are held back here and time out.
-        overlay.publish(capture_origin(capture), (width, height), boxes,
-                        wanted=lambda: not (scan_stopped(stop_event) or is_stopped() or is_paused()))
+        shown = {"origin": capture_origin(capture), "size": (width, height), "boxes": boxes,
+                 "wanted": lambda: not (scan_stopped(stop_event) or is_stopped() or is_paused())}
+        if enabled:
+            overlay.publish(**shown)
+        if overlay.on_stream:
+            overlay.publish_to_stream(**shown)
     except Exception:
         # The overlay is cosmetic; a display or capture hiccup must not stop gathering.
         pass

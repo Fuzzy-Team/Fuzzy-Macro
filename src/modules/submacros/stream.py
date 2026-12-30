@@ -457,9 +457,10 @@ class cloudflaredStream:
     def _capture_screen(self, videoKey):
         # imported once so the loop can tell a window that is not ready yet
         # (DisplayError) from a real capture failure
-        from modules.screen import screen_stream, virtual_display
+        from modules.screen import overlay, screen_stream, virtual_display
         from modules.screen.mss_session import new_mss
         last_error = None
+        detections = overlay.BoxReader(overlay.STREAM_FILE)
         last_screen = None
         last_publish = 0.0
         idle = False
@@ -501,6 +502,14 @@ class cloudflaredStream:
                     scale *= self.resolution / self.max_resolution
                     if scale < 1.0:
                         screen = cv2.resize(screen, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_LINEAR)
+
+                    try:
+                        found = detections.latest()
+                        if found:
+                            screen = overlay.draw_on_frame(screen, monitor, found)
+                    except Exception as e:
+                        # The boxes are cosmetic; the stream goes on without them.
+                        terminal.warn(f"Could not draw the AI detections on the stream: {e}")
 
                     if not np.array_equal(screen, last_screen):
                         kind = "resumed" if idle else "changed"

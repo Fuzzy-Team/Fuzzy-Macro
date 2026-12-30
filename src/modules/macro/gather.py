@@ -14,7 +14,7 @@ from modules.gather_session import (
 )
 from modules.quest_planning import BEESMAS_QUESTS, quest_check_due, kill_objective_mob
 from modules.reports import pattern_trips
-from modules.screen import virtual_display
+from modules.screen import overlay, virtual_display
 from modules.screen.screenshot import mssScreenshot
 from modules.submacros import patternSync
 from modules.submacros.focus_pause import FocusPauseWatcher
@@ -266,6 +266,7 @@ class GatherMixin:
 
     def aiGatherPatternVariables(self, field, fieldSetting, sproutIdleSquare=False):
         """The pattern_* names Fuzzy AI Gather reads: AI Gathering defaults, the field's token lists, its sprinkler and start offset."""
+        overlay.on_stream = bool(self.setdat.get("stream_ai_detections", False))
         ranking = settingsManager.loadFuzzyAITokenRanking(field, self.setdat.get("ai_token_hive_color"))
         sprinklerLabels = {
             "basic": "Sprinkler",
