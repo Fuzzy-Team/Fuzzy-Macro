@@ -8,8 +8,11 @@ then calls trackHarvest after every successful harvest. Cooldowns and chain prog
 data/user/planter_bonus_loot.json as {key: next eligible epoch time, name_counter: next field index}.
 '''
 import math
+import os
 import time
+from contextlib import contextmanager
 import modules.misc.settingsManager as settingsManager
+from modules.misc.macro_profile import fileLock
 from modules.misc.planter_clock import planterTime
 from modules.macro.game_data import nectarFields
 
@@ -183,8 +186,45 @@ def loadState():
     return state if isinstance(state, dict) else {}
 
 
+@contextmanager
+def stateLock():
+    '''Held from loading the state to saving it, so the GUI and a harvest can't undo each other's save.'''
+    path = settingsManager.getUserDataPath(STATE_FILE)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with fileLock(path + ".lock"):
+        yield
+
+
 def saveState(state):
     settingsManager.saveUserJson(STATE_FILE, state)
+
+
+def dropCooldowns():
+    '''Every drop with the days left on its cooldown, for the GUI. 0 means ready.'''
+    names = {key: name for name, keys in DROPS.values() for key in keys}
+    state, now = loadState(), time.time()
+    rows = [("planter_monthly_waxes", p, [f], key, key, days) for p, f, key, days in WAXES]
+    rows += [("planter_bonus_loot", p, [f], key, key, days) for p, f, key, days in SINGLES]
+    rows += [("planter_bonus_loot", p, fields, name, name + "_datetime", days) for p, fields, name, days in SEQUENCES + REPEATS]
+    return [{
+        "id": stateKey, "setting": setting, "planter": p, "fields": fields, "drop": names[key], "days": days,
+        "left": min(days, max(0, math.ceil((float(state.get(stateKey, 0) or 0) - now) / 8640) / 10)),
+    } for setting, p, fields, key, stateKey, days in sorted(rows, key=lambda row: row[:2])]
+
+
+@stateLock()
+def setDropCooldowns(daysLeft):
+    '''Save the days left on drops the player harvested without the macro: {id from dropCooldowns: days}'''
+    limits = {row["id"]: row["days"] for row in dropCooldowns()}
+    state, now = loadState(), time.time()
+    for key, days in daysLeft.items():
+        if not 0 <= days <= limits[key]:
+            raise ValueError(f"{key} takes 0 to {limits[key]} days")
+        state[key] = now + days * 86400 if days else 0
+        if days and key.endswith("_datetime"):
+            # a chain on cooldown isn't partway through
+            state[key.replace("_datetime", "_counter")] = 0
+    saveState(state)
 
 
 def offCooldown(state, key, now):
@@ -372,6 +412,7 @@ def orderPicks(setdat, others, nectarHours, degradationHours):
     return [(row["planter"], row["field"]) for row in ordered]
 
 
+@stateLock()
 def trackHarvest(planter, field, isFullyGrown, placedTime=None):
     '''
     Call after a successful harvest. isFullyGrown is None when the placement time is unknown,

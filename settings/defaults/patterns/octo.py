@@ -1,6 +1,8 @@
 # Octo
 # Original pattern by EliTheLegoGuy
 
+from modules.screen.imageSearch import captureLogicalBGR
+
 def key_down(*keys):
     for key in keys:
         self.keyboard.keyDown(key, False)
@@ -22,13 +24,13 @@ def find_octo_color():
     """First window pixel within 8 per channel of 0x01D8FF, scanning rows top to bottom.
     Returns (x, y) in window pixels, or None."""
     window = self.robloxWindow
-    bgra = mssScreenshotNP(window.mx, window.my, window.mw, window.mh)
-    lower = (247, 208, 0, 0)
-    upper = (255, 224, 9, 255)
-    height = bgra.shape[0]
+    bgr = captureLogicalBGR(window.mx, window.my, window.mw, window.mh)
+    lower = (247, 208, 0)
+    upper = (255, 224, 9)
+    height = bgr.shape[0]
     block_rows = 64
     for y0 in range(0, height, block_rows):
-        mask = cv2.inRange(bgra[y0:y0 + block_rows], lower, upper)
+        mask = cv2.inRange(bgr[y0:y0 + block_rows], lower, upper)
         first = int(mask.argmax())
         if mask.flat[first]:
             row, col = divmod(first, mask.shape[1])

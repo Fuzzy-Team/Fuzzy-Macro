@@ -270,7 +270,7 @@ def test_a_stopped_watch_does_not_open_the_menu_again(monkeypatch, macro, stoppe
     macro.findQuest = lambda *args, **kwargs: None
     macro.toggleQuest, macro.moveMouseToDefault = lambda: did.append("toggle"), lambda: did.append("mouse")
     monkeypatch.setattr(quests, "is_stopped", lambda: stopped)
-    objective = {"giver": "onett", "id": 1}
+    objective = {"giver": "onett", "id": 1, "title": "star journey 1"}
     assert macro.readWatchedQuestObjective(objective, reposition=True) == "unknown"
     assert did == ([] if stopped else ["toggle", "mouse"])
 
@@ -345,7 +345,7 @@ def cardFinder(monkeypatch, macro, tmp_path):
         monkeypatch.setattr(quests.ocr, "ocrRead", read)
         macro.logger = SimpleNamespace(webhook=lambda heading, text, *args, **kwargs: (
             shownAt.append(card * CARD - game.place()) if text.startswith("Quest Title") else None))
-        macro.findQuest(giver, keepQuestMenuOpen=True)
+        macro.findQuest(giver, keepQuestMenuOpen=True, beesmas="'s " in title)
         return shownAt
     return find
 
@@ -400,7 +400,7 @@ def test_a_stop_at_the_end_of_a_search_leaves_the_mouse_alone_on_the_next_one(mo
     assert cardFinder(game, 0, "onett", "no quest") == []
     assert stopped[0] and macro.questMenuOpen
     did.clear()
-    assert macro.findQuest("onett", keepQuestMenuOpen=True) is None
-    objective = {"giver": "onett", "id": 1}
+    assert macro.findQuest("onett", keepQuestMenuOpen=True, beesmas=False) is None
+    objective = {"giver": "onett", "id": 1, "title": "star journey 1"}
     assert macro.readWatchedQuestObjective(objective, reposition=True) == "unknown"
     assert did == []

@@ -66,6 +66,7 @@ def vicious_ground_is_night(bgr):
 from modules.controls.sleep import pause_aware_time as time
 from modules.macro import game_data
 from modules.macro.game_data import BEESMAS_COLLECTS, startLocationDimensions
+from modules.misc.tones import playTone
 from modules.submacros.tadAltSync import BOOST_OVER_SECONDS, REVERT_ENDING, broadcast_to_field_alts
 from modules.screen.imageSearch import captureRegionBGR, colorObjectPresent, locateImageInScreen
 from modules.screen.screenshot import mssScreenshotNP
@@ -75,6 +76,7 @@ from modules.screen.screenshot import mssScreenshotNP
 # The buff must stay unseen for 16 seconds (one background tick per second) before it can ping again.
 BUFF_BAND_HEIGHT = 100
 GUMMYBALL_HOLD_SECONDS = 16
+BUFF_SOUND_REPEAT_SECONDS = 10
 GUMMYBALL_THRESHOLD = 0.8
 
 # Field boost icons on the buff bar, checked in this order (first match wins).
@@ -228,7 +230,7 @@ class EventDetectionMixin:
 
     def viciousSkyIsNight(self):
         """Check the sky at spawn without resetting or claiming a hive."""
-        self.ensure_shift_lock_off(reason="Vic Hop sky check")
+        self.ensure_shift_lock_off(reason="Night sky check")
         # Check the sky with one PageDown and five zoom-out taps.
         isNight = self._skyLooksNight()
         if isNight:
@@ -274,7 +276,7 @@ class EventDetectionMixin:
         if self.status.value == "rejoining":
             return
         detectors = []  # (detector, seconds between scans)
-        if self.setdat.get("macro_mode", "normal") == "vic" or self.setdat.get("stinger_hunt", False):
+        if self.setdat.get("stinger_hunt", False) or self.stingerHuntOn():
             detectors.append((self.detectViciousAnnouncement, 1))
         if self.setdat.get("ping_guiding_star", False) or self.setdat.get("stump_tap", False):
             detectors.append((self.detectGuidingStarAnnouncement, 10))
@@ -282,7 +284,7 @@ class EventDetectionMixin:
             detectors.append((self.detectUnusualSproutAnnouncement, 10))
         if self.setdat.get("ping_windy_bee", False):
             detectors.append((self.detectWindyBeeAnnouncement, 5))
-        if self.setdat.get("sticker_sprout_watch", False) and self.setdat.get("macro_mode", "normal") not in ("alt", "vic", "night"):
+        if self.setdat.get("sticker_sprout_watch", False) and self.setdat.get("macro_mode", "normal") not in ("alt", "night"):
             detectors.append((self.detectStickerSproutAnnouncement, 5))
         if not detectors:
             return
@@ -304,19 +306,36 @@ class EventDetectionMixin:
             self.buffBandScreen = captureRegionBGR(w.mx, w.my, w.mw, BUFF_BAND_HEIGHT)
         return self.buffBandScreen
 
+    def buffBarShown(self):
+        """Whether the buff bar has any buffs in view."""
+        band = self.captureBuffBand()
+        scale = max(1, band.shape[0] // BUFF_BAND_HEIGHT)
+        top = (self.robloxWindow.yOffset + 33) * scale
+        return self.buffDetector.buffBarWidth(band[top:top + 45 * scale]) > 0
+
     def scanGummyballBuff(self):
         """Ping once when the 8x or 9x Gummyball buff shows up, and again if it changes between 8x and 9x."""
         ping = self.setdat.get("ping_gummyball", False)
-        if self.status.value == "rejoining" or not (ping or self.tadAltSync.buff_states_enabled()):
+        sound = str(self.setdat.get("buff_sound", "off")).lower()
+        if self.status.value == "rejoining" or not (ping or sound != "off" or self.tadAltSync.buff_states_enabled()):
             return
         level = self.detectGummyballLevel(self.captureBuffBand())
         now = time.time()
+        # A covered buff bar doesn't mean the buff is gone, so the sound waits for a bar without it
+        if (not level and self.gummyballSoundAt is not None and now - self.gummyballLastSeen >= GUMMYBALL_HOLD_SECONDS
+                and self.buffBarShown()):
+            self.gummyballSoundAt = None
         if level:
             self.gummyballLastSeen = now
             if level != self.gummyballLevel:
                 self.gummyballLevel = level
                 if ping:
                     self.logger.webhook("Gummyball", f"{level} Gummyball buff detected", "purple", "screen", ping_category="ping_gummyball")
+            wanted = level == "9x" or self.setdat.get("buff_sound_gummyball", "8x") == "8x"
+            repeat = sound == "repeat" and self.gummyballSoundAt and now - self.gummyballSoundAt >= BUFF_SOUND_REPEAT_SECONDS
+            if sound != "off" and wanted and (self.gummyballSoundAt is None or repeat):
+                self.gummyballSoundAt = now
+                playTone(self.setdat.get("buff_sound_tone", "chime"), self.setdat.get("buff_sound_volume", 50))
         elif self.gummyballLevel and now - self.gummyballLastSeen >= GUMMYBALL_HOLD_SECONDS:
             self.gummyballLevel = None
 
@@ -351,11 +370,22 @@ class EventDetectionMixin:
         screen = self.captureBuffBand()
         # A boost on the default field is ignored because the alts are already there.
         defaultField = str(self.setdat.get("tad_alt_default_field", "pine tree")).strip().lower()
-        field = next((f for f in BUFF_BAR_BOOST_FIELDS[color] if f != defaultField and self.boostIconVisible(screen, f)), None)
-        if field and field != self.tadAltSync.current_field:
+        for field in BUFF_BAR_BOOST_FIELDS[color]:
+            if field == defaultField or not self.boostIconVisible(screen, field):
+                continue
+            if field == self.tadAltSync.current_field:
+                return
+            # A short assignment can end while its booster icon is still visible. A new roll has a new timestamp.
+            finished = self.tadAltSync.finished_field_boost
+            newer = self.fieldBoost != finished and self.fieldBoost and self.fieldBoost[0] == field
+            if finished and field == finished[0] and not newer:
+                # Glitter can refresh the icon after the alts have already returned.
+                if self.fieldBoostExtending == finished or time.time() - (self.fieldBoostExtendedAt or finished[1]) < BOOST_OVER_SECONDS:
+                    continue
             #on a thread because moving the alts waits over 10s, which would stall the rest of the background tick.
             #The time left on the boost is unknown, so no Glitter extending.
             threading.Thread(target=self.tadAltSync.sync_to_boost, args=(field,), kwargs={"extend_with_glitter": False}, daemon=True).start()
+            return
 
     def checkMainBoostEnd(self):
         """Near the end of the main's boost, send the field alts back to their fields if the main isn't gathering there.
@@ -431,9 +461,9 @@ class EventDetectionMixin:
             self.logger.webhook("Guiding Star", f"Detected in {field.title()}", "light blue", "screen", ping_category="ping_guiding_star")
 
     def tapsAllowed(self):
-        """Taps are off in Quest, Alt, Vic and Night Hop modes, and in modes that skip the task."""
+        """Taps are off in Quest, Alt and Night Hop modes, and in modes that skip the task."""
         mode = self.setdat.get("macro_mode", "normal")
-        return mode not in ("quest", "alt", "vic", "night") and settingsManager.modeRunsTask(mode, "guiding_star_tap")
+        return mode not in ("quest", "alt", "night") and settingsManager.modeRunsTask(mode, "guiding_star_tap")
 
     def stumpTapDue(self):
         """Stump has a Guiding Star that hasn't been tapped or tried yet."""
