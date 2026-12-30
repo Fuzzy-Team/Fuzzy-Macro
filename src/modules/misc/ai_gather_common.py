@@ -1723,7 +1723,10 @@ def scanner_loop(runtime, scan_fn, interval, debug_log_fn=None, on_error=None):
                 debug_log_fn(f"scanner error: {exc}", min_interval=1.0, key="scanner_error")
             return
         remaining = interval - (time.time() - scan_started)
-        stop_event.wait(max(remaining, 0.01, rest_left(runtime, "bloom")))
+        time.sleep(max(remaining, 0.01))
+        rest = rest_left(runtime, "bloom")
+        if rest:
+            stop_event.wait(rest)
 
 
 def ensure_scanner_thread(runtime, scan_fn, interval, debug_log_fn=None, on_error=None):
