@@ -313,6 +313,9 @@ def _beesmas_task_need(objective, settings, field_settings):
         if kind == "use":
             item = QUEST_ITEMS[quest_item(objective)][0].title()
         return f"Needs {item} on in Quest Items" if item else None
+    if kind == "vicious" and not any(settings.get("stinger_" + field) for field in
+                                     ("pepper", "mountain_top", "rose", "cactus", "spider")):
+        return "Needs a Stinger Hunt field on"
     if kind == "loot":
         return None if loot_tasks(objective, settings) else "Needs a task or Memory Match that drops it"
     if kind == "nectar":
@@ -321,6 +324,8 @@ def _beesmas_task_need(objective, settings, field_settings):
         return None
     if kind in ("gathergoo", "pollengoo"):
         field = objective["field"]
+        if settings.get(objective_setting_prefix(objective) + "goo") == "off":
+            return "Needs Use Goo on Auto or On for this objective in Objectives"
         return f"Needs goo on for the {field.title()} field" if field else "Needs goo on in this objective's settings"
     if kind == "gatherpetal":
         return "Ignore Petal Quests is on"

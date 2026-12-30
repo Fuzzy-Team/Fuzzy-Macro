@@ -50,6 +50,8 @@ from modules.logging import app_log, terminal
 HARDCODED_PETAL_IGNORE_TITLES = {"petal tabbouleh", "petals", "mashed blooms"}
 # Collects a quest row can ask for even when their own setting is off (see questWantsCollect).
 QUEST_COLLECTS = ("wind_shrine", "memory_match", "mega_memory_match", "extreme_memory_match")
+# How long a quest read is reused while nothing else runs, so tasks done by hand are seen
+QUEST_REREAD_SECONDS = 10 * 60
 
 
 def loadBlenderData():
@@ -315,6 +317,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     
     taskCompleted = True
     questCache = {}
+    questReadAt = {}
+
+    def questReadStale(giver):
+        return bool(questCache.get(giver)) and time.time() - questReadAt.get(giver, 0) >= QUEST_REREAD_SECONDS
+
     # Slots a nectar rule is holding back, so a due planter there doesn't keep cutting gathers short
     planterWaitUntil = {}
     plantersAtLastReading = None
@@ -917,7 +924,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 and macro.questCards.get(questGiver) == {True: None}):
             questCache[questGiver] = None
             return [], []  # asked, and the quest log showed no Beesmas quest
-        cached = questGiver in questCache and questCache[questGiver] is not None and not taskCompleted
+        cached = (questGiver in questCache and questCache[questGiver] is not None and not taskCompleted
+                  and not questReadStale(questGiver))
         if cached:
             # The hour a finished quest was set aside for may have ended since the read.
             objectives = macro.pendingQuestRows(questGiver) if macro.questCards.get(questGiver) else questCache[questGiver]
@@ -931,6 +939,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         else:
             objectives = macro.findQuest(questGiver)
         questCache[questGiver] = objectives
+        if not cached:
+            questReadAt[questGiver] = time.time()
         title = (getattr(macro, "_last_quest_title", {}) or {}).get(questGiver, "")
         cards = macro.questCards.get(questGiver, {})
         if macro.setdat.get("ignore_petal_quests", False) and title in HARDCODED_PETAL_IGNORE_TITLES:
@@ -1432,7 +1442,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if mode not in ("bug", "boost", "resources") and any(
                 (giver not in questCache
                  or ((mode == "quest" or "quest_" + giver.replace(" ", "_") in get_task_list_order(macro.setdat))
-                     and macro.questCards.get(giver) and macro.pendingQuestRows(giver) == []))
+                     and (questReadStale(giver)
+                          or (macro.questCards.get(giver) and macro.pendingQuestRows(giver) == []))))
                 and canVisitQuestGiver(giver, macro.getTiming)
                 for giver in questGivers()
             ):

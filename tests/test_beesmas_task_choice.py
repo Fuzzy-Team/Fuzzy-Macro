@@ -1,9 +1,13 @@
 """Turning off single tasks of a Beesmas quest, to do them by hand."""
+import time
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
 
+from modules.macro import gather, quests
 from modules.misc import settingsManager
+from modules import macro_loop
 from modules.misc.macro_profile import MacroProfileStore, MacroProfileValidationError, _parse_setting
 from modules.quest_planning import (BEESMAS_QUESTS, beesmas_quest_tasks, beesmas_task_key, blocked_beesmas_row,
                                     choose_quest_gather, load_quest_catalog, loot_tasks, make_quest_objectives,
@@ -109,6 +113,96 @@ def test_an_older_profile_has_every_task_on():
     assert all(task["on"] for quest in beesmas_quest_tasks({}, {}) for task in quest["tasks"])
     saved = [beesmas_task_key(SPIRIT, "pollen_white")]
     assert _parse_setting(str(saved), []) == (saved, False)
+
+
+def test_the_quest_watch_skips_a_fight_only_a_turned_off_task_still_wants():
+    done, = make_quest_objectives("panda bear", "spider slayer 2", ["kill_5_spider"], ["complete"])
+    snowbear, = make_quest_objectives("panda bear", "panda bear's snowbear", ["kill_5_spider"], ["incomplete"])
+    macro = quests.QuestMixin()
+    macro.setdat = {"quest_progress_watch": True,
+                    "quest_beesmas_off_tasks": [beesmas_task_key(snowbear["title"], snowbear["action"])]}
+    macro.questTaskWatchers = {"kill_spider": [("panda bear", "kill_5_spider")]}
+    macro.questObservations = {"panda bear": [done, snowbear]}
+    macro.completedQuestWatchObjectives, macro.completedQuestWatchTasks = set(), set()
+    macro.deferredQuestObjectives = set()
+    macro.findQuest = lambda *_args, **_kwargs: []
+    macro.toggleQuest = macro.moveMouseToDefault = lambda: None
+    assert macro.startQuestTaskWatch("kill_spider") == {"skip_task": True, "task": "kill_spider"}
+
+
+def test_a_fought_mob_stops_interrupting_when_only_a_turned_off_task_wants_it(monkeypatch):
+    done, = make_quest_objectives("panda bear", "spider slayer 2", ["kill_5_spider"], ["complete"])
+    snowbear, = make_quest_objectives("panda bear", "panda bear's snowbear", ["kill_5_spider"], ["incomplete"])
+    monkeypatch.setattr(gather, "is_stopped", lambda: False)
+    macro = gather.GatherMixin()
+    macro.setdat = {"quest_beesmas_off_tasks": [beesmas_task_key(snowbear["title"], snowbear["action"])]}
+    macro.questGatherInterruptMobs = {"panda bear": {"spider"}}
+    macro.questObservations = {"panda bear": [done, snowbear]}
+    macro.findQuest = lambda *_args, **_kwargs: ["kill_5_spider"]
+    macro.hasMobRespawned = lambda *_args: True
+    macro.killMob = macro.reset = lambda *_args, **_kwargs: None
+    macro.killReadyQuestMobs([("spider", "spider")])
+    assert macro.questGatherInterruptMobs == {"panda bear": set()}
+
+
+@pytest.mark.parametrize("cooldown_field", ["none", "rose"])
+@pytest.mark.parametrize("mode", ["normal", "quest"])
+def test_a_task_done_by_hand_while_nothing_else_runs_is_seen(monkeypatch, tmp_path, mode, cooldown_field):
+    start = time.time()
+    now, visits = [start], []
+    rows_left = make_quest_objectives("brown bear", STOCKINGS, ["gather_clover"], ["incomplete"])
+    rows_done = make_quest_objectives("brown bear", STOCKINGS, ["gather_clover"], ["complete"])
+
+    def findQuest(self, name, **_kwargs):
+        left = [] if now[0] - start >= 600 else ["gather_clover"]
+        self.questCards[name], self.questObservations[name] = {True: left}, rows_left if left else rows_done
+        return left
+
+    def nextPass(self):
+        now[0] += 400
+        return False
+
+    def gather(self, _field, _settings, _objective, stopWhen):
+        self._loadedProfile = {"profile": "p", "settings": {}, "fields": {}}
+        assert not stopWhen()
+        now[0] += 600
+        assert stopWhen()
+
+    monkeypatch.setattr(macro_loop.settingsManager, "loadMacroProfile",
+                        lambda: {"profile": "p", "settings": {}, "fields": {}})
+    _run_brown_bear_row(monkeypatch, tmp_path, "gather_clover", mode, {
+        "task_priority_order": ["quest_brown_bear"], "cooldown_field": cooldown_field,
+        "quest_beesmas_off_tasks": [beesmas_task_key(STOCKINGS, "gather_clover")],
+    }, now=now, findQuest=findQuest, checkAndReloadSettings=nextPass, gather=gather,
+        timingSnapshot=lambda self: nullcontext(),
+        # at the hive, so idling doesn't reset, which would count as work and reread anyway
+        location=property(lambda self: "spawn", lambda self, _value: None),
+        captureQuestScreenshots=lambda self, **_kwargs: self.fieldSettings.update(rose={}) or [],
+        pendingQuestRows=lambda self, name: self.questCards[name][True],
+        getNewQuest=lambda self, giver, submit: visits.append(submit),
+        hourlyReport=SimpleNamespace(addHourlyStat=lambda *_args: None))
+    assert visits and all(visits)
+
+
+def test_an_import_skips_tasks_that_are_not_a_list():
+    skipped = []
+    saved = [beesmas_task_key(SPIRIT, "pollen_white")]
+    assert settingsManager._checkImportedSettings({"quest_beesmas_off_tasks": "pollen_white"}, skipped) == {}
+    assert skipped
+    assert settingsManager._checkImportedSettings({"quest_beesmas_off_tasks": saved}, []) == {
+        "quest_beesmas_off_tasks": saved}
+
+
+def test_the_hints_name_what_blocks_a_task():
+    def need(extra, label):
+        quests_ = beesmas_quest_tasks(settings(**extra), {"rose": {"goo": True}})
+        return next(task["need"] for quest in quests_ for task in quest["tasks"] if task["label"] == label)
+
+    goo = {"quest_objective_gathergoo_rose_goo": "off"}
+    assert need(goo, "Collect Goo in Rose") == "Needs Use Goo on Auto or On for this objective in Objectives"
+    fields = {"stinger_" + field: False for field in ("pepper", "mountain_top", "rose", "cactus", "spider")}
+    assert need(fields, "Defeat 5 Vicious Bees") == "Needs a Stinger Hunt field on"
+    assert need({**fields, "stinger_rose": True}, "Defeat 5 Vicious Bees") is None
 
 
 @pytest.mark.parametrize("value", ["pollen_white", {"a": 1}, [1]])

@@ -12,7 +12,7 @@ from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_sto
 from modules.gather_session import (
     pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
 )
-from modules.quest_planning import BEESMAS_QUESTS, quest_check_due, kill_objective_mob
+from modules.quest_planning import BEESMAS_QUESTS, quest_check_due, kill_objective_mob, beesmas_task_off
 from modules.reports import pattern_trips
 from modules.screen import virtual_display
 from modules.screen.screenshot import mssScreenshot
@@ -356,7 +356,11 @@ class GatherMixin:
                 continue
             remaining = self.findQuest(questGiver, logDetection=False)
             if remaining is not None:
-                mobs &= {kill_objective_mob(action) for action in remaining}
+                rows = getattr(self, "questObservations", {}).get(questGiver) or []
+                off = {row["action"] for row in rows if beesmas_task_off(row, self.setdat)}
+                off -= {row["action"] for row in rows
+                        if row["status"] != "complete" and not beesmas_task_off(row, self.setdat)}
+                mobs &= {kill_objective_mob(action) for action in remaining if action not in off}
         # The next gather walks to the cannon without resetting, so it has to start at the hive.
         # A failed trip to a mob can end anywhere with the location still "spawn".
         if fought and not is_stopped():
