@@ -120,11 +120,6 @@ def test_both_mode_category_webhook_still_wins():
     assert (report.route, report.route_category, report.route_kind) == (WEBHOOK, "gathering", "webhook")
 
 
-def test_both_mode_saved_webhook_still_wins():
-    report = live_report(both_mode_settings(webhook_link=SAVED_WEBHOOK))
-    assert (report.route, report.route_category, report.route_kind) == (SAVED_WEBHOOK, "default", "webhook")
-
-
 def test_webhook_mode_is_unchanged():
     settings = both_mode_settings(discord_delivery_mode="webhook", route_gathering=CATEGORY_CHANNEL)
     report = live_report(settings)
@@ -134,6 +129,7 @@ def test_webhook_mode_is_unchanged():
 def test_bot_mode_is_unchanged():
     settings = both_mode_settings(discord_delivery_mode="discord_bot")
     report = live_report(settings)
+    assert (report.channel_id, report.webhook_url) == (DEFAULT_CHANNEL, "")
     assert (report.route, report.route_category, report.route_kind) == (DEFAULT_CHANNEL, "default", "bot")
 
 
@@ -142,31 +138,19 @@ def test_both_mode_without_any_channel_starts_nothing(sent):
     report = live_report(settings)
     assert (report.route, report.route_kind) == ("", None)
     report.start("pine_tree", "10m", lambda: 0)
-    if report.thread is not None:
-        report.stop()
-        report.thread.join(timeout=5)
+    stop_if_started(report)
     assert report.thread is None
     assert sent == []
-
-
-def test_default_channel_post_goes_to_the_bot_endpoint(sent):
-    report = live_report(both_mode_settings())
-    report._publish_current("pine_tree", "10m", 61)
-    assert len(sent) == 1
-    assert sent[0]["kind"] == "post"
-    assert sent[0]["url"] == f"https://discord.com/api/channels/{DEFAULT_CHANNEL}/messages"
-    assert sent[0]["files"]["files[0]"][0] == "live_gather_report.png"
-
-
-def test_default_channel_post_sends_the_bot_token(sent):
-    report = live_report(both_mode_settings())
-    report._publish_current("pine_tree", "10m", 61)
-    assert sent[0]["headers"] == {"Authorization": f"Bot {BOT_TOKEN}"}
 
 
 def test_default_channel_report_posts_one_message_and_then_edits_it(sent):
     report = live_report(both_mode_settings())
     report._publish_current("pine_tree", "10m", 61)
+    assert len(sent) == 1
+    assert sent[0]["url"] == f"https://discord.com/api/channels/{DEFAULT_CHANNEL}/messages"
+    assert sent[0]["headers"] == {"Authorization": f"Bot {BOT_TOKEN}"}
+    assert sent[0]["files"]["files[0]"][0] == "live_gather_report.png"
+
     report._publish_current("pine_tree", "10m", 62)
     assert [call["kind"] for call in sent] == ["post", "patch"]
     assert sent[1]["url"] == f"https://discord.com/api/channels/{DEFAULT_CHANNEL}/messages/900000000000000001"
@@ -174,6 +158,7 @@ def test_default_channel_report_posts_one_message_and_then_edits_it(sent):
 
 def test_saved_webhook_still_posts_to_the_webhook(sent):
     report = live_report(both_mode_settings(webhook_link=SAVED_WEBHOOK))
+    assert (report.route, report.route_category, report.route_kind) == (SAVED_WEBHOOK, "default", "webhook")
     report._publish_current("pine_tree", "10m", 61)
     assert len(sent) == 1
     assert sent[0]["url"] == "https://discord.com/api/webhooks/100000000000000002/saved-webhook?wait=true"
@@ -191,16 +176,6 @@ def test_bot_mode_post_uses_the_bot_token(sent):
     report = live_report(both_mode_settings(discord_delivery_mode="discord_bot"))
     report._publish_current("pine_tree", "10m", 61)
     assert sent[0]["headers"] == {"Authorization": f"Bot {BOT_TOKEN}"}
-
-
-def test_both_mode_without_a_bot_token_starts_nothing(sent):
-    report = live_report(both_mode_settings(discord_bot_token=""))
-    report.start("pine_tree", "10m", lambda: 0)
-    if report.thread is not None:
-        report.stop()
-        report.thread.join(timeout=5)
-    assert report.thread is None
-    assert sent == []
 
 
 def test_both_mode_without_a_bot_token_keeps_the_webhook_route(sent):
@@ -223,17 +198,9 @@ def stop_if_started(report):
         report.thread.join(timeout=5)
 
 
-def test_whitespace_only_token_in_both_mode_starts_nothing(sent):
-    report = live_report(both_mode_settings(discord_bot_token="   "))
-    assert report.bot_token == ""
-    report.start("pine_tree", "10m", lambda: 0)
-    stop_if_started(report)
-    assert report.thread is None
-    assert sent == []
-
-
-def test_whitespace_only_token_in_bot_mode_starts_nothing(sent):
-    report = live_report(both_mode_settings(discord_delivery_mode="discord_bot", discord_bot_token="   "))
+@pytest.mark.parametrize("mode, token", [("both", ""), ("both", None), ("both", "   "), ("discord_bot", "   ")])
+def test_unusable_token_starts_nothing(sent, mode, token):
+    report = live_report(both_mode_settings(discord_delivery_mode=mode, discord_bot_token=token))
     assert report.bot_token == ""
     report.start("pine_tree", "10m", lambda: 0)
     stop_if_started(report)
@@ -249,48 +216,10 @@ def test_a_usable_token_still_starts_the_report(sent):
     assert report.bot_token == BOT_TOKEN
 
 
-def test_a_usable_token_still_posts_that_token(sent):
-    report = live_report(both_mode_settings())
-    report._publish_current("pine_tree", "10m", 61)
-    assert len(sent) == 1
-    assert sent[0]["url"] == f"https://discord.com/api/channels/{DEFAULT_CHANNEL}/messages"
-    assert sent[0]["headers"] == {"Authorization": f"Bot {BOT_TOKEN}"}
-
-
-def test_a_usable_token_keeps_its_route_and_channel():
-    report = live_report(both_mode_settings())
-    assert (report.route, report.route_category, report.route_kind) == (DEFAULT_CHANNEL, "default", "bot")
-    assert (report.channel_id, report.webhook_url) == (DEFAULT_CHANNEL, "")
-    bot_mode = live_report(both_mode_settings(discord_delivery_mode="discord_bot"))
-    assert (bot_mode.route, bot_mode.route_category, bot_mode.route_kind) == (DEFAULT_CHANNEL, "default", "bot")
-    assert (bot_mode.channel_id, bot_mode.webhook_url) == (DEFAULT_CHANNEL, "")
-
-
 def test_a_token_with_surrounding_spaces_posts_the_stripped_token(sent):
     report = live_report(both_mode_settings(discord_bot_token="  padded-token  "))
     report._publish_current("pine_tree", "10m", 61)
     assert sent[0]["headers"] == {"Authorization": "Bot padded-token"}
-
-
-def test_a_leading_space_is_stripped_from_the_token(sent):
-    report = live_report(both_mode_settings(discord_bot_token=" padded-token"))
-    report._publish_current("pine_tree", "10m", 61)
-    assert sent[0]["headers"] == {"Authorization": "Bot padded-token"}
-
-
-def test_a_trailing_space_is_stripped_from_the_token(sent):
-    report = live_report(both_mode_settings(discord_bot_token="padded-token "))
-    report._publish_current("pine_tree", "10m", 61)
-    assert sent[0]["headers"] == {"Authorization": "Bot padded-token"}
-
-
-def test_a_missing_token_starts_nothing(sent):
-    report = live_report(both_mode_settings(discord_bot_token=None))
-    assert report.bot_token == ""
-    report.start("pine_tree", "10m", lambda: 0)
-    stop_if_started(report)
-    assert report.thread is None
-    assert sent == []
 
 
 def test_a_digit_only_token_saved_as_a_number_posts_that_token(sent):

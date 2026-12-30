@@ -14,7 +14,7 @@
   <a href="https://github.com/Fuzzy-Team/Fuzzy-Macro/releases/latest"><img src="https://img.shields.io/github/v/release/Fuzzy-Team/Fuzzy-Macro?label=release&color=b08060" alt="Latest release"></a>
   <a href="https://discord.gg/rGRVG8Rpsb"><img src="https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
   <a href="https://github.com/Fuzzy-Team/Fuzzy-Macro"><img src="https://img.shields.io/github/stars/Fuzzy-Team/Fuzzy-Macro?style=flat&label=stars&color=f2c94c" alt="GitHub stars"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-BSD--3--Clause-555" alt="BSD 3-Clause license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-555" alt="GPL-3.0 license"></a>
 </p>
 
 <p align="center">
@@ -48,24 +48,9 @@ Fuzzy Macro gathers pollen, does quests, grows planters, fights mobs and collect
 | **Mac with Apple silicon** | macOS 13 or newer |
 | **Mac with Intel** | macOS 10.12 or newer |
 
-### Windows
-
-1. Right-click the Start button and open **Terminal (Admin)** or **Windows PowerShell (Admin)**. If it opens Command Prompt, type `powershell` and press Enter.
-2. Paste this command and press Enter:
-
-   ```ps1
-   & ([ScriptBlock]::Create((irm "https://raw.githubusercontent.com/Fuzzy-Team/macro-auto-install/refs/heads/main/windows/install.ps1"))) stable
-   ```
-
-3. When the second window finishes installing Python and the libraries, double-click **Fuzzy Macro** on your Desktop.
-
-### macOS
-
-1. Download the `.dmg` for the [Fuzzy Macro Launcher](https://github.com/Fuzzy-Team/Fuzzy-Macro-Launcher/releases/latest).
+1. Download the [Fuzzy Macro Launcher](https://github.com/Fuzzy-Team/Fuzzy-Macro-Launcher/releases/latest). Get the `.dmg` on macOS or `Windows-Setup.exe` on Windows.
 2. Open it, press **New Instance**, choose a version and press **Create**.
 3. Press **Launch** when the install finishes.
-
-### Before your first run
 
 The [installation guide](https://www.fuzzymacro.com/docs/getting-started/how-to-install) covers permissions and the warnings macOS and Windows show the first time. Before your first run, set up your [display](https://www.fuzzymacro.com/docs/setup/display-settings) and check the [important settings](https://www.fuzzymacro.com/docs/first-run/important-settings).
 
@@ -73,7 +58,7 @@ The [installation guide](https://www.fuzzymacro.com/docs/getting-started/how-to-
 > Already use another macro? You can [move over from Existance Macro](https://www.fuzzymacro.com/docs/getting-started/migrating-from-existance-macro) or [import your Natro Macro settings](https://www.fuzzymacro.com/docs/using-the-macro/importing-a-profile).
 
 <details>
-<summary><b>Other ways to install</b></summary>
+<summary><b>Install without the launcher</b></summary>
 <br>
 
 Use the [command-line installer](https://www.fuzzymacro.com/docs/getting-started/command-line-installer), or download the source from the [latest release](https://github.com/Fuzzy-Team/Fuzzy-Macro/releases/latest) and run these two files in order:
@@ -106,7 +91,7 @@ It also rejoins after a disconnect, supports private servers, and saves separate
 <table>
   <tr>
     <td width="50%"><img src=".github/readme/gather.webp" alt="The Gather tab, with field and pattern settings for Pine Tree"></td>
-    <td width="50%"><img src=".github/readme/planters.webp" alt="The Planters tab in Auto mode, with harvest and loot settings"></td>
+    <td width="50%"><img src=".github/readme/planters.webp" alt="The Planters tab in Auto mode, with nectar priorities and presets"></td>
   </tr>
   <tr>
     <td align="center">Gather settings for each visit</td>
@@ -138,4 +123,6 @@ Patterns by Existance, NatroTeam, tvojamamkajenic, sev, dully176, chillketchup a
 
 ## License
 
-[BSD 3-Clause](LICENSE). Portions from Existance Macro are under the BSD 4-Clause license.
+Fuzzy Macro is free software under the [GNU General Public License v3.0](LICENSE). If you share a modified version, you must share its source code under the same license.
+
+Portions from Existance Macro are under the BSD 4-Clause license. Existance agreed to Fuzzy Macro being released under GPL-3.0 with them included, so as part of Fuzzy Macro they are distributed under GPL-3.0. The [NOTICE](NOTICE) file has the original notices.

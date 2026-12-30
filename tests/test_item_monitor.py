@@ -1,4 +1,5 @@
 """On Retina Macs one item pop-up can be read by the templates and by OCR. It must count once."""
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -64,3 +65,9 @@ def test_another_source_beside_a_counted_pop_up_counts_in_full(monitor):
     monitor.now += 1
     monitor._record_ocr_rows([(KEY, SOURCE, 5), (KEY, "cloverfield", 20)], now=monitor.now * 1000)
     assert monitor.collected_items == {KEY: 25}
+
+
+def test_every_item_has_an_icon(monkeypatch):
+    monkeypatch.chdir(Path(__file__).resolve().parents[1] / "src")
+    missing = {key for key in item_monitor.ITEM_META if item_monitor.icon_path(key) is None}
+    assert missing == set()

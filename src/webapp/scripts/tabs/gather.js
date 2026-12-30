@@ -27,6 +27,8 @@ const gatherFieldProperties = [
   "distance",
   "sprinkler_offset_x",
   "sprinkler_offset_y",
+  "spread_sprinklers",
+  "sprinkler_spacing",
   "goo",
   "goo_interval",
   "pine_dupe_detection",
@@ -243,6 +245,14 @@ function getFuzzyAITokenState(ranking) {
   }));
 }
 
+function getFuzzyAILootState(fieldName) {
+  const loot = lootTokens(fieldName);
+  return getFuzzyAITokenState({
+    preferred_tokens: loot.join(","),
+    ignored_tokens: fuzzyAITokenNames.filter((token) => !loot.includes(token)).join(","),
+  });
+}
+
 // each hive colour has its own order; edits are kept here until Save or Cancel
 let fuzzyAITokenDrafts = {};
 let fuzzyAITokenOwner = null;
@@ -255,13 +265,13 @@ function setFuzzyAITokenPending(pending) {
   const dialog = list?.closest(".token-dialog");
   if (dialog) dialog.inert = pending === "saving";
   if (list) list.inert = Boolean(pending);
-  for (const action of ["save", "select-all", "select-none"]) {
+  for (const action of ["save", "loot-only", "select-all", "select-none"]) {
     const button = document.getElementById(`${action}-fuzzy-ai-tokens-button`);
     if (button) button.disabled = Boolean(pending);
   }
 }
 
-async function showFuzzyAITokenColor(color) {
+async function showFuzzyAITokenColor(color, lootOnly = false) {
   if (fuzzyAITokenPending === "saving") return;
   const seq = ++fuzzyAITokenRenderSeq;
   const opening = color === undefined;
@@ -276,18 +286,20 @@ async function showFuzzyAITokenColor(color) {
       color = settings.ai_token_hive_color;
     }
     if (!fuzzyAITokenOwner) return;
-    return await renderFuzzyAITokenColor(color, seq);
+    return await renderFuzzyAITokenColor(color, seq, lootOnly);
   } catch (error) {
     if (seq !== fuzzyAITokenRenderSeq) return;
     if (opening) fuzzyAITokenOwner = null;
     console.error("Failed to load token settings:", error);
-    if (opening) alert("Could not load the saved token settings. Please try opening the token list again.");
+    alert(opening
+      ? "Could not load the saved token settings. Please try opening the token list again."
+      : "Could not update the token list, so it was not changed. Please try again.");
   } finally {
     if (seq === fuzzyAITokenRenderSeq) setFuzzyAITokenPending(null);
   }
 }
 
-async function renderFuzzyAITokenColor(color, seq) {
+async function renderFuzzyAITokenColor(color, seq, lootOnly) {
   const list = document.getElementById("fuzzy-ai-token-list");
   if (!list) return;
   const hive = HIVE_NAMES[color] ? color : "all";
@@ -295,7 +307,7 @@ async function renderFuzzyAITokenColor(color, seq) {
   if (shown) shown.tokens = readTokenRows(list);
 
   // clicking the colour that is already picked goes back to its preset
-  const reset = hive !== "all" && hive === list.dataset.hive;
+  const reset = !lootOnly && hive !== "all" && hive === list.dataset.hive;
   const draft = fuzzyAITokenDrafts[hive];
   const { fieldName } = fuzzyAITokenOwner;
   const preset = reset ? await eel.getFuzzyAITokenPreset(hive)() : null;
@@ -306,7 +318,10 @@ async function renderFuzzyAITokenColor(color, seq) {
   const rendered = await renderTokenRows(
     list,
     "fuzzy",
-    reset ? getFuzzyAITokenState(preset) : draft ? draft.tokens : getFuzzyAITokenState(ranking),
+    lootOnly ? getFuzzyAILootState(fieldName)
+      : reset ? getFuzzyAITokenState(preset)
+      : draft ? draft.tokens
+      : getFuzzyAITokenState(ranking),
     { ...TOKEN_GROUPS, ...LOOT_GROUP },
     hive,
     () => seq !== fuzzyAITokenRenderSeq
@@ -315,7 +330,7 @@ async function renderFuzzyAITokenColor(color, seq) {
   const tokens = readTokenRows(list);
   if (!draft) {
     fuzzyAITokenDrafts[hive] = { tokens, saved: JSON.stringify(tokens) };
-  } else if (reset) {
+  } else if (reset || lootOnly) {
     draft.tokens = tokens;
   }
   return seq;
@@ -413,15 +428,13 @@ async function loadGatherPatterns() {
   showDisabledGatherPatterns = Boolean(settings.show_disabled_patterns);
 }
 
-// Hidden patterns (Config > App Settings > Appearance) are left out, except the one the field already uses.
+// Hidden patterns (Config > Appearance) are left out, except the one the field already uses.
 // So are patterns made for other fields, unless Show Disabled Patterns is on, which also lets them run here.
 function showGatherPatternOptions(currentShape) {
   const current = String(currentShape || "").toLowerCase();
   const isHidden = (pattern) =>
     hiddenGatherPatterns.includes(pattern.value.toLowerCase()) && pattern.value.toLowerCase() !== current;
-  const field = String(getSelectedGatherField()).toLowerCase().replaceAll("_", " ");
-  const supportsField = (pattern) =>
-    showDisabledGatherPatterns || pattern.supported_fields == null || pattern.supported_fields.includes(field);
+  const supportsField = (pattern) => supportsGatherField(pattern, getSelectedGatherField());
   setDropdownData("shape", gatherPatterns
     .filter((pattern) => !isHidden(pattern) &&
       (supportsField(pattern) || pattern.value.toLowerCase() === current))
@@ -437,20 +450,29 @@ function getSelectedGatherField() {
   return getDropdownValue(fieldDropdown);
 }
 
-function updateInfiniteGatherUI() {
-  const infiniteGather = document.getElementById("infinite_gather")?.checked || false;
-  ["mins", "backpack"].forEach((id) => {
-    const input = document.getElementById(id);
-    if (!input) return;
-    input.disabled = infiniteGather;
-    input.style.opacity = infiniteGather ? "0.45" : "";
-    input.style.cursor = infiniteGather ? "not-allowed" : "";
-  });
+const supportsGatherField = (pattern, field) =>
+  showDisabledGatherPatterns || pattern.supported_fields == null ||
+  pattern.supported_fields.includes(String(field).toLowerCase().replaceAll("_", " "));
+
+// Dim the settings the pattern doesn't read. They still save, for when another pattern is picked.
+function dimUnusedPatternSettings(shape, field) {
+  const find = (value) => gatherPatterns.find((x) => x.value.toLowerCase() === value.toLowerCase());
+  let pattern = find(shape);
+  // a pattern that can't run in this field is replaced by e_lol
+  if (pattern && !supportsGatherField(pattern, field)) pattern = find("e_lol");
+  for (const id of ["size", "width", "alignment", "repetitions", "invert_lr", "invert_fb"]) {
+    const form = document.getElementById(id).closest("form");
+    if (!form.querySelector(".unused-note")) {
+      form.querySelector("p").insertAdjacentHTML("afterend", '<small class="unused-note">Not used by this pattern</small>');
+    }
+    form.classList.toggle("unused-setting", Boolean(pattern?.unused_settings?.includes(id)));
+  }
 }
 
 function updateGatherPatternUI() {
   const pattern = getSelectedGatherPattern();
   const field = getSelectedGatherField();
+  dimUnusedPatternSettings(pattern, field);
   const fuzzySection = document.getElementById("fuzzy-ai-gather-section");
   const description = document.getElementById("gather-pattern-metadata");
   const isFuzzyAI = pattern === "fuzzy_ai_gather";
@@ -469,7 +491,10 @@ function updateGatherPatternUI() {
       : "";
     description.style.display = isHiveHubGather ? "block" : "none";
   }
-  updateInfiniteGatherUI();
+  document.querySelector('#gather-sections [data-section="ai-gathering"]').hidden = !isFuzzyAI;
+  document.querySelector('#gather-sections [data-section="pinedupe"]').hidden = pattern !== "pine_dupe";
+  updateSections(document.getElementById("gather-settings"));
+  drawOpenGatherCard();
 }
 
 //show this gather-list entry's saved settings
@@ -488,7 +513,7 @@ async function loadGatherEntryInputs() {
 //the form still shows the previous entry while a newly selected one loads, so edits in that gap are not saved
 let gatherEntryLoading = false;
 async function persistGatherField(fieldData) {
-  if (gatherEntryLoading) return;
+  if (gatherEntryLoading || fieldFormOutdated) return;
   const field = getInputValue("field");
   try {
     if (Object.values(fieldData).some(Number.isNaN)) throw "enter a number";
@@ -544,13 +569,16 @@ function saveFieldPatternChange() {
   persistGatherField(fieldData);
 }
 async function updateFieldEnable(ele) {
+  if (fieldFormOutdated) return;
   const fields_enabled = (await loadSettings()).fields_enabled;
   fields_enabled[fieldNo - 1] = ele.checked;
   await saveSettingValue("profile", "fields_enabled", fields_enabled);
+  renderGatherTabs(await loadSettings());
 }
 
 //point this entry at the field selected in the dropdown; it gets back the settings it last had there, or starts from the field's defaults
 async function loadAndSaveField(ele) {
+  if (fieldFormOutdated) return;
   try {
     await eel.setGatherEntryField(fieldNo - 1, getDropdownValue(ele))();
   } catch (error) {
@@ -562,35 +590,108 @@ async function loadAndSaveField(ele) {
 
 const MIN_GATHER_FIELD_COUNT = 3;
 
-//one tab per configured field, kept in front of the + button; the x shows once there are more than the minimum
-function renderGatherTabs(count) {
-  const tabs = document.getElementsByClassName("gather-tab-item");
-  while (tabs.length > count) tabs[tabs.length - 1].remove();
-  const addButton = document.getElementById("add-field-button");
-  for (let i = tabs.length + 1; i <= count; i++) {
-    const tab = document.createElement("div");
-    tab.id = `field-${i}`;
-    tab.className = "gather-tab-item";
-    tab.innerHTML = `Field ${i}<span class="gather-remove-field" title="Remove this field" aria-label="Remove field ${i}">&times;</span>`;
-    addButton.before(tab);
+//settings of fields whose gather-list entry has none of its own yet
+let gatherFieldDefaults = {};
+
+//what the field cards here and the rows on Home need; the cards still draw if it can't be read
+async function loadGatherCardData() {
+  try {
+    gatherFieldDefaults = await eel.loadFields()();
+    if (!gatherPatterns.length) gatherPatterns = await eel.getPatterns()();
+  } catch (error) {
+    console.error("Could not load the gather details:", error);
   }
-  addButton.parentElement.classList.toggle("can-remove-field", count > MIN_GATHER_FIELD_COUNT);
 }
 
-async function removeGatherField(number) {
+function gatherEntryData(settings, index) {
+  return { ...gatherFieldDefaults[settings.fields[index]], ...settings.fields_settings?.[index] };
+}
+
+//second line of a field card: the entry's number and pattern, then how long it gathers
+function gatherCardDetails(number, enabled, data) {
+  if (!enabled) return [`${number}. Off`, ""];
+  const shape = String(data.shape || "");
+  const pattern = gatherPatterns.find((x) => x.value.toLowerCase() === shape.toLowerCase());
+  let time = "";
+  if (data.infinite_gather) time = ", no limit";
+  else if (data.mins) time = `, ${data.mins} ${Number(data.mins) === 1 ? "min" : "mins"}`;
+  return [`${number}. ${pattern?.label || pattern?.name || shape}`, time];
+}
+
+function drawGatherCard(number, field, enabled, data) {
+  const card = document.getElementById(`field-${number}`);
+  if (!card) return;
+  const name = toTitleCase(String(field || ""));
+  const [details, time] = gatherCardDetails(number, enabled, data);
+  const html = `${itemIcon(TASK_ICONS, `gather_${String(field).replaceAll(" ", "_")}`, name)}<span class="split-card-text split-wide"><span>${escapeHtml(name)}</span><small><span>${escapeHtml(details)}</span>${escapeHtml(time)}</small></span>`;
+  if (card.drawn !== html) card.innerHTML = html;
+  card.drawn = html;
+  card.field = field;
+  card.title = `${name} (${details}${time}). Drag or use Alt + ↑/↓ to reorder`;
+  card.setAttribute("aria-label", card.title);
+  card.classList.toggle("off", !enabled);
+}
+
+//one card per configured field; a field can only be removed while there are more than the minimum
+function renderGatherTabs(settings) {
+  const list = document.getElementById("gather-field-list");
+  if (!list) return;
+  const count = Math.max(settings.fields.length, MIN_GATHER_FIELD_COUNT);
+  while (list.children.length > count) list.lastElementChild.remove();
+  for (let i = 1; i <= count; i++) {
+    if (i > list.children.length) {
+      const card = document.createElement("div");
+      card.setAttribute("role", "button");
+      card.tabIndex = 0;
+      card.id = `field-${i}`;
+      card.className = "gather-tab-item split-card";
+      card.draggable = true;
+      list.appendChild(card);
+    }
+    const field = settings.fields[i - 1];
+    drawGatherCard(i, field, settings.fields_enabled[i - 1], gatherEntryData(settings, i - 1));
+  }
+  const removeButton = document.getElementById("remove-field-button");
+  removeButton.disabled = count <= MIN_GATHER_FIELD_COUNT;
+  removeButton.title = removeButton.disabled
+    ? `Keep at least ${MIN_GATHER_FIELD_COUNT} fields`
+    : "Remove this field";
+}
+
+//redraw the open field's card from the settings on the page
+function drawOpenGatherCard() {
+  drawGatherCard(fieldNo, getSelectedGatherField(), document.getElementById("field_enable").checked, activeGatherFieldData);
+}
+
+//remove the entry, or move it to another place in the list
+async function changeGatherOrder(from, to) {
+  const moving = to !== undefined;
+  const count = document.getElementsByClassName("gather-tab-item").length;
+  if (moving ? to < 0 || to >= count || from === to : count <= MIN_GATHER_FIELD_COUNT) return;
+  //the wait below can outlast a profile switch, so what the user saw is what has to match
+  const profile = gatherProfile;
+  const field = moving ? document.getElementById(`field-${from + 1}`).field : getSelectedGatherField();
+  //a new task order from Home names entries by their place in this list, so it is saved first
+  await taskListEditQueue;
   const { fields } = await loadSettings();
-  if (fields.length <= MIN_GATHER_FIELD_COUNT) return;
-  let count;
   try {
-    count = await eel.removeGatherEntry(number - 1, fields[number - 1])();
+    if (moving) await eel.moveGatherEntry(from, field, to, profile)();
+    else await eel.removeGatherEntry(from, field, profile)();
   } catch (error) {
     await rejectSettingChange("fields", String(error?.errorText || error));
     await switchGatherTab(document.getElementById(`field-${fieldNo}`));
     return;
   }
-  const current = Number(fieldNo);
-  const next = number < current ? current - 1 : Math.min(current, count);
-  await switchGatherTab(document.getElementById(`field-${next}`));
+  //keep the same entry open
+  const order = fields.map((_, i) => i);
+  order.splice(from, 1);
+  if (moving) order.splice(to, 0, from);
+  const open = order.indexOf(Number(fieldNo) - 1);
+  await switchGatherTab(document.getElementById(`field-${(open < 0 ? Math.min(from, order.length - 1) : open) + 1}`));
+  if (moving) document.getElementById(`field-${to + 1}`).focus({ preventScroll: true });
+  //the form shows the new places now, so edits can be saved while Home redraws
+  fieldFormOutdated = false;
+  await loadTasks();
 }
 
 async function addGatherField() {
@@ -601,13 +702,18 @@ async function addGatherField() {
     await rejectSettingChange("fields", String(error?.errorText || error));
     return;
   }
-  renderGatherTabs(count);
+  renderGatherTabs(await loadSettings());
   await switchGatherTab(document.getElementById(`field-${count}`));
 }
 
+//the profile the cards were drawn from
+let gatherProfile = "";
 async function switchGatherTab(target) {
+  const profile = await eel.getCurrentProfile()();
   const settings = await loadSettings();
-  renderGatherTabs(Math.max(settings.fields.length, MIN_GATHER_FIELD_COUNT));
+  gatherFieldDefaults = await eel.loadFields()();
+  gatherProfile = profile;
+  renderGatherTabs(settings);
   if (!target.isConnected) target = document.getElementById("field-1");
   localStorage.setItem("activeGatherSubtab", target.id);
   fieldNo = target.id.split("-")[1];
@@ -617,9 +723,9 @@ async function switchGatherTab(target) {
       x.classList.remove("active")
     );
     target.classList.add("active");
-    // Only the text: the heading also holds the Guide button
-    document.getElementById("gather-field").firstChild.nodeValue = `Gather Field ${fieldNo}`;
-    document.getElementById("gather").scrollTo(0, 0);
+    target.scrollIntoView({ block: "nearest" });
+    document.getElementById("gather-title").textContent = `Gather Field ${fieldNo}`;
+    document.getElementById("remove-field-button").setAttribute("aria-label", `Remove field ${fieldNo}`);
     const fieldDropdown = document.getElementById("field");
     setDropdownValue(fieldDropdown, settings.fields[fieldNo - 1]);
     document.getElementById("field_enable").checked =
@@ -632,31 +738,75 @@ async function switchGatherTab(target) {
   }
 }
 
-//a click on add or remove while the previous one is still saving is ignored, because the tabs on screen are out of date until it finishes
+//a click on add or remove while the previous one is still saving is ignored, because the tabs on screen are out of date until it finishes.
+//edits to a field are ignored too, since its place in the list may be changing, and the page then shows the saved settings again
 let fieldOperationRunning = false;
+let fieldFormOutdated = false;
 async function runFieldOperation(operation) {
   if (fieldOperationRunning) return;
-  fieldOperationRunning = true;
+  fieldOperationRunning = fieldFormOutdated = true;
   try {
-    await operation();
+    await trackSave(operation());
   } finally {
-    fieldOperationRunning = false;
+    fieldOperationRunning = fieldFormOutdated = false;
   }
 }
 
 $("#gather-placeholder")
   .load("../htmlImports/tabs/gather.html", async () => {
-    renderGatherTabs(Math.max((await loadSettings()).fields.length, MIN_GATHER_FIELD_COUNT));
+    watchSections(document.getElementById("gather-settings"));
+    await loadGatherPatterns();
+    renderGatherTabs(await loadSettings());
     await switchGatherTab(
       document.getElementById(getActiveSubtab("activeGatherSubtab", "field-1"))
     );
   }) //load gather tab, restore active field once its done loading
   .on("click", "#add-field-button", () => runFieldOperation(addGatherField))
-  .on("click", ".gather-remove-field", (event) => {
-    event.stopPropagation();
-    const number = Number(event.currentTarget.parentElement.id.split("-")[1]);
-    runFieldOperation(() => removeGatherField(number));
+  .on("click", "#remove-field-button", () => {
+    const number = Number(fieldNo);
+    if (!confirm(`Remove Field ${number} (${toTitleCase(getSelectedGatherField())}) and its settings? This can't be undone.`)) return;
+    runFieldOperation(() => changeGatherOrder(number - 1));
   })
+  .on("keydown", ".gather-tab-item", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      event.currentTarget.click();
+      return;
+    }
+    const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!event.altKey || !step) return;
+    event.preventDefault();
+    const from = Number(event.currentTarget.id.slice(6)) - 1;
+    runFieldOperation(() => changeGatherOrder(from, from + step));
+  })
+  .on("dragstart", ".gather-tab-item", (event) => {
+    if (fieldOperationRunning) return false;
+    const card = event.currentTarget;
+    event.originalEvent.dataTransfer.effectAllowed = "move";
+    event.originalEvent.dataTransfer.setData("text/plain", card.id);
+    card.classList.add("dragging");
+  })
+  .on("dragover", "#gather-field-list", (event) => {
+    const list = event.currentTarget;
+    const card = list.querySelector(".dragging");
+    if (!card) return;
+    event.preventDefault();
+    const after = getDragAfterRowElement(list, event.originalEvent.clientY, ".gather-tab-item:not(.dragging)");
+    list.insertBefore(card, after);
+  })
+  .on("dragend", ".gather-tab-item", (event) => {
+    const card = event.currentTarget;
+    const list = card.parentElement;
+    const from = Number(card.id.slice(6)) - 1;
+    const to = Array.from(list.children).indexOf(card);
+    card.classList.remove("dragging");
+    // Restore numbered DOM slots before repainting their new contents.
+    list.insertBefore(card, document.getElementById(`field-${from + 2}`));
+    if (event.originalEvent.dataTransfer.dropEffect !== "none") {
+      runFieldOperation(() => changeGatherOrder(from, to));
+    }
+  })
+  .on("drop", "#gather-field-list", (event) => event.preventDefault())
   .on("click", ".gather-tab-item", (event) =>
     switchGatherTab(event.currentTarget)
   ) //navigate between fields
@@ -772,7 +922,7 @@ $("#gather-placeholder")
       if (jsonSettings) {
         const metadata = JSON.parse(jsonSettings).metadata || {};
 
-        await navigator.clipboard.writeText(jsonSettings);
+        if (!(await copyText(jsonSettings))) throw new Error("The clipboard is not available");
         
         // Build success message with metadata
         let successMsg = `Settings for "${currentFieldName}" exported and copied to clipboard!`;
@@ -871,6 +1021,10 @@ $("#gather-placeholder")
   .on("click", "#save-fuzzy-ai-tokens-button", async (event) => {
     event.preventDefault();
     await saveFuzzyAITokenPopup();
+  })
+  .on("click", "#loot-only-fuzzy-ai-tokens-button", (event) => {
+    event.preventDefault();
+    showFuzzyAITokenColor(document.getElementById("fuzzy-ai-token-list").dataset.hive, true);
   })
   .on("click", "#select-all-fuzzy-ai-tokens-button, #select-none-fuzzy-ai-tokens-button", function(event) {
     event.preventDefault();

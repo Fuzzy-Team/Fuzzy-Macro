@@ -74,6 +74,7 @@ def test_colour_crop_starts_inside_its_own_tile(monkeypatch, image, scale, buff,
                                            variation=buffs.UPTIME_BUFF_COLOR_VARIATIONS[buff], searchDirection=7)
     assert rect and slot * tile <= rect[0] + rect[2] // 2 < (slot + 1) * tile
     crops = []
+    monkeypatch.setattr(detector, "_readDigits", lambda *args: None)  # this is about the text reader's crop
     monkeypatch.setattr(detector, "getBuffQuantityFromImgOcrRobust", lambda img, *args, **kwargs: crops.append(img) or "1")
     # Room to the right, so the crop isn't pushed left by the end of the strip.
     screen = np.pad(screen, ((0, 0), (0, 100 * scale), (0, 0)))
@@ -88,6 +89,15 @@ def blessing_and_aura(size):
         return sheet[:, 4 * 76:5 * 76], sheet[:, 9 * 76:10 * 76]
     sheet = cv2.imread(str(TESTS / "buff-counts-standard.png"))
     return sheet[:, 114:152], sheet[:, 190:228]
+
+
+@pytest.mark.parametrize("row, slot", [(0, 4), (1, 4), (2, None)])
+def test_blessing_is_found_over_any_scenery_and_not_in_the_blue_feather(monkeypatch, row, slot):
+    """Its icon is see-through, so blue or green scenery behind it made a plain image match miss it."""
+    monkeypatch.chdir(TESTS.parent / "src")
+    strip = cv2.imread(str(TESTS / "buff-bar-blessing-standard.png"))[45 * row:45 * (row + 1)]
+    found = reader(1, "built-in").findBlessingIcon(strip)
+    assert found is None if slot is None else abs(found - slot * buffs.BUFF_TILE_WIDTH) <= 2
 
 
 @pytest.mark.parametrize("size, platform", [("standard", "darwin"), ("standard", "win32"), ("retina", "darwin")])

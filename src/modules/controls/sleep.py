@@ -48,9 +48,14 @@ def take_interrupt(slot, expected=None):
     return action
 
 
+# Arming applies to helper threads too, but only the task's own stack guarantees a reset.
+interrupt_reset_owner = ContextVar("interrupt_reset_owner", default=None)
+
+
 class InterruptRequested(Exception):
     def __init__(self, action):
         self.action = action
+        self.returningFromGlitter = False
         self._consumed = False
         super().__init__(f"Interrupt requested: {action}")
 

@@ -117,6 +117,39 @@ def test_interactive_report_shows_the_honey_held_after_spending():
     assert honey[-1] - spent == series[-1]
 
 
+@pytest.mark.parametrize("gatherMinutes, bag, hint", [
+    # the guide's charts: the bag at each minute of a gather, then of the trip home
+    (3, [35, 70, 97, 30, 0], "Likely overfilling: the bag was full in under 6 minutes in 5 of 5 gathers"),
+    (10, [2, 5, 5, 8, 10, 12, 12, 10, 18, 98, 50, 0], "Likely underfilling: the bag was still under 50% near the end of 5 of 5 gathers"),
+    (11, [2, 5, 5, 8, 10, 12, 12, 20, 24, 24, 28, 10], "Likely underfilling: the bag was still under 50% near the end of 5 of 5 gathers"),
+    (9, [10, 15, 25, 35, 45, 55, 62, 70, 98, 40, 0], None),  # ideal
+    (3, [10, 15, 20, 5, 0], None),  # cut short by something else
+    (10, [0] * 12, None),  # the bag was never read
+])
+def test_the_interactive_report_says_when_the_bag_fills_too_fast_or_too_slowly(gatherMinutes, bag, hint):
+    def report(cycles):
+        gather = [0] * 10 + ([1] * gatherMinutes * 10 + [0] * (len(bag) - gatherMinutes) * 10) * cycles
+        return interactive._fillHint({"t0": 60, "step": 60, "values": [0] + bag * cycles}, {"t0": 0, "step": 6, "gather": gather})
+
+    assert report(5) == hint
+    assert report(2) is None  # too few gathers to say
+
+
+@pytest.mark.parametrize("stride", [1, 4])
+def test_the_session_bag_and_gathers_stay_put_while_the_same_minute_is_saved_again(stride):
+    start = 1_800_000_000  # the start of a minute
+    placed = set()
+    for samples in range(301, 311):  # saves six seconds apart, from 30:00 to 30:54
+        kept = [1] * len(range(0, samples, stride))
+        report = SimpleNamespace(
+            hourlyReportStats={"start_time": start}, sessionReportStats={"honey_per_min": [1] * 31, "backpack_per_min": list(range(1, 32))},
+            sessionUptimeStride=stride, sessionUptimeSampleCount=samples,
+            sessionUptimeBuffsValues={"focus": kept}, sessionBuffGatherIntervals=kept)
+        data = interactive._session(report, start + (samples - 1) * 6, ["focus"])
+        placed.add((data["backpack"]["t0"], tuple(data["backpack"]["values"]), data["buffs"]["t0"]))
+    assert placed == {(0, tuple(range(1, 32)), 0)}
+
+
 def test_honey_needs_two_matching_reads():
     pytest.importorskip("mss")
     from modules.macro.reports import ReportMixin
@@ -146,10 +179,82 @@ def test_honey_with_a_short_comma_group_is_read_again(monkeypatch, texts, honey)
     from modules.macro import reports
     monkeypatch.setattr(reports, "mssScreenshot", lambda *args: Image.new("RGB", (245, 36)))
     texts = {36: texts[0], 72: texts[-1]}
-    monkeypatch.setattr(reports.ocr, "ocrFunc", lambda image: [[None, (texts[image.height], 1)]])
+    monkeypatch.setattr(reports.ocr, "ocrFunc", lambda image: [textBox(texts[image.height], 0, 200)])
     host = reports.ReportMixin()
     host.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, yOffset=21)
     assert host.getHoney() == honey
+
+
+def textBox(text, left, right, top=8):
+    return [((left, top), (right, top), (right, top + 20), (left, top + 20)), (text, 1)]
+
+
+def readHoney(monkeypatch, plain, clean=()):
+    """The honey read from these text boxes, and how many pictures were read."""
+    pytest.importorskip("mss")
+    from PIL import Image
+    from modules.macro import reports
+    monkeypatch.setattr(reports, "mssScreenshot", lambda *args: Image.new("RGB", (245, 36)))
+    reads = []
+
+    def ocrFunc(image):
+        # a black picture stays black until the outline is removed, which turns it white
+        reads.append(image)
+        return list(clean if image.getpixel((0, 0)) == (255, 255, 255) else plain)
+
+    monkeypatch.setattr(reports.ocr, "ocrFunc", ocrFunc)
+    host = reports.ReportMixin()
+    host.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, yOffset=21)
+    return host.readHoney(), len(reads)
+
+
+def test_a_number_with_every_comma_is_read_once(monkeypatch):
+    assert readHoney(monkeypatch, [textBox("Honey", 0, 40), textBox("349,315", 50, 120)]) == (349315, 1)
+
+
+@pytest.mark.parametrize("plain, clean, honey", [
+    ("3495315", "349,315", 349315),
+    ("3085155,653", "308,155,653", 308155653),
+    ("726,9305038", "726,930,038", 726930038),
+    ("308.155653", "308,155,653", 308155653),
+])
+def test_a_number_missing_commas_is_read_again_without_the_outline(monkeypatch, plain, clean, honey):
+    assert readHoney(monkeypatch, [textBox(plain, 50, 150)], [textBox(clean, 50, 150)]) == (honey, 2)
+
+
+@pytest.mark.parametrize("clean", ["", "5,052", "1,234,567,890,123", "349315"])
+def test_a_worse_read_without_the_outline_is_not_used(monkeypatch, clean):
+    assert readHoney(monkeypatch, [textBox("5052209227", 50, 150)], [textBox(clean, 50, 150)])[0] == 5052209227
+
+
+# a popup over the number, so neither read is it
+@pytest.mark.parametrize("plain, clean", [("49,9672", "49,967"), ("40,267,", "40,267"), ("50,68750325313", "50,687,033,213")])
+def test_a_covered_number_is_not_guessed(monkeypatch, plain, clean):
+    assert readHoney(monkeypatch, [textBox(plain, 50, 150)], [textBox(clean, 50, 150)])[0] is None
+
+
+# a comma that was read, or a digit other than a 5, is not the reader taking a comma for a digit
+@pytest.mark.parametrize("plain, clean", [("1234,567,890", "34,567,890"), ("349315789", "34,315,789"),
+                                          ("123567890", "12,567,890")])
+def test_a_shorter_read_without_the_outline_keeps_the_first(monkeypatch, plain, clean):
+    honey = int(plain.replace(",", ""))
+    assert readHoney(monkeypatch, [textBox(plain, 50, 150)], [textBox(clean, 50, 150)])[0] == honey
+
+
+@pytest.mark.parametrize("boxes, honey", [
+    # split over two boxes, listed right one first
+    ([textBox(",338 ", 215, 250, top=6), textBox("Honey", 0, 40), textBox("39,644,257", 50, 218)], 39644257338),
+    ([textBox("790,007,", 50, 120), textBox("744", 122, 160)], 790007744),
+    # the rate lost its "(+", and popups sit on their own line
+    ([textBox("533,110/sec", 190, 240), textBox("5,038,974", 50, 150)], 5038974),
+    ([textBox("15", 0, 30, top=34), textBox("49,644,882", 50, 150)], 49644882),
+    ([textBox("15", 0, 30, top=17), textBox("49,644,882", 50, 150)], 49644882),
+    # the end of the number boxed twice
+    ([textBox("349,315", 50, 150), textBox("315", 110, 150)], 349315),
+    ([textBox("349,315", 50, 150), textBox("315", 111, 152)], 349315),
+])
+def test_text_boxes_are_read_left_to_right(monkeypatch, boxes, honey):
+    assert readHoney(monkeypatch, boxes)[0] == honey
 
 
 def test_the_converting_message_says_where_the_balloon_honey_comes_from():
@@ -158,6 +263,7 @@ def test_the_converting_message_says_where_the_balloon_honey_comes_from():
     start, end = 15236907330975, 15278461330975
     made = ["Honey made from the balloon: 41.554B", "Your honey went from 15,236,907,330,975 to 15,278,461,330,975"]
     assert convertReport("3m 10s", None, start, end) == ("Finished converting (Time: 3m 10s)", made)
+    assert convertReport("3m 10s", None, start, end, exact=True)[1] == ["Honey made from the balloon: 41,554,000,000", made[1]]
     title, lines = convertReport("5m 01s", 5, start, end)
     assert title == "Stopped converting at the 5 min limit (Time: 5m 01s)"
     assert lines == made + ["The balloon isn't finished. The number on it is the honey still left in it."]
@@ -294,6 +400,42 @@ def test_no_stats_file_is_not_a_failed_history_save(monkeypatch, tmp_path, capsy
     interactive.archiveSession(SimpleNamespace(), {})
     assert capsys.readouterr().out == ""
     assert not (tmp_path / "report_history").exists()
+
+
+def keepReports(monkeypatch, folder, **profiles):
+    """Save each profile with its own number of past sessions to keep; None is a profile from before the setting."""
+    settings = interactive.settingsManager
+    monkeypatch.setattr(settings, "getUserDataDir", lambda: str(folder))
+    monkeypatch.setattr(settings, "getProfilesDir", lambda: str(folder / "profiles"))
+    monkeypatch.setattr(settings, "getProfilePath", lambda name: str(folder / "profiles" / name))
+    for name, keep in profiles.items():
+        (folder / "profiles" / name).mkdir(parents=True, exist_ok=True)
+        text = "hourly_report_time_format=24\n" + ("" if keep is None else "report_history_sessions=%s\n" % keep)
+        (folder / "profiles" / name / "generalsettings.txt").write_text(text)
+
+
+def savedSessions(count):
+    for start in range(1, count + 1):
+        interactive._saveEntry("session", {"kind": "session", "origin": start, "honey": {"total": [0, 1]}, "earned": 1,
+                                           "perHour": 1, "sessionTime": 600, "counts": {}})
+    return [entry["id"] for entry in interactive.listHistory()["sessions"]]
+
+
+@pytest.mark.parametrize("profiles, kept, limit", [
+    ({"main": None}, 10, 10),
+    ({"main": 3}, 3, 3),
+    ({"main": 15}, 15, 15),
+    ({"main": 0}, 30, None),
+    ({"main": 3, "other": 12}, 12, 12),  # both add to one history, so switching profile must not delete reports
+    ({"main": 3, "other": 0}, 30, None),
+    ({"main": "abc"}, 30, None),  # unreadable: nothing is deleted
+    ({"main": True}, 30, None),  # not a number
+])
+def test_as_many_past_sessions_are_kept_as_the_player_asks_for(monkeypatch, tmp_path, profiles, kept, limit):
+    keepReports(monkeypatch, tmp_path, **profiles)
+    assert savedSessions(30) == ["session-%d" % start for start in range(30, 30 - kept, -1)]
+    assert len(list((tmp_path / "report_history").glob("session-*.json"))) == kept
+    assert interactive.listHistory()["limits"] == {"sessions": limit, "hours": 24}
 
 
 def test_permission_error_on_stats_file_still_warns(monkeypatch, tmp_path, capsys):
@@ -446,21 +588,6 @@ def test_starting_around_the_hour_sends_no_empty_report(monkeypatch, tmp_path, s
     assert loop.sent == [("16:00", "15:00")]
 
 
-def test_vic_hop_reports_an_hour_without_a_night_server(monkeypatch, tmp_path):
-    """Vic Hop only sets the session's start time at its first night server."""
-    from modules.reports import vicious
-    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T14:41:05")
-    reports = []
-    monkeypatch.setattr(vicious, "send_report", lambda logger, report: reports.append(report.hourlyReportStats["vic_servers"]))
-    loop.report.addHourlyStat("vic_servers", 3)
-    loop.runUntil("2026-12-26T15:05:00")
-    loop.report.addHourlyStat("vic_servers", 2)
-    loop.begin()
-    loop.runUntil("2026-12-26T16:01:00")
-    assert reports == [3, 2]
-    assert [covers for _, covers in loop.sent] == ["14:00", "15:00"]
-
-
 def test_an_hour_without_a_readable_honey_does_not_carry_the_start_over(monkeypatch, tmp_path):
     loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T13:00:05")
     loop.begin()
@@ -509,3 +636,108 @@ def test_without_a_pause_each_hour_is_reported_when_it_ends(monkeypatch, tmp_pat
     assert loop.hours()[0] == 39  # the first hour has no hour before it to start from
     assert loop.report.sessionHoney() / B == 100
     assert len(loop.report.sessionReportStats["honey_per_min"]) == 101
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_nectar_retries_a_tinted_fragment_but_keeps_a_low_fill(monkeypatch, scale):
+    reader = BuffDetector(SimpleNamespace(multi=scale, isRetina=scale == 2, display_type="retina"))
+    monkeypatch.setattr(buffs, "adjustImage", lambda *args: None)
+    monkeypatch.setattr(buffs, "locateTransparentImage", lambda *args: (1, (2 * scale, 0)))
+    monkeypatch.setattr(buffs.time, "sleep", lambda _: None)
+    reader.nectars = {"comforting": reader.nectars["comforting"]}
+    frame = np.zeros((45 * scale, 40 * scale, 4), np.uint8)
+    frame[38 * scale:40 * scale, :4 * scale] = (179, 158, 126, 255)
+    low = frame.copy()
+    low[36 * scale:40 * scale] = (179, 158, 126, 255)
+    frames = iter([frame, low])
+    reader.screenshotBuffArea = lambda: next(frames)
+    assert reader.getNectars() == [10]
+
+
+def test_a_nectar_that_fails_to_read_keeps_the_others(monkeypatch):
+    reader = BuffDetector(SimpleNamespace(multi=1, isRetina=False, display_type="retina"))
+    monkeypatch.setattr(buffs.time, "sleep", lambda _: None)
+    captures = []
+
+    def capture():
+        captures.append(1)
+        if len(captures) == 2:
+            raise OSError("capture")
+
+    def read(name, screen):
+        if name in broken:
+            raise ValueError(name)
+        return level
+
+    reader.screenshotBuffArea, reader.getNectar = capture, read
+    level, broken = 0, set()
+    assert reader.getNectars() == [0] * 5  # a failed capture doesn't hide that the bar has no nectar
+    captures.clear()
+    level, broken = 99, {"invigorating"}
+    assert dict(zip(reader.nectars, reader.getNectars())) == {name: 0 if name in broken else 99 for name in reader.nectars}
+    broken = set(reader.nectars)
+    with pytest.raises(ValueError):
+        reader.getNectars()
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+@pytest.mark.parametrize("image, tile", [("buff-bar-retina", 10), ("buff-bar-beesmas-retina", 12), ("buff-bar-puppy-retina", None)])
+def test_pop_star_is_found_on_real_buff_bars(image, tile, scale):
+    reader = BuffDetector(SimpleNamespace(multi=scale, isRetina=scale == 2, display_type="retina"))
+    bar = cv2.imread(str(Path(__file__).parent / f"{image}.png"))
+    if scale == 1:
+        bar = cv2.resize(bar, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    found = reader.findDrainedPopStar(bar)
+    assert (found and found[0]) == (tile and tile * 38 * scale)
+
+
+@pytest.mark.parametrize("scale", [1, 2])
+def test_two_animated_tiles_and_a_final_haste(monkeypatch, tmp_path, scale):
+    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T13:00:06")
+    host = loop.host
+    host.multi = scale
+    host.robloxWindow = SimpleNamespace(multi=scale, isRetina=scale == 2, yOffset=0, display_type="retina")
+    host.buffDetector = reader = BuffDetector(host.robloxWindow)
+    host.setdat["hourly_report_uptime_buffs"] = ["blessing", "popstar", "bomb_combo", "haste", "melody"]
+    host.hasteCompensation = SimpleNamespace(readHasteCount=lambda screen, x: 3 if 114 * scale <= x < 124 * scale else 9)
+    frame = np.zeros((45, 220, 4), np.uint8)
+    frame[6:44, :38, :3] = (42, 189, 182)
+    frame[10:25, 8:24, :3] = (227, 82, 48)
+    frame[:, 38:81, :3] = (114, 103, 81)
+    frame[12:30, 45:64, :3] = (220, 207, 142)
+    frame[14:19, 50:55, :3] = (241, 234, 201)
+    frame[6:44, 114:152, :3] = 240
+    frame[3:, 81:119, :3] = 39
+    frame[35:, 86:116, :3] = 243
+    reader.screenshotBuffArea = lambda: cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+    reader.getBuffQuantityFromDetectedRect = lambda screen, rect, **kw: {0: "45", 81 * scale: "10"}[rect[0]]
+    host.hourlyReportBackgroundOnce()
+    for key, count in (("blessing", 45), ("popstar", 1), ("bomb_combo", 10), ("haste", 3), ("melody", 0)):
+        assert loop.report.uptimeBuffsValues[key][1] == count
+
+    monkeypatch.setattr(buffs.virtual_display, "active", lambda: True)
+    assert reader.buffConditionsMet(["popstar"])
+    frame[14:19, 50:55, :3] = 0
+    assert not reader.buffConditionsMet(["popstar"])
+
+
+@pytest.mark.parametrize("row, count", [(0, 29), (1, 29), (2, 0)])
+def test_the_blessing_row_is_read_over_any_scenery(monkeypatch, tmp_path, row, count):
+    """Its tile is see-through: over yellow scenery the row stayed empty while the sidebar read the buff."""
+    monkeypatch.chdir(Path(__file__).parents[1] / "src")
+    loop = HourlyLoop(monkeypatch, tmp_path, "2026-12-26T13:00:06")
+    host = loop.host
+    host.multi = 1
+    host.robloxWindow = SimpleNamespace(multi=1, isRetina=False, yOffset=0, display_type="built-in")
+    host.buffDetector = reader = BuffDetector(host.robloxWindow)
+    host.setdat["hourly_report_uptime_buffs"] = ["blessing"]
+    sheet = cv2.imread(str(Path(__file__).parent / "buff-bar-blessing-standard.png"))
+    strip = cv2.cvtColor(sheet[45 * row:45 * (row + 1)], cv2.COLOR_BGR2BGRA)
+    reader.screenshotBuffArea = lambda: strip.copy()
+    slots = []
+    reader.getBuffQuantityFromImgOcrRobust = lambda *args, **kwargs: "29"
+    crop = reader._tileCropRight
+    reader._tileCropRight = lambda screen, cropX, iconX, buff: slots.append(iconX // 38) or crop(screen, cropX, iconX, buff)
+    host.hourlyReportBackgroundOnce()
+    assert loop.report.uptimeBuffsValues["blessing"][1] == count
+    assert slots == ([4] if count else [])

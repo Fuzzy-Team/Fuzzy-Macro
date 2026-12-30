@@ -2,6 +2,7 @@ import atexit
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 import cv2
 from modules.screen.screenshot import mssScreenshotNP
 import numpy as np
@@ -233,11 +234,21 @@ def captureRegionBGR(x, y, w, h):
     return cv2.cvtColor(mssScreenshotNP(x, y, w, h), cv2.COLOR_BGRA2BGR)
 
 
+# A caller waiting for an old image to disappear needs a scored miss, not a failed search.
+require_match_score = ContextVar("require_match_score", default=False)
+
+
+def _unscored():
+    if require_match_score.get():
+        raise ValueError("Image search produced no match score")
+    return None
+
+
 def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=False, resize_interp=cv2.INTER_AREA, early_exit_thresh=0.995, prescreen=False):
     """locateImageOnScreen on an already captured BGR screen, so several templates can share one screenshot."""
     screen = _to_uint8(screen)
     if screen is None:
-        return None
+        return _unscored()
 
     display_type = getScreenData().get("display_type", "")
 
@@ -252,7 +263,7 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
         try:
             img_target = load_template_for_display(base, display_type)
         except Exception:
-            return None
+            return _unscored()
         # For non-masked matching we can drop alpha channel now so template and screen match (3 channels)
         if img_target.ndim == 3 and img_target.shape[2] == 4:
             img_target = cv2.cvtColor(img_target, cv2.COLOR_BGRA2BGR)
@@ -262,7 +273,7 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
     try:
         t_h, t_w = img_target.shape[:2]
     except Exception:
-        return None
+        return _unscored()
 
     if scales is None:
         multi = 2 if display_type == "retina" else 1
@@ -337,6 +348,8 @@ def locateImageInScreen(target, screen, threshold=0, scales=None, return_scale=F
             break
 
     if best_val < threshold:
+        if best_loc is None:
+            return _unscored()
         return None
 
     if return_scale:

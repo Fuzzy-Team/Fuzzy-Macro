@@ -15,12 +15,165 @@ function questObjectiveGroup(key) {
     return questObjectiveGroups.find(group => group.kinds.includes(key.split("_")[0]));
 }
 
-function showQuestObjectiveGroup(value, key, settings) {
-    const options = questObjectiveTypes.filter(item => questObjectiveGroup(item.value).value === value);
-    setDropdownData("quest_mapping_objective", options);
-    key = key || options[0].value;
-    setDropdownValue(document.getElementById("quest_mapping_objective"), key);
-    return showQuestObjectiveSettings(key, settings);
+// [setting name, name, bees the giver needs in your hive]
+const questGivers = [
+    ["polar_bear", "Polar Bear"],
+    ["brown_bear", "Brown Bear"],
+    ["black_bear", "Black Bear"],
+    ["honey_bee", "Honey Bee"],
+    ["bucko_bee", "Bucko Bee"],
+    ["riley_bee", "Riley Bee"],
+    ["panda_bear", "Panda Bear", 5],
+    ["science_bear", "Science Bear", 10],
+    ["mother_bear", "Mother Bear"],
+    ["onett", "Onett", 30],
+    ["spirit_bear", "Spirit Bear", 35],
+];
+
+// Each giver's tile holds both of its settings. Settings search reads the hidden text.
+function buildQuestGivers(parent) {
+    buildStandardContainer(parent, "", "Turn on the quest givers to do quests for. Panda Bear, Science Bear, Mother Bear, Onett and Spirit Bear also ask for things the macro can't do, and those are left for you.", [
+        withSubSettings(settingSwitch("quest_beesmas", "Do Beesmas Quests", "During Beesmas, also do the Beesmas quests of the quest givers you turn on"), true, [
+            settingSwitch("quest_only_beesmas", "Only Beesmas Quests", "Leave their normal quests alone during Beesmas. Polar Bear's normal quests are still done"),
+            { id: "open-beesmas-tasks-button", title: "Beesmas Tasks", desc: "Turn off the tasks of a Beesmas quest that you want to do yourself",
+              type: { name: "button", text: "Choose Tasks", triggerFunction: "openBeesmasTasks()" } },
+        ]),
+    ]);
+    parent.lastElementChild.insertAdjacentHTML("beforeend", `<div class="quest-givers">${questGivers.map(([key, name, bees]) => {
+        const desc = `Complete ${name}'s quests.${bees ? ` Needs ${bees} bees in your hive (Bees in Config).` : ""}`;
+        const interruptDesc = `Interrupt gathering for mobs required by ${name}'s active quest`;
+        return `
+        <div class="quest-giver">
+            <form title="${desc}" onsubmit="return false">
+                ${itemIcon(TASK_ICONS, `quest_${key}`, name)}
+                <div class="task-text">
+                    <label for="${key}_quest">${name}</label>
+                    <p hidden>${desc}</p>
+                    ${bees ? `<small>Needs ${bees} bees</small>` : ""}
+                </div>
+                ${switchHTML(`${key}_quest`, name)}
+            </form>
+            <form title="${interruptDesc}" onsubmit="return false">
+                <div class="task-text">
+                    <label for="${key}_quest_gather_interrupt"><span hidden>${name}: </span>Interrupt gathering for mobs</label>
+                    <p hidden>${interruptDesc}</p>
+                </div>
+                ${buildInput(`${key}_quest_gather_interrupt`, { name: "checkbox", triggerFunction: saveProfileTriggerFunction })}
+            </form>
+        </div>`;
+    }).join("")}</div>`);
+}
+
+let beesmasQuests = [];
+let openBeesmasGiver = "";
+
+function showBeesmasTasks() {
+    const quest = beesmasQuests.find(item => item.giver === openBeesmasGiver) || beesmasQuests[0];
+    openBeesmasGiver = quest.giver;
+    document.getElementById("beesmas-task-quests").innerHTML = beesmasQuests.map(({giver, tasks}) => {
+        const off = tasks.filter(task => !task.manual && !task.on).length;
+        return `<button type="button" data-beesmas-giver="${giver}" aria-pressed="${giver === openBeesmasGiver}">${giver}${off ? ` <small>${off} off</small>` : ""}</button>`;
+    }).join("");
+    const macroTasks = quest.tasks.filter(task => !task.manual);
+    const manualTasks = quest.tasks.filter(task => task.manual);
+    document.getElementById("beesmas-task-title").textContent = quest.title;
+    document.getElementById("beesmas-task-bulk").hidden = !macroTasks.length;
+    document.getElementById("beesmas-task-list").innerHTML = macroTasks.map(task => `
+        <label class="checkbox-container beesmas-task${task.need ? " waiting" : ""}">
+            <input type="checkbox" data-beesmas-task="${escapeHtml(task.key)}"${task.on ? " checked" : ""}>
+            <span class="checkmark"></span>
+            <span>${escapeHtml(task.label)}${task.need ? `<small>${escapeHtml(task.need)}</small>` : ""}</span>
+        </label>`).join("") || "<p>The macro can't do any task of this quest.</p>";
+    document.getElementById("beesmas-task-manual").innerHTML = manualTasks.length
+        ? `<h4>Always yours to do</h4><ul>${manualTasks.map(task => `<li>${escapeHtml(task.label)}</li>`).join("")}</ul>` : "";
+}
+
+async function openBeesmasTasks() {
+    beesmasQuests = await eel.getBeesmasQuestTasks()();
+    showBeesmasTasks();
+    document.getElementById("beesmas-tasks-modal").style.display = "flex";
+}
+
+function closeBeesmasTasks() {
+    document.getElementById("beesmas-tasks-modal").style.display = "none";
+}
+
+// turns the open quest's tasks on or off and saves the ones that are off, for every quest
+async function setBeesmasTasks(keys, on) {
+    const tasks = beesmasQuests.flatMap(quest => quest.tasks);
+    tasks.filter(task => keys.includes(task.key)).forEach(task => { task.on = on; });
+    showBeesmasTasks();
+    const off = tasks.filter(task => !task.manual && !task.on).map(task => task.key);
+    await trackSave(saveSettingValue("profile", "quest_beesmas_off_tasks", off));
+}
+
+function setOpenBeesmasQuest(on) {
+    const quest = beesmasQuests.find(item => item.giver === openBeesmasGiver);
+    return setBeesmasTasks(quest.tasks.filter(task => !task.manual).map(task => task.key), on);
+}
+
+const questObjectiveIcons = {
+    pollen_honey: "honey",
+    pollen_conversion: "token_link_token",
+    fieldtoken_blueberry: "blueberry",
+    fieldtoken_strawberry: "strawberry",
+    token_blueability: "blue_bomb_sync_token",
+    token_redability: "red_bomb_sync_token",
+    token_blueboost: "blue_boost_token",
+    token_redboost: "red_boost_token",
+    token_bomb: "buzz_bomb_token",
+    token_honey: "honeytoken",
+    token_rage: "rage_token",
+    use_blueextract: "../icons/blue_extract",
+    use_redextract: "../icons/red_extract",
+    use_cloudvial: "cloud_vial",
+    use_fielddice: "field_dice",
+    use_magicbean: "magic_bean",
+};
+
+let openQuestObjective = "pollen_red";
+
+// True once any of an objective's settings is no longer left to Auto
+function questObjectiveChanged(key, settings) {
+    return ["field", "pattern", ...Array.from(questGatherInputs(), input => input.id.slice("quest_mapping_".length))].some(property => {
+        const value = String(settings[`quest_objective_${key}_${property}`] ?? "").toLowerCase();
+        return !["", "auto", "no override"].includes(value) && !(property === "mins" && Number(value) === 0);
+    });
+}
+
+function showQuestObjectiveTiles(settings) {
+    const group = questObjectiveGroup(openQuestObjective);
+    document.querySelectorAll("#quest-objective-groups button").forEach(button =>
+        button.setAttribute("aria-pressed", String(button.dataset.objectiveGroup === group.value)));
+    document.getElementById("quest-objective-tiles").innerHTML = questObjectiveTypes.filter(item => questObjectiveGroup(item.value) === group).map(({value, label, field}) => {
+        const [kind, color] = value.split("_");
+        const changed = questObjectiveChanged(value, settings);
+        const icon = field ? itemIcon(FIELD_ICONS, field.replaceAll(" ", "_"), field)
+            : kind.startsWith("pollen") && !questObjectiveIcons[value] ? `<span class="item-icon quest-color ${color}" aria-hidden="true"></span>`
+            : itemIcon(questObjectiveIcons, value, label);
+        const name = label.replace(/^(Pollen in|Goo in|Bloom Petals in|Collect|Use) /, "").replace(/ Tokens$/, "");
+        return `<button type="button" class="quest-objective${changed ? " changed" : ""}" data-objective="${value}" aria-pressed="${value === openQuestObjective}" title="${label}${changed ? " (changed)" : ""}">${icon}<span>${name}</span>${changed ? `<span class="quest-changed">Changed</span>` : ""}</button>`;
+    }).join("");
+    const count = questObjectiveTypes.filter(item => questObjectiveChanged(item.value, settings)).length;
+    setQuestCard("objectives", count ? `${count} changed` : "All on Auto");
+}
+
+// what a card on the left says is set
+function setQuestCard(id, state) {
+    const card = document.getElementById(`quests-${id}`);
+    card.querySelector("small").textContent = state;
+    card.title = `${card.querySelector(".tab-name").textContent} (${state})`;
+    card.setAttribute("aria-label", card.title);
+}
+
+function updateQuestCards() {
+    const watch = document.getElementById("quest_progress_watch");
+    if (!watch) return;
+    const seconds = document.getElementById("quest_progress_check_seconds").value;
+    const interval = getDropdownValue(document.getElementById("quest_progress_check_mode")) === "interval";
+    setQuestCard("progress", !watch.checked ? "Off" : interval ? `Every ${seconds} sec${Number(seconds) === 1 ? "" : "s"}` : "Every pattern loop");
+    setQuestCard("scheduling", document.querySelector("#quest_scheduling .value").textContent.trim());
+    setQuestCard("petals", document.getElementById("ignore_petal_quests").checked ? "Ignored" : "On");
 }
 
 function setQuestMappingLoading(loading) {
@@ -49,14 +202,15 @@ function updateQuestAutoLabels(defaults) {
 async function saveQuestMappingSetting(input) {
     const request = ++questObjectiveSettingsRequest;
     setQuestMappingLoading(true);
-    const key = getDropdownValue(document.getElementById("quest_mapping_objective"));
+    const key = openQuestObjective;
     await saveSetting(input, "profile");
-    if (request === questObjectiveSettingsRequest && getDropdownValue(document.getElementById("quest_mapping_objective")) === key) await showQuestObjectiveSettings(key);
+    if (request === questObjectiveSettingsRequest && openQuestObjective === key) await showQuestObjectiveSettings(key);
 }
 
 async function showQuestObjectiveSettings(key, settings) {
     const objective = questObjectiveTypes.find(item => item.value === key);
     if (!objective) return;
+    openQuestObjective = key;
     const request = ++questObjectiveSettingsRequest;
     setQuestMappingLoading(true);
     const prefix = `quest_objective_${key}_`;
@@ -64,14 +218,16 @@ async function showQuestObjectiveSettings(key, settings) {
         input.dataset.settingId = prefix + input.id.slice("quest_mapping_".length);
     }
     settings = settings || await loadAllSettings();
+    if (request !== questObjectiveSettingsRequest) return;
+    showQuestObjectiveTiles(settings);
     const defaults = await eel.getQuestGatherDefaults(key, settings)();
-    if (request !== questObjectiveSettingsRequest || getDropdownValue(document.getElementById("quest_mapping_objective")) !== key) return;
+    if (request !== questObjectiveSettingsRequest || openQuestObjective !== key) return;
     const currentPattern = String(settings[prefix + "pattern"] || "").toLowerCase();
     const hiddenPatterns = settings.hidden_patterns || [];
     setDropdownData("quest_mapping_pattern", [{label: "Auto", value: "auto"}, ...questPatterns.filter(pattern =>
         !hiddenPatterns.includes(pattern.value.toLowerCase()) || pattern.value.toLowerCase() === currentPattern)]);
     const fieldOptions = objective.fields.map(field => ({
-        label: `${fieldEmojis[field.replaceAll(" ", "_")]} ${toTitleCase(field)}`,
+        label: fieldLabel(field),
         value: field,
     }));
     setDropdownData("quest_mapping_field", [{label: "Auto", value: "auto"}, ...fieldOptions]);
@@ -85,21 +241,24 @@ async function showQuestObjectiveSettings(key, settings) {
     updateQuestAutoLabels(defaults);
     loadInputs(settings);
     setQuestMappingLoading(false);
-    document.getElementById("objective-gather-settings").parentElement.style.display = "block";
+    const heading = document.getElementById("objective-gather-settings");
+    heading.textContent = objective.label;
+    heading.parentElement.style.display = "block";
 }
 
 function questGatherInputs() {
-    return document.querySelectorAll('#quest-gather-modal [id^="quest_mapping_"]');
+    // a dropdown's menu and options have ids that start the same way
+    return document.querySelectorAll('#quest-gather-modal .custom-select[id^="quest_mapping_"], #quest-gather-modal input[id^="quest_mapping_"]');
 }
 
 async function openQuestGatherSettings() {
     const request = ++questObjectiveSettingsRequest;
     setQuestMappingLoading(true);
-    const key = getDropdownValue(document.getElementById("quest_mapping_objective"));
+    const key = openQuestObjective;
     document.getElementById("quest-gather-objective").textContent = questObjectiveTypes.find(item => item.value === key).label;
     const settings = await loadAllSettings();
     const defaults = await eel.getQuestGatherDefaults(key, settings)();
-    if (request !== questObjectiveSettingsRequest || getDropdownValue(document.getElementById("quest_mapping_objective")) !== key) return;
+    if (request !== questObjectiveSettingsRequest || openQuestObjective !== key) return;
     updateQuestAutoLabels(defaults);
     loadInputs(settings);
     setQuestMappingLoading(false);
@@ -120,21 +279,12 @@ async function saveQuestGatherSettings() {
         return;
     }
     closeQuestGatherSettings();
-}
-
-// Progress check rows only matter while the quest menu stays open.
-function updateQuestProgressFields() {
-    const watch = document.getElementById("quest_progress_watch");
-    if (!watch) return;
-    const mode = document.getElementById("quest_progress_check_mode");
-    const interval = getDropdownValue(mode) === "interval";
-    mode.closest("form").style.display = watch.checked ? "flex" : "none";
-    document.getElementById("quest_progress_check_seconds").closest("form").style.display = watch.checked && interval ? "flex" : "none";
+    showQuestObjectiveTiles(await loadAllSettings());
 }
 
 async function loadQuests(){
     const request = ++questObjectiveSettingsRequest;
-    switchSubtab("quests", document.getElementById(getActiveSubtab("activeQuestsSubtab", "quests-quests")));
+    openSplitPage("quests", document.getElementById(getActiveSubtab("activeQuestsSubtab", "quests-givers")));
     document.getElementById("objective-gather-settings").parentElement.style.display = "none";
     const [patterns, objectives, settings] = await Promise.all([
         eel.getPatterns()(), eel.getQuestObjectiveTypes()(), loadAllSettings(),
@@ -144,16 +294,31 @@ async function loadQuests(){
     questPatterns = patterns;
     setDropdownData("cooldown_field", [{label: "None - Wait at Hive", value: "none"},
         ...Array.from(new Set(objectives.flatMap(objective => objective.fields))).sort().map(field => ({
-            label: `${fieldEmojis[field.replaceAll(" ", "_")]} ${toTitleCase(field)}`, value: field,
+            label: fieldLabel(field), value: field,
         }))]);
-    const selector = document.getElementById("quest_mapping_objective");
-    const current = getDropdownValue(selector);
-    const key = objectives.some(item => item.value === current) ? current : (objectives.find(item => item.value === "pollen_red") || objectives[0])?.value;
-    const group = questObjectiveGroup(key).value;
-    setDropdownValue(document.getElementById("quest_mapping_group"), group);
-    await showQuestObjectiveGroup(group, key, settings);
+    const key = objectives.some(item => item.value === openQuestObjective) ? openQuestObjective : objectives[0]?.value;
+    await showQuestObjectiveSettings(key, settings);
 }
 
 $("#quests-placeholder")
 .load("../htmlImports/tabs/quests.html", loadQuests) //load quests tab
-.on("click", ".quests-tab-item", (event) => switchSubtab("quests", event.currentTarget)) //navigate between tabs
+.on("click", ".quests-tab-item", (event) => openSplitPage("quests", event.currentTarget)) //navigate between pages
+.on("click", "[data-objective-group]", ({ currentTarget }) => showQuestObjectiveSettings(
+    questObjectiveTypes.find(item => questObjectiveGroup(item.value)?.value === currentTarget.dataset.objectiveGroup)?.value))
+.on("click", "[data-objective]", async ({ currentTarget }) => {
+    const key = currentTarget.dataset.objective;
+    await showQuestObjectiveSettings(key);
+    // the tiles were drawn again, so put the keyboard back where it was
+    if (document.activeElement === document.body) document.querySelector(`[data-objective="${key}"]`)?.focus({ preventScroll: true });
+})
+.on("click", "[data-beesmas-giver]", ({ currentTarget }) => {
+    openBeesmasGiver = currentTarget.dataset.beesmasGiver;
+    showBeesmasTasks();
+    document.querySelector(`[data-beesmas-giver="${openBeesmasGiver}"]`).focus({ preventScroll: true });
+})
+.on("change", "[data-beesmas-task]", async ({ currentTarget }) => {
+    const key = currentTarget.dataset.beesmasTask;
+    await setBeesmasTasks([key], currentTarget.checked);
+    Array.from(document.querySelectorAll("[data-beesmas-task]")).find(input => input.dataset.beesmasTask === key)?.focus({ preventScroll: true });
+})
+.on("change", "input", () => { refreshTaskCards(); updateQuestCards(); })

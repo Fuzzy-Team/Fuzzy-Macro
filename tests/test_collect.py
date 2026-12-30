@@ -1,14 +1,30 @@
+import math
 from pathlib import Path
+import re
+from types import SimpleNamespace
 from unittest.mock import MagicMock, call
 
 import cv2
 import pytest
 
 from modules.macro import collectibles, game_data
+from modules.macro.screen import ScreenMixin
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateTransparentImage
 
 SRC = Path(__file__).parents[1] / "src"
+
+
+@pytest.mark.parametrize("enabled, got_pass", [(False, False), (True, False), (True, True)])
+def test_ant_challenge_respects_free_dispenser_setting(monkeypatch, enabled, got_pass):
+    monkeypatch.setattr(collectibles.time, "sleep", lambda _: None)
+    macro = MagicMock(setdat={"ant_pass_dispenser": enabled}, questCollectBackoff={})
+    macro.getTextBesideE.side_effect = ["Need 1 Ant Pass", "" if got_pass else "Need 1 Ant Pass"]
+    macro.isBesideE.return_value = False
+    collectibles.CollectiblesMixin.antChallenge(macro)
+    assert macro.collect.call_args_list == ([call("ant_pass_dispenser")] if enabled else [])
+    assert ("ant_challenge" in macro.questCollectBackoff) is not got_pass
+    macro.keyboard.press.assert_not_called()
 
 
 @pytest.mark.parametrize("objective, prompt, maxed", [
@@ -34,6 +50,29 @@ def test_a_full_stock_of_passes_counts_as_arrived(objective, prompt, maxed, monk
     said = " ".join(str(call.args[1]) for call in macro.logger.webhook.call_args_list)
     assert ("already have the most" in said) is maxed
     assert not any(call.args[:1] == ("e",) for call in macro.keyboard.press.call_args_list)
+
+
+@pytest.mark.parametrize("prompt, cooldown", [
+    # a misread comma in the honey count above the prompt is where the ":" comes from
+    ("02,475:668,986epollen0/291,707,145claim 1 royal jelly per giftedbee (50 royal jellies).", False),
+    ("claim 1 royal jelly per giftedbee (50 royal jellies:", False),
+    ("claim 1 royal jelly per giftedbee (50 royal jellies).", False),
+    ("claim 1 royal jelly per giftedbee (50 royal jellies)(21:59:10)", True),
+    ("claim 1 royal jelly per giftedbee (21:59:10)", True),
+    ("claim 1 royal jelly per giftedbee (21:59:1o", True),
+    ("02,475:668,986claim 1 royal jelly per giftedbee (45s)", True),
+])
+def test_an_amount_in_brackets_is_not_a_cooldown(monkeypatch, prompt, cooldown):
+    """"(50 Royal Jellies)" counted as 50 seconds left, so the free jelly was never claimed."""
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    monkeypatch.setattr(collectibles, "sleep", lambda seconds: None)
+    macro = MagicMock(setdat={}, collectCooldowns={"royal_jelly_dispenser": 22 * 60 * 60})
+    macro.isBesideE.return_value = prompt
+    macro.cdTextToSecs = lambda *args: ScreenMixin.cdTextToSecs(None, *args)
+    collectibles.CollectiblesMixin.collect(macro, "royal_jelly_dispenser")
+    said = " ".join(str(call.args[1]) for call in macro.logger.webhook.call_args_list)
+    assert ("is on cooldown" in said) is cooldown
+    assert (call("e") in macro.keyboard.press.call_args_list) is not cooldown
 
 
 def test_another_prompt_saying_already_is_not_a_full_stock():
@@ -200,8 +239,63 @@ def test_other_dispensers_keep_three_tries(monkeypatch):
     visit()
     for _ in range(2):
         assert visit("treat_dispenser") == (3, 2)
-        macro.saveTiming.assert_not_called()
     assert macro.unreachedDispenser == "coconut_dispenser"
+
+
+@pytest.mark.parametrize("objective, cooldown, wait", [
+    ("treat_dispenser", 60 * 60, 30 * 60),
+    ("treat_dispenser", 10 * 60, 10 * 60),
+    ("honeystorm", 4 * 60 * 60, 30 * 60),
+    ("buy_ant_pass", 0, None),
+])
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_collect_that_was_not_reached_is_left_for_a_while(monkeypatch, objective, cooldown, wait, stopped):
+    macro, visit = _walker(monkeypatch)
+    macro.collectBackedOff = None
+    macro.collectCooldowns[objective] = cooldown
+    macro.leaveUnreached = lambda name: collectibles.CollectiblesMixin.leaveUnreached(macro, name)
+    if stopped:
+        macro.logger.webhook.side_effect = lambda _title, text, *_a, **_k: (
+            monkeypatch.setattr(collectibles, "is_stopped", lambda: True) if "Failed to reach" in text else None)
+    visit(objective)
+    if wait and not stopped:
+        macro.saveTiming.assert_called_once_with(objective, remaining=wait)
+        assert macro.collectBackedOff == objective  # the retry rules count it as a failure
+        assert macro.logger.webhook.call_args.args[1].endswith(f"for {wait // 60} minutes")
+    else:
+        macro.saveTiming.assert_not_called()
+        assert macro.collectBackedOff is None
+
+
+def test_an_unreached_sticker_stack_is_left_for_half_an_hour(monkeypatch):
+    macro, _visit = _walker(monkeypatch)
+    macro.stickerStackRetryAt = 0
+    monkeypatch.setattr(collectibles.time, "time", lambda: 1000)
+    collectibles.CollectiblesMixin.leaveUnreached(macro, "sticker_stack")
+    assert macro.stickerStackRetryAt == 1000 + 30 * 60
+    assert not collectibles.CollectiblesMixin.hasStickerStackRespawned(macro)
+    macro.saveTiming.assert_not_called()  # the buff length was not read, so its cooldown is left alone
+
+
+def test_an_unreached_sticker_printer_is_left_for_half_an_hour(monkeypatch):
+    macro, _visit = _walker(monkeypatch)
+    macro.collectCooldowns = {"sticker_printer": 60 * 60}
+    macro.isBesideE.return_value = None
+    macro.leaveUnreached = lambda objective: collectibles.CollectiblesMixin.leaveUnreached(macro, objective)
+    collectibles.CollectiblesMixin.collectStickerPrinter(macro)
+    macro.saveTiming.assert_called_once_with("sticker_printer", remaining=30 * 60)
+    assert macro.collectBackedOff == "sticker_printer"
+
+
+def test_a_summoned_honey_storm_clears_an_earlier_miss(monkeypatch):
+    macro, _visit = _walker(monkeypatch)
+    monkeypatch.setattr(collectibles.time, "sleep", lambda _seconds: None)
+    macro.setdat = {}
+    macro.collectBackedOff = "honeystorm"
+    macro.isBesideE.return_value = "summon honey storm"
+    collectibles.CollectiblesMixin.collect(macro, "honeystorm")
+    macro.saveTiming.assert_called_once_with("honeystorm")
+    assert macro.collectBackedOff is None
 
 
 def test_a_stop_during_the_one_try_saves_no_wait(monkeypatch):
@@ -219,3 +313,125 @@ def test_a_failed_wreath_does_not_give_the_dispenser_three_tries_again(monkeypat
     visit("wreath")
     assert macro.collectBackedOff == "wreath"
     assert visit() == (1, 0)
+
+
+def _wind_shrine(monkeypatch, item, read, quest=False, stopped=lambda: False):
+    """A macro at the open shrine. `read` returns the name of the offering on show."""
+    macro = MagicMock(collectBackedOff=None, questItemShort={}, collectCooldowns={"wind_shrine": 3600}, questItemUses={})
+    macro.getTiming.return_value = 0
+    macro.setdat = {"wind_shrine_item": item, "wind_shrine_quantity": 1}
+    macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, mh=1080, multi=1, yOffset=0)
+    macro.pendingQuestObjectives.return_value = [{"id": "row", "action": "donate_5_treat"}] if quest else []
+    macro.questItemsLeft.return_value = 5
+    macro.convertCyrillic = lambda text: text
+    macro.adjustImage.side_effect = FileNotFoundError
+    monkeypatch.setattr(collectibles, "is_stopped", stopped)
+    monkeypatch.setattr(collectibles.sys, "platform", "darwin")
+    monkeypatch.setattr(collectibles, "mouse", MagicMock())
+    monkeypatch.setattr(collectibles, "time", SimpleNamespace(time=lambda: 100_000.0, sleep=lambda seconds: None))
+    monkeypatch.setattr(collectibles, "mssScreenshot", MagicMock())
+    monkeypatch.setattr(collectibles, "locateImageOnScreen", lambda *a, **k: None)
+    monkeypatch.setattr(collectibles, "locateTransparentImageOnScreen", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(collectibles.ocr, "ocrRead", lambda *a, **k: [(None, (read(), 0.99))])
+    return macro
+
+
+@pytest.mark.parametrize("quest, stopAfter, waits", [(False, None, True), (True, None, False), (False, 3, False)],
+                         ids=["used-up", "quest-item", "stopped"])
+def test_a_missing_wind_shrine_offering_waits_before_the_next_trip(monkeypatch, quest, stopAfter, waits):
+    """It saved no time, so every pass went back to the shrine for an item that had run out."""
+    seen = []  # one entry for each item looked at in the list
+    macro = _wind_shrine(monkeypatch, "field_dice", lambda: seen.append(1) or "Royal Jelly", quest,
+                         lambda: stopAfter is not None and len(seen) >= stopAfter)
+
+    assert collectibles.CollectiblesMixin.collectWindShrine(macro, "inspect the wind shrine") is None
+    assert macro.saveTiming.call_args_list == ([call("wind_shrine", remaining=30 * 60)] if waits else [])
+    assert macro.collectBackedOff == ("wind_shrine" if waits else None)
+    assert list(macro.questItemShort) == (["row"] if quest else [])
+    assert stopAfter is None or (len(seen) == stopAfter and not macro.logger.webhook.called)
+
+
+def _wind_shrine_options():
+    """The offerings the Collect tab lists, with the icon of each."""
+    source = (SRC / "webapp/scripts/emojis.js").read_text(encoding="utf8")
+    body = source[source.index("const windShrineIcons = {"):]
+    return dict(re.findall(r'^    (\w+): "?([^",]+)', body[:body.index("\n}")], re.M))
+
+
+def test_every_wind_shrine_option_is_an_offering_with_an_icon():
+    options = _wind_shrine_options()
+    plain = lambda name: name.replace("_", " ").replace("-", " ")
+    known = {plain(name) for name in game_data.windShrineDonationItems}
+    assert {plain(name) for name in options} <= known
+    # what is left are plurals and other spellings
+    assert {name for name in known - {plain(name) for name in options} if not re.search("s$|^boxes", name)} == {"honey bee egg"}
+    assert not [icon for icon in options.values() if not (SRC / "webapp/assets/icons" / f"{icon}.png").is_file()]
+
+
+@pytest.mark.parametrize("item", _wind_shrine_options())
+def test_the_wind_shrine_only_donates_the_chosen_item(monkeypatch, item):
+    """The list goes past every other offering first, also with a letter misread, and more than one of each."""
+    shown = [name.replace("_", " ").title() for name in _wind_shrine_options()]
+    chosen = item.replace("_", " ").title()
+    misread = lambda name: name[:2] + "?" + name[3:]
+    others = [text for name in shown if name != chosen for text in (name, name + " (12)", misread(name))]
+    # "Oi?" is too short to be sure of
+    for text in (chosen, chosen + " (12)", chosen + "s", misread(chosen) if len(chosen) > 3 else chosen):
+        listed, looks = others[:70] + [text], []
+        macro = _wind_shrine(monkeypatch, item, lambda: looks.append(1) or (listed + ["Nothing"] * 20)[len(looks) - 1])
+        macro.adjustImage = MagicMock()
+        assert collectibles.CollectiblesMixin.collectWindShrine(macro, "inspect the wind shrine") == 3600, text
+        # the message box that follows is looked for three times
+        assert len(looks) == len(listed) + 3, (text, listed[len(looks) - 4])
+        others = others[70:] + others[:70]
+
+
+def test_the_wind_shrine_walk_passes_every_reward(monkeypatch):
+    """Also when the player starts a tile off. The rewards are where a recorded donation dropped them, in tiles from the player."""
+    shown = iter(["Treat"])
+    macro = _wind_shrine(monkeypatch, "treat", lambda: next(shown, ""))
+    macro.adjustImage = MagicMock()
+    path, length = [(0.0, 0.0)], []
+
+    def walk(keys, tiles):
+        x, y = (sum(axis.get(key, 0) for key in keys) for axis in ({"d": 1, "a": -1}, {"w": 1, "s": -1}))
+        length.append(tiles)
+        for _ in range(20):
+            path.append((path[-1][0] + x * tiles / 20 / math.hypot(x, y), path[-1][1] + y * tiles / 20 / math.hypot(x, y)))
+
+    macro.keyboard.tileWalk.side_effect = macro.keyboard.multiTileWalk.side_effect = walk
+    assert collectibles.CollectiblesMixin.collectWindShrine(macro, "inspect the wind shrine") == 3600
+    rewards = [(-3.6, -2.4), (-2.5, -3.9), (-0.8, -4.8), (1.1, -5.1), (3.0, -4.8), (4.7, -3.9), (6.5, -1.4)]
+    for offX, offY in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]:
+        for x, y in rewards:
+            assert min(math.dist((x + offX, y + offY), spot) for spot in path) < 1, (offX, offY, x, y)
+    assert sum(length) < 90
+    # The shrine's feet stand in the way further back, and the platform ends about 9 tiles to the left.
+    assert max(y for _, y in path) < 3.5 and min(x for x, _ in path) > -7
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+@pytest.mark.parametrize("width, height", [(1920, 1080), (1440, 900), (1280, 800), (1179, 819), (1277, 686)])
+def test_the_wind_shrine_clicks_land_on_the_pickers_buttons(monkeypatch, platform, width, height):
+    """The picker keeps its size, so on a Mac with a window under about 1600 wide the clicks fell left of the arrow."""
+    shown = iter(["Ticket", "Gumdrops", "Treat"])
+    macro = _wind_shrine(monkeypatch, "treat", lambda: next(shown, ""))
+    macro.robloxWindow.mw, macro.robloxWindow.mh = width, height
+    macro.setdat["wind_shrine_quantity"] = 3
+    macro.adjustImage = MagicMock()
+    monkeypatch.setattr(collectibles.sys, "platform", platform)
+    clicks, position = [], [None]
+    monkeypatch.setattr(collectibles, "mouse", SimpleNamespace(
+        moveTo=lambda x, y: position.__setitem__(0, (x, y)), click=lambda: clicks.append(position[0])))
+
+    assert collectibles.CollectiblesMixin.collectWindShrine(macro, "inspect the wind shrine") == 3600
+    # Buttons as measured on frames of three window sizes, from the middle of the 437 wide picker: x, y, width, height
+    middleX, middleY = 0.516 * width, 0.535 * height - 23
+    buttons = {"next": (154, -24, 46, 60), "more": (156, 63, 56, 50), "donate": (-72, 137, 128, 48)}
+
+    def button(x, y):
+        return next((name for name, (bx, by, w, h) in buttons.items()
+                     if abs(x - middleX - bx) < w / 2 and abs(y - middleY - by) < h / 2), None)
+
+    # the first click answers the shrine's question
+    assert [button(*click) for click in clicks[1:]] == ["next", "next", "more", "more", "donate"]

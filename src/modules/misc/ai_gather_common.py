@@ -887,7 +887,7 @@ def update_detection_fps(runtime, elapsed):
 
 def load_coreml_model(model_path, compiled_output_name="var_1445"):
     if ct is None:
-        raise RuntimeError("Core ML needs macOS 12.3 or later.")
+        raise RuntimeError("Core ML needs an Apple Silicon Mac on macOS 12.3 or later.")
     return CoreMLModel(model_path), "image", compiled_output_name
 
 
@@ -1584,6 +1584,9 @@ def interruptible_tile_walk(keyboard, keys, tiles, should_stop=None):
     finally:
         for key in reversed(keys):
             keyboard.keyUp(key, False)
+    # tileWait takes off a 1/8 stud head start, which isn't progress when the move never started.
+    if not finished and keyboard.walkLeft >= tiles * 4 - 1 / 8:
+        return 0.0, True
     # Stop can arrive on the final sleep or while releasing the keys.
     return tiles - keyboard.walkLeft / 4, not finished or is_stopped()
 
@@ -1823,7 +1826,7 @@ def require_vision_deps():
 
 def require_coreml_or_raise():
     if ct is None:
-        raise RuntimeError("CoreML AI gathering needs macOS 12.3 or later.")
+        raise RuntimeError("CoreML AI gathering needs an Apple Silicon Mac on macOS 12.3 or later.")
     return ct
 
 
@@ -2323,11 +2326,12 @@ def overlay_label(name):
 
 
 def publish_live_overlay(runtime, enabled, detections, target, labels, ignored_tokens):
-    """Show the current detections, target and sprinkler over the game when the overlay setting is on."""
-    if not enabled:
-        return
+    """Show the current detections, target and sprinkler over the game when the overlay setting is on,
+    and on the stream when its setting is on."""
     try:
         from modules.screen import overlay
+        if not (enabled or overlay.on_stream):
+            return
         capture = runtime["capture"]
         width, height = capture["width"], capture["height"]
         boxes = [
@@ -2342,8 +2346,12 @@ def publish_live_overlay(runtime, enabled, detections, target, labels, ignored_t
             boxes.append((*sprinkler[:4], name if name == "Sprinkler" else f"{name} Sprinkler", sprinkler[5]))
         stop_event = runtime.get("scanner_stop_event")
         # The scanner carries on through a pause, so the boxes are held back here and time out.
-        overlay.publish(capture_origin(capture), (width, height), boxes,
-                        wanted=lambda: not (scan_stopped(stop_event) or is_stopped() or is_paused()))
+        shown = {"origin": capture_origin(capture), "size": (width, height), "boxes": boxes,
+                 "wanted": lambda: not (scan_stopped(stop_event) or is_stopped() or is_paused())}
+        if enabled:
+            overlay.publish(**shown)
+        if overlay.on_stream:
+            overlay.publish_to_stream(**shown)
     except Exception:
         # The overlay is cosmetic; a display or capture hiccup must not stop gathering.
         pass
