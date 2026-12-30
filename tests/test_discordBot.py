@@ -1362,6 +1362,93 @@ def test_a_setting_changed_from_discord_shows_in_the_app(discord_app, monkeypatc
     assert discord_app.updateGUI.value == (0 if save_fails else 1)
 
 
+def reply_to(discord_app, *command):
+    from modules.discord_bot import discordBot
+
+    discordBot.clear_settings_cache()
+    return discord_app.command(*command).send_message.await_args.args[0]
+
+
+def test_every_task_with_a_switch_can_be_turned_on_from_discord(discord_app):
+    """New tasks were added to the macro without a way to switch them from a phone."""
+    from modules.misc.settings_defaults import DEFAULT_PROFILE_SETTINGS
+
+    renamed = {"collect_sprouts": "sprouts_enable", "collect_sticker_sprout": "sticker_sprout_watch"}
+    home = discord_app.command("settings").send_message.await_args.kwargs["view"]
+    offered = set()
+    for category in ("quests", "collectibles", "beesmas", "mobs", "badges", "utility"):
+        select = discord_app.choose(home, "Choose a settings category", category).children[0]
+        assert len(select.options) <= 25
+        offered.update(option.value for option in select.options)
+    for task in DEFAULT_PROFILE_SETTINGS["task_priority_order"]:
+        kind, _, name = task.partition("_")
+        if kind != "gather":
+            assert {task, renamed.get(task), name, f"{name}_quest", f"{name}_badge"} & offered, task
+
+
+@pytest.mark.parametrize("typed, key", [
+    ("wealth_clock", "wealth_clock"), ("blueberry", "blueberry_dispenser"), ("Royal Jelly", "royal_jelly_dispenser"),
+    ("honeystorm", "honeystorm"), ("Honey Storm", "honeystorm"), ("wind_shrine", "wind_shrine"),
+    ("Sprouts", "sprouts_enable"), ("robo_pass", "robo_pass_dispenser"), ("gummy beacon", "gummy_beacon"),
+])
+def test_collectible_takes_every_collectible_and_the_old_short_names(discord_app, typed, key):
+    assert "✅" in reply_to(discord_app, "collectible", typed, "true")
+    assert settingsManager.loadAllSettings()[key] is True
+
+
+@pytest.mark.parametrize("name, value, key, saved", [
+    ("rejoin_every", "2.5", "rejoin_every", 2.5), ("Rejoin every", "3", "rejoin_every", 3),
+    ("rejoin", "every 4", "rejoin_every", 4),  # how "fuzz!setting rejoin every 4" is split
+    ("gather_boosted", "off", "gather_boosted", False), ("auto_field_boost", "on", "Auto_Field_Boost", True),
+])
+def test_setting_changes_a_switch_or_a_number(discord_app, name, value, key, saved):
+    assert "is now" in reply_to(discord_app, "setting", name, value)
+    assert settingsManager.loadAllSettings()[key] == saved
+    assert discord_app.updateGUI.value == 1
+
+
+@pytest.mark.parametrize("name, value, reply", [
+    ("discord_bot", "off", "No setting called"), ("discord_bot_token", "x", "No setting called"),
+    ("enable_stream", "on", "No setting called"), ("sprinkler_slot", "2", "No setting called"),
+    ("rejoin_every", "soon", "Enter a number"), ("rejoin_every", "nan", "Enter a number"), ("rejoin_every", "-1", "Must be >= 0"),
+    ("movespeed", "0", "Must be >= 1"), ("bees", "2.5", "whole number"), ("gather_boosted", "maybe", "Invalid value"),
+    ("max_cannon_attempts", "99", "between 0 and 25"), ("stick_bug_amulet", "150", "Must be <= 99"), ("AFB_rebuff", "0", "Must be >= 0.1"),
+])
+def test_setting_refuses_what_it_should_not_save(discord_app, name, value, reply):
+    before = settingsManager.loadAllSettings()
+    assert reply in reply_to(discord_app, "setting", name, value)
+    assert settingsManager.loadAllSettings() == before and discord_app.updateGUI.value == 0
+
+
+def test_setting_leaves_out_what_would_break_when_changed_alone(discord_app):
+    for name in ("planters_mode", "hive_number", "alt_mode_field_pending", "font_scale", "auto_planters_collect_auto", "auto_planters_collect_full",
+                 "mondo_loot_times", "sprouts_pattern_width", "tad_alt_gather_width", "tad_alt_gather_turn_times", "tad_alt_gather_distance",
+                 "report_history_sessions", "report_history_hours", "main_boosted_field_time", "field_alt_move_time", "attempts", "enable_webhook",
+                 "planter_hotbar_paper_slot", "webhook_time_format", "stream_fps", "target_sense_hit_wait"):
+        assert name in settingsManager.loadAllSettings(), name
+        assert "No setting called" in reply_to(discord_app, "setting", name), name
+
+
+def test_setting_takes_decimals_where_the_app_does(discord_app):
+    import re
+    from pathlib import Path
+
+    pages = [path.read_text(encoding="utf-8") for path in Path("webapp").rglob("*") if path.suffix in (".html", ".js")]
+    boxes = {name for page in pages for name in re.findall(r'settingTextbox\("(\w+)",.*?"float"', page)}
+    assert {"rejoin_every", "AFB_rebuff"} <= boxes
+    # a field's own settings aren't in the profile
+    for name in boxes & set(settingsManager.loadAllSettings()) | {"auto_planters_collect_every", "manual_planters_collect_every"}:
+        assert "is now 2.5" in reply_to(discord_app, "setting", name, "2.5"), name
+
+
+def test_setting_shows_the_value_and_finds_names_by_their_words(discord_app):
+    settingsManager.saveGeneralSetting("rejoin_every", 4)
+    assert reply_to(discord_app, "setting", "rejoin_every") == "**Rejoin every** is 4."
+    suggest = discord_app.tree.get_command("setting")._params["setting"].autocomplete
+    assert ("Rejoin every", "rejoin_every") in [(choice.name, choice.value) for choice in asyncio.run(suggest(None, "every rejoin"))]
+    assert len(asyncio.run(suggest(None, ""))) == 25
+
+
 def test_backup_servers_can_be_shown_set_and_cleared_privately(discord_app):
     def reply(*args):
         sent = discord_app.command("backupserver", *args).send_message.await_args
