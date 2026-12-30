@@ -29,26 +29,31 @@ def takeRequests(requests):
     return channels
 
 
-def _inFront():
-    """Whether keys reach Roblox and a capture shows it. The virtual display holds only Roblox, and there the
-    macro's pause and Stop gate the keys. Only the macro process has that gate, so /players must not capture
-    from another process while the display is on."""
+def _robloxHasFocus():
     from modules.misc import appManager
-    from modules.screen import virtual_display
-    if virtual_display.active():
-        return True
     if sys.platform == "darwin":
         return appManager.isRobloxPlayerFocused(assumeOnFailure=False)
     return appManager.isRobloxPlayerFocused()
 
 
-def _focusRoblox():
+def _inFront():
+    """Whether keys reach Roblox and a capture shows it. The virtual display holds only Roblox, and there the
+    macro's pause and Stop gate the keys. Only the macro process has that gate, so /players must not capture
+    from another process while the display is on."""
+    from modules.screen import virtual_display
+    return virtual_display.active() or _robloxHasFocus()
+
+
+def focusRoblox(trustDisplay=True):
+    """Bring Roblox to the front. False when keys would still go to another app. trustDisplay is for
+    the macro process, see _inFront()."""
     from modules.misc import appManager
-    if _inFront():
+    inFront = _inFront if trustDisplay else _robloxHasFocus
+    if inFront():
         return True
     appManager.openApp("Roblox")
     time.sleep(0.5)
-    return _inFront()
+    return inFront()
 
 
 def _windowVisible():
@@ -69,7 +74,7 @@ def _capture():
 
 def _pressEsc(kind="key", allowed=None):
     from modules.controls.keyboard import keyboard
-    if not _focusRoblox() or not keyboard.pagPress("esc", allowed=allowed, kind=kind):
+    if not focusRoblox() or not keyboard.pagPress("esc", allowed=allowed, kind=kind):
         return False
     time.sleep(TOGGLE_SECONDS)
     return True
@@ -122,7 +127,7 @@ def capturePlayerList(allowed=None):
     if not appManager.isAppOpen("roblox"):
         return "Roblox isn't open, so there is no player list to show.", []
     with _lock:
-        if not _focusRoblox():
+        if not focusRoblox():
             return "Could not bring Roblox to the front, so no keys were pressed.", []
         if not _windowVisible():
             return "Roblox's window isn't visible, so no keys were pressed and nothing was sent.", []

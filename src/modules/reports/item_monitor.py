@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sys
 import threading
 import time
 from collections import OrderedDict, deque
@@ -355,6 +356,10 @@ class ItemMonitor:
             1, int(round(getattr(self.robloxWindow, "multi", 1) or 1))
         )
 
+    def _reads_items(self) -> bool:
+        """Whether items are counted by text reading. The templates only match text drawn by Windows at 1x."""
+        return sys.platform == "darwin" or self._scale() == 2
+
     def _load_templates(self):
         scale = self._scale()
         if self._templates_loaded_for == scale and self.item_templates:
@@ -431,7 +436,7 @@ class ItemMonitor:
         rh = getattr(self.robloxWindow, "mh", 0) or 0
         if rw < w or rh < h:
             return None
-        if (scale == 2 or stickers) and rh >= (HAYSTACK_H + OCR_EXTRA_H) * scale:
+        if (self._reads_items() or stickers) and rh >= (HAYSTACK_H + OCR_EXTRA_H) * scale:
             h += OCR_EXTRA_H * scale
         if stickers:
             w = min(int(rw), w + OCR_EXTRA_W * scale)
@@ -753,7 +758,7 @@ class ItemMonitor:
             return None
         if now is None:
             now = time.time() * 1000
-        if self._scale() != 2:
+        if not self._reads_items():
             # Other items on these screens are counted by the templates alone.
             rows = tuple(row for row in rows if is_sticker(row[0]))
         self._prune_ocr_series(now)
@@ -884,9 +889,9 @@ class ItemMonitor:
 
     def _ocr_fallback(self, haystack: Image.Image, image=None, captured=None, wanted=COUNT_ONLY, extra=False):
         """OCR a banner the templates missed, or with extra, the rows beside one they matched.
-        Returns immediately; a worker reads it. Non-Retina screens read only for the sticker ping.
+        Returns immediately; a worker reads it. Non-Retina Windows screens read only for the sticker ping.
         """
-        if not (wanted[1] or (self._scale() == 2 and wanted[0])) or self._ocr_unavailable:
+        if not (wanted[1] or (self._reads_items() and wanted[0])) or self._ocr_unavailable:
             return None
         if image is None:
             image = self._isolate_ocr_banner(haystack)
@@ -1017,7 +1022,7 @@ class ItemMonitor:
             wanted = wanted()
         haystack = self._create_haystack(bool(wanted[1]))
         self.query_total += bool(wanted[0])
-        reading = bool(wanted[1]) or (self._scale() == 2 and bool(wanted[0]))
+        reading = bool(wanted[1]) or (self._reads_items() and bool(wanted[0]))
         previous_blank = self._ocr_blank
         self._ocr_blank = False
         if haystack is None or not self.item_templates:
