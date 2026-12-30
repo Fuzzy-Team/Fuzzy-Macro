@@ -144,13 +144,16 @@ def test_prefix_mode_names_the_commands_to_use_instead_of_buttons(monkeypatch):
     monkeypatch.setattr(discordBot, "get_cached_settings", lambda: {})
     monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
-    discordBot.discordBot("offline", run=SimpleNamespace(value=3), status=SimpleNamespace(value=""), skipTask=None, command_style="prefix")
 
     async def send(content=None, *, embed=None, file=None, files=None):  # discord.py 1.x takes no view
         sent.append((content, embed))
-    context = SimpleNamespace(author=SimpleNamespace(id=1), channel=SimpleNamespace(id=2), guild=None, bot=bots[0], message=None, send=send)
-    for name in ("panel", "help"):
-        asyncio.run(bots[0].get_command(name).callback(context))
+
+    async def type_both():
+        discordBot.discordBot("offline", run=SimpleNamespace(value=3), status=SimpleNamespace(value=""), skipTask=None, command_style="prefix")
+        context = SimpleNamespace(author=SimpleNamespace(id=1), channel=SimpleNamespace(id=2), guild=None, bot=bots[0], message=None, send=send)
+        for name in ("panel", "help"):
+            await bots[0].get_command(name).callback(context)
+    asyncio.run(type_both())
 
     (said, status), (_, help_embed) = sent
     assert "buttons can't be used" in said and status.title == "📊 Macro Status"
