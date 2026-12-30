@@ -456,9 +456,13 @@ class cloudflaredStream:
                         new_h, new_w = int(h * self.resolution), int(w * self.resolution)
                         screen = cv2.resize(screen, (new_w, new_h), interpolation=cv2.INTER_NEAREST)
 
-                    found = detections.latest()
-                    if found:
-                        screen = overlay.draw_on_frame(screen, monitor, found)
+                    try:
+                        found = detections.latest()
+                        if found:
+                            screen = overlay.draw_on_frame(screen, monitor, found)
+                    except Exception as e:
+                        # The boxes are cosmetic; the stream goes on without them.
+                        terminal.warn(f"Could not draw the AI detections on the stream: {e}")
 
                     # Encode BGRA directly once per frame and share the immutable multipart chunk.
                     encode_param[1] = int(self.jpeg_quality)

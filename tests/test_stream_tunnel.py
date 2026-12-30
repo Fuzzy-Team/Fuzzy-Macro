@@ -210,8 +210,8 @@ def test_simultaneous_starts_take_one_port(monkeypatch, stream_module):
             server.server_close()
 
 
-@pytest.mark.parametrize("fresh", [True, False])
-def test_the_stream_draws_the_ai_detections_it_was_sent(monkeypatch, tmp_path, stream_module, fresh):
+@pytest.mark.parametrize("sent", ["fresh", "old", "broken"])
+def test_the_stream_draws_the_ai_detections_it_was_sent(monkeypatch, tmp_path, stream_module, sent):
     cv2, np = pytest.importorskip("cv2"), pytest.importorskip("numpy")
     from modules.screen import mss_session, overlay, screen_stream, virtual_display
 
@@ -233,12 +233,14 @@ def test_the_stream_draws_the_ai_detections_it_was_sent(monkeypatch, tmp_path, s
     monkeypatch.setattr(virtual_display, "active", lambda: False)
     monkeypatch.setattr(overlay, "STREAM_FILE", str(tmp_path / "stream_boxes.json"))
     overlay.publish_to_stream((0, 0), (400, 300), [(100, 100, 200, 200, "Haste", "target")], lambda: True)
-    if not fresh:
+    if sent == "old":
         monkeypatch.setattr(overlay, "HOLD", -1)
+    elif sent == "broken":  # the stream goes on without the boxes
+        (tmp_path / "stream_boxes.json").write_text("{}")
     monkeypatch.setattr(tunnel, "_encode_jpeg", encode_once)
     tunnel.streaming, tunnel.viewers = True, 1
     tunnel._capture_screen(tunnel.videoKey)
     jpeg = tunnel._frame_chunk.split(b"\r\n\r\n", 1)[1]
     frame = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
-    assert bool(frame[300, 198:203].max() > 150) is fresh
+    assert bool(frame[300, 198:203].max() > 150) is (sent == "fresh")
     assert frame[500, 700].max() < 20

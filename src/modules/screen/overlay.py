@@ -256,6 +256,8 @@ def draw_on_frame(frame, monitor, view):
         color = (*rgb[::-1], 255)
         left, right = (round((view["x"] + x - monitor["left"]) * ratio_x) for x in (left, right))
         top, bottom = (round((view["y"] + y - monitor["top"]) * ratio_y) for y in (top, bottom))
+        if right < 0 or bottom < 0 or left >= frame.shape[1] or top >= frame.shape[0]:
+            continue  # the game is on another display
         cv2.rectangle(frame, (left, top), (right, bottom), color, max(1, round(line * scale)))
         (width, height), _ = cv2.getTextSize(text, font, font_size, 1)
         label_height = height + 2 * pad

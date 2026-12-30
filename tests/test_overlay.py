@@ -273,6 +273,8 @@ def test_boxes_land_on_the_right_spot_of_a_resized_frame():
     gold = [58, 193, 255, 255]
     assert drawn[125, 275].tolist() == drawn[155, 275].tolist() == drawn[140, 250].tolist() == drawn[140, 300].tolist() == gold
     assert not drawn[140, 275].any() and not drawn[300, 600].any() and not frame.any()
+    view["y"] = -1080  # Roblox on a display above
+    assert not overlay.draw_on_frame(frame, monitor, view).any()
 
 
 @pytest.mark.parametrize("build, real, tooOld", [
