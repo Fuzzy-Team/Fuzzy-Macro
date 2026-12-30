@@ -6,11 +6,6 @@ from modules.quest_planning import OBJECTIVE_SETTING_CHOICES, gather_objective_t
 # the most blender_item_N slots a profile can hold (one per recipe); blender_slots is how many are in use
 BLENDER_ITEM_SLOTS = 20
 
-_SPROUT_PREFERRED_TOKENS = ('Festive Blessing Token,Beesmas Cheer Token,Treat,Sunflower Seed,Pineapple,Strawberry,Blueberry,Jelly '
-                            'Bean,Snowflake,Coconut,Honey Token,Token Link')
-
-_DUPEABLE_AND_DUPED_TOKENS = hive_colors.DUPEABLE_TOKENS + tuple(f'Duped {name}' for name in hive_colors.DUPEABLE_TOKENS)
-
 DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False],
  'fields': ['pine tree', 'sunflower', 'dandelion', 'pine tree', 'sunflower'],
  # each gather-list entry's own field settings, by index. Filled from the field settings when an entry is added
@@ -38,6 +33,11 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'honey_bee_quest_gather_interrupt': False,
  'bucko_bee_quest_gather_interrupt': False,
  'riley_bee_quest_gather_interrupt': False,
+ 'quest_beesmas': True,
+ 'quest_only_beesmas': False,
+ 'quest_beesmas_off_tasks': [],
+ 'quest_goo': True,
+ 'quest_feed_bees': True,
  'quest_use_jelly_beans': False,
  'quest_use_magic_beans': False,
  'quest_use_field_dice': False,
@@ -46,7 +46,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'quest_donate_wind_shrine': False,
  'quest_give_items': False,
  'quest_play_memory_match': False,
- 'quest_hunt_vicious': False,
+ 'quest_stinger_hunt': True,
  'quest_blender_item': 'none',
  'panda_bear_quest_gather_interrupt': False,
  'science_bear_quest_gather_interrupt': False,
@@ -90,16 +90,28 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'mantis_fields': ['pineapple', 'pine tree'],
  'bug_run_ai_loot': True,
  'ladybug_loot': True,
+ 'ladybug_loot_preferred_tokens': '',
+ 'ladybug_loot_ignored_tokens': '',
  'ladybug_min_kill_interval': 0,
  'rhinobeetle_loot': True,
+ 'rhinobeetle_loot_preferred_tokens': '',
+ 'rhinobeetle_loot_ignored_tokens': '',
  'rhinobeetle_min_kill_interval': 0,
  'scorpion_loot': True,
+ 'scorpion_loot_preferred_tokens': '',
+ 'scorpion_loot_ignored_tokens': '',
  'scorpion_min_kill_interval': 0,
  'mantis_loot': True,
+ 'mantis_loot_preferred_tokens': '',
+ 'mantis_loot_ignored_tokens': '',
  'mantis_min_kill_interval': 0,
  'spider_loot': True,
+ 'spider_loot_preferred_tokens': '',
+ 'spider_loot_ignored_tokens': '',
  'spider_min_kill_interval': 0,
  'werewolf_loot': True,
+ 'werewolf_loot_preferred_tokens': '',
+ 'werewolf_loot_ignored_tokens': '',
  'werewolf_min_kill_interval': 0,
  'stinger_spider': True,
  'stinger_cactus': True,
@@ -271,10 +283,9 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'moon_sprouts_count': 5,
  'fireflies': False,
  'ai_token_hive_color': 'all',
- 'sprouts_preferred_tokens': _SPROUT_PREFERRED_TOKENS,
- 'sprouts_ignored_tokens': ','.join(
-     name for name in hive_colors.SINGLE_TOKENS + _DUPEABLE_AND_DUPED_TOKENS
-     if name not in _SPROUT_PREFERRED_TOKENS.split(',')),
+ # empty lists mean the default loot order for the field
+ 'sprouts_preferred_tokens': '',
+ 'sprouts_ignored_tokens': '',
  'sticker_sprout_watch': False,
  'sticker_sprout_gather_minutes': 8,
  'bucko_bee_quest': False,
@@ -517,11 +528,14 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'sprinkler_slot': 1,
  'movespeed': 29,
  'sprinkler_type': 'saturator',
- 'spread_sprinklers': True,
- 'sprinkler_spacing': 0,
+ 'buff_sound': 'off',
+ 'buff_sound_gummyball': '8x',
+ 'buff_sound_tone': 'chime',
+ 'buff_sound_volume': 50,
  'use_sprinkler_model_for_drift_compensation': True,
  'blooms_ai_model': 'Standard',
  'convert_wait': 5,
+ 'convert_exact_honey': False,
  'private_server_link': '',
  'hive_hub_private_server': False,
  'fallback_private_server_link_1': '',
@@ -536,6 +550,7 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'inactive_honey_reset': True,
  'inactive_honey_timeout': 30,
  'full_bag_timeout': 0,
+ 'full_bag_wait': 0,
  'blocked_walk_check': False,
  'pause_when_unfocused': False,
  'pause_when_unfocused_limit': 10,
@@ -602,11 +617,18 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'ping_windy_bee': False,
  'ping_gummyball': False,
  'ping_night': False,
+ 'ping_sticker_pickup': False,
  'stream_resolution': 0.75,
+ 'stream_fps': 15,
+ 'stream_max_width': 1280,
+ 'stream_quality': 60,
  'enable_stream': False,
  'pin_stream_url': True,
+ 'stream_ai_detections': False,
  'only_send_hourly_report': False,
  'hourly_report_time_format': 24,
+ 'report_history_sessions': 10,
+ 'report_history_hours': 24,
  'hourly_report_uptime_buffs': ['boost',
                                 'haste',
                                 'focus',
@@ -632,9 +654,6 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'server_hop_keep_hopping': False,
  'server_hop_limit': 10,
  'server_hop_stop_at_night': False,
- 'vic_hop_per_night': 0,
- 'vic_hop_minutes_per_server': 10,
- 'vic_hop_loss_backoff_secs': 60,
  'ignore_petal_quests': False,
  # values below match the fallbacks the macro already used for these settings
  'max_cannon_attempts': 3,
@@ -643,6 +662,8 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'top_nav': False,
  # the mini window stays above other windows
  'mini_window_on_top': False,
+ # the Boost Tracker window stays above Roblox, except while the macro runs
+ 'boost_tracker_on_top': True,
  # starting the macro opens the mini window and minimizes the main one
  'hide_on_run': False,
  # 'default' keeps the bundled font; otherwise the name of an installed font family
@@ -695,6 +716,7 @@ for _slot in range(1, 8):
         f"hotbar{_slot}_buff_conditions": [],
         f"hotbar{_slot}_activity_timers": {},
         f"hotbar{_slot}_from_inventory": False,
+        f"hotbar{_slot}_daily_limit": 0,
         f"hotbar_buff_tool_slot{_slot}_item": "none",
         f"hotbar_buff_tool_slot{_slot}_enabled": False,
         f"hotbar_buff_tool_slot{_slot}_use_every_value": 30,
@@ -760,7 +782,7 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
         extra.setdefault('return_to', return_to)
     field['pattern_presets'] = {
         'fuzzy_ai_gather': _ai_pattern_preset('fuzzy_ai_gather', preset_turn_times, mins, backpack, **extra),
-        'blooms_ai': _ai_pattern_preset('blooms_ai', preset_turn_times, mins, backpack, **extra),
+        'blooms_ai': _ai_pattern_preset('blooms_ai', preset_turn_times, mins, 100, **extra),
     }
     for key, value in (
         ('infinite_gather', False),
@@ -770,6 +792,8 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
         ('pine_dupe_detection', 'Pixel'),
         ('sprinkler_offset_x', 0),
         ('sprinkler_offset_y', 0),
+        ('spread_sprinklers', True),
+        ('sprinkler_spacing', 0),
         ('alignment', 0),
         ('repetitions', 1),
         ('camera_tilt', 0),
@@ -925,8 +949,11 @@ DEFAULT_AI_PATTERN_PRESETS = {
 
 
 def hotbar_slot_for(settings, item):
-    """The hotbar slot (1-7) the user set this item in on the Hotbar tab, or 0 if there is none."""
+    """The hotbar slot (1-7) the user set this item in on the Hotbar tab, or 0 if there is none.
+    The sprinkler's slot never counts, because gathering places the sprinkler from it."""
     for slot in range(1, 8):
+        if str(settings.get("sprinkler_slot", 1)) == str(slot):
+            continue
         if settings.get(f"hotbar{slot}_item") == str(item).lower() and not settings.get(f"hotbar{slot}_from_inventory"):
             return slot
     return 0

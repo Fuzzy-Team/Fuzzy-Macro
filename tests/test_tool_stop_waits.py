@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from queue import Queue
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -93,18 +94,21 @@ def tools(monkeypatch):
     ocr = ModuleType("modules.screen.ocr")
     ocr.ocrRead = lambda image: []  # nothing is in the part of the inventory that is showing
     monkeypatch.setitem(sys.modules, "modules.screen.ocr", ocr)
+    # once the real reader is loaded, imports take it from the package instead
+    monkeypatch.setattr("modules.screen.ocr", ocr, raising=False)
     monkeypatch.setattr(afb, "mouse", sent.mouse())
     monkeypatch.setattr(afb, "appManager", SimpleNamespace(isAppOpen=lambda name: True, openApp=lambda name: None))
     monkeypatch.setattr(afb, "RobloxWindowBounds", Window)
     monkeypatch.setattr(afb, "mssScreenshot", lambda *box: SimpleNamespace())
     monkeypatch.setattr(afb, "mssScreenshotNP", frame)
     monkeypatch.setattr(afb, "uncheckGridView", lambda window: False)
+    send_tool_webhook = gui._send_tool_webhook
     monkeypatch.setattr(gui, "_send_tool_webhook", lambda *a, **k: None)
     monkeypatch.setattr(gui, "_set_tool_presence", lambda *a, **k: None)
     monkeypatch.setattr(gui, "_clear_tool_presence", lambda *a, **k: None)
     gui.setRunState(3)
     try:
-        yield SimpleNamespace(gui=gui, input=sent, stuck=stuck)
+        yield SimpleNamespace(gui=gui, input=sent, stuck=stuck, send_tool_webhook=send_tool_webhook)
     finally:
         stuck["released"].set()
         settle(gui)
@@ -224,7 +228,7 @@ class Done(BaseException):
 
 
 @pytest.fixture
-def appLoop(monkeypatch, tmp_path):
+def appLoop(monkeypatch, tmp_path, trackAppProcesses):
     """The real app loop next to a macro process that records its own start."""
     pytest.importorskip("eel")
     pytest.importorskip("pyautogui")
@@ -244,7 +248,7 @@ def appLoop(monkeypatch, tmp_path):
     for name, fake in {
         "modules.misc.appManager": appManager, "modules.misc.diagnostics": MagicMock(),
         "modules.reports.hourly": MagicMock(), "modules.reports.final": MagicMock(),
-        "modules.reports.vicious": MagicMock(), "modules.misc.roblox_launcher": MagicMock(),
+        "modules.misc.roblox_launcher": MagicMock(),
     }.items():
         package, attribute = name.rsplit(".", 1)
         monkeypatch.setitem(sys.modules, name, fake)
@@ -276,8 +280,9 @@ def appLoop(monkeypatch, tmp_path):
     monkeypatch.setenv("FUZZY_AUTOSTART", "1")
     plan = tmp_path / "plan.json"
     monkeypatch.setenv(PLAN, str(plan))
+    trackAppProcesses(app, gui)
 
-    def runUntil(finished):
+    def runUntil(finished, target=fakeMacro):
         plan.write_text("[]")
         deadline = time.monotonic() + 60
         state = []
@@ -292,7 +297,7 @@ def appLoop(monkeypatch, tmp_path):
         monkeypatch.setattr(app, "eel", SimpleNamespace(sleep=tick, loadTasks=lambda: None))
         try:
             with pytest.raises(Done):
-                app.runApp(fakeMacro)
+                app.runApp(target)
         finally:
             gui.run.value = 0
         return SimpleNamespace(
@@ -515,6 +520,127 @@ def test_a_requested_hop_survives_a_refused_start(appLoop, monkeypatch):
     assert not appLoop.started.exists()
 
 
+def discordStop(monkeypatch, run, queue):
+    """The real /stop command, on a bot that never connects and shares the app loop's run state and queue.
+    Returns a function that answers it with the text the bot sends."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from modules.discord_bot import discordBot as botModule
+
+    bots = []
+    monkeypatch.setattr(botModule, "_patch_discord_response_footers", lambda response_class: None)
+    monkeypatch.setattr(botModule.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    botModule.clear_settings_cache()
+    botModule.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None, standby_command_queue=queue)
+
+    def send():
+        response = SimpleNamespace(send_message=AsyncMock())
+        interaction = SimpleNamespace(user=SimpleNamespace(id=1), response=response)
+        asyncio.run(bots[0].tree.get_command("stop").callback(interaction))
+        return response.send_message.call_args[0][0]
+
+    return send
+
+
+@pytest.mark.parametrize("kind", ["night", "server"])
+def test_a_discord_stop_on_a_stopped_macro_clears_the_hop_a_refused_start_left(tools, appLoop, monkeypatch, kind):
+    """The hop request lives in the app process, so the bot's /stop has to reach the app loop with it."""
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    from modules.discord_bot import discordBot as botModule
+    from modules.reports.session_end import SessionWatch
+
+    monkeypatch.setattr(SessionWatch, "begin", lambda self: None)
+    for key in ("FUZZY_NIGHT_HOP", "FUZZY_SERVER_HOP"):
+        monkeypatch.setenv(key, "")
+    gui, proxy = tools.gui, appLoop.gui
+    callTheRealGui(gui, proxy)
+    for name in ("run", "_night_hop_requested", "_server_hop_request", "_night_hop_active", "_server_hop_run"):
+        monkeypatch.setattr(gui, name, getattr(gui, name))
+    seen = {}
+
+    def wait(**kwargs):
+        return proxy.waitForToolsToStop.call_count > 1  # the first start is refused; the next one goes on
+
+    proxy.waitForToolsToStop.side_effect = wait
+
+    def tick(run, started):
+        gui.run = run
+        if "requested" not in seen and run.value == 3:
+            seen["requested"] = (gui.startNightHopTool() if kind == "night" else gui.startServerHopTool("emptiest"))["ok"]
+            return False
+        if "requested" in seen and "stop" not in seen and run.value == 3:
+            assert gui._night_hop_requested or gui._server_hop_request, "the refused start did not leave its hop"
+            seen["stop"] = discordStop(monkeypatch, run, standbyLocals()[0])()
+            return False
+        if "stop" in seen and "cleared" not in seen and run.value == 3:
+            seen["cleared"] = not gui._night_hop_requested and gui._server_hop_request is None
+            assert gui.start()["ok"], "the macro was not still stopped"
+            return False
+        return started and run.value == 2
+
+    try:
+        result = appLoop.runUntil(tick)
+    finally:
+        botModule.clear_settings_cache()
+    assert seen["requested"] is True
+    assert seen["stop"] == "Macro is already stopped"
+    assert seen["cleared"], "the next Start still had the hop that /stop should have cancelled"
+    assert not os.environ.get("FUZZY_NIGHT_HOP") and not os.environ.get("FUZZY_SERVER_HOP"), "the next start was a hop"
+    assert "Macro Started" in result.titles
+
+
+def test_a_discord_stop_during_standby_keeps_the_standby(appLoop, monkeypatch):
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, seen = appLoop.gui, {}
+
+    def tick(run, started):
+        if "standby" not in seen:
+            run.value = 3
+            standbyLocals()[0].put({"action": "enable"})
+            seen["standby"] = True
+            return False
+        if "stop" not in seen:
+            assert standbyLocals()[1].active
+            seen["stop"] = discordStop(monkeypatch, run, standbyLocals()[0])()
+            return False
+        seen["after"] = bool(standbyLocals()[1].active), run.value
+        return True
+
+    result = appLoop.runUntil(tick)
+    assert seen["stop"] == "Macro is already stopped"
+    assert seen["after"] == (True, 3), "/stop while stopped ended the standby"
+    assert "Macro Standby Disabled" not in result.titles and "Macro Standby Enabled" in result.titles
+    assert not appLoop.started.exists()
+
+
+def test_a_start_asked_for_after_a_discord_stop_keeps_its_own_hop(tools, appLoop, monkeypatch):
+    """The app loop only sees the stop later; a hop asked for meanwhile is newer than it."""
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    from modules.reports.session_end import SessionWatch
+
+    monkeypatch.setattr(SessionWatch, "begin", lambda self: None)
+    for key in ("FUZZY_NIGHT_HOP", "FUZZY_SERVER_HOP"):
+        monkeypatch.setenv(key, "")
+    gui, proxy = tools.gui, appLoop.gui
+    callTheRealGui(gui, proxy)
+    for name in ("run", "_night_hop_requested", "_server_hop_request", "_night_hop_active", "_server_hop_run"):
+        monkeypatch.setattr(gui, name, getattr(gui, name))
+    seen = {}
+
+    def tick(run, started):
+        gui.run = run
+        if "requested" not in seen and run.value == 3:
+            standbyLocals()[0].put({"action": "cancel_hops"})  # what /stop queued a moment earlier
+            seen["requested"] = gui.startServerHopTool("emptiest")["ok"]
+            return False
+        return started and run.value == 2
+
+    appLoop.runUntil(tick)
+    assert seen["requested"] is True
+    assert os.environ.get("FUZZY_SERVER_HOP"), "the newer start lost its hop to the older stop"
+
+
 @pytest.mark.parametrize("kind", ["night", "server"])
 @pytest.mark.parametrize("outcome", ["stop", "standby", "timeout", "timeoutThenStandby", "replace"])
 def test_next_start_after_an_interrupted_hop(tools, appLoop, monkeypatch, kind, outcome):
@@ -537,8 +663,8 @@ def test_next_start_after_an_interrupted_hop(tools, appLoop, monkeypatch, kind, 
         assert result["ok"]
         requests.append(mode)
 
-    def wait(service):
-        if proxy.waitForToolsToStop.call_count > 1:
+    def wait(service=None):
+        if service is None or proxy.waitForToolsToStop.call_count > 1:
             return True
         if outcome == "stop":
             gui.run.value = 0  # /stop does not call gui.stop()
@@ -629,7 +755,7 @@ def test_shutdown_during_claim_leaves_the_tool_its_claim(tools, appLoop, monkeyp
         else:
             assert "Tool Still Running" not in appLoop.runUntil(tick).titles
         assert not appLoop.started.exists()
-        proxy.waitForToolsToStop.assert_not_called()
+        assert all(not call.kwargs for call in proxy.waitForToolsToStop.call_args_list), "the start waited for the tools"
         proxy.releaseToolStarts.assert_not_called()
         assert not gui.claimToolStarts(timeout=0)
     finally:
@@ -834,10 +960,11 @@ def test_a_standby_command_queued_during_the_wait_cancels_the_start(appLoop, mon
     gui, asked, seen = appLoop.gui, [], {}
 
     def wait(service=None):
+        if service is None:
+            return True  # the standby's own wait
         queue, state = standbyLocals()
         queue.put({"action": "enable"})  # /standby enable arrives while the tools stop
-        if service is not None:
-            asked.append(service())
+        asked.append(service())
         seen["active"] = bool(state.active)
         return False  # a tool that never stops
 
@@ -865,6 +992,8 @@ def test_a_standby_command_that_arrives_with_the_last_poll_cancels_the_start(app
     gui, seen = appLoop.gui, {}
 
     def wait(service=None):
+        if service is None:
+            return True  # the standby's own wait
         queue, state = standbyLocals()
         queue.put({"action": "enable"})
         seen["activeAfterWait"] = bool(state.active)
@@ -973,3 +1102,437 @@ def test_a_stop_during_a_wait_that_succeeds_leaves_the_real_stats_alone(appLoop,
     assert "kept" in historyPath.read_text(), "the real hourly report was archived and reset after the Stop"
     assert not appLoop.started.exists()
     assert "Tool Still Running" not in answered.titles
+
+
+# --------------------------------- Keep or reroll from Discord ---------------------------------
+
+def Shared():
+    """The value the app's manager shares between the bee tool and the Discord bot."""
+    from modules.controls.bee_prompt_slot import BeePromptSlot
+
+    return BeePromptSlot()
+
+
+BEE_SETTINGS = {"discord_delivery_mode": "discord_bot", "discord_bot_token": "token", "route_default": "123", "discord_command_style": "slash"}
+
+
+def waitUntil(condition, seconds=20):
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert condition(), "the condition never became true"
+
+
+@pytest.fixture
+def rollingBee(tools, monkeypatch):
+    """The bee tool on a roll that reads "Gifted Basic Bee" every time, so it asks keep or reroll.
+    Its dialogs are recorded instead of shown; nothing is sent to Discord unless a test asks for it."""
+    import modules.screen
+    import modules.submacros.autoGiftedBasicBee as afb
+    from modules.logging import log as logModule
+
+    ocr = sys.modules["modules.screen.ocr"]
+    ocr.ocrRead = lambda image: [("", ("Gifted Basic Bee", 1))]
+    monkeypatch.setattr(modules.screen, "ocr", ocr, raising=False)  # the tool imports the name again, lazily
+    monkeypatch.setattr(afb, "time", SimpleNamespace(sleep=lambda seconds: None, time=time.time))
+    monkeypatch.setattr(tools.gui, "_send_tool_webhook", tools.send_tool_webhook)  # the real one queues for the bot
+    dialogs, queue, webhooks = [], Queue(), []
+    monkeypatch.setattr(afb.messageBox, "msgBoxOkCancel", lambda title, body: dialogs.append(body) or True)
+    runner = tools.gui._auto_gifted_basic_bee_runner
+    monkeypatch.setattr(runner, "_find_item_in_inventory", lambda item: {"royaljelly": (40, 180), "basicegg": (40, 220)}[item])
+    monkeypatch.setattr(runner, "_drag_item_to_bee_slot", lambda item, slot: None)
+    monkeypatch.setattr(runner, "_wait_for_yes_and_click", lambda: True)
+    monkeypatch.setattr(runner, "_match_template_on_image", lambda *args: False)
+
+    def deliver(settings):
+        """Give the gui a real logger with these delivery settings; its messages queue for the bot.
+        Webhook deliveries are recorded, not sent: tests do not reach Discord."""
+        monkeypatch.setattr(tools.gui.settingsManager, "loadAllSettings", lambda: settings)
+        monkeypatch.setattr(logModule.logWebhook, "webhook", lambda **data: webhooks.append(data["desc"]))
+        logger = logModule.log(Queue(), False, "", False, discordMessageQueue=queue, routeSettings=logModule.build_route_settings(settings))
+        monkeypatch.setattr(tools.gui, "_tool_logger", logger)
+
+    try:
+        yield SimpleNamespace(gui=tools.gui, runner=runner, dialogs=dialogs, queue=queue, webhooks=webhooks, deliver=deliver, start=tools.gui.startAutoGiftedBasicBeeTool)
+    finally:
+        settle(tools.gui)
+
+
+def questionQueued(bee):
+    """Wait for the tool's question to reach the bot's message queue, past the tool's other messages."""
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        data = bee.queue.get(timeout=20)
+        if "_beePrompt" in data:
+            assert (data["title"], data["channel_id"]) == ("Auto Gifted Basic Bee", "123")
+            assert "Keep the bee" in data["desc"] and "Reroll" in data["desc"]
+            return data["_beePrompt"]
+    raise AssertionError("the question never reached the bot's queue")
+
+
+def startAsking(bee, monkeypatch):
+    """Start the tool with the bot's shared value in place; returns the value and the question's number."""
+    shared = Shared()
+    monkeypatch.setattr(bee.runner, "command", shared)
+    assert bee.start(1)["ok"]
+    return shared, questionQueued(bee)
+
+
+def questionsQueued(bee):
+    return sum(1 for data in list(bee.queue.queue) if "_beePrompt" in data)
+
+
+def test_the_question_goes_to_discord_with_keep_and_reroll_and_keep_stops_the_tool(rollingBee, monkeypatch):
+    bee = rollingBee
+    bee.deliver(BEE_SETTINGS)
+    shared, prompt_id = startAsking(bee, monkeypatch)
+    assert bee.dialogs == [], "the local dialog opened although Discord is asking"
+    assert bee.runner.get_status()["running"] is True
+    shared.value = f"sent:{prompt_id}"  # what the bot writes once it has posted the message
+    shared.value = f"keep:{prompt_id}"  # the Keep the bee button
+    waitUntil(lambda: not bee.gui.isAnyToolRunning())
+    status = bee.runner.get_status()
+    assert (status["result"], status["message"]) == ("stopped", "Stopped after a paused result was kept.")
+    assert (status["royal_jellies_used"], status["basic_eggs_used"]) == (1, 0), "the bee was rerolled"
+    assert bee.dialogs == []
+
+
+def test_reroll_from_discord_rolls_again_and_asks_again(rollingBee, monkeypatch):
+    bee = rollingBee
+    bee.deliver(BEE_SETTINGS)
+    shared, prompt_id = startAsking(bee, monkeypatch)
+    shared.value = f"reroll:{prompt_id}"
+    assert questionQueued(bee) != prompt_id, "the tool did not ask again after the reroll"
+    assert bee.runner.get_status()["basic_eggs_used"] == 1, "no Basic Egg was used after the reroll"
+    assert bee.dialogs == []
+    shared.value = f"keep:{prompt_id + 1}"
+    waitUntil(lambda: not bee.gui.isAnyToolRunning())
+    status = bee.runner.get_status()
+    assert (status["rolls"], status["royal_jellies_used"], status["basic_eggs_used"]) == (3, 2, 1), "jelly, egg, jelly"
+    assert status["result"] == "stopped"
+
+
+@pytest.mark.parametrize("posted, reason", [(True, "nobody answered in Discord"), (False, "the question could not be sent to Discord")])
+def test_a_question_nobody_answers_keeps_the_bee(rollingBee, monkeypatch, posted, reason):
+    from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
+
+    monkeypatch.setattr(AutoGiftedBasicBeeRunner, "DISCORD_SEND_TIMEOUT", 0.3)
+    monkeypatch.setattr(AutoGiftedBasicBeeRunner, "DISCORD_ANSWER_TIMEOUT", 0.3)
+    bee = rollingBee
+    bee.deliver(BEE_SETTINGS)
+    shared, prompt_id = startAsking(bee, monkeypatch)
+    if posted:
+        shared.value = f"sent:{prompt_id}"
+    waitUntil(lambda: not bee.gui.isAnyToolRunning())
+    status = bee.runner.get_status()
+    assert (status["result"], status["message"]) == ("stopped", f"Stopped and kept the bee because {reason}.")
+    assert (status["royal_jellies_used"], status["basic_eggs_used"]) == (1, 0), "the bee was rerolled without an answer"
+    assert bee.dialogs == [], "a dialog opened after Discord was asked"
+    assert shared.value == f"closed:{prompt_id}", "the bot was not told that its buttons are too late"
+
+
+def test_a_stop_while_discord_is_asked_keeps_the_bee_and_ends_the_wait_at_once(rollingBee, monkeypatch):
+    bee = rollingBee
+    bee.deliver(BEE_SETTINGS)
+    shared, prompt_id = startAsking(bee, monkeypatch)
+    shared.value = f"sent:{prompt_id}"
+    assert bee.gui.isAnyToolRunning()
+    began = time.monotonic()
+    bee.gui.stopAllTools()
+    assert bee.gui.waitForToolsToStop(timeout=5) is True, "the worker kept waiting for Discord after the Stop"
+    elapsed = time.monotonic() - began
+    assert elapsed < 2, f"a /start after the Stop waited {elapsed:.2f}s for the worker"
+    status = bee.runner.get_status()
+    assert (status["result"], status["message"]) == ("stopped", "Stopped by user.")
+    assert (status["royal_jellies_used"], status["basic_eggs_used"]) == (1, 0), "the bee was rerolled after the Stop"
+    assert shared.value == f"closed:{prompt_id}"
+    shared.value = f"reroll:{prompt_id}"  # a button pressed after the worker is gone changes nothing
+    assert bee.runner.get_status()["basic_eggs_used"] == 0
+    assert not bee.gui.isAnyToolRunning()
+
+
+@pytest.mark.parametrize("settings", [
+    {"discord_delivery_mode": "webhook", "webhook_link": "https://discord.com/api/webhooks/1/main"},
+    {**BEE_SETTINGS, "discord_command_style": "prefix"},
+    {**BEE_SETTINGS, "route_default": ""},
+    {**BEE_SETTINGS, "discord_bot_token": " "},
+], ids=["webhook", "prefix-bot", "no-channel", "no-token"])
+def test_without_bot_buttons_the_local_dialog_asks_as_before(rollingBee, monkeypatch, settings):
+    bee = rollingBee
+    monkeypatch.setattr(bee.runner, "command", Shared())
+    bee.deliver(settings)
+    assert bee.start(1)["ok"]
+    waitUntil(lambda: not bee.gui.isAnyToolRunning())
+    assert bee.dialogs == ["Gifted Basic Bee detected.\nPress OK to keep it and stop, or Cancel to continue rerolling."]
+    assert questionsQueued(bee) == 0, "a question without buttons was queued for the bot"
+    status = bee.runner.get_status()
+    assert (status["result"], status["message"]) == ("stopped", "Stopped after a paused result was kept.")
+    if settings["discord_delivery_mode"] == "webhook":
+        # The tool's last message goes out by webhook: wait for it while the sender is still faked.
+        waitUntil(lambda: "Auto Gifted Basic Bee: Stopped after a paused result was kept." in bee.webhooks)
+        assert not any("Keep the bee" in desc for desc in bee.webhooks), "the question went out by webhook"
+
+
+def test_without_a_logger_the_local_dialog_asks_as_before(rollingBee):
+    bee = rollingBee
+    assert bee.start(1)["ok"]
+    waitUntil(lambda: not bee.gui.isAnyToolRunning())
+    assert len(bee.dialogs) == 1 and bee.runner.get_status()["result"] == "stopped"
+
+
+@pytest.mark.parametrize("style", ["slash", "prefix"])
+def test_on_legacy_discord_py_the_bee_question_goes_to_discord_for_either_style(rollingBee, monkeypatch, style):
+    from modules.discord_bot import legacyCommands
+
+    monkeypatch.setattr(legacyCommands, "IS_LEGACY", True)
+    bee = rollingBee
+    bee.deliver({**BEE_SETTINGS, "discord_command_style": style})
+    shared, prompt_id = startAsking(bee, monkeypatch)
+    shared.value = f"sent:{prompt_id}"
+    shared.value = f"keep:{prompt_id}"
+    waitUntil(lambda: not bee.gui.isAnyToolRunning())
+    assert bee.dialogs == []
+    assert bee.runner.get_status()["result"] == "stopped"
+
+
+@pytest.mark.parametrize("answer, kept", [("reroll", False), ("keep", True)])
+def test_an_answer_that_lands_as_the_wait_times_out_is_honoured(monkeypatch, answer, kept):
+    from modules.controls.bee_prompt_slot import BeePromptSlot
+    from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
+
+    class AnsweredAtTheDeadline(BeePromptSlot):
+        def move(self, prompt_id, states, to):
+            if to == "closed" and self.value == f"waiting:{prompt_id}":
+                self.value = f"{answer}:{prompt_id}"  # accepted between the tool's read and its close
+            return super().move(prompt_id, states, to)
+
+    runner = AutoGiftedBasicBeeRunner(event_callback=lambda *a, **k: True)
+    slot = runner.command = AnsweredAtTheDeadline()
+    monkeypatch.setattr(AutoGiftedBasicBeeRunner, "DISCORD_SEND_TIMEOUT", 0)
+
+    assert runner._ask_discord(slot, "Gifted Basic Bee detected.")[0] is kept
+    assert slot.value == f"{answer}:1"
+
+
+def test_a_stop_from_discord_ends_only_the_bee_tool_with_the_bee_kept(rollingBee, monkeypatch):
+    bee = rollingBee
+    bee.deliver(BEE_SETTINGS)
+    shared, prompt_id = startAsking(bee, monkeypatch)
+    others = []
+    monkeypatch.setattr(bee.gui, "stopAllTools", lambda: others.append(True))
+    assert shared.move(prompt_id, ("waiting", "sent"), "stopping")
+    waitUntil(lambda: shared.value == f"closed:{prompt_id}")
+    waitUntil(lambda: not bee.gui._auto_gifted_basic_bee_runner.is_active())
+    assert bee.runner.get_status()["basic_eggs_used"] == 0, "the bee was rerolled after the Stop"
+    assert bee.dialogs == [] and others == []
+
+
+def test_spawned_clients_share_the_bee_slot_and_cannot_strand_it(monkeypatch):
+    import multiprocessing
+    from modules.controls.bee_prompt_slot import register_bee_prompt_slot
+
+    # A long TMPDIR can exceed the manager's Unix socket path limit.
+    monkeypatch.setenv("TMPDIR", "/tmp")
+    register_bee_prompt_slot()
+    ctx = multiprocessing.get_context("spawn")
+    with ctx.Manager() as manager:
+        slot = manager.BeePromptSlot()
+        slot.value = "sent:3"
+        proc = ctx.Process(target=_answerAndDie, args=(slot,))
+        proc.start()
+        try:
+            proc.join(20)
+            assert proc.exitcode == 0
+        finally:
+            if proc.is_alive():
+                proc.kill()
+                proc.join(5)
+        assert slot.value == "reroll:3"
+        assert slot.move(3, ("reroll",), "closed") is True
+
+
+def _answerAndDie(slot):
+    import os
+
+    slot.move(3, ("waiting", "sent"), "reroll")
+    os._exit(0)  # no client-side cleanup
+
+
+def remoteState():
+    """The app loop's record of why the macro stopped and what a start waits for, as the bot reads it."""
+    return runAppLocals("remoteState")["remoteState"]
+
+
+def test_a_refused_start_records_for_discord_the_text_its_alert_carries(appLoop, monkeypatch):
+    """The bot's /start reply quotes the refusal, so the record must hold the alert's own text and
+    be there before the stopped state is."""
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    from modules import app
+
+    gui, seen, asked = appLoop.gui, {}, []
+    gui.waitForToolsToStop.return_value = False  # a tool that never stops
+
+    # The record takes the app's clock when it is written: if the state is already 3 at that
+    # moment, the bot could have read the old reason.
+    clock = app.time
+
+    def now():
+        if asked and not seen.get("done"):
+            seen.setdefault("stateWhenTimed", []).append(gui.run.value)
+        return clock.time()
+
+    monkeypatch.setattr(app, "time", SimpleNamespace(time=now, monotonic=clock.monotonic, sleep=clock.sleep))
+
+    def finished(run, macroStarted):
+        if not asked and run.value == 3:
+            asked.append(True)
+            run.value = 1  # all that /start does
+            return False
+        if gui.waitForToolsToStop.called and run.value == 3:
+            seen["reasonWhenStopped"] = remoteState().reason
+            logger = runAppLocals("logger")["logger"]
+            seen["alert"] = [call.args[1] for call in logger.webhook.call_args_list if call.args[0] == "Tool Still Running"]
+            seen["done"] = True
+            return True
+        return False
+
+    appLoop.runUntil(finished)
+    assert seen["alert"], "the app sent no alert for the refused start"
+    assert seen["reasonWhenStopped"] == "Tool Still Running: " + seen["alert"][-1]
+    assert 3 not in seen["stateWhenTimed"], "the reason was recorded after the state said stopped"
+
+
+def test_a_stop_requested_by_the_user_replaces_an_old_reason_with_stopped(appLoop):
+    """A refusal must not stay the last reason once a later run was stopped by hand."""
+    seen, stopped = {}, []
+
+    def finished(run, macroStarted):
+        if "state" not in seen:
+            state = seen["state"] = remoteState()
+            state.reason = "Missing Permission: an earlier refusal"
+        if macroStarted and run.value == 2:
+            stopped.append(True)
+            run.value = 0  # /stop or the stop hotkey
+        if stopped and run.value == 3:
+            seen["reasonAfterStop"] = seen["state"].reason
+            return True
+        return False
+
+    answered = appLoop.runUntil(finished)
+    assert "Macro Stopped" in answered.titles
+    assert seen["reasonAfterStop"] == "Stopped"
+
+
+def test_the_tool_wait_is_shared_as_what_a_start_is_waiting_for(appLoop, monkeypatch):
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, seen, started = appLoop.gui, {}, []
+
+    def wait(**kwargs):
+        seen["duringTheWait"] = remoteState().waitingTool
+        return True  # the tool stopped in time
+
+    gui.waitForToolsToStop.side_effect = wait
+
+    def finished(run, macroStarted):
+        if not started and run.value == 3:
+            started.append(True)
+            run.value = 1  # all that /start does
+            return False
+        seen["afterTheWait"] = remoteState().waitingTool
+        return macroStarted
+
+    appLoop.runUntil(finished)
+    assert seen == {"duringTheWait": True, "afterTheWait": False}
+
+
+def signInMacro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue,
+                skipServer, signInPending, playerListQueue, **kwargs):
+    """The macro process during a rejoin that waits for the user to sign in to Roblox."""
+    signInPending.value = 1
+    fakeMacro(status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer,
+              signInPending, playerListQueue)
+
+
+def test_the_bot_is_told_while_a_tool_runs(appLoop, monkeypatch):
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    running, seen = [True], []
+    appLoop.gui.isAnyToolRunning.side_effect = lambda: running[0]
+
+    def finished(run, macroStarted):
+        frame_ = sys._getframe()
+        while "remoteState" not in frame_.f_locals:
+            frame_ = frame_.f_back
+        shared = frame_.f_locals["remoteState"].toolRunning
+        if not seen or seen[-1] != shared:
+            seen.append(shared)
+        if shared:
+            running[0] = False
+        return seen == [False, True, False]
+
+    appLoop.runUntil(finished)
+
+
+def test_a_pending_sign_in_is_shared_with_the_discord_bot(appLoop):
+    """The sign-in wait is the macro process's; /status shows it while the macro runs."""
+    seen = {}
+
+    def finished(run, macroStarted):
+        seen["signInPending"] = remoteState().signInPending
+        return bool(seen["signInPending"])
+
+    appLoop.runUntil(finished, signInMacro)
+    assert seen["signInPending"] is True
+
+
+def test_a_standby_during_a_start_records_stopped(appLoop, monkeypatch):
+    """/standby while the macro starts ends it on the stopped state like a refused start does."""
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, seen, started = appLoop.gui, {}, []
+
+    def wait(service=None):
+        if service is None:
+            return True  # the standby's own wait
+        standbyLocals()[0].put({"action": "enable"})  # /standby arrives while the tools stop
+        return False  # a tool that never stops
+
+    gui.waitForToolsToStop.side_effect = wait
+
+    def finished(run, macroStarted):
+        if not started and run.value == 3:
+            started.append(True)
+            run.value = 1  # all that /start does
+            return False
+        if gui.waitForToolsToStop.called and run.value == 3:
+            seen["reason"] = remoteState().reason
+            return True
+        return False
+
+    answered = appLoop.runUntil(finished)
+    assert "Tool Still Running" not in answered.titles
+    assert seen["reason"] == "Stopped"
+
+
+@pytest.mark.parametrize("starting", [False, True])
+def test_standby_closes_roblox_only_after_a_tool_has_finished_its_step(tools, appLoop, monkeypatch, starting):
+    """Its remaining scrolls and clicks would go to the window behind Roblox. `starting`: a start is waiting for the tool too."""
+    monkeypatch.delenv("FUZZY_AUTOSTART")
+    gui, closed, asked = tools.gui, [], []
+    callTheRealGui(gui, appLoop.gui)
+    monkeypatch.setattr(gui, "setRunState", lambda state: None)
+    appManager = sys.modules["modules.misc.appManager"]
+    appManager.closeApp.side_effect = lambda name: closed.append((time.monotonic(), gui.isAnyToolRunning()))
+    startScanningAutoGiftedBasicBee(tools)
+
+    def finished(run, macroStarted):
+        if not asked and run.value == 3:
+            asked.append(True)
+            if starting:
+                run.value = 1
+            standbyLocals()[0].put({"action": "enable"})
+            return False
+        return bool(closed) and not gui.isAnyToolRunning()
+
+    result = appLoop.runUntil(finished)
+    assert "Macro Standby Enabled" in result.titles and result.run == 3
+    assert [running for _, running in closed] == [False], "Roblox was closed under a working tool"
+    assert tools.input.after(closed[0][0]) == []

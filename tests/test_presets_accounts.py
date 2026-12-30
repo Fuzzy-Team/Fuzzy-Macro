@@ -190,3 +190,53 @@ def test_a_converted_profile_is_not_brought_back_or_overwritten(old_install):
 
     assert not (old_install / "presets" / "main.json").exists()
     assert (old_install / "accounts" / "main.json").read_bytes() == account
+
+
+# What 1.5.1 added: the farming choices go with the preset, what belongs to the player stays in the account.
+NEW_IN_PRESET = {"quest_only_beesmas": True, "quest_goo": False, "quest_beesmas_off_tasks": ["feed"],
+                 "spider_loot_preferred_tokens": "Treat"}
+NEW_IN_ACCOUNT = {"hotbar2_daily_limit": 5, "buff_sound": "repeat", "stream_fps": 30, "report_history_hours": 48,
+                  "boost_tracker_on_top": False, "full_bag_wait": 7, "ping_sticker_pickup": True}
+
+
+@pytest.mark.parametrize("source", ["installed", "exported"])
+def test_a_1_5_1_profile_keeps_its_newer_settings_and_task_order(old_install, source):
+    values = {**NEW_IN_PRESET, **NEW_IN_ACCOUNT}
+    profile = {key: value for key, value in values.items() if key in DEFAULT_PROFILE_SETTINGS}
+    general = {key: value for key, value in values.items() if key in DEFAULT_GENERAL_SETTINGS}
+    assert len(profile) + len(general) == len(values)
+    order = ["collect_clock", "gather_sunflower", "mondo_buff", "blender"]
+    profile["task_priority_order"] = order
+
+    if source == "installed":
+        folder = old_install / "profiles" / "main"
+        with open(folder / "settings.txt", "a") as f:
+            f.write("".join(f"{k}={v!r}\n" for k, v in profile.items() if k != "task_priority_order"))
+            f.write(f"task_priority_order={order!r}\n")
+        with open(folder / "generalsettings.txt", "a") as f:
+            f.write("".join(f"{k}={v!r}\n" for k, v in general.items()))
+        settingsManager.convertProfiles()
+    else:
+        exported = {"profile_name": "main", "settings": profile, "generalsettings": general, "fields": {}}
+        ok, message = settingsManager.importProfileContent(json.dumps(exported), "main")
+        assert ok, message
+
+    preset = document(old_install, "preset", "main")["settings"]
+    account = document(old_install, "account", "main")["settings"]
+    for key, value in NEW_IN_PRESET.items():
+        assert preset[key] == value and key not in account, key
+    for key, value in NEW_IN_ACCOUNT.items():
+        assert account[key] == value and key not in preset, key
+    assert [task for task in preset["task_priority_order"] if task in order] == order
+
+
+def test_daily_hotbar_counts_and_learned_data_follow_the_account(storage, monkeypatch):
+    for name in ("test", "second"):
+        assert settingsManager.createItem("account", name)[0]
+    files = ("hotbar_uses.txt", "hotbar_buff_tool_timings.txt", "pattern_trips.json", "walk_check.json")
+    first = {name: settingsManager.getUserDataPath(name) for name in files}
+
+    monkeypatch.setattr(settingsManager, "accountName", "second")
+
+    for name in files:
+        assert settingsManager.getUserDataPath(name) != first[name], name

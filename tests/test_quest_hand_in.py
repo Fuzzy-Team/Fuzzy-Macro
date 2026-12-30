@@ -130,6 +130,16 @@ def test_the_toggle_decides_what_a_hand_in_answers(monkeypatch, allowed):
     assert ("yes" in events) is allowed and ("no" in events) is not allowed
 
 
+@pytest.mark.parametrize("beesmas, given", [(True, False), (False, True)])
+def test_nothing_is_given_while_a_beesmas_quest_left_alone_could_be_asking(monkeypatch, beesmas, given):
+    macro, _ = giver(monkeypatch, 1)
+    macro.setdat = {"quest_give_items": True, "quest_beesmas": False}
+    macro.beesmasOn = lambda: beesmas
+    macro.acceptHandIn = lambda name: True
+    macro.clickdialog = lambda mustFindDialog=False: None
+    assert macro.giveHandIn("science bear") is given
+
+
 def test_dialogue_without_a_box_is_never_answered_yes(monkeypatch):
     macro, clicks = yesBox(monkeypatch, ["Come back when the quest is complete."])
     macro._noButton = lambda: None

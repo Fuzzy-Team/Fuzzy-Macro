@@ -201,7 +201,7 @@ class HourlyReportDrawer(CardLayoutMixin):
         angle = -90
         legendTop = y + (432 if title == "SESSION" else 348)
         pieSize = 280
-        pieCenterY = legendTop + 110
+        pieCenterY = legendTop + (134 if title == "SESSION" else 110)
         pieTop = pieCenterY - pieSize / 2
         pieLeft = x + 95
         pie = (pieLeft, pieTop, pieLeft + pieSize, pieTop + pieSize)

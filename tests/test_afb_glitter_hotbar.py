@@ -981,7 +981,7 @@ def test_a_key_held_back_while_converting_goes_back_to_the_hive(tmp_path, monkey
     host.getBackpack = lambda: 50
     host.useInventoryTimers = lambda: None
     host.vicFields, host.night = [], False
-    host.stingerHuntDue = lambda *args, **kwargs: False
+    host.stingerHuntOn = host.stingerHuntDue = lambda *args, **kwargs: False
     host.convertSecsToMinsAndSecs = str
     host.checkPauseAndWait = lambda: False
 
@@ -1038,7 +1038,7 @@ def runGlitterTask(host, slot):
     factory.body[0].body.insert(1, task)
     scope = dict(vars(macro_loop), macro=host, skipTask=slot, status=types.SimpleNamespace(value="afb"),
                  mouse=types.SimpleNamespace(mouseUp=lambda: None), freshQuestReads=set(), skippedCalls=[],
-                 modeRuns=lambda mode: mode == "auto_field_boost")
+                 servePlayerList=lambda: None, viciousBeeIsOut=lambda: False, modeRuns=lambda mode: mode == "auto_field_boost")
     exec(compile(factory, macro_loop.__file__, "exec"), scope)
     host.questTaskWatchers = {}
     host.mondoHopped = False

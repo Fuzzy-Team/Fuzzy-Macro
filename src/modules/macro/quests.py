@@ -3,6 +3,7 @@ import sys
 import cv2
 import re
 import fuzzywuzzy.process
+from modules.misc import hotbar_limit
 from modules.misc.imageManipulation import average_hash
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor
@@ -16,7 +17,7 @@ from modules import bitmap_matcher
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep, wait_while_paused
 from modules.macro.game_data import HAND_IN_DECLINED, quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
 from modules.quest_planning import (BEESMAS_QUESTS, GATHER_LABELS, QUEST_GIVERS, make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
-                                    quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS)
+                                    quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS, beesmas_task_off)
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotPillowRGBA
 from modules.logging import terminal
@@ -66,6 +67,10 @@ def findLogEnd(scanScreen):
         # green anywhere but on a solid bar, are the game world
         if matched and not normal[row] and not greenBar[row] and normalCard and not beesmasCard:
             matched = False
+        # Past a gap only another card carries the log on, and a card starts with its title bar. Anything
+        # else is the game world, which can match a color in the few see-through pixels before that card.
+        if matched and gap > 3 * scale and np.mean(titleBar[row:row + solidRows]) <= 0.5:
+            matched = False
         if not matched:
             gap += 1
             # Cards are about 10 see-through pixels apart at 1x
@@ -73,9 +78,6 @@ def findLogEnd(scanScreen):
                 return row - gap + 1
             continue
         if gap > 3 * scale:
-            # Past a gap only another card carries the log on, and a card starts with its title bar
-            if not titleBar[row:row + solidRows].any():
-                return row - gap
             normalCard = beesmasCard = False
         if titleBar[row] and not greenBar[row]:
             beesmasCard = False  # a normal card can follow with the gap filled by something red
@@ -200,6 +202,9 @@ def saysComplete(text):
 def isBeesmasTitle(giver, line):
     """Whether a line is the giver's Beesmas title, cut off or not. It starts with the giver's name, which only
     a normal title like "Mother Bear's Midterm" does too."""
+    # The OCR can lose the space or apostrophe around the name, so the rest of the title is enough too
+    if any(readsAs(line, title[len(giver) + 2:]) for title in quest_data[giver] if title in BEESMAS_QUESTS):
+        return True
     if not re.match(re.escape(giver) + r"['\u2019]?s\b", line):
         return False
     return max(quest_data[giver], key=lambda title: (
@@ -352,6 +357,10 @@ class QuestMixin:
         rows = self.pendingJellyBeanRows()
         if not rows:
             return
+        if not hotbar_limit.available(self.setdat, hotbar_slot_for(self.setdat, QUEST_ITEMS["jellybean"][0])):
+            for objective in rows:
+                self.questItemShort[objective["id"]] = time.time()
+            return
         # Always public: a private server has nobody to share with.
         if not self.goToField("hive hub", usePrivateServer=False):
             # Leave these rows alone for a while instead of travelling again on the next pass.
@@ -404,6 +413,18 @@ class QuestMixin:
         if not is_stopped():
             self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True)
 
+    def doesBeesmasQuests(self):
+        """Whether the givers' Beesmas quests are worked on: Beesmas is on and "Do Beesmas Quests" is too."""
+        return self.beesmasOn() and not self.leavesBeesmasQuests()
+
+    def leavesBeesmasQuests(self):
+        """Whether givers can hold a Beesmas quest that is left to the player."""
+        return self.beesmasOn() and not self.setdat.get("quest_beesmas", True)
+
+    def onlyBeesmasQuests(self, questGiver):
+        """Whether this giver's normal quests are left alone. Polar Bear's are always done."""
+        return bool(self.setdat.get("quest_only_beesmas")) and self.doesBeesmasQuests() and questGiver != "polar bear"
+
     def findQuest(self, questGiver, questScreens=None, keepQuestMenuOpen=False, logDetection=True, ocrCache=None, beesmas=None):
         """The rows left in the giver's quests: [] when one is ready to hand in, None when none was found.
 
@@ -411,13 +432,21 @@ class QuestMixin:
         """
         live = questScreens is None
         cards = self.questCards.setdefault(questGiver, {})  # is the Beesmas one -> rows left, or None when it isn't there
-        wanted = [False, True] if self.beesmasOn() else [False]
+        wanted = [False, True]
+        previous = self.questObservations.get(questGiver)
+        if not self.doesBeesmasQuests():
+            cards.pop(True, None)
+            wanted = [False]
+            previous = [row for row in previous or [] if row["title"] not in BEESMAS_QUESTS] or None
+        if self.onlyBeesmasQuests(questGiver):
+            cards.pop(False, None)
+            wanted = [True]
+            previous = [row for row in previous or [] if row["title"] in BEESMAS_QUESTS] or None
         if beesmas is not None:
             wanted = [beesmas]
         elif live:
             # A quest that wasn't in the list is not searched for again until the next talk
             wanted = [card for card in wanted if cards.get(card, True) is not None] or wanted
-        previous = self.questObservations.get(questGiver)
         rows = {card: [row for row in previous or [] if (row["title"] in BEESMAS_QUESTS) == card] for card in (False, True)}
         found, unreadable = None, False
         for card in wanted:
@@ -467,7 +496,9 @@ class QuestMixin:
             self.questCards.pop(questGiver, None)
             self.findQuest(questGiver, logDetection=False)
             cards = self.questCards.get(questGiver, {})
-            if is_stopped() or cards == before or all(cards.values()):
+            # A Beesmas quest that is left alone can take a talk without changing what is read here
+            unchanged = cards == before and not self.leavesBeesmasQuests()
+            if is_stopped() or unchanged or all(cards.values()):
                 break
             before = cards
             self.keyboard.press("e")
@@ -522,7 +553,12 @@ class QuestMixin:
                 continue
 
             try:
-                known = min((row for row in (self.questObservations.get(questGiver) or []) if row["action"] == objective),
+                def watchedRows():
+                    # A turned off Beesmas task with the same action is not a reason to go
+                    return [row for row in (self.questObservations.get(questGiver) or [])
+                            if row["action"] == objective and not beesmas_task_off(row, self.setdat)]
+
+                known = min(watchedRows(),
                             key=lambda row: row["status"] == "complete", default=None)
                 visibleObjectives = self.findQuest(
                     questGiver,
@@ -533,7 +569,7 @@ class QuestMixin:
                 if visibleObjectives is None:
                     # findQuest closes the menu when the quest cannot be located.
                     return None
-                rows = [row for row in (self.questObservations.get(questGiver) or []) if row["action"] == objective]
+                rows = watchedRows()
                 if rows and all(row["status"] == "complete" for row in rows):
                     self.toggleQuest()
                     self.moveMouseToDefault()
@@ -2253,6 +2289,8 @@ class QuestMixin:
 
     def giveHandIn(self, questGiver):
         """Press Yes on a hand-in box when the player allows quests to take items."""
+        if self.leavesBeesmasQuests():
+            return False  # the box doesn't say which quest is asking, and a Yes can't be undone
         # "Bears" only: Onett and the bees never get the player's items
         if not (self.setdat.get("quest_give_items") and questGiver.endswith("bear") and self.acceptHandIn(questGiver)):
             return False
@@ -2279,6 +2317,8 @@ class QuestMixin:
         if self.giveHandIn(questGiver) or not self.declineHandIn(questGiver):
             return False
         self.declinedThisVisit = True
+        if self.leavesBeesmasQuests():
+            return False  # it can be the Beesmas quest asking, so talk on for the normal one
         # A quest already left to the player asks again on every talk, and the other one still carries on
         return float("inf") not in (self.questSetAside.get((questGiver, card)) for card in (False, True))
 
@@ -2334,12 +2374,15 @@ class QuestMixin:
         seen_key = f"{questGiver.replace(' ', '_')}_quest_seen"
         # Read before the log is, which remembers whatever quest it finds
         seenBefore = self.getTiming(seen_key) if questGiver in ["brown bear", "black bear"] else None
+        # With Beesmas quests left alone, the giver still has them, and one can take up the talk
         settled = not self.beesmasOn() or self.talkUntilQuestsSettled(questGiver)
         if settled and is_stopped(): return
         resetAfterTalking()
         if not settled:
             return HAND_IN_DECLINED
-        self.questCards.pop(questGiver, None)
+        # Asked only once per run for a Beesmas quest, so one just read is remembered in case this read misses it
+        if not self.onlyBeesmasQuests(questGiver):
+            self.questCards.pop(questGiver, None)
         questObjective = self.findQuest(questGiver)
         if is_stopped(): return
         if self.questCards.get(questGiver, {}).get(True) == []:
@@ -2355,7 +2398,8 @@ class QuestMixin:
         # Timed bear quests: when the bear has no quest to give after talking to it
         # (whether we just submitted one or were only asking for a new one), start the
         # 1-hour timer. Otherwise the bear is visited and scanned again every cycle.
-        if questGiver in ["brown bear", "black bear"]:
+        # With only Beesmas quests worked on, the hour doesn't matter and nothing reads the normal one.
+        if questGiver in ["brown bear", "black bear"] and not self.onlyBeesmasQuests(questGiver):
             # One missed title read must not skip the bear for an hour, so read again
             # before treating the quest as absent.
             if normalQuest() is None:

@@ -321,8 +321,8 @@ def test_spring_forward_labels_the_hour_before_the_jump(savedHour, monkeypatch):
         time.tzset()
 
 
-def test_a_reading_from_before_the_first_night_server_stays_out_of_the_next_hour(savedHour, monkeypatch):
-    # Vic Hop reads honey right after Start, but its session starts at the first night server.
+def test_a_reading_from_before_the_session_starts_stays_out_of_the_next_hour(savedHour, monkeypatch):
+    # Honey can be read before the session has a start time.
     start = datetime(2026, 12, 26, 15, 40).timestamp()
 
     class EarlyReading(HourlyReport):
@@ -361,3 +361,24 @@ def test_a_reading_starts_new_ranges_only_after_the_last_report(ranges, reportHo
     report.sampleRanges, report.reportHour = ranges, reportHour
     report.recordHourSlot(7200, 60, 5)
     assert (report.sampleRanges, report.reportHour) == (expected, reportHour)
+
+
+def test_session_time_clears_the_legacy_pie(monkeypatch):
+    from PIL import ImageDraw
+
+    pies, labels = [], []
+    drawPie, drawText = ImageDraw.ImageDraw.pieslice, ImageDraw.ImageDraw.text
+
+    def pie(self, box, *args, **kwargs):
+        pies.append(box)
+        return drawPie(self, box, *args, **kwargs)
+
+    def text(self, xy, words, *args, **kwargs):
+        if words == "Session Time":
+            labels.append(self.textbbox(xy, words, font=kwargs["font"]))
+        return drawText(self, xy, words, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "pieslice", pie)
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", text)
+    drawnReport(monkeypatch, "2026-12-26T15:00:00", "2026-12-26T14:00:00", 60, (0, 600), False)
+    assert labels[0][3] < max(box[1] for box in pies)

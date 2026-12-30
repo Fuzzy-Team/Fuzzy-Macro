@@ -34,7 +34,7 @@ PRESET = (
     # mobs and boosts
     r"mondo_buff(_interrupt_gathering|_damage|_wait|_loot|_hop)?", r"mondo_(prep_time|collect_token|loot_times)",
     r"stinger_(hunt|spider|cactus|rose|mountain_top|pepper)", r"ant_challenge", r"mob_target_sense",
-    _MOBS, _MOBS + r"_(loot|min_kill_interval)", r"(ladybug|rhinobeetle|mantis)_fields", r"bug_run_ai_loot",
+    _MOBS, _MOBS + r"_(loot|loot_preferred_tokens|loot_ignored_tokens|min_kill_interval)", r"(ladybug|rhinobeetle|mantis)_fields", r"bug_run_ai_loot",
     r"stump_snail(_balloon_interval|_convert|_pattern|_max_kill_time)?",
     r"coconut_crab(_max_kill_time)?", r"king_beetle", r"tunnel_bear",
     r"(blue|red|mountain)_booster", r"boost_seperate", r"field_booster_glitter_extend_enabled",
@@ -44,7 +44,8 @@ PRESET = (
     # quests and badges
     _BEARS + r"_quest(_gather_interrupt)?", r"petal_quest_gather_(mins|return)", r"ignore_petal_quests",
     r"quest_use_(jelly_beans|magic_beans|field_dice|cloud_vials|extracts)", r"quest_donate_wind_shrine",
-    r"quest_(give_items|play_memory_match|hunt_vicious|scheduling)",
+    r"quest_(give_items|play_memory_match|scheduling|goo|feed_bees|stinger_hunt)",
+    r"quest_(beesmas|only_beesmas|beesmas_off_tasks)",
     r"quest_progress_(watch|check_mode|check_seconds)", r"quest_objective_.+",
     r"(" + _FIELDS + r"|hive_hub|goo|honey)_badge",
     r"badge_(gather_until|gather_mins|gather_return|use_ai_gather|progress_watch)",
@@ -60,14 +61,14 @@ PRESET = (
     r"tad_alt_(default_field|restart_delay|boost_duration|glitter_extend_enabled|glitter_fields|glitter_lead_seconds)",
     r"tad_alt_(buff_bar_boost|buff_state_sync)",
     # server hopping
-    r"server_hop_(keep_hopping|limit|stop_at_night)", r"vic_hop_(per_night|minutes_per_server|loss_backoff_secs)",
+    r"server_hop_(keep_hopping|limit|stop_at_night)",
 )
 
 ACCOUNT = (
     # hive and the items on the hotbar
     r"bees", r"movespeed", r"haste_compensation", r"(hive_number|hive_exclude_slot|preferred_hive_slot|hive_claim_method)",
-    r"disable_tool_at_hive", r"(ai_token|badge_honey)_hive_color", r"sprinkler_(slot|type|spacing)",
-    r"spread_sprinklers", r"use_sprinkler_model_for_drift_compensation", r"(goo|glitter)_slot",
+    r"disable_tool_at_hive", r"(ai_token|badge_honey)_hive_color", r"sprinkler_(slot|type)",
+    r"use_sprinkler_model_for_drift_compensation", r"(goo|glitter)_slot",
     r"AFB_slot[DG]", r"sprouts_magic_bean_slot", r"tad_alt_glitter_slot",
     r"hotbar\d_.+", r"hotbar_buff_tool_slot\d_.+",
     r"planter_hotbar_.+_slot", r"auto_planter_(?!.*_field_).+",
@@ -85,8 +86,9 @@ ACCOUNT = (
     r"enable_stream", r"stream_resolution", r"pin_stream_url", r"emergency_balloon_mins",
     # running, rejoining and safety
     r"roblox_version", r"always_rejoin", r"rejoin_(schedule_type|at_time|timezone|every|attempts)", r"auto_stop_after",
-    r"inactive_honey_(reset|timeout)", r"full_bag_timeout", r"blocked_walk_check",
+    r"inactive_honey_(reset|timeout)", r"full_bag_(timeout|wait)", r"blocked_walk_check",
     r"pause_when_unfocused(_limit)?", r"cannon_hive_resync_attempts", r"max_cannon_attempts", r"convert_wait",
+    r"convert_exact_honey",
     # this computer and the app
     r"use_1080p_virtual_display", r"virtual_display_resolution", r"inference_backend", r"max_model_fps",
     r"ai_detection_overlay", r"blooms_ai_model", r"beesmas_override", r"hidden_patterns", r"show_disabled_patterns",
@@ -94,7 +96,8 @@ ACCOUNT = (
     r"hotbar_buff_start_keybind", r"auto_gifted_basic_bee_.+", r"autoclicker_(interval_ms|start_delay_seconds)",
     r"ssa_roller_settings", r"alarms", r"item_monitor", r"only_send_hourly_report", r"hourly_report_.+",
     r"live_gather_report(_interval)?", r"gui_.+", r"font_scale", r"top_nav", r"mini_window_on_top", r"hide_on_run",
-    r"update_channel", r"auto_update_check_disabled",
+    r"update_channel", r"auto_update_check_disabled", r"boost_tracker_on_top", r"buff_sound(_gummyball|_tone|_volume)?",
+    r"stream_(fps|max_width|quality|ai_detections)", r"report_history_(sessions|hours)",
 )
 
 _PRESET = re.compile("|".join(f"(?:{pattern})" for pattern in PRESET))

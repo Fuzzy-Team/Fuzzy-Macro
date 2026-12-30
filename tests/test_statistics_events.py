@@ -13,7 +13,6 @@ def test_report_stats_are_recorded_once_and_survive_the_hourly_reset(statisticsF
     report = HourlyReport()
     report.addHourlyStat("bosses", 1)
     report.addHourlyStat("honey_per_min", 5000)
-    report.addHourlyStat("vic_defeats", 1)
     report.addHourlyStat("gathering_time", 60)
     report.resetHourlyStats()
     report.addHourlyStat("disconnects", 1)
@@ -278,10 +277,10 @@ def test_report_stats_without_a_pause_are_added_as_they_are(statisticsFile, monk
     report = HourlyReport()
     report.addHourlyStat("gathering_time", 60, save=False)
     report.addHourlyStat("bosses", 2, save=False)
-    report.addHourlyStat("vic_defeats", 1, save=False)
+    report.addHourlyStat("vicious_bees", 1, save=False)
     report.addHourlyStat("honey_per_min", 5000, save=False)
     for stats in (report.hourlyReportStats, report.sessionReportStats):
-        assert (stats["gathering_time"], stats["bosses"], stats["vic_defeats"], stats["honey_per_min"]) == (60, 2, 1, [5000])
+        assert (stats["gathering_time"], stats["bosses"], stats["vicious_bees"], stats["honey_per_min"]) == (60, 2, 1, [5000])
 
 
 def test_report_durations_are_kept_when_the_statistics_fail(statisticsFile, monkeypatch):

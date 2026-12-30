@@ -1,5 +1,6 @@
 import eel
-from modules.gather_session import PATTERN_FIELDS
+from functools import lru_cache
+from modules.gather_session import PATTERN_FIELDS, unused_pattern_settings
 import gevent
 import gevent.lock
 from gevent.exceptions import ConcurrentObjectUseError
@@ -13,7 +14,7 @@ import modules.misc.planter_clock as planterClock
 import modules.macro.planter_plan as planterPlan
 import modules.server_list as serverList
 from modules.misc.docs import docsUrl
-from modules.macro.game_data import MAIN_GAME_PLACE_ID, stickerNames
+from modules.macro.game_data import MAIN_GAME_PLACE_ID, MOB_LOOT_IGNORED_TOKENS, MOB_LOOT_TOKEN_PRIORITY, stickerNames
 import os
 import modules.misc.update as updateModule
 import modules.misc.diagnostics as diagnostics
@@ -21,6 +22,7 @@ import modules.misc.modelManager as modelManager
 import modules.misc.appBrowser as appBrowser
 import modules.screen.mini_window as mini_window
 from modules.controls.hotbar_input import HotbarInput, press_options
+from modules.misc import hotbar_limit
 import modules.controls.mouse as mouseControl
 import subprocess
 import sys
@@ -30,9 +32,11 @@ import time
 import threading
 from bottle import abort, hook, request, route, static_file
 from modules.submacros.alarms import AlarmClock
+from modules.submacros import boostTracker
 from modules.submacros.autoGiftedBasicBee import AutoGiftedBasicBeeRunner
 from modules.submacros.ssaRoller import SsaRollerRunner
 import modules.controls.keyboard as keyboardModule
+from modules.macro.hotbar import isSprinklerSlot
 from modules.reports import pattern_trips
 from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.screen.robloxWindow import RobloxWindowBounds
@@ -42,7 +46,7 @@ from modules.submacros import tadAltSync
 
 # eel parses every matching file for eel.expose() at launch. Only these scripts expose
 # functions to Python, so list them here when another script starts calling eel.expose().
-eel.init('webapp', allowed_extensions=['script.js', 'home.js', 'mini.js'])
+eel.init('webapp', allowed_extensions=['script.js', 'home.js', 'mini.js', 'boost.js'])
 
 # eel writes each message to the page from whichever greenlet or thread sent it. When the page is
 # busy and Chrome stops reading (the large settings replies at startup), two writes interleave on
@@ -149,14 +153,39 @@ def _clear_tool_presence(presence_key=None):
         pass
 
 
-def _send_tool_webhook(title, desc, color="light blue", ss=None, image_path=None, route_category=None):
+def _send_tool_webhook(title, desc, color="light blue", ss=None, image_path=None, route_category=None, extra=None):
     if _tool_logger is None:
         return
     _refresh_tool_logger_settings()
     try:
-        _tool_logger.webhook(title, desc, color, ss, imagePath=image_path, route_category=route_category)
+        _tool_logger.webhook(title, desc, color, ss, imagePath=image_path, route_category=route_category, extra=extra)
     except Exception:
         pass
+
+
+def _discord_can_ask(title, desc):
+    """Whether the bot will post this question to Discord instead of opening a local dialog.
+    discord.py 2.x prefix mode keeps the local dialog; discord.py 1.x takes fuzz!bee answers."""
+    _refresh_tool_logger_settings()
+    if _tool_logger is None:
+        return False
+    try:
+        settings = settingsManager.loadAllSettings()
+    except Exception:
+        settings = {}
+    if not str(settings.get("discord_bot_token") or "").strip():
+        return False  # no bot runs without a token, so nothing would post the question
+    style = settings.get("discord_command_style")
+    try:
+        from modules.discord_bot import legacyCommands
+        uses_prefix = legacyCommands.uses_prefix(style)
+        is_legacy = legacyCommands.IS_LEGACY
+    except ImportError:
+        uses_prefix = str(style or "").strip().lower() == "prefix"
+        is_legacy = False
+    if uses_prefix and not is_legacy:
+        return False
+    return bool(_tool_logger.bot_text_route(title, desc, "default"))
 
 
 def _handle_auto_gifted_basic_bee_event(event_name, payload=None):
@@ -164,6 +193,15 @@ def _handle_auto_gifted_basic_bee_event(event_name, payload=None):
         _set_tool_presence("tool_auto_gifted_basic_bee")
         _send_tool_webhook("Tool Started", "Auto Gifted Basic Bee started.", "purple")
         return
+
+    if event_name == "question":
+        # True tells the tool that Discord is asking, so it waits for a button instead of opening a dialog.
+        title, desc = "Auto Gifted Basic Bee", f"{payload['detected']}\nPress **Keep the bee** to keep it and stop, or **Reroll** to continue rerolling."
+        if not _discord_can_ask(title, desc):
+            return False
+        # route_category="default": the question's text must not pick the channel
+        _send_tool_webhook(title, desc, "purple", route_category="default", extra={"_beePrompt": payload["prompt_id"]})
+        return True
 
     if event_name != "finished":
         return
@@ -517,7 +555,7 @@ class HotbarBuffRunner:
         return {"ok": True, "message": "Hotbar buff tool stop requested."}
 
     def _timings_path(self):
-        return os.path.join(settingsManager.getProjectRoot(), "src", "data", "user", "hotbar_buff_tool_timings.txt")
+        return settingsManager.getUserDataPath("hotbar_buff_tool_timings.txt")
 
     def _load_timings(self):
         timings_path = self._timings_path()
@@ -588,15 +626,19 @@ class HotbarBuffRunner:
                 used_slot = None
                 enabled_count = 0
                 waiting_for_buffs = []
+                limited = []
 
                 for slot in range(1, 8):
                     if self._stop_event.is_set() or self._paused_at is not None:
                         break
-                    if not settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False):
+                    if not settings.get(f"hotbar_buff_tool_slot{slot}_enabled", False) or isSprinklerSlot(settings, slot):
                         continue
                     enabled_count += 1
 
                     if time.time() - self._started_at < self._slot_delay_seconds(settings, slot):
+                        continue
+                    if not hotbar_limit.available(settings, slot):
+                        limited.append(slot)
                         continue
                     interval_seconds = self._slot_interval_seconds(settings, slot)
                     if time.time() - float(timings.get(slot, 0) or 0) < interval_seconds:
@@ -617,7 +659,11 @@ class HotbarBuffRunner:
                     for index in range(count):
                         if self._stop_event.is_set() or self._paused_at is not None:
                             break
-                        if not keyboardModule.keyboard.pagPress(str(slot), allowed=self._can_press):
+                        if isSprinklerSlot(settingsManager.loadAllSettings(), slot):
+                            break # the sprinkler was moved here since the settings were read
+                        sent = []
+                        send = lambda: sent.append(keyboardModule.keyboard.pagPress(str(slot), allowed=self._can_press)) or sent[0]
+                        if not hotbar_limit.press(settings, slot, send) or not sent[0]:
                             break
                         with self._lock:
                             self._presses[slot] = self._presses.get(slot, 0) + 1
@@ -653,6 +699,8 @@ class HotbarBuffRunner:
                         message=(
                             f"Hotbar buff tool running. Waiting for the buffs on slot {', '.join(map(str, waiting_for_buffs))} (Roblox must be in front)."
                             if waiting_for_buffs
+                            else f"Hotbar buff tool running. Daily Limit reached on slot {', '.join(map(str, limited))}."
+                            if len(limited) == enabled_count
                             else "Hotbar buff tool running. Waiting for the next configured slot timer."
                         ),
                     )
@@ -681,12 +729,13 @@ def hotbarChatKey(name):
     _hotbar_buff_runner.input.key(name)
 
 
-def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None):
+def configureToolRuntime(logger=None, status=None, presence=None, ssa_command=None, bee_command=None):
     global _tool_logger, _tool_status, _tool_presence
     _tool_logger = logger
     _tool_status = status
     _tool_presence = presence
     _ssa_roller_runner.command = ssa_command
+    _auto_gifted_basic_bee_runner.command = bee_command
 
 
 _report_stream = None
@@ -695,6 +744,13 @@ _report_stream = None
 def configureInteractiveReport(stream):
     global _report_stream
     _report_stream = stream
+
+
+@eel.expose
+def getSessionSummary():
+    """The Home page's figures for the last session the macro ran."""
+    from modules.reports.interactive import sessionSummary
+    return sessionSummary()
 
 
 @eel.expose
@@ -839,9 +895,23 @@ def getQuestObjectiveTypes():
 
 
 @eel.expose
+def getBeesmasQuestTasks():
+    from modules.quest_planning import beesmas_quest_tasks
+    settings = settingsManager.loadAllSettings()
+    return beesmas_quest_tasks(settings, settingsManager.loadFields())
+
+
+@eel.expose
 def getQuestGatherDefaults(objective, settings):
     from modules.quest_planning import quest_gather_defaults
     return quest_gather_defaults(objective, settings, settingsManager.loadFields())
+
+
+@lru_cache(maxsize=512)
+def _unusedPatternSettings(path, modified, size):
+    """unused_pattern_settings of a file, read again only once the file has changed: reading every pattern is slow."""
+    with open(path, encoding="utf-8") as pattern_file:
+        return unused_pattern_settings(pattern_file.read())
 
 
 @eel.expose
@@ -859,6 +929,14 @@ def getPatterns():
             # an imported .ahk pattern sits beside the .py it was converted to
             if ext.lower() == ".ahk" and root.lower() in python_patterns:
                 continue
+            unused = []
+            if ext.lower() == ".py":
+                try:
+                    path = os.path.join(patterns_dir, x)
+                    info = os.stat(path)
+                    unused = _unusedPatternSettings(path, info.st_mtime_ns, info.st_size)
+                except (OSError, ValueError):
+                    pass
             patterns.append(
                 {
                     "name": root,
@@ -866,6 +944,7 @@ def getPatterns():
                     "value": root,
                     "type": ext.lstrip(".").lower(),
                     "supported_fields": sorted(PATTERN_FIELDS[root.lower()]) if root.lower() in PATTERN_FIELDS else None,
+                    "unused_settings": unused,
                 }
             )
     except Exception:
@@ -1080,6 +1159,14 @@ def getPlanterDrops():
 @eel.expose
 def getPlanterDropPlanters():
     return planterBonusLoot.dropPlanters()
+
+@eel.expose
+def getDropCooldowns():
+    return planterBonusLoot.dropCooldowns()
+
+@eel.expose
+def setDropCooldowns(daysLeft):
+    planterBonusLoot.setDropCooldowns(daysLeft)
 
 @eel.expose
 def clearAutoPlanters():
@@ -1363,6 +1450,11 @@ def getTokenHiveColors():
     return {"tokens": hive_colors.TOKEN_HIVES, "duped": hive_colors.DUPED_HIVES}
 
 @eel.expose
+def getMobLootDefaults(mob):
+    """The tokens a mob's loot collects by default, in order, and the ones it never does."""
+    return {"preferred": MOB_LOOT_TOKEN_PRIORITY[mob], "never": MOB_LOOT_IGNORED_TOKENS.split(",")}
+
+@eel.expose
 def loadFuzzyAITokenRanking(field_name, color="all"):
     return settingsManager.loadFuzzyAITokenRanking(field_name, color)
 
@@ -1619,6 +1711,60 @@ def saveAlarmList(profile, alarms):
     """Save the alarms only if they were read from the profile that is active now."""
     return settingsManager.saveProfileSettingIfCurrent(profile, "alarms", alarms)
 
+# The Boost Tracker only reads the screen, so like the alarms it runs beside the macro and is not
+# part of isAnyToolRunning or stopAllTools.
+_boost_tracker = boostTracker.BoostTracker()
+# a hotkey starts the macro from its own thread, which can happen while the window is being opened
+_boost_window_lock = threading.RLock()
+
+@eel.expose
+def startBoostTracker():
+    result = _boost_tracker.start()
+    # opening a window takes the keyboard from Roblox, so the macro keeps it while it runs
+    if getRunState() == 3:
+        opened = openBoostWindow()
+        if not opened["ok"]:
+            return {"ok": False, "message": opened["message"]}
+    return result
+
+@eel.expose
+def stopBoostTracker():
+    return _boost_tracker.stop()
+
+@eel.expose
+def getBoostTracker():
+    return dict(_boost_tracker.status(), macroRunning=getRunState() != 3,
+                onTop=bool(settingsManager.loadAllSettings().get("boost_tracker_on_top", True)),
+                canPin=mini_window.can_pin_tracker())
+
+@eel.expose
+def getBoostTrackerIcons():
+    return boostTracker.iconData()
+
+def _pinBoostWindow():
+    """Keep the tracker window on top if asked, except while the macro runs: it reads the screen under it."""
+    with _boost_window_lock:
+        on_top = settingsManager.loadAllSettings().get("boost_tracker_on_top", True)
+        mini_window.set_tracker_on_top(bool(on_top) and getRunState() == 3)
+
+@eel.expose
+def openBoostWindow():
+    with _boost_window_lock:
+        if getRunState() != 3:
+            return {"ok": False, "message": "Stop the macro to open the window, then start it again."}
+        if not _app_window.get("port_url"):
+            return {"ok": False, "message": "The app isn't ready yet."}
+        on_top = bool(settingsManager.loadAllSettings().get("boost_tracker_on_top", True))
+        if not mini_window.open_tracker(f"{_app_window['port_url']}/boost.html", on_top, _app_window.get("browser"),
+                                        appBrowser.command, _isPageOpen("boost.html")):
+            return {"ok": False, "message": "The window couldn't be opened."}
+    return {"ok": True}
+
+@eel.expose
+def setBoostWindowOnTop(on_top):
+    settingsManager.saveGeneralSetting("boost_tracker_on_top", bool(on_top))
+    _pinBoostWindow()
+
 @eel.expose
 def startAlarm(alarm_id):
     return _alarm_clock.start(alarm_id)
@@ -1833,6 +1979,7 @@ eel.expose(settingsManager.saveGatherEntry)
 eel.expose(settingsManager.setGatherEntryField)
 eel.expose(settingsManager.addGatherEntry)
 eel.expose(settingsManager.removeGatherEntry)
+eel.expose(settingsManager.moveGatherEntry)
 eel.expose(settingsManager.loadSettings)
 eel.expose(settingsManager.loadAllSettings)
 eel.expose(settingsManager.applyMacroProfileChange)
@@ -1909,7 +2056,12 @@ _run_state = 3
 
 def setRunState(state):
     global _run_state, _night_hop_active, _server_hop_active
+    changed = state != _run_state
     _run_state = state
+    if changed:
+        with _boost_window_lock:  # waits for a window that is being opened, then unpins it too
+            if mini_window.tracker_opened():
+                _pinBoostWindow()
     if state == 3:
         # Every run ends here, and Discord can start the next one without asking for a hop.
         _night_hop_active = _server_hop_active = False
@@ -2101,11 +2253,3 @@ def sendTadAltToField(number, field):
 def getTadAltStatus():
     """Last command batch sent to each alt. Alts can't report back, so this only says what was sent."""
     return tadAltSync.read_status()
-
-
-@eel.expose
-def getVicHopStats():
-    """Return the last completed session alongside lifetime Vic Hop totals."""
-    from modules.reports.vicious import rows, saved_stats
-    current, last, total = saved_stats()
-    return rows(last, total)

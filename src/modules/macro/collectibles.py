@@ -1,13 +1,14 @@
 from modules.misc.imageManipulation import average_hash
 import math
 import re
-from difflib import SequenceMatcher
+from difflib import SequenceMatcher, get_close_matches
 import sys
 import threading
 from datetime import timedelta
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.gather_session import gather_entries
+from modules.misc import hotbar_limit
 from modules.misc.settings_defaults import glitter_slot, glitter_slot_label, hotbar_slot_for
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import GO_TO, GO_TO_END, REVERT_DISLIKED, REVERT_UNSEEN, STAY_IN, STAY_IN_END, broadcast_to_field_alts
@@ -61,6 +62,14 @@ def keptStickerIn(text, keptLetters):
     return next((name for name, letters in bestNames if letters in keptLetters), "")
 
 
+def showsCooldown(prompt):
+    """Return whether the brackets in a prompt hold a time left, not an amount like "(50 Royal Jellies)"."""
+    if "(" not in prompt or ":" not in prompt:
+        return False
+    inside = prompt.rpartition("(")[2].partition(")")[0]
+    return bool(re.search(r"\d\s*:\s*\d", inside)) or not re.search(r"[a-z]{3}", inside.lower())
+
+
 class CollectiblesMixin:
     def fireflyField(self, field):
         """With Fireflies on and night detected, the first firefly field in the gather list to gather in
@@ -107,13 +116,6 @@ class CollectiblesMixin:
                 except Exception:
                     continue
             return normalizeShrineItemName(" ".join(textParts))
-
-        # Windows draws the item picker at the same pixel size at every resolution; only its centre moves.
-        def shrineScaleX(value):
-            return value if sys.platform == "win32" else math.floor(value * (self.robloxWindow.mw / 1920))
-
-        def shrineScaleY(value):
-            return value if sys.platform == "win32" else math.floor(value * (self.robloxWindow.mh / 1080))
 
         def clickWindShrineDialogsUntilGone():
             dialogImg = self.adjustImage("./images/menu", "dialog")
@@ -164,25 +166,21 @@ class CollectiblesMixin:
                 time.sleep(0.2)
 
         def lootWindShrineTokens():
-            self.keyboard.tileWalk("d", 11)
-            self.keyboard.tileWalk("w", 4.5)
-            for _ in range(4):
-                self.keyboard.tileWalk("a", 5)
-                self.keyboard.tileWalk("s", 1.5)
-                self.keyboard.tileWalk("d", 5)
-                self.keyboard.tileWalk("s", 1.5)
-            for _ in range(2):
-                self.keyboard.tileWalk("a", 15)
-                self.keyboard.tileWalk("w", 1)
-                self.keyboard.tileWalk("d", 15)
-                self.keyboard.tileWalk("w", 1)
-            self.keyboard.tileWalk("a", 17)
-            for _ in range(4):
-                self.keyboard.tileWalk("w", 1.5)
-                self.keyboard.tileWalk("d", 5)
-                self.keyboard.tileWalk("w", 1.5)
-                self.keyboard.tileWalk("a", 5)
-
+            # The rewards land in a ring 5.8 tiles from the middle of the round stone, open towards the shrine.
+            # The donation leaves the player on the stone, about a tile left of its middle. Walk along the ring,
+            # then back closer to the stone and once more further out, in case the player stood elsewhere.
+            back = 2.3  # tiles past the middle, just short of the shrine's feet
+            self.keyboard.tileWalk("a", 4.7)
+            self.keyboard.tileWalk("w", back + 0.7)
+            for radius, across, stepOut in ((5.8, "d", 0), (4.5, "a", 1.3), (7.1, "d", 2.6)):
+                if stepOut:
+                    self.keyboard.tileWalk("a", stepOut)
+                side, corner = back + 0.4 * radius, 0.6 * radius * math.sqrt(2)
+                self.keyboard.tileWalk("s", side)
+                self.keyboard.multiTileWalk(["s", across], corner)
+                self.keyboard.tileWalk(across, 0.8 * radius)
+                self.keyboard.multiTileWalk(["w", across], corner)
+                self.keyboard.tileWalk("w", side)
 
         item = str(self.setdat.get("wind_shrine_item", "field dice")).replace("_", " ").lower()
         itemAliases = getShrineItemAliases(item)
@@ -209,30 +207,36 @@ class CollectiblesMixin:
         # Part of "star jelly", or its picture, could pick another offering for a quest
         wholeName = questDonation and item == "star jelly"
         foundItem = False
+        # The game draws the picker at the same size in every window; only its centre moves.
         selectorCenterX = self.robloxWindow.mx + math.floor(0.515 * self.robloxWindow.mw)
         selectorCenterY = self.robloxWindow.my + math.floor(0.535 * self.robloxWindow.mh)
-        searchX = selectorCenterX - shrineScaleX(250)
-        searchY = selectorCenterY - shrineScaleY(100)
-        searchW = shrineScaleX(500)
-        searchH = shrineScaleY(300)
-        nameX = selectorCenterX - shrineScaleX(230)
-        nameY = selectorCenterY - shrineScaleY(75)
-        nameW = shrineScaleX(200)
-        nameH = shrineScaleY(70)
-        nextX = selectorCenterX + shrineScaleX(157)
-        nextY = selectorCenterY - shrineScaleY(45)
+        searchX = selectorCenterX - 250
+        searchY = selectorCenterY - 100
+        searchW = 500
+        searchH = 300
+        nameX = selectorCenterX - 230
+        nameY = selectorCenterY - 75
+        nameW = 200
+        nameH = 70
+        nextX = selectorCenterX + 157
+        nextY = selectorCenterY - 45
+        knownNames = [normalizeShrineItemName(known) for known in windShrineDonationItems]
         for _ in range(80):
             selectedItemText = readSelectedShrineItem(nameX, nameY, nameW, nameH)
-            knownNames = [normalizeShrineItemName(known) for known in windShrineDonationItems]
-            # "treat" is not the selected item when the shrine shows "star treat".
-            if selectedItemText in itemAliases or not wholeName and len(selectedItemText) >= 3 and any(
-                (alias in selectedItemText or selectedItemText in alias)
-                and not any(alias in known and known != alias and known in selectedItemText for known in knownNames)
-                for alias in itemAliases
+            # The offering on show: the name closest to the text, else the longest name in it, so that
+            # "gifted gold egg" is never taken for "gold egg", not even with a misread letter.
+            shownItem = next(iter(get_close_matches(selectedItemText, knownNames, 1, 0.8)), None) or max(
+                (known for known in knownNames if known in selectedItemText), key=len, default=None)
+            if selectedItemText in itemAliases or not wholeName and len(selectedItemText) >= 3 and (
+                any(shownItem.startswith(alias) for alias in itemAliases) if shownItem else
+                any(alias in selectedItemText for alias in itemAliases)
+                # Part of a name only counts when no other offering has it too
+                or all(any(known.startswith(alias) for alias in itemAliases) for known in knownNames if selectedItemText in known)
+                and any(selectedItemText in alias for alias in itemAliases)
             ):
                 foundItem = True
                 break
-            if itemImg is not None and not wholeName:
+            if itemImg is not None and not wholeName and not shownItem:
                 itemMatch = locateImageOnScreen(itemImg, searchX, searchY, searchW, searchH, 0.62)
                 if itemMatch and itemMatch[0] > 0.62:
                     foundItem = True
@@ -262,8 +266,8 @@ class CollectiblesMixin:
                 self.collectBackedOff = "wind_shrine"
             return None
 
-        addX = selectorCenterX + shrineScaleX(157)
-        addY = selectorCenterY + shrineScaleY(40)
+        addX = selectorCenterX + 157
+        addY = selectorCenterY + 40
         mouse.moveTo(addX, addY)
         for _ in range(max(0, quantity - 1)):
             if is_stopped():
@@ -271,8 +275,8 @@ class CollectiblesMixin:
             mouse.click()
             time.sleep(0.04)
 
-        donateX = selectorCenterX - shrineScaleX(72)
-        donateY = selectorCenterY + shrineScaleY(116)
+        donateX = selectorCenterX - 72
+        donateY = selectorCenterY + 116
         mouse.moveTo(donateX, donateY)
         mouse.click()
         time.sleep(2)
@@ -372,7 +376,9 @@ class CollectiblesMixin:
             if not self.useItemInInventory("glitter"):
                 raise RuntimeError("Glitter could not be used from the inventory")
         elif not self.pressHotbarSlot(slot):
-            raise RuntimeError("the macro was stopped")
+            if not hotbar_limit.available(self.setdat, slot):
+                raise RuntimeError(f"hotbar slot {slot} is at its daily limit")
+            raise RuntimeError("the macro was stopped" if is_stopped() else "the key was not sent")
         return slot
 
 
@@ -520,7 +526,10 @@ class CollectiblesMixin:
             if reached: break
             self.logger.webhook("", "Failed to reach sticker printer", "orange", "screen")
             self.reset(convert=False)
-        else: return
+        else:
+            self.leaveUnreached("sticker_printer")
+            return
+        self.collectBackedOff = None
 
         if is_stopped():
             return
@@ -583,6 +592,20 @@ class CollectiblesMixin:
         time.sleep(1)
         self.toggleInventory("close")
 
+    def leaveUnreached(self, objective):
+        """Wait half an hour, or the item's own cooldown if shorter, before going back to one that wasn't reached."""
+        # Sticker Stack's cooldown is not in collectCooldowns; it has a retry time of its own.
+        wait = 30*60 if objective == "sticker_stack" else min(30*60, self.collectCooldowns.get(objective, 0))
+        if not wait or is_stopped():
+            return
+        displayName = objective.replace("_", " ").title()
+        self.logger.webhook("", f"Leaving {displayName} for {wait // 60} minutes", "orange")
+        if objective == "sticker_stack":
+            self.stickerStackRetryAt = time.time() + wait
+        else:
+            self.saveTiming(objective, remaining=wait)
+        self.collectBackedOff = objective
+
     def collect(self, objective):
         self.set_task_status(objective, activity=objective)
         reached = None
@@ -629,9 +652,11 @@ class CollectiblesMixin:
                     reached = self.isBesideE(objectiveData[0])
                 if not reached:
                     self.logger.webhook("", "Failed to reach Honey Storm summon point", "orange", "screen")
+                    self.leaveUnreached(objective)
                     updateHourlyTime()
                     return
-                if "(" in reached and ":" in reached:
+                self.collectBackedOff = None
+                if showsCooldown(reached):
                     cooldownSeconds = objectiveData[2]
                     cd = self.cdTextToSecs(reached, True, cooldownSeconds)
                     if cd:
@@ -719,6 +744,8 @@ class CollectiblesMixin:
             elif objective == "wreath" and not is_stopped():
                 self.saveTiming(objective) # or the next full backpack goes straight back
                 self.collectBackedOff = objective
+            else:
+                self.leaveUnreached(objective)
             updateHourlyTime()
             return
         # Only a trip that arrives clears this: a Reset runs collect again within the same task, and that try can fail too.
@@ -766,7 +793,7 @@ class CollectiblesMixin:
                     self.saveTiming(objective)
                 updateHourlyTime()
                 return
-            if "(" in reachedText and ":" in reachedText:
+            if showsCooldown(reachedText):
                 cd = self.cdTextToSecs(reachedText, True, self.collectCooldowns[objective])
                 if cd:
                     cooldownFormat = timedelta(seconds=cd)
@@ -777,7 +804,7 @@ class CollectiblesMixin:
         cooldownSeconds = objectiveData[2]
         remaining = None
         returnVal = None
-        if "(" in reached and ":" in reached:
+        if showsCooldown(reached):
             cd = self.cdTextToSecs(reached, True, self.collectCooldowns[objective])
             if cd: cooldownSeconds = remaining = cd
             cooldownFormat = timedelta(seconds=cooldownSeconds)
@@ -1064,11 +1091,13 @@ class CollectiblesMixin:
             self.logger.webhook("", "Unable to detect remaining crafting time, ending craft", "orange", "screen")
             clickOnBlenderElement(*res[1])
 
-        if res:
+        def readCraftTimer():
             cdImg = mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-130),self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)-70), 400, 65)
             cdRaw = ocr.ocrRead(cdImg)
-            cdRaw = ''.join([x[1][0] for x in cdRaw])
-            cd = self.cdTextToSecs(cdRaw, False, 3600) #1 hour cd
+            return ''.join([x[1][0] for x in cdRaw])
+
+        if res:
+            cd = self.cdTextToSecs(readCraftTimer(), False, 3600) #1 hour cd
             if cd:
                 cooldownFormat = timedelta(seconds=cd)
                 self.logger.webhook("", f"Blender is currently crafting an item ({cooldownFormat} remaining)", "dark brown", "screen")
@@ -1147,12 +1176,7 @@ class CollectiblesMixin:
                     break
                 quantity1Img = quantity2Img
             quantity = ''.join([x[1][0] for x in ocr.ocrRead(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-60-140), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)+140-20), 110, 23*2))])
-            quantity = ''.join([x for x in quantity if x.isdigit()])
-            if quantity:
-                quantity = int(quantity)
-            else:
-                self.logger.webhook("", "Failed to detect the quantity of items crafted. The macro will get the crafting time on the next visit", "orange")
-                quantity = 0
+            quantity = int(''.join([x for x in quantity if x.isdigit()]) or 0)
         else: 
             #normal quantity
             quantity = questCraft[1] if questCraft else self.setdat[f"blender_quantity_{itemNo}"]
@@ -1182,7 +1206,21 @@ class CollectiblesMixin:
         if is_stopped():
             updateHourlyTime()
             return
-        self.logger.webhook("", f"Crafted: {itemDisplay} x{quantity}, Ready in: {timedelta(seconds=craftTime)}", "bright green", "screen", ping_category="ping_conversion_events")
+        if not quantity:
+            # The number in the box couldn't be read, but the timer counts 5 minutes for every item
+            timer = readCraftTimer()
+            if is_stopped():
+                updateHourlyTime()
+                return
+            if re.fullmatch(r"(\d+:[0-5]\d|[0-5]?\d):[0-5]\d", timer.strip()): # a lost colon or digit would give a wrong amount
+                craftTime = self.cdTextToSecs(timer, False)
+            quantity = math.ceil(craftTime/(5*60))
+            blenderData["collectTime"] = time.time() + craftTime
+        if quantity:
+            crafted = f"Crafted: {itemDisplay} x{quantity}, Ready in: {timedelta(seconds=craftTime)}"
+        else:
+            crafted = f"Crafted: {itemDisplay}. Couldn't read how many, so the macro will get the crafting time on the next visit"
+        self.logger.webhook("", crafted, "bright green", "screen", ping_category="ping_conversion_events")
         saveBlenderData()
         self.closeBlenderGUI()
         return True

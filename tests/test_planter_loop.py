@@ -384,8 +384,9 @@ def test_planter_timers_cleared_during_a_trip_stay_cleared(monkeypatch, tmp_path
     assert onDisk[0] == [("paper" if trip == "place" else ""), *others]
 
 
-def _run_brown_bear_row(monkeypatch, tmp_path, action, mode, settings, title="brown bear's stockings", **methods):
-    """Three passes with one unfinished Beesmas row as the only quest work."""
+def _run_brown_bear_row(monkeypatch, tmp_path, action, mode, settings, title="brown bear's stockings", passes=3,
+                        **methods):
+    """A few passes with one unfinished Beesmas row as the only quest work."""
     settings = {**settingsManager.getDefaultProfileSettings(), "fields_enabled": [False], "bees": 50,
                 "brown_bear_quest": True, "macro_mode": mode, **settings}
     rows = make_quest_objectives("brown bear", title, [action], ["incomplete"], [5])
@@ -396,11 +397,11 @@ def _run_brown_bear_row(monkeypatch, tmp_path, action, mode, settings, title="br
 
     def start(self):
         self.manualQuestNotices, self.questItemShort, self.questCollectBackoff = {}, {}, {}
-        self.questVicHopped = self.questMenuOpen = False
+        self.questMenuOpen = False
         self.buffDetector = SimpleNamespace(nectars=list(planter_plan.nectarNames), screenshotBuffArea=lambda: None,
                                             getNectar=lambda *_args: 0.0, getNectars=lambda: [0.0] * 5)
 
-    _run_passes(monkeypatch, tmp_path, settings, 3, {}, **{
+    _run_passes(monkeypatch, tmp_path, settings, passes, {}, **{
         "start": start, "findQuest": findQuest, "getNewQuest": lambda self, *_args: [action],
         "captureQuestScreenshots": lambda self, **_kwargs: [], "pendingQuestRows": lambda self, name: [action],
         "questItemIsShort": lambda self, row: row in self.questItemShort, "questItemsLeft": lambda self, row: 5,
@@ -460,6 +461,29 @@ def test_quest_mode_visits_mondo_for_micro_converters(monkeypatch, tmp_path, loo
     }, hasMondoRespawned=lambda self: not visits, collectMondoBuff=lambda self: visits.append(1),
         location=property(lambda self: "spawn", lambda self, _value: None))  # at the hive there is no reset to check after
     assert len(visits) == trips
+
+
+@pytest.mark.parametrize("mode", ["normal", "quest"])
+def test_a_giver_without_a_beesmas_quest_is_asked_once_when_only_those_are_done(monkeypatch, tmp_path, mode):
+    events = []
+    monkeypatch.setattr(macro_loop, "canClaimTimedBearQuest", lambda *_args: False)  # its normal quest is on cooldown
+
+    def findQuest(self, name, **_kwargs):
+        events.append("read")
+        self.questCards[name], self.questObservations[name] = {True: None}, None
+
+    _run_brown_bear_row(monkeypatch, tmp_path, "loot_5_field dice", mode, {"task_priority_order": ["quest_brown_bear"]},
+                        findQuest=findQuest, onlyBeesmasQuests=lambda self, _giver: True,
+                        getNewQuest=lambda self, *args: events.append(args))
+    assert events[-1] == ("brown bear", False) and events.count("read") == len(events) - 1
+
+
+@pytest.mark.parametrize("feed", [True, False])
+def test_quests_only_feed_bees_when_allowed(monkeypatch, tmp_path, feed):
+    fed = []
+    _run_brown_bear_row(monkeypatch, tmp_path, "feed_5_treat", "quest", {
+        "task_priority_order": [], "quest_feed_bees": feed}, feedBee=lambda self, *args: fed.append(args))
+    assert set(fed) == ({("treat", 5)} if feed else set())
 
 
 @pytest.mark.parametrize("beans", [0, 1])

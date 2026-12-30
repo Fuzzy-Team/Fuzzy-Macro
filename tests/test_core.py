@@ -1,5 +1,7 @@
 import math
+import copy
 import sys
+import threading
 import types
 from unittest import mock
 
@@ -10,6 +12,33 @@ from pynput import keyboard
 from modules.controls import hotkeys
 from modules.macro import core
 from modules.macro.core import _normalizeMovespeed
+
+
+@pytest.mark.parametrize("profile_changed", [False, True])
+def test_settings_reload_preserves_active_buff_timers(monkeypatch, profile_changed):
+    settings = {"movespeed": 28, "haste_compensation": True, "only_send_hourly_report": False}
+    previous = {"profile": "old", "settings": settings, "fields": {}}
+    updated = copy.deepcopy(previous)
+    updated["settings"].update(movespeed=32, haste_compensation=False)
+    if profile_changed:
+        updated["profile"] = "new"
+    monkeypatch.setattr(core.settingsManager, "loadMacroProfile", lambda: updated)
+    monkeypatch.delenv("FUZZY_NIGHT_HOP", raising=False)
+    compensation = types.SimpleNamespace(baseMoveSpeed=28, _coconutHasteUntil=102.0, _coconutHasteSeenAt=float("-inf"))
+    monkeypatch.setattr(core, "HasteCompensationRevamped", lambda window, speed:
+                        types.SimpleNamespace(baseMoveSpeed=speed, _coconutHasteUntil=0.0))
+    host = types.SimpleNamespace(
+        _loadedProfile=previous, reportProfileProblems=mock.Mock(),
+        _fieldBoosterGlitterLock=threading.Lock(), _fieldBoosterGlitterGeneration=0,
+        tadAltSync=mock.Mock(), logger=mock.Mock(), keyboard=mock.Mock(),
+        hasteCompensation=compensation, robloxWindow=mock.Mock(), _applySettingsState=mock.Mock(),
+    )
+    assert core.macro.checkAndReloadSettings(host)
+    assert host.hasteCompensation._coconutHasteUntil == 102.0
+    assert host.hasteCompensation is compensation
+    assert host.hasteCompensation.baseMoveSpeed == host.keyboard.ws == 32
+    assert host.keyboard.hasteCompensation is compensation
+    assert host.keyboard.enableHasteCompensation is False
 
 
 @given(st.one_of(st.none(), st.booleans(), st.integers(), st.floats(allow_nan=True, allow_infinity=True),

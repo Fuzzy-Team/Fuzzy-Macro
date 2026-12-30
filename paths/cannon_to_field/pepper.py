@@ -24,6 +24,13 @@ self.keyboard.keyDown("w")
 self.keyboard.slowPress('space')
 sleep(0.2)
 self.keyboard.keyUp("w")
+if self.beesmasOn():
+    # A present blocks this ledge, without a hop the next jump is spent on it
+    self.keyboard.walk('w',2)
+    self.keyboard.keyDown("w")
+    self.keyboard.slowPress('space')
+    sleep(0.2)
+    self.keyboard.keyUp("w")
 self.keyboard.walk('w',4)
 self.keyboard.slowPress(".")
 self.keyboard.keyDown("w")

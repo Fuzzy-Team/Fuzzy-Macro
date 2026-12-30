@@ -43,9 +43,11 @@ from modules.submacros.memoryMatch import MemoryMatch
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import ALT_BUFF_STATE_USE_WHEN, TadAltSync, active_alt_buff_states, is_field_alt
 from modules.macro.shift_lock import ShiftLockMixin
+from modules.misc import hotbar_limit
+from modules.misc.settings_defaults import hotbar_slot_for
 from modules.macro.events import EventDetectionMixin
 from modules.macro.sprouts import SproutMixin
-from modules.macro.hotbar import INVENTORY_MIN_SECS, INVENTORY_RETRY_SECS, activitySeconds, inventoryItemName
+from modules.macro.hotbar import INVENTORY_MIN_SECS, INVENTORY_RETRY_SECS, activitySeconds, inventoryItemName, isSprinklerSlot
 from modules.macro.screen import ScreenMixin
 from modules.macro.navigation import NavigationMixin
 from modules.macro.collectibles import CollectiblesMixin
@@ -189,11 +191,6 @@ class macro(
         self.questHotbarUses = {} # {objective id: count before its item was used from the hotbar}
         self.questItemShort = {}
         self.questCollectBackoff = {}
-        # Away from the user's own server hunting vicious bees for a quest.
-        self.questVicHopped = False
-        self.vicHops = ("", 0) #(night, night servers searched that night) for the Vic Hop budget
-        self.vicBackoffUntil = 0 #no hop before this time, after a lost fight
-        self.vicServerStart = 0 #when the current Vic Hop server was joined
         self.lastBlueTextScan = 0
         self.guidingStarLastAnnounced = {}
         # serverGeneration is bumped on each rejoin; a scan that began on the old server must not publish its detections
@@ -212,6 +209,7 @@ class macro(
         self.windyBeeLastAnnounced = {}
         self.gummyballLevel = None
         self.gummyballLastSeen = 0
+        self.gummyballSoundAt = None  # when its sound last played, or None before it has for this buff
         self.buffBarBoostPausedUntil = 0
         self.stickerSproutDetectedAt = 0
         self.stickerSproutLastAnnounced = 0
@@ -303,7 +301,8 @@ class macro(
             self.logger.hourlyReportOnly = self.setdat["only_send_hourly_report"]
             # Update movement settings while keeping the boolean enable flag
             # separate from the compensation object used by keyboard.getMoveSpeed().
-            self.hasteCompensation = HasteCompensationRevamped(self.robloxWindow, self.setdat["movespeed"])
+            # Buff timers belong to the running game, so keep them across settings/profile changes.
+            self.hasteCompensation.baseMoveSpeed = self.setdat["movespeed"]
             self.keyboard.ws = self.setdat["movespeed"]
             self.keyboard.enableHasteCompensation = bool(self.setdat["haste_compensation"])
             self.keyboard.hasteCompensation = self.hasteCompensation
@@ -458,6 +457,13 @@ class macro(
     #returns true if the cooldown is up
     #note that cooldown is in seconds
     def hasRespawned(self, name, cooldown, applyMobRespawnBonus = False, timing = None):
+        # Not due while its gumdrop slot is used up, and its cooldown is left alone
+        if name == "glue_dispenser":
+            # the slot paths/collect/glue_dispenser.py presses
+            slot = (self.setdat.get("goo_slot", 2) if self.setdat.get("glue_dispenser_use_gumdrop_slot")
+                    else hotbar_slot_for(self.setdat, "gumdrops"))
+            if not hotbar_limit.available(self.setdat, slot):
+                return False
         if timing is None: timing = self.getTiming(name)
         if not isinstance(timing, float) and not isinstance(timing, int):
             terminal.warn(f"The saved time for {name} is not a number: {timing}")
@@ -492,7 +498,7 @@ class macro(
         self.checkEmergencyBalloon()
         if virtual_display.active() and (self.status.value == "rejoining" or not virtual_display.state().get("window_ready")):
             return
-        if self.enableNightDetection:
+        if self.enableNightDetection or self.stingerHuntOn():
             self.detectNight()
         self.scanBlueTextAnnouncements()
         self.buffBandScreen = None #captured on first use by captureBuffBand
@@ -575,6 +581,8 @@ class macro(
         #check if use when is correct
         if slotUseWhen == "never":
             return False
+        elif not self.hotbarInventoryItem(i) and isSprinklerSlot(self.setdat, i):
+            return False
         elif self.status.value == "rejoining":
             return False
         elif tapping and slotUseWhen not in ("tap", "tap_gather"):
@@ -618,6 +626,8 @@ class macro(
             slotTiming = 0
         if time.time() - slotTiming < cdSecs:
             return False
+        if not hotbar_limit.available(self.setdat, i):
+            return False
         # Optional buffs this slot waits for. Read last because it takes a screenshot.
         buffConditions = normalizeHotbarBuffConditions(self.setdat.get(f"hotbar{i}_buff_conditions"))
         if buffConditions and (not self.buffDetector.buffConditionsMet(buffConditions) or self.status.value == "rejoining"):
@@ -650,9 +660,13 @@ class macro(
                 # Earlier slots or a pause can outlast the main's request, so check it again before each press
                 if self.setdat[f"hotbar{i}_use_when"] == "main_materials" and "materials" not in self._altBuffStates():
                     break
+                # One use left today means one press
+                if not hotbar_limit.available(self.setdat, i):
+                    break
                 if not pressed:
                     terminal.info(f"Pressed hotbar slot {i}")
-                keyboard.pagPress(str(i))
+                if not hotbar_limit.press(self.setdat, i, lambda: keyboard.pagPress(str(i))):
+                    break
                 pressed = True
                 # One bean is used per press that actually went out, so count it now.
                 if sproutHotbarSlot:
@@ -701,8 +715,23 @@ class macro(
                 dueSlots = [j for j in matchingSlots if self._hotbarSlotDue(j, timings, mainBuffs, singleUse=True)]
                 if not dueSlots:
                     continue
+                # Slots sharing an item each count its use. Count before the search: the Discord bot or the
+                # Hotbar Buff tool can take a slot's last use while it runs.
+                reserved = [j for j in matchingSlots if hotbar_limit.take(self.setdat, j)]
+                if not set(dueSlots) <= set(reserved):
+                    for j in reserved:
+                        hotbar_limit.give_back(self.setdat, j)
+                    continue
             pausedBefore = paused_seconds()
-            if not self.useItemInInventory(item):
+            used = self.inventoryItemUsed = False
+            try:
+                used = self.useItemInInventory(item)
+            finally:
+                # An interrupt or a stop can end this after the item was already used
+                if not (used or self.inventoryItemUsed):
+                    for j in reserved:
+                        hotbar_limit.give_back(self.setdat, j)
+            if not used:
                 if is_stopped() or is_paused():
                     return
                 if paused_seconds() != pausedBefore:
@@ -859,11 +888,11 @@ class macro(
         hourlyReportBackgroundThread = threading.Thread(target=self.hourlyReportBackground, daemon=True)
         hourlyReportBackgroundThread.start()
         
-        # Vic Hop and Night Hop own joining and check the sky before acquiring a hive.
-        vicHop = self.setdat.get("macro_mode", "normal") in ("vic", "night")
+        # Night Hop and Server Hop do their own joining and never claim a hive.
+        hopping = self.setdat.get("macro_mode", "normal") == "night"
         # Rejoin at startup unless Roblox is already open and the user has
         # explicitly disabled Always Rejoin.
-        if not vicHop:
+        if not hopping:
             if self.setdat.get("always_rejoin", True) or not appManager.openApp("Roblox"):
                 if not self.rejoin():
                     # A failed rejoin must stop the macro instead of entering the task
@@ -888,13 +917,13 @@ class macro(
         elif screen_stream.problem():
             self.logger.webhook("", f"Fast screen capture is off, so screen checks are slower: {screen_stream.problem()}", "orange")
         
-        if not vicHop and (not self.hourlyReport.hourlyReportStats["start_time"] or not self.hourlyReport.hourlyReportStats["start_honey"]):
+        if not hopping and (not self.hourlyReport.hourlyReportStats["start_time"] or not self.hourlyReport.hourlyReportStats["start_honey"]):
             self.hourlyReport.setSessionStats(self.getSettledHoney(), time.time())
             self.startHoneyUnchecked = True
 
         if is_stopped():
             return False
-        if not vicHop:
+        if not hopping:
             self.reset(convert=True)
             self.startHoneyUnchecked = False
             if is_stopped():

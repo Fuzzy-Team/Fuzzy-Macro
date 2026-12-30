@@ -9,7 +9,7 @@ import modules.logging.log as logModule
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.logging import app_log, terminal
-from modules.controls.sleep import is_stopped, pause_aware_time as time
+from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time
 from modules.screen.imageSearch import captureRegionBGR, locateMaskedImage
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.macro.events import BUFF_BAND_HEIGHT
@@ -200,8 +200,8 @@ class ReportMixin:
             #check if its time to send hourly report. A pause can cover the start of the hour, so compare hours, not minutes
             hour = hourStart(time.time())
             stats = self.hourlyReport.hourlyReportStats
-            if not stats["start_time"] and not stats.get("vic_servers"):
-                # the session is still starting, so the hour before has nothing to report. Vic Hop starts it at its first night server
+            if not stats["start_time"]:
+                # the session is still starting, so the hour before has nothing to report
                 self.hourlyReport.reportHour = hour
             elif hour != self.hourlyReport.reportHour and time.time() - self.lastHourlyReport > 120:
                 # mark first so a failing report is not retried every second
@@ -210,12 +210,6 @@ class ReportMixin:
                 lastHoney = 0
                 try:
                     itemSnapshot = self.itemMonitor.get_snapshot() if self.setdat.get("item_monitor", True) else None
-                    try:
-                        from modules.reports.vicious import send_report
-                        send_report(self.logger, self.hourlyReport)
-                    except Exception:
-                        self.logger.webhook("Vic Hop Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors",
-                                            appLog=("Vic Hop report", f"It could not be made. The macro keeps running. The reason is in {app_log.detailsPlace()}."))
                     hourlyReportData = self.hourlyReport.generateHourlyReport(self.setdat, hourStart=endedHour)
                     if any(self.hourlyReport.hourlyReportStats["honey_per_min"]):
                         lastHoney = hourlyReportData["current_honey"]
@@ -288,16 +282,27 @@ class ReportMixin:
                         if progress:
                             app_log.tell("Progress", progress, "purple")
 
-            # Item monitor: loot toast detection
+            # Item monitor: loot toast detection. The sticker ping reads the same pop-ups, so it runs for either setting
+            counting = self.setdat.get("item_monitor", True)
+            pinging = self.setdat.get("ping_sticker_pickup", False)
             if (
-                self.setdat.get("item_monitor", True)
+                (counting or pinging)
                 and self.status.value != "rejoining"
                 and currSec != getattr(self, "prevItemMonitorSec", -1)
             ):
                 self.prevItemMonitorSec = currSec
+
+                def atCapture():
+                    # A pick-up while paused is the player's own, and there is no point reading what can't be sent
+                    ping = (pinging and getattr(self, "isGathering", False) and not is_paused() and not is_stopped()
+                            and self.logger.can_send("Sticker Picked Up", "ping_sticker_pickup"))
+                    return counting, self.location if ping else None
+
                 try:
-                    self.itemMonitor.detect_once()
-                    self.hourlyReport.itemMonitorSnapshot = self.itemMonitor.get_snapshot()
+                    self.itemMonitor.detect_once(atCapture)
+                    if counting:
+                        self.hourlyReport.itemMonitorSnapshot = self.itemMonitor.get_snapshot()
+                    self.sendStickerPings()
                 except Exception:
                     pass
 
@@ -360,6 +365,20 @@ class ReportMixin:
 
                 for j in [key for key in selectedUptimeRows if key in uptimeBuffsColors and key not in {"baby_love", "haste", "melody", "boost", "bear", *ICON_UPTIME_BUFFS, *TILE_FILL_COLORS}]:
                     res = self.buffDetector.detectBuffColorInImage(screen, uptimeBuffsColors[j][0], uptimeBuffsColors[j][1], y1=30*self.multi, y2=50*self.multi, variation=uptimeBuffsColorVariations.get(j, 0), searchDirection=7)
+                    if not res and j == "popstar":
+                        res = self.buffDetector.findDrainedPopStar(screen)
+                    if not res and j == "blessing":
+                        # The drained yellow is darker. Confirm the blue balloon above it.
+                        candidate = self.buffDetector.detectBuffColorInImage(screen, 0xb6bd2a, (12, 2), y1=30*self.multi, variation=6)
+                        if candidate:
+                            x = candidate[0]
+                            if self.buffDetector.detectBuffColorInImage(screen, 0x3052e3, (4, 3), x, 0, x+38*self.multi, 30*self.multi, variation=8):
+                                res = candidate
+                    if not res and j == "blessing" and self.robloxWindow.display_type == "built-in":
+                        # The tile is see-through, so scenery can shift both colours; the icon's shape stays the same.
+                        iconX = self.buffDetector.findBlessingIcon(screen)
+                        if iconX is not None:
+                            res = (iconX, 0, 38, screen.shape[0])
                     if res and j == "balloon_aura" and self.buffDetector.balloonAuraShare(screen, res[0] + res[2] // 2) < 0.04:
                         continue
                     if res:
@@ -391,6 +410,11 @@ class ReportMixin:
                         if not res:
                             break
                         x = res[0]
+                        # Enlarged white Bomb Combo digits can span the width of a Haste bar.
+                        bomb = self.buffDetector.findFillTile(screen, "bomb_combo") if 20*self.multi < res[2] < 38*self.multi else None
+                        if bomb and bomb[0] <= x < bomb[0] + bomb[2]:
+                            x = bomb[0] + bomb[2]
+                            continue
                         if "melody" in monitoredBuffs and self.buffDetector.detectBuffColorInImage(screen, uptimeBuffsColors["melody"][0], uptimeBuffsColors["melody"][1], x+2*self.multi, 30*self.multi, x+34*self.multi, 40*self.multi, max(12, uptimeBuffsColorVariations.get("melody", 0))):
                             sampleValues["melody"] = 1
                         elif "haste" in monitoredBuffs:
@@ -451,6 +475,18 @@ class ReportMixin:
         except Exception:
             self.logger.webhook("Hourly Report Error", traceback.format_exc(), "red", ping_category="ping_critical_errors",
                                 appLog=("Hourly report", f"It could not be made. The macro keeps running. The reason is in {app_log.detailsPlace()}."))
+
+    def sendStickerPings(self):
+        for name, amount, field in self.itemMonitor.take_stickers():
+            count = f" (x{amount})" if amount > 1 else ""
+            desc = f"{name}{count} while gathering in {str(field).title()}"
+            # One failure must not lose the other stickers. A failed screenshot still sends the text.
+            for screenshot in ("screen", None):
+                try:
+                    self.logger.webhook("Sticker Picked Up", desc, "purple", screenshot, ping_category="ping_sticker_pickup")
+                    break
+                except Exception:
+                    terminal.warn(f"Sticker ping failed for {name}:\n{traceback.format_exc()}")
 
     def hourlyReportBackground(self):
         while True:

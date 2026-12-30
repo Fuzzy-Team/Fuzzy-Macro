@@ -26,13 +26,15 @@ def formatHoney(n):
     return str(n)
 
 
-def convertReport(duration, limit, startHoney=0, endHoney=0):
+def convertReport(duration, limit, startHoney=0, endHoney=0, exact=False):
     """The title and lines of the webhook after converting. limit: the convert limit in minutes when
-    that ended it, or None. startHoney and endHoney are 0 when the balloon's honey is not known."""
+    that ended it, or None. startHoney and endHoney are 0 when the balloon's honey is not known.
+    exact: write the balloon's honey out in full instead of as 41.554B."""
     title = f"Stopped converting at the {limit} min limit" if limit is not None else "Finished converting"
     lines = []
     if startHoney and endHoney >= startHoney:
-        lines.append(f"Honey made from the balloon: {formatHoney(endHoney - startHoney)}")
+        made = endHoney - startHoney
+        lines.append(f"Honey made from the balloon: {f'{made:,}' if exact else formatHoney(made)}")
         lines.append(f"Your honey went from {startHoney:,} to {endHoney:,}")
         if limit is not None:
             lines.append("The balloon isn't finished. The number on it is the honey still left in it.")
@@ -186,7 +188,8 @@ class HiveMixin:
             balloonStartHoney = 0
             inactiveHoneyChecks = 0
 
-            if self.enableNightDetection:
+            watchNight = self.enableNightDetection or self.stingerHuntOn()
+            if watchNight:
                 self.keyboard.press(",")
         
             while True:
@@ -220,7 +223,7 @@ class HiveMixin:
                             if liveGatherReport:
                                 liveGatherReport.stop()
                                 liveGatherReport = None
-                            if self.enableNightDetection:
+                            if watchNight:
                                 self.keyboard.press(".")
                             self.converting = False
                             try:
@@ -237,10 +240,7 @@ class HiveMixin:
 
                 self.useInventoryTimers()
 
-                if (
-                    self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "vic", "boost")
-                    and self.stingerHuntDue()
-                ):
+                if self.stingerHuntDue():
                     self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
                     if liveGatherReport:
                         liveGatherReport.stop()
@@ -325,7 +325,7 @@ class HiveMixin:
 
                 if self.setdat["Auto_Field_Boost"] and not self.AFBLIMIT and not self.afb:
                     #glitter is not up, but dice is
-                    if self.hasAFBRespawned("AFB_dice_cd", self.setdat["AFB_rebuff"]*60) and not self.AFBglitter and not self.failed:
+                    if self.AFBDiceReady() and not self.AFBglitter and not self.failed:
                         self.cAFBDice = True
                         self.logger.webhook("Rebuffing","AFB", "brown")
                         time.sleep(1)
@@ -333,7 +333,7 @@ class HiveMixin:
                         self.cAFBDice = False
                         self.logger.webhook("", "Still converting", "brown")
                     #glitter is up, g
-                    elif self.setdat["AFB_glitter"] and self.hasAFBRespawned("AFB_glitter_cd", self.setdat["AFB_rebuff"]*60+30) and self.AFBglitter and not self.failed and not self.afb: #if used dice before
+                    elif self.AFBGlitterReady(30) and self.AFBglitter and not self.failed and not self.afb: #if used dice before
                         self.clear_task_status()
                         self.cAFBglitter = True
                         self.logger.webhook("Converting: interrupted","AFB", "orange")
@@ -371,7 +371,7 @@ class HiveMixin:
                 # The buff bar keeps the Balloon Blessing the balloon converted with.
                 balloonBlessing = self.buffDetector.getBuffsWithImage({"blessing": ["top", True, True]})[0]
             title, lines = convertReport(self.convertSecsToMinsAndSecs(time.time()-st), max_convert_time if timedOut else None,
-                                         balloonStartHoney, endHoney)
+                                         balloonStartHoney, endHoney, self.setdat.get("convert_exact_honey", False))
             try:
                 if float(balloonBlessing) > 0:
                     lines.append(f"Balloon Blessing x{balloonBlessing}")
@@ -383,7 +383,7 @@ class HiveMixin:
                 self.logger.webhook("", f'Waiting for an additional {wait} seconds', "light green")
             time.sleep(wait)
 
-            if self.enableNightDetection:
+            if watchNight:
                 self.keyboard.press(".")
             self.converting = False
             if not timedOut:
@@ -1096,8 +1096,6 @@ class HiveMixin:
                     f"Open hives from spawn: {', '.join(str(s) for s in available)}",
                     "dark brown",
                 )
-                for slot in available:
-                    self.logger.webhook("", f"Hive {slot} detected as available", "light green")
             else:
                 self.logger.webhook("", "no open hives were detected from spawn", "orange")
 

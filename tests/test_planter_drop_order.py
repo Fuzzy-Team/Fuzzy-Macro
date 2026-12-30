@@ -13,12 +13,14 @@ pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="needs node")
 def test_a_failed_drop_order_save_is_undone():
     # the real ranking code, with a stand-in page and a save that fails once
     source = PLANTERS.read_text(encoding="utf-8")
-    ranking = source[source.index("let planterDrops = []"):source.index("function loadInputsWithDuplicateSelects")]
+    ranking = source[source.index("let planterDrops = []"):source.index("let planterLoadVersion = 0")]
     script = """
 const elements = {};
-globalThis.document = {getElementById: id => elements[id] ||= {}};
+const element = () => ({querySelector: () => ({dataset: {}})});
+globalThis.document = {getElementById: id => elements[id] ||= element()};
+const planterDropIcons = {}, setDropdownData = () => {}, updatePlanterCards = () => {}, updatePlanterDropToggles = () => {};
 const drops = ["glue", "oil", "stingers"].map(id => ({id, name: id}));
-globalThis.eel = {getPlanterDrops: () => async () => drops};
+globalThis.eel = {getPlanterDrops: () => async () => drops, getPlanterDropPlanters: () => async () => ({})};
 let planterLoadVersion = 1, fail = false, disk = null;
 const saveSettingValue = async (type, id, value) => { if (fail) return false; disk = [...value]; return true; };
 """ + ranking + """

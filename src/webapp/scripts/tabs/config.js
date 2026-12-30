@@ -5,19 +5,11 @@ Config Tab
 */
 
 async function switchConfigTab(target) {
-  localStorage.setItem("activeConfigSubtab", target.id);
-  Array.from(document.getElementsByClassName("config-tab-item")).forEach(
-    (x) => {
-      x.classList.remove("active");
-      document.getElementById(x.id.split("-")[1]).style.display = "none";
-    }
-  );
-  target.classList.add("active");
-  const showElement = document.getElementById(target.id.split("-")[1]);
-  showElement.style.display = "block";
-  showElement.scrollTo(0, 0);
-  if (target.id === "setting-taskrules") await loadTaskRules();
-  if (target.id === "setting-profiles") await loadProfiles();
+  openSplitPage("config", target);
+  // the list can be longer than a short window
+  target.scrollIntoView({ block: "nearest" });
+  if (target.id === "config-rules") await loadTaskRules();
+  if (target.id === "config-profiles") await loadProfiles();
 }
 
 async function loadConfig() {
@@ -35,9 +27,8 @@ async function loadConfig() {
   await loadModelStatus();
   resumeModelDownload();
 
-  // Restore active subtab
-  // a remembered sub-tab that no longer exists (the old Stream or Task Priorities tab) opens the first one
-  switchConfigTab(document.getElementById(getActiveSubtab("activeConfigSubtab", "setting-bss")));
+  // Restore the open page. A remembered one that no longer exists (from the old Config tabs) opens the first
+  switchConfigTab(document.getElementById(getActiveSubtab("activeConfigSubtab", "config-hive")));
 }
 
 async function savePatternSelectorSetting(ele) {
@@ -52,45 +43,13 @@ async function saveTopNav(ele) {
   location.href = location.pathname + (ele.checked ? "?nav=top" : "");
 }
 
-//Sprinkler and item slots: Config > Bee Swarm with the sidebar, Boost > Hotbar with the top bar
+//Sprinkler and item slots: Config > Hive & Travel with the sidebar, Boost > Item Slots with the top bar
 function hotbarItemSettings() {
   return [
-    {
-      id: "sprinkler_type",
-      title: "Sprinkler Type",
-      desc: "The type of sprinkler that you use",
-      type: { name: "dropdown", data: ["Basic", "Silver", "Golden", "Diamond", "Saturator"], triggerFunction: saveGeneralTriggerFunction },
-    },
-    {
-      id: "spread_sprinklers",
-      title: "Spread Out Sprinklers",
-      desc: "Place Silver, Golden and Diamond sprinklers across the field when gathering. When off, they are all placed in one spot",
-      type: { name: "checkbox", triggerFunction: saveGeneralTriggerFunction },
-    },
-    {
-      id: "sprinkler_spacing",
-      title: "Sprinkler Spacing (studs)",
-      desc: "With Spread Out Sprinklers on: studs between Silver, Golden and Diamond sprinklers, placed around the start location. Set to 0 to spread them across the whole field",
-      type: { name: "textbox", inputType: "int", inputLimit: 3, triggerFunction: saveGeneralTriggerFunction },
-    },
-    {
-      id: "sprinkler_slot",
-      title: "Sprinkler Slot",
-      desc: "The hotbar slot of the sprinkler",
-      type: { name: "dropdown", data: [1, 2, 3, 4, 5, 6], triggerFunction: saveGeneralTriggerFunction },
-    },
-    {
-      id: "goo_slot",
-      title: "Gumdrop Slot",
-      desc: "The hotbar slot of your gumdrops, used for goo in fields, goo quests, and the glue dispenser",
-      type: { name: "dropdown", data: [1, 2, 3, 4, 5, 6, 7], triggerFunction: saveGeneralTriggerFunction },
-    },
-    {
-      id: "glitter_slot",
-      title: "Glitter Slot",
-      desc: "The hotbar slot of your Glitter, used by field booster extending. Set to 0 to use the Hotbar slot with Glitter as its Item, or else the inventory. Auto Field Boost and alts have their own Glitter slots.",
-      type: { name: "dropdown", data: [0, 1, 2, 3, 4, 5, 6, 7], triggerFunction: saveGeneralTriggerFunction },
-    },
+    settingDropdown("sprinkler_type", "Sprinkler Type", "The type of sprinkler that you use", ["Basic", "Silver", "Golden", "Diamond", "Saturator"], saveGeneralTriggerFunction),
+    settingSlot("sprinkler_slot", "Sprinkler Slot", "Hotbar slot of your sprinkler. Gathering places it, so the hotbar timers never press this slot", "", saveGeneralTriggerFunction),
+    settingSlot("goo_slot", "Gumdrop Slot", "Hotbar slot of your gumdrops, used for goo in fields, goo quests and the glue dispenser", "", saveGeneralTriggerFunction),
+    settingSlot("glitter_slot", "Glitter Slot", "Hotbar slot of your Glitter, used by field booster extending, Auto Field Boost and Alt Sync. \"Find it for me\" looks on the hotbar, then in the inventory", "Find it for me", saveGeneralTriggerFunction),
   ];
 }
 
@@ -184,7 +143,7 @@ async function loadModelStatus() {
 
         if (!model.installed) {
           const button = document.createElement("button");
-          button.className = "purple-button download-model-button";
+          button.className = "bar-button download-model-button";
           button.type = "button";
           button.textContent = "Download";
           button.addEventListener("click", () => downloadMissingModels([model.name]));
@@ -474,7 +433,7 @@ function renderItemRows(kind) {
       return button;
     };
 
-    if (!isActive) addButton("Switch", "import-export-button profile-row-switch", () => switchItem(kind, name));
+    if (!isActive) addButton("Switch", "bar-button profile-row-switch", () => switchItem(kind, name));
     addButton("Duplicate", "profile-row-btn", () => openDuplicateModal(kind, name));
     if (kind === "preset") addButton("Export", "profile-row-btn", () => exportPreset(name));
 
@@ -517,7 +476,7 @@ document.addEventListener("keydown", (e) => {
   if (e.defaultPrevented || !["Tab", "Escape", "Enter", " "].includes(e.key)) return;
   if (e.key !== "Tab" && (e.isComposing || e.keyCode === 229)) return;
   const modal = activeProfileModal;
-  const scope = modal || document.getElementById("profiles");
+  const scope = modal || document.getElementById("config-profiles-tab");
   const fallback = e.target === document || e.target === document.body || e.target === document.documentElement;
   if (!fallback && !scope?.contains(e.target)) return;
   if (focusCoveringUpdate()) {
@@ -567,7 +526,7 @@ function bindNameInput(inputId, hintId, errorId, submit) {
 
 function setupProfileControls() {
   // Native Shift+Tab from the update can land back on a covered row or dialog button.
-  bindOnce(document.getElementById("profiles"), "focusin", focusCoveringUpdate);
+  bindOnce(document.getElementById("config-profiles-tab"), "focusin", focusCoveringUpdate);
 
   PROFILE_KINDS.forEach((kind) => {
     bindNameInput(`new-${kind}-name`, `new-${kind}-name-hint`, null, () => createNewItem(kind));
@@ -626,6 +585,7 @@ async function loadProfileList() {
 async function switchItem(kind, name) {
   const banner = `${kind}-status-banner`;
   try {
+    await finishSettingSaves();
     const [success, message] = await eel.switchItem(kind, name)();
     if (success) {
       showProfileStatus(banner, message, "success");
@@ -749,14 +709,15 @@ async function updateDiscordCommandStyleText() {
   const desc = form.querySelector("p");
   if (!desc) return;
   const example = prefix ? "<code>fuzz!status</code>" : "<code>/status</code>";
-  let html = `Bot commands are currently typed as <strong>${prefix ? "fuzz!" : "/"}</strong>, for example ${example}.`;
-  if (legacy) {
-    html += " This macOS version only supports <code>fuzz!</code> commands.";
-  }
+  const lines = [`Bot commands are currently typed as <strong>${prefix ? "fuzz!" : "/"}</strong>, for example ${example}`];
+  if (legacy) lines.push("This macOS version only supports <code>fuzz!</code> commands");
   if (prefix) {
-    html += " Enable Message Content access in the Discord Developer Portal so the bot can read them. If it is unavailable, mention the bot instead, for example <code>@Bot status</code>.";
+    lines.push(
+      "Enable Message Content access in the Discord Developer Portal so the bot can read them",
+      "If it is unavailable, mention the bot instead, for example <code>@Bot status</code>",
+    );
   }
-  desc.innerHTML = html;
+  desc.innerHTML = lines.join(". ");
 }
 
 async function createNewItem(kind) {

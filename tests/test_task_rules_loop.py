@@ -40,8 +40,10 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
         if count[0] > passes:
             raise _StopAfterPasses()
 
+    mode_runs_task = macro_loop.settingsManager.modeRunsTask
     run, skip_task, status, update_gui, calls, webhooks = _make_stub_macro(
         monkeypatch, settings, {**(hooks or {}), "on_pass": on_pass})
+    monkeypatch.setattr(macro_loop.settingsManager, "modeRunsTask", mode_runs_task)
     if "time" in (hooks or {}):
         monkeypatch.setattr(macro_loop.time, "time", hooks["time"])
     monkeypatch.setattr(macro_loop, "is_stopped", (hooks or {}).get("is_stopped", lambda: False))
@@ -190,6 +192,28 @@ def test_the_queue_hunts_stingers_only_at_night(monkeypatch, tmp_path, mode, nig
     assert len(hunted) == hunts
 
 
+@pytest.mark.parametrize("mode, task, needed, hunts", [
+    ("quest", False, True, 1), ("quest", True, False, 0), ("normal", False, True, 1), ("normal", False, False, 0)])
+def test_a_quest_hunts_with_the_task_off(monkeypatch, tmp_path, mode, task, needed, hunts):
+    """The real rules for when a hunt is due, in the real loop."""
+    from modules.macro.vicious import ViciousMixin
+    hunted = []
+
+    def reload(self):
+        self.night, self.huntedThisNight, self.vicFields = True, bool(hunted), ["rose"]
+        return False
+
+    def hunt(self):
+        hunted.append(1)
+        self.huntedThisNight = True
+
+    _run(monkeypatch, tmp_path, _settings(["stinger_hunt"], stinger_hunt=task, macro_mode=mode),
+         stubs={"checkAndReloadSettings": reload, "stingerHunt": hunt,
+                "stingerHuntOn": ViciousMixin.stingerHuntOn, "stingerHuntDue": ViciousMixin.stingerHuntDue,
+                "pendingQuestObjectives": lambda self, kind: [{"id": 1}] if needed and kind == "vicious" else []})
+    assert len(hunted) == hunts
+
+
 def test_the_queue_hunts_a_vicious_bee_seen_by_day(monkeypatch, tmp_path):
     hunted = []
 
@@ -254,7 +278,7 @@ def test_a_skipped_quest_field_leaves_quest_mode_idle(monkeypatch, tmp_path, coo
         stubs={"findQuest": findQuest, "gather": gather, "timingSnapshot": lambda self: nullcontext(),
                "captureQuestScreenshots": lambda self, **kwargs: None, "pendingQuestRows": lambda self, giver: [row["action"]],
                "questFieldSettings": lambda self: {} if skipped[0] else self.fieldSettings,
-               "questVicHopped": False, "questWantsVicHop": lambda self: False, "questMenuOpen": False})
+               "questMenuOpen": False})
     if cooldownField == "none":
         assert len(sleeps) == 4 and len(scans) == 1  # each pass waits, on the one read of the quest
     else:
@@ -537,8 +561,6 @@ def test_a_beesmas_ant_row_runs_the_challenge_only_when_it_is_on(monkeypatch, tm
         "antChallenge": lambda self: fought.append(1),
         "questCollectBackoff": {},
         "captureQuestScreenshots": lambda self, **kwargs: None,
-        "questVicHopped": False,
-        "returnFromQuestVicHop": lambda self: None,
     }
     settings = {**_settings(["collect_wealth_clock"], {}), "macro_mode": "quest", "ant_challenge": enabled,
                 "ant_pass_dispenser": False}
@@ -723,3 +745,54 @@ def test_roblox_is_kept_awake_while_every_field_is_held(monkeypatch, tmp_path, m
         "time": lambda: next(clock), "click": lambda: clicks.append(next(clock))})
     assert calls == [] and len(clicks) > 1
     assert all(later - earlier >= 60 for earlier, later in zip(clicks, clicks[1:]))
+
+
+@pytest.mark.parametrize("mode", ["normal", "boost", "field"])
+def test_duplicate_gathers_run_in_individual_priority_slots(monkeypatch, tmp_path, mode):
+    settings = _settings(["slot:2", "collect_wealth_clock", "gather_rose"],
+                         macro_mode=mode, fields=["rose", "rose", "rose"],
+                         fields_enabled=[True, False, True],
+                         fields_settings=[{"mins": 3}, {"mins": 5}, {"mins": 7}])
+    minutes = []
+
+    def gather(self, field, override, *args):
+        minutes.append(override["mins"])
+
+    def collect(self, name):
+        minutes.append(name)
+
+    _run(monkeypatch, tmp_path, settings, stubs={"gather": gather, "collect": collect})
+    assert minutes == ([7, "wealth_clock", 3] if mode == "normal" else [7, 3])
+
+
+def test_field_mode_gathers_what_is_on_when_the_order_names_only_a_field_that_is_off(monkeypatch, tmp_path):
+    settings = _settings(["gather_clover"], macro_mode="field", fields=["rose", "clover", "sunflower"],
+                         fields_enabled=[True, False, False])
+    gathered = []
+    _run(monkeypatch, tmp_path, settings, stubs={"gather": lambda self, field, *args: gathered.append(field)})
+    assert gathered == ["rose"]
+
+
+def test_separate_gather_slots_obey_field_rules(monkeypatch, tmp_path):
+    settings = _settings(["gather_rose", "collect_wealth_clock", "slot:1"],
+                         {"gather_rose": {"when": "night"}},
+                         fields=["rose", "rose"], fields_enabled=[True, True])
+    calls, _, _ = _run(monkeypatch, tmp_path, settings)
+    assert calls == [CLOCK]
+
+
+@pytest.mark.parametrize("mode", ["normal", "bug"])
+def test_the_ant_challenge_waits_while_out_of_passes(monkeypatch, tmp_path, mode):
+    """With no pass and the free dispenser off, every pass walked there again for nothing."""
+    trips, backoff = [], {}
+
+    def antChallenge(self):
+        trips.append(1)
+        backoff["ant_challenge"] = macro_loop.time.time()
+
+    settings = {**_settings(["ant_challenge"], {}), "macro_mode": mode, "ant_challenge": True}
+    _run(monkeypatch, tmp_path, settings, passes=3, stubs={"antChallenge": antChallenge, "questCollectBackoff": backoff})
+    assert trips == [1]
+    backoff["ant_challenge"] -= 30 * 60
+    _run(monkeypatch, tmp_path, settings, stubs={"antChallenge": antChallenge, "questCollectBackoff": backoff})
+    assert trips == [1, 1]

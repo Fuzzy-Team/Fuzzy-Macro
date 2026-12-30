@@ -17,7 +17,7 @@ from modules.controls.sleep import HANG_FILE, summarize_hang
 from modules.discord_bot.richPresence import RichPresenceManager
 from modules.gather_session import gather_entries
 from modules.logging import app_log, terminal, terminal_log
-from modules.misc import messageBox
+from modules.misc import messageBox, roblox_settings
 from modules.misc.docs import docsUrl, guide
 from modules.misc.ColorProfile import DisplayColorProfile
 from modules.misc.appManager import getWindowSize, isRobloxPlayerRunningMac, missingPermissions
@@ -102,6 +102,21 @@ def offerFastCapture():
 _exitHandlers = []
 
 
+def warnAboutSettings(logger, setdat, fieldSettings, hop_only=False):
+    """Log one warning about the Roblox and display settings that will break this run. Start goes ahead."""
+    try:
+        window = None
+        if sys.platform == "win32":
+            from modules.misc import appManager
+            window = appManager.mainRobloxWindowWin()
+        problems = roblox_settings.setting_problems(setdat, fieldSettings, hop_only=hop_only,
+                                                    scale=roblox_settings.windows_display_scale(window))
+        if problems:
+            logger.webhook("Check your settings", "\n".join(problems), "orange", route_category="system")
+    except Exception as error:
+        terminal.warn(f"Couldn't check the Roblox settings: {error}")
+
+
 def shutDown():
     """Run the app's exit cleanup once. main.py calls it before the interpreter shuts down, because early
     Python 3.12 releases can't start the threads that send Discord messages after that; atexit covers any other way out."""
@@ -135,6 +150,7 @@ def runApp(macroTarget):
     macroProc = None
     nightHopRun = False
     sessionWatch = session_end.SessionWatch()
+    setdat = {}  # onExit reads it, and the app can close before the main loop loads the settings
     macroProcStartedAt = 0.0
     nextRestartAt = 0.0
     crashRestartCount = 0
@@ -142,9 +158,11 @@ def runApp(macroTarget):
     screenData.setScreenData()
     screenInfo = screenData.getScreenData()
     terminal.info(f"Screen: {screenInfo['display_type']}, {screenInfo['screen_width']}x{screenInfo['screen_height']}")
+    from modules.controls.bee_prompt_slot import register_bee_prompt_slot
     from modules.controls.interrupt_slot import register_interrupt_slot
     from modules.logging.stream_pin import register_stream_pin
     register_interrupt_slot()
+    register_bee_prompt_slot()
     register_stream_pin()
     manager = multiprocessing.Manager()
     diagnostics.labelProcess(getattr(getattr(manager, "_process", None), "pid", None), "shared state")
@@ -171,22 +189,33 @@ def runApp(macroTarget):
     skipServer = manager.Value('i', 0)  # one-shot request to abandon the active private-server join
     status = manager.Value(ctypes.c_wchar_p, "none")
     ssaCommand = manager.Value(ctypes.c_wchar_p, "")  # SSA Roller tool <-> /ssa command
+    beeCommand = manager.BeePromptSlot()  # Auto Gifted Basic Bee tool <-> Keep the bee / Reroll buttons
     presence = manager.Value(ctypes.c_wchar_p, "")
     logQueue = manager.Queue()
     app_log.setQueue(logQueue)
     discordMessageQueue = manager.Queue()
     planterCommandQueue = manager.Queue()
+    playerListQueue = manager.Queue()  # channels waiting for a /players picture
     streamControlQueue = manager.Queue()
     gui.remoteStreamControl = streamControlQueue
+    gui.remoteSkipTask = skipTask  # Fuzzy Remote skips and resets tasks and harvests planters the way the Discord bot does
+    gui.remotePlanterCommands = planterCommandQueue
     gui.remoteProtocol = 2  # Launcher reads these for Fuzzy Remote: task, field and stream-link rotation
     standbyCommandQueue = manager.Queue()
     standbyState = manager.Namespace()
     standbyState.active = False
     standbyState.deadline = 0.0
+    # Why the macro last stopped and what Start is waiting for, for Discord's /start reply and /status
+    remoteState = manager.Namespace()
+    remoteState.reason = ""
+    remoteState.at = 0.0
+    remoteState.waitingTool = False
+    remoteState.signInPending = False
+    remoteState.toolRunning = False
     pin_requests = manager.StreamPin()
     start_keyboard_listener_fn = watch_for_hotkeys(run)
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
-    gui.configureToolRuntime(logger=logger, status=status, presence=presence, ssa_command=ssaCommand)
+    gui.configureToolRuntime(logger=logger, status=status, presence=presence, ssa_command=ssaCommand, bee_command=beeCommand)
     gui.remoteStatus = status
     gui.remotePresence = presence
 
@@ -396,20 +425,35 @@ def runApp(macroTarget):
         release_inputs()
         release_inputs()
     
+    def noteStopped(reason):
+        """Record why the macro is stopped for Discord's /start reply and /status. Call it before
+        run says 3: the bot reads the reason once it sees the stopped state."""
+        try:
+            remoteState.reason = reason
+            remoteState.at = time.time()
+        except (EOFError, OSError):
+            pass  # the shared-state process can be gone during shutdown
+
+    def reportStopped(reason):
+        """Tell the window and Discord that the macro is stopped, and why."""
+        noteStopped(reason)
+        run.value = 3
+        showRunState(3)
+
     def stopRestarting(message, reason):
         nonlocal macroProc, macroProcStartedAt, nextRestartAt
         release_inputs()
         if macroProc and macroProc.is_alive():
             killProcess(macroProc)
             macroProc.join(timeout=2)
-        logger.webhook("", message, "red", ping_category="ping_critical_errors")
+        # Only the bot can add Start again / Dismiss buttons: it reads the marker. By webhook the alert is text, as before.
+        logger.webhook("", message, "red", ping_category="ping_critical_errors", extra={"_stopAlert": True})
         diagnostics.stop(reason)
         sessionWatch.end()
         macroProc = None
         macroProcStartedAt = 0.0
         nextRestartAt = 0.0
-        run.value = 3
-        showRunState(3)
+        reportStopped(message)
         # No restart owns the session resources now. The normal stop
         # path tears the stream down in stopApp(), so a public tunnel
         # must not outlive a session that gave up on restarting.
@@ -437,7 +481,7 @@ def runApp(macroTarget):
         robloxPlayingChecks = 0
         stoppingPid.value = signInPending.value = 0
         status.value = ""
-        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, signInPending), kwargs={"stoppingPid": stoppingPid}, daemon=True)
+        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, signInPending, playerListQueue), kwargs={"stoppingPid": stoppingPid}, daemon=True)
         proc.start()
         diagnostics.labelProcess(proc.pid, "macro")
         if sys.platform == "darwin":
@@ -627,6 +671,7 @@ def runApp(macroTarget):
 
     def processStreamControlCommands(settings):
         stream.expireReport()
+        stream.configure(settings)
         while not streamControlQueue.empty():
             try:
                 command = streamControlQueue.get_nowait()
@@ -683,6 +728,12 @@ def runApp(macroTarget):
                 logger.webhook("Macro Standby Disabled", "The macro remains stopped.", "orange", route_category="macro_status")
                 continue
 
+            if action == "cancel_hops":
+                # /stop on a stopped macro. A start asked for since that stop keeps its own request.
+                if run.value == 3:
+                    gui.cancelHopRequests()
+                continue
+
             if action != "enable":
                 continue
 
@@ -719,6 +770,7 @@ def runApp(macroTarget):
                 sessionWatch.end()
                 run.value = 0
                 stopApp()
+                noteStopped("Stopped")
                 run.value = 3
                 gui.setRunState(3)
             else:
@@ -730,6 +782,8 @@ def runApp(macroTarget):
             # was using, just as the normal stop path does.
             displaySession.close()
             nextRestartAt = 0.0
+            # A tool finishes its step first, and with Roblox gone its clicks would land in whatever is behind it.
+            gui.waitForToolsToStop()
             try:
                 appManager.closeApp("Roblox")
             except RuntimeError as exc:
@@ -770,6 +824,8 @@ def runApp(macroTarget):
     if os.environ.get("FUZZY_AUTOSTART") == "1" and run.value == 3:
         run.value = 1
     claimedToolStarts = False  # set while a start pass holds the tools' input
+    signInPendingShared = False  # the last sign-in wait copied into remoteState for /status
+    toolRunningShared = False  # the same for a tool, which /players must not press Esc under
 
     while True:
         if claimedToolStarts:
@@ -782,6 +838,14 @@ def runApp(macroTarget):
             sys.exit(0)
 
         current_time = time.time()
+        pending = bool(signInPending.value)
+        if pending != signInPendingShared:
+            signInPendingShared = pending
+            remoteState.signInPending = pending
+        toolRunning = bool(gui.isAnyToolRunning())
+        if toolRunning != toolRunningShared:
+            toolRunningShared = toolRunning
+            remoteState.toolRunning = toolRunning
         processStandbyCommands()
         standby_active = standbyState.active
 
@@ -833,6 +897,7 @@ def runApp(macroTarget):
                     f"Stopped after {autoStopHours:g} hour{'s' if autoStopHours != 1 else ''}.",
                     "orange",
                     route_category="macro_status",
+                    extra={"_stopAlert": True},
                 )
                 run.value = 0
 
@@ -854,7 +919,7 @@ def runApp(macroTarget):
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
-            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks), kwargs={"logQueue": logQueue}, daemon=True)
+            discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks, playerListQueue, remoteState, beeCommand), kwargs={"logQueue": logQueue}, daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
             prevDiscordCommandStyle = currentDiscordCommandStyle
             discordBotStartedAt = current_time
@@ -963,6 +1028,7 @@ def runApp(macroTarget):
             # its own check must finish first, and none may start while the macro is about to own
             # Roblox. It is given back at the top of the next pass.
             startCancelled = False
+            remoteState.waitingTool = True
             claimedToolStarts = gui.claimToolStarts(service=serviceWhileWaiting)
             toolsStopped = False
             if claimedToolStarts:
@@ -970,13 +1036,13 @@ def runApp(macroTarget):
                 # worker to finish; it can still send input until the current step ends.
                 gui.stopAllTools()
                 toolsStopped = gui.waitForToolsToStop(service=serviceWhileWaiting)
+            remoteState.waitingTool = False
             # A shutdown queued on the last poll wins even if the claim or worker wait timed out.
             if not serviceWhileWaiting():
                 continue
             if not toolsStopped:
-                run.value = 3
-                showRunState(3)
                 text = "A tool is still finishing its current step and has not stopped yet.\n\nThe macro was not started, so it cannot fight the tool over Roblox. Start it again once the tool has stopped."
+                reportStopped(f"Tool Still Running: {text}")
                 logger.webhook("Tool Still Running", text, "red", route_category="system")
                 showMessageBoxLater(title="Tool Still Running", text=text)
                 continue
@@ -993,10 +1059,10 @@ def runApp(macroTarget):
                 if "Accessibility" in missingPerms:
                     text += "\n\nOn macOS 27 to 27.2, Accessibility is called Device Control and Data Access. On macOS 27.3 and later, allow Terminal under System & App Protection Override instead: add Terminal there, then add Roblox.app in its sheet and set it to Always."
                 text += guide("setup/terminal-permissions")
+                # Sent like the warnings below, not shown as a dialog: a dialog waits for a click at the Mac,
+                # so a /start from Discord could not finish and /stop was not acted on while it was up.
                 logger.webhook("Missing Permission", text, "red", route_category="system")
-                showMessageBox(title="Missing Permission", text=text)
-                run.value = 3
-                showRunState(3)
+                reportStopped(f"Missing Permission: {text}")
                 continue
             try:
                 # only macOS has the virtual display; a profile from a Mac must not block Start elsewhere
@@ -1008,10 +1074,9 @@ def runApp(macroTarget):
                 screenInfo = screenData.getScreenData()
             except Exception as error:
                 release_inputs()
+                # Sent without a dialog for the same reason as the permission message above.
                 logger.webhook("Virtual Display Error", str(error), "red", route_category="system")
-                showMessageBox(title="Virtual Display Error", text=str(error))
-                run.value = 3
-                showRunState(3)
+                reportStopped(f"Virtual Display Error: {error}")
                 continue
             from modules.reports.hourly import HourlyReport
             HourlyReport().resetAllStats()
@@ -1028,28 +1093,37 @@ def runApp(macroTarget):
             if not useAiDriftComp:
                 for field, fs in gather_entries(setdat, fieldSettings):
                     if fs.get("field_drift_compensation", False) and setdat.get("sprinkler_type") != "saturator":
-                        showMessageBox(title="Field Drift Compensation", text=f"You have Field Drift Compensation enabled for {field} field, \
-                                        but you do not have Supreme Saturator as your sprinkler type in configs.\n\
-                                        Color-based Field Drift Compensation requires the Supreme Saturator.\n\
-                                        Enable 'Use Sprinkler Model For Field Drift Compensation' in Config to use AI detection with any sprinkler, \
-                                        or disable field drift compensation if you do not have the Supreme Saturator.")
+                        # Sent like the settings warning, not shown as a dialog: a dialog waits for a click at the
+                        # Mac, so a /start from Discord could not finish while it was up.
+                        logger.webhook(
+                            "Field Drift Compensation",
+                            f"You have Field Drift Compensation enabled for {field} field, but you do not have "
+                            "Supreme Saturator as your sprinkler type in configs.\n"
+                            "Color-based Field Drift Compensation requires the Supreme Saturator.\n"
+                            "Enable 'Use Sprinkler Model For Field Drift Compensation' in Config to use AI detection "
+                            "with any sprinkler, or disable field drift compensation if you do not have the Supreme Saturator.",
+                            "orange",
+                            route_category="system",
+                        )
                         break
             if sys.platform == "win32":
-                from modules.misc import roblox_launcher
                 appManager.noteOpenRoblox()
-                if roblox_launcher.performance_stats_visible():
-                    logger.webhook("Roblox Performance Stats is on", "It covers the Claim Hive prompt, so the macro can fail to claim a hive. Turn it off in Roblox's settings menu or with Ctrl+Alt+F7.", "orange", route_category="system")
+            warnAboutSettings(logger, setdat, fieldSettings, hop_only=nightHopRun) #also Server Hop
             #check if blender is enabled but there are no items to craft
             validBlender = not setdat["blender_enable"] #valid blender set to false if blender is enabled, else its true since blender is disabled
             for i in range(1, setdat["blender_slots"] + 1):
                 if setdat[f"blender_item_{i}"] != "none" and (setdat[f"blender_repeat_{i}"] or setdat[f"blender_repeat_inf_{i}"]):
                     validBlender = True
             if not validBlender:
-                showMessageBox(title="Blender", text="You have blender enabled, \
-                                    but there are no more items left to craft.\n\
-				                    Check the 'repeat' setting on your blender items and reset blender data.")
+                logger.webhook(
+                    "Blender",
+                    "You have blender enabled, but there are no more items left to craft.\n"
+                    "Check the 'repeat' setting on your blender items and reset blender data.",
+                    "orange",
+                    route_category="system",
+                )
             if run.value != 1 or standbyState.active or startCancelled:
-                # Stop or Standby arrived while a warning was open. Standby closed the display and stream,
+                # Stop or Standby arrived while the warnings were sent. Standby closed the display and stream,
                 # so a /start that followed starts over at the top of the loop, which wakes standby first.
                 continue
             host_sync(setdat, logger).cancel()  # the macro takes over the alts, so drop a Stop restart still waiting
@@ -1083,7 +1157,6 @@ def runApp(macroTarget):
                 "bug": "Bug Run Mode",
                 "boost": "Boost Mode",
                 "resources": "Resources Mode",
-                "vic": "Vic Hop Mode",
                 "night": "Night Hop",
                 "server_hop": "Server Hop",
             }
@@ -1104,7 +1177,7 @@ def runApp(macroTarget):
             autoStopDeadline = autoStopStartTime + (autoStopHours * 3600) if autoStopHours > 0 else None
             # the last run's pop-up pause must not outlast it
             disconnectPopupIgnoredUntil = 0
-            # a Stop pressed while the warnings above were open is handled on the next tick
+            # a Stop pressed while the warnings above were sent is handled on the next tick
             if run.value == 1:
                 run.value = 2
                 showRunState(2)
@@ -1160,8 +1233,7 @@ def runApp(macroTarget):
                     status.value = ""  # Discord's /status would keep showing the last task
                 except (EOFError, OSError) as error:
                     terminal.warn(f"Could not clear stopped macro activity: {error}")
-                run.value = 3
-                showRunState(3)
+                reportStopped("Stopped")
 
             # Standby is an intentional low-power transition, not a completed
             # farming session, so do not generate a final report for it.
