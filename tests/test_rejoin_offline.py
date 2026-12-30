@@ -1874,27 +1874,6 @@ def night_hop_once(macro):
     return rejoin.RejoinMixin._rejoin(macro, "Night Hop", rejoin.MAIN_GAME_PLACE_ID, False, False, True, True)
 
 
-@pytest.mark.parametrize("done", [False, True])
-def test_the_setup_checks_run_on_the_first_hop_only(monkeypatch, done):
-    macro, _ = rejoining(monkeypatch, online=lambda t: True)
-    macro.startChecksDone = done
-    macro.checkPauseAndWait.return_value = False
-
-    night_hop_once(macro)
-    assert macro.startDetect.call_count == (0 if done else 1)
-    assert macro.moveMouseToDefault.call_count == (1 if done else 0)
-    macro.viciousSkyIsNight.assert_called_once()
-
-
-def test_other_rejoins_keep_the_setup_checks(monkeypatch):
-    """Hive Hub travel and /finditem walk on a timer afterwards, so they keep the settling time."""
-    macro, _ = rejoining(monkeypatch, online=lambda t: True)
-    macro.startChecksDone = True
-
-    assert rejoin.RejoinMixin._rejoin(macro, "Rejoining", rejoin.MAIN_GAME_PLACE_ID, False, True, False, True)
-    macro.startDetect.assert_called_once()
-
-
 @pytest.mark.parametrize("message", ["still saving on the previous server (Error Code: 267)", None])
 def test_a_kick_that_opens_late_is_not_taken_for_a_day_server(monkeypatch, message):
     """The box opens while the sky is being checked, after the read that follows loading."""
@@ -1912,3 +1891,50 @@ def test_a_kick_that_opens_late_is_not_taken_for_a_day_server(monkeypatch, messa
     assert macro.lastJoinLoaded is False
     assert macro._applyJoinError.call_count == (1 if message else 0)
     assert not any("Daytime" in text for text in messages(macro))
+
+
+def hop(macro, night_only):
+    """One Night Hop or Server Hop join of a daytime or unchecked server."""
+    return rejoin.RejoinMixin._rejoin(macro, "Hop", rejoin.MAIN_GAME_PLACE_ID, False, False, night_only, True,
+                                      None if night_only else "server")
+
+
+@pytest.mark.parametrize("night_only", [True, False])
+def test_stop_during_the_late_search_does_not_click_or_succeed(monkeypatch, night_only):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    stopped = []
+    macro.viciousSkyIsNight.return_value = True
+    macro.checkPauseAndWait.side_effect = lambda: bool(stopped)
+    macro.adjustImage.side_effect = lambda folder, name: name
+    searched = []
+
+    def locate(image, *a, **k):
+        if image == "disconnect" and macro.startDetect.called:
+            searched.append(True)
+            stopped.append(True)
+
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", locate)
+    assert not hop(macro, night_only)
+    assert searched
+    rejoin.mouse.click.assert_not_called()
+
+
+@pytest.mark.parametrize("night_only", [True, False])
+def test_the_late_search_waits_out_a_missing_fuzzy_display_window(monkeypatch, night_only):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    monkeypatch.setattr(rejoin, "virtual_display", SimpleNamespace(
+        active=lambda: True, DisplayError=OSError, state=lambda: {"window_ready": False}, roblox_closed=lambda **k: False))
+    monkeypatch.setattr(rejoin, "_noWindowWhileJoining", lambda: False)
+    macro.viciousSkyIsNight.return_value = True
+    macro.checkPauseAndWait.return_value = False
+    macro.adjustImage.side_effect = lambda folder, name: name
+    failures = []
+
+    def locate(image, *a, **k):
+        if image == "disconnect" and macro.startDetect.called and not failures:
+            failures.append(True)
+            raise OSError("no window")
+
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", locate)
+    assert hop(macro, night_only)
+    assert failures

@@ -225,6 +225,43 @@ def _disconnectShowing(macro, image):
     return _imageShowing(image, w.mx + w.mw / 4, w.my + w.mh / 8, w.mw / 2, w.mh / 2, 0.75)
 
 
+def _disconnectAfterLoading(macro, image):
+    """Whether a disconnect box is up after a join, and the join error read from it."""
+    disconnected = False
+    for attempt in range(9):
+        if is_stopped():
+            break
+        try:
+            disconnected = _disconnectShowing(macro, image)
+            break
+        except InterruptRequested:
+            raise
+        except virtual_display.DisplayError:
+            # Fuzzy Display drops window_ready while Roblox
+            # recreates its window; wait it out and retry.
+            if (
+                attempt >= 8
+                or is_stopped()
+                or not virtual_display.active()
+                or virtual_display.state().get("window_ready")
+            ):
+                raise
+            time.sleep(0.25)
+        except Exception:
+            # A failed capture is not evidence of a disconnect.
+            disconnected = False
+            break
+    if not disconnected:
+        return False, None
+    # The box may have opened after the last read, and its message decides what to do.
+    try:
+        return True, macro._joinErrorFromDialog(macro._captureJoinDialog())
+    except (virtual_display.DisplayError, InterruptRequested):
+        raise
+    except Exception:
+        return True, None
+
+
 def _signedIn(macro, signUpImage, sprinklerImage):
     """The sign-up page also goes away for the password and the code, so look for what comes after those."""
     return not _signUpShowing(macro, signUpImage) and bool(
@@ -314,7 +351,6 @@ class RejoinMixin:
     _loadingCard = False #the last read of the middle of the window showed the game's loading card
     stuckPlayers = frozenset() #Roblox players open at a failed join, until the next link closes them
     _loadWatchFinished = threading.Event() #replaced by each join attempt, and set by every exit from a rejoin
-    startChecksDone = False #startDetect's one-off setup checks have run in this process
 
     def _loadingScreenShowing(self):
         w = self.robloxWindow
@@ -1161,38 +1197,8 @@ class RejoinMixin:
                     # Focus can be taken while the dialog scan above runs.
                     if not virtual_display.active() and not appManager.isAppFocused("Roblox"):
                         appManager.openApp("Roblox")
-                    disconnected = False
-                    for attempt in range(9):
-                        if is_stopped():
-                            break
-                        try:
-                            disconnected = _disconnectShowing(self, disconnectImage)
-                            break
-                        except InterruptRequested:
-                            raise
-                        except virtual_display.DisplayError:
-                            # Fuzzy Display drops window_ready while Roblox
-                            # recreates its window; wait it out and retry.
-                            if (
-                                attempt >= 8
-                                or is_stopped()
-                                or not virtual_display.active()
-                                or virtual_display.state().get("window_ready")
-                            ):
-                                raise
-                            time.sleep(0.25)
-                        except Exception:
-                            # A failed capture is not evidence of a disconnect.
-                            disconnected = False
-                            break
+                    disconnected, joinError = _disconnectAfterLoading(self, disconnectImage)
                     if disconnected:
-                        # The dialog may have opened after the read above, and its message decides what to do.
-                        try:
-                            joinError = self._joinErrorFromDialog(self._captureJoinDialog())
-                        except (virtual_display.DisplayError, InterruptRequested):
-                            raise
-                        except Exception:
-                            joinError = None
                         if joinError:
                             if self._applyJoinError(joinError, joinPS, psLink, invalidServerLinks):
                                 return self._finish_rejoin(False)
@@ -1224,13 +1230,8 @@ class RejoinMixin:
             self.lastJoinLoaded = True
             backOnline(self)
 
-            # Night Hop and Server Hop join over and over, and a later hop can't find anything new with the setup checks.
-            hop = nightOnly or bool(serverId)
             if not detectStarted:
-                if hop and self.startChecksDone:
-                    self.moveMouseToDefault()
-                else:
-                    self.startDetect()
+                self.startDetect()
             night = True
             if nightOnly:
                 if self.checkPauseAndWait():
@@ -1238,16 +1239,11 @@ class RejoinMixin:
                 night = self.viciousSkyIsNight()
             # A kick can open after the pop-up was read above, and it hides the sky like daytime does. Look again
             # before leaving or keeping this server.
-            if hop:
-                disconnected, joinError = False, None
-                try:
-                    disconnected = _disconnectShowing(self, disconnectImage)
-                    if disconnected:
-                        joinError = self._joinErrorFromDialog(self._captureJoinDialog())
-                except (virtual_display.DisplayError, InterruptRequested):
-                    raise
-                except Exception:
-                    pass # a failed capture is not evidence of a disconnect
+            if nightOnly or serverId: # Night Hop and Server Hop
+                disconnected, joinError = _disconnectAfterLoading(self, disconnectImage)
+                # Stop or Pause can be pressed during the search.
+                if self.checkPauseAndWait():
+                    return self._finish_rejoin(False)
                 if disconnected:
                     self.lastJoinLoaded = False
                     if not joinError:
