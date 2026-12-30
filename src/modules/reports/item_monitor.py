@@ -170,7 +170,7 @@ def _add_items(category, names, suffix=""):
 
 
 # OCR only: allow possible drop names, not every inventory item.
-# A named source is required, but item/source pairs aren't validated.
+# A named source is required, except for snowflakes, but item/source pairs aren't validated.
 _add_items("Currency", ("Snowflake", "Cog", "Brick",))
 _add_items("Material", (
     "Atomic Treat", "Star Treat", "Gingerbread Bear", "White Drive", "Red Drive", "Blue Drive",
@@ -269,6 +269,9 @@ ITEM_BY_NAME.update({
     "greenfallingbeesmaslightsticker": "Green Beesmas Light Sticker",
     "yellowfallingbeesmaslightsticker": "Yellow Beesmas Light Sticker",
 })
+
+# Snowflake pop-ups end after the name. A bracket after it is a source that TOAST_RE reads, or a half-read one.
+SNOWFLAKE_RE = re.compile(r"\+\s*(\d[\d,]*)\s*(Snowflakes?)\b(?!\s*[\(\|I])", re.IGNORECASE)
 
 # Require a space before numeric-leading labels so a digit cannot be taken from the amount.
 TOAST_RE = re.compile(
@@ -945,7 +948,9 @@ class ItemMonitor:
                 result = ocr.ocrRead(self._prepare_ocr_image(image))
                 text = " ".join(t for _box, (t, _conf) in result)
                 rows = []
-                for amount, name, source in TOAST_RE.findall(text):
+                toasts = TOAST_RE.findall(text)
+                toasts += [(amount, name, "no source") for amount, name in SNOWFLAKE_RE.findall(text)]
+                for amount, name, source in toasts:
                     key = _item_key(name)
                     source = _compact(source)
                     if key is not None and source:

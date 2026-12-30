@@ -92,3 +92,21 @@ def test_a_1x_screen_reads_items_as_text_only_on_a_mac(monkeypatch, platform, co
         if monitor._ocr_job is not None:
             monitor._ocr_job["thread"].join(5)
     assert monitor.get_snapshot()["collected_items"] == counted
+
+
+@pytest.mark.parametrize("text, counted", [
+    ("+8,100 Honey (from Green Bloom Petal) +1 Snowflake", {"Snowflake": 1}),
+    ("+3 Snowflakes +2,365 Honey (from Token Link)", {"Snowflake": 3}),
+    ("+1 Snowflake +1 Blueberry (from Leaves)", {"Snowflake": 1, "Blueberry": 1}),
+    ("+2 Snowflakes (from Snowbear)", {"Snowflake": 2}),
+    ("+2 Snowflakes (fro", {}),
+    ("+1 Blueberry", {}),
+])
+def test_snowflake_pop_ups_have_no_source(monkeypatch, text, counted):
+    monkeypatch.setattr(ocr, "ocrRead", lambda image: [(None, (text, 1))])
+    monitor = item_monitor.ItemMonitor(SimpleNamespace(mx=0, my=0, mw=1920, mh=1080, isRetina=True, multi=2))
+    banner = Image.new("RGB", (400, 40), item_monitor.BANNER_RGB)
+    monitor._ocr_fallback(banner, banner)
+    monitor._ocr_job["thread"].join(5)
+    monitor._poll_ocr_job()
+    assert monitor.get_snapshot()["collected_items"] == counted
