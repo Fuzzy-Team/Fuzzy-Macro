@@ -10,8 +10,8 @@ HEALTH_RED = 0x6B131A
 HEALTH_GREEN = 0x1FE744
 SPRINKLER = 0x01D8FF
 LOST_AFTER = 60             # seconds without the health bar before giving up on this mondo
-# The search for a lost bar as (keys, tiles): a growing diamond that ends where it began. It stays within 5.7 tiles
-# of there, and mountain top reaches 6.75 tiles each side of its middle. Every leg runs a little long or short, by
+# The search for a lost bar as (keys, tiles): a growing diamond that ends where it began. It stays within about
+# 6 tiles of there, and mountain top reaches 6.75 tiles each side of its middle. Every leg runs a little long or short, by
 # more at high speeds, so each direction is walked as many times as its opposite and the errors cancel out.
 SEARCH_LEGS = ((("a", "s"), 2), (("s", "d"), 4), (("d", "w"), 3), (("d", "w"), 3),
                (("w", "a"), 4), (("w", "a"), 4), (("a", "s"), 4), (("s", "d"), 4))
