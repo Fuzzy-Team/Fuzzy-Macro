@@ -1918,7 +1918,7 @@ def test_stop_during_the_late_search_does_not_click_or_succeed(monkeypatch, nigh
 
 @pytest.mark.parametrize("failing", ["search", "read"])
 @pytest.mark.parametrize("night_only", [True, False])
-def test_a_screen_the_late_search_cannot_read_does_not_end_the_hop(monkeypatch, night_only, failing):
+def test_a_screen_the_late_search_cannot_read_does_not_abort_the_hop(monkeypatch, night_only, failing):
     macro, _ = rejoining(monkeypatch, online=lambda t: True)
     macro.viciousSkyIsNight.return_value = True
     macro.adjustImage.side_effect = lambda folder, name: name
@@ -1935,8 +1935,10 @@ def test_a_screen_the_late_search_cannot_read_does_not_end_the_hop(monkeypatch, 
     monkeypatch.setattr(rejoin, "locateImageOnScreen", locate)
     if failing == "read":
         macro._joinErrorFromDialog.side_effect = lambda dialog: fail() if macro.startDetect.called else None
-    assert hop(macro, night_only)
-    assert len(failures) == 3
+    # A box that was found is still a kick when its text can't be read.
+    assert hop(macro, night_only) is (failing == "search")
+    assert len(failures) >= 3
+    assert macro.lastJoinLoaded is (failing == "search")
 
 
 @pytest.mark.parametrize("night_only", [True, False])
@@ -1962,4 +1964,20 @@ def test_the_late_search_runs_again_after_a_pause(monkeypatch, night_only):
     assert not hop(macro, night_only)
     assert len(searched) >= 2  # Night Hop has more tries, and the box is still up on them
     assert macro.lastJoinLoaded is False
+    assert not any("Daytime" in text for text in messages(macro))
+
+
+def test_the_sky_is_read_again_after_a_pause(monkeypatch):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    paused = [0]
+    monkeypatch.setattr(rejoin, "paused_seconds", lambda: paused[0])
+
+    def sky():
+        if paused[0]:
+            return True
+        paused[0] = 5  # paused while the first reading was taken
+        return False
+
+    macro.viciousSkyIsNight.side_effect = sky
+    assert hop(macro, True)
     assert not any("Daytime" in text for text in messages(macro))

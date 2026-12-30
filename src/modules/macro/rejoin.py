@@ -1226,22 +1226,22 @@ class RejoinMixin:
             if not detectStarted:
                 self.startDetect()
             night = True
-            if nightOnly:
-                if self.checkPauseAndWait():
-                    return self._finish_rejoin(False)
-                night = self.viciousSkyIsNight()
             # A kick can open after the pop-up was read above, and it hides the sky like daytime does. Look again
             # before leaving or keeping this server.
             if nightOnly or serverId: # Night Hop and Server Hop
+                disconnected, joinError = False, None
                 while True:
                     pausedBefore = paused_seconds()
-                    disconnected, joinError = False, None
+                    if nightOnly:
+                        if self.checkPauseAndWait():
+                            return self._finish_rejoin(False)
+                        night = self.viciousSkyIsNight()
                     # This join already loaded, so a screen that can't be read must not end the hop.
                     for _ in range(3):
                         try:
-                            shown = _disconnectShowing(self, disconnectImage)
-                            joinError = self._joinErrorFromDialog(self._captureJoinDialog()) if shown else None
-                            disconnected = shown
+                            if _disconnectShowing(self, disconnectImage):
+                                disconnected = True
+                                joinError = self._joinErrorFromDialog(self._captureJoinDialog())
                             break
                         except InterruptRequested:
                             raise
