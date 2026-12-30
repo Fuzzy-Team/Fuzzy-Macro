@@ -586,6 +586,8 @@ def runApp(macroTarget):
             return 0.0
         return max(0.0, hours)
 
+    cloudflaredDialogs = []  # threads showing that it is missing
+
     def startStreamIfNeeded(settings):
         # Retry a failed URL file write before an already-active video skips the start.
         stream.retryStreamURLSync()
@@ -657,7 +659,13 @@ def runApp(macroTarget):
             Thread(target=waitForStreamURL, args=(launch,), daemon=True).start()
             return True
 
-        showMessageBox(text='Cloudflared is required for streaming but is not installed. Installation instructions: ' + docsUrl('discord-setup/stream-setup'), title='Cloudflared not installed')
+        # Not waited for: a /start or /stream enable from Discord held up /stop until someone clicked OK at the computer.
+        title, text = "Cloudflared not installed", "Cloudflared is required for streaming but is not installed. Installation instructions: " + docsUrl('discord-setup/stream-setup')
+        logger.webhook(title, text, "red", route_category="system")
+        # The dialog stays over the game until someone clicks OK, so it is only for those who don't get the message
+        # in Discord, and only one is open at a time.
+        if not logger.can_send(title, "system") and not any(dialog.is_alive() for dialog in cloudflaredDialogs):
+            cloudflaredDialogs.append(showMessageBoxLater(title, text))
         return False
 
     def retireUnpublishedReport(launch):
@@ -817,7 +825,9 @@ def runApp(macroTarget):
     def showMessageBoxLater(title, text):
         """Show a native dialog without holding the app loop, so a refused start can be retried
         while the message is still on screen."""
-        Thread(target=messageBox.msgBox, args=(title, text), daemon=True).start()
+        dialog = Thread(target=messageBox.msgBox, args=(title, text), daemon=True)
+        dialog.start()
+        return dialog
 
     # The launcher sets this when it restarts the macro after a crash or starts it on a schedule, so the
     # macro starts the way /start does instead of waiting for someone to press Start.

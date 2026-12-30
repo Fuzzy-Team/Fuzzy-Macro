@@ -1270,7 +1270,8 @@ def discord_app(profile, monkeypatch):
     bots, updateGUI = [], SimpleNamespace(value=0)
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
     discordBot.clear_settings_cache()
-    discordBot.discordBot("offline", run=None, status=SimpleNamespace(value=""), skipTask=None, updateGUI=updateGUI)
+    standby = SimpleNamespace(active=False)
+    discordBot.discordBot("offline", run=SimpleNamespace(value=3), status=SimpleNamespace(value=""), skipTask=None, updateGUI=updateGUI, standby_state=standby)
 
     def interact(callback, *args):
         response = SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock(), is_done=lambda: False)
@@ -1283,7 +1284,7 @@ def discord_app(profile, monkeypatch):
         return interact(select.callback).edit_message.await_args.kwargs["view"]
 
     yield SimpleNamespace(command=lambda name, *args: interact(bots[0].tree.get_command(name).callback, *args),
-                          choose=choose, interact=interact, updateGUI=updateGUI, tree=bots[0].tree)
+                          choose=choose, interact=interact, updateGUI=updateGUI, tree=bots[0].tree, standby=standby)
     discordBot.clear_settings_cache()
 
 
@@ -1306,6 +1307,33 @@ def test_cooldownreset_offers_what_is_waiting_and_resets_it(discord_app, monkeyp
     reply = discord_app.command("cooldownreset", "wind_shrine").send_message.await_args.args[0]
     assert "Reset Wind Shrine" in reply
     assert settingsManager.readSettingsFile(timings)["wind_shrine"] == 0
+
+
+@pytest.mark.parametrize("typed", ["boosting", "Boosting"])
+@pytest.mark.parametrize("saved, refusal", [
+    ({}, "no Discord bot set up"), ({"discord_bot_token": "abc", "discord_delivery_mode": "webhook"}, "no Discord bot set up"),
+    ({"discord_bot_token": "abc", "discord_permission_profile_access_ids": "2"}, "couldn't switch back"),
+    ({"discord_bot_token": "abc", "discord_delivery_mode": "both", "discord_permission_profile_access_ids": "1, 2"}, None),
+], ids=["no token", "webhook only", "not allowed there", "bot set up"])
+def test_swapprofile_refuses_a_profile_you_could_not_leave_again(discord_app, monkeypatch, tmp_path, saved, refusal, typed):
+    """A new profile has no bot token, so the app stopped the bot and nobody could switch back from Discord."""
+    settingsManager.initializeMacroProfile("boosting")
+    settingsManager.initializeMacroProfile("test")
+    with monkeypatch.context() as patch:
+        patch.setattr(settingsManager, "profileName", "boosting")
+        for key, value in saved.items():
+            settingsManager.saveGeneralSetting(key, value)
+    switches = []
+    monkeypatch.setattr(settingsManager, "switchProfile", lambda name: (switches.append(name), (True, "Switched"))[1])
+    reply = discord_app.command("swapprofile", typed).send_message.await_args.args[0]
+    assert switches == ([] if refusal else ["boosting"])
+    assert (refusal or "Switched") in reply
+
+
+def test_interactivereport_says_at_once_that_standby_is_on(discord_app):
+    discord_app.standby.active = True
+    reply = discord_app.command("interactivereport").send_message.await_args.args[0]
+    assert "standby" in reply
 
 
 def test_help_fields_fit_a_discord_embed(discord_app):
