@@ -14,7 +14,7 @@ def walked(tiles):
     return keyboard.tileWait(SimpleNamespace(_walkDistance=lambda studs, *args: studs), tiles) / 4
 
 
-def search(monkeypatch, sprinkler=None, pauses=(), minute=5, stopAfter=None, seen=None, stall=None, texts=(), otherMob=False):
+def search(monkeypatch, sprinkler=None, pauses=(), minute=5, stopAfter=None, seen=None, stall=None, texts=(), otherMob=False, keyTime=0):
     """The real mondoFight() with the health bar never on screen. Returns the result and what was walked.
     pauses are (leg number, seconds) pairs."""
     clock = SimpleNamespace(now=0.0, paused=0.0)
@@ -25,6 +25,9 @@ def search(monkeypatch, sprinkler=None, pauses=(), minute=5, stopAfter=None, see
         length = math.hypot(x, y)
         position[0] += x / length * walked(tiles)
         position[1] += y / length * walked(tiles)
+        # the first key goes down keyTime tiles of walking before the second
+        position[0] += keyTime * (("d" == keys[0]) - ("a" == keys[0]))
+        position[1] += keyTime * (("w" == keys[0]) - ("s" == keys[0]))
         reached.append(math.hypot(*position))
         clock.now += tiles / 7
         if stall and stall[0] == len(reached):
@@ -63,8 +66,8 @@ def test_the_search_stays_close_and_lasts_a_minute(monkeypatch, sprinkler):
 
     assert result == "lost" and 60 < seconds < 65
     assert max(reached) < 5.7
-    assert all(distance < 0.001 for distance in reached[4::5])  # each search ends where it began
-    assert returns == (list(range(5, len(reached) + 1, 5)) if sprinkler else [])
+    assert all(distance < 0.001 for distance in reached[7::8])  # each search ends where it began
+    assert returns == (list(range(8, len(reached) + 1, 8)) if sprinkler else [])
 
 
 @pytest.mark.parametrize("pauses", [[(3, 600)], [(leg, 30) for leg in range(3, 40, 3)]], ids=["one-long", "repeated"])
@@ -82,15 +85,27 @@ def test_another_mobs_defeat_is_not_mondos(monkeypatch, otherMob, expected):
 
 def test_a_stop_on_the_last_leg_does_not_go_to_the_sprinkler(monkeypatch):
     seen = []
-    result, _, reached, returns = search(monkeypatch, sprinkler=(100, 100), stopAfter=5, seen=seen)
-    assert result == "stopped" and len(reached) == 5
+    result, _, reached, returns = search(monkeypatch, sprinkler=(100, 100), stopAfter=8, seen=seen)
+    assert result == "stopped" and len(reached) == 8
     assert not seen and not returns
+
+
+def test_late_keys_do_not_move_the_search(monkeypatch):
+    """Each leg's first key is down before the walk is timed. The search drifted off the field at high speeds."""
+    _, _, reached, _ = search(monkeypatch, keyTime=0.35)
+    assert all(distance < 0.001 for distance in reached[7::8])
+    assert max(reached) < 6.4
+
+
+def test_a_pause_on_the_last_leg_keeps_the_walk_to_the_sprinkler(monkeypatch):
+    _, _, _, returns = search(monkeypatch, sprinkler=(100, 100), pauses=[(8, 120)])
+    assert returns[0] == 8
 
 
 def test_no_sprinkler_walk_once_the_minute_is_up(monkeypatch):
     seen = []
-    result, _, reached, returns = search(monkeypatch, sprinkler=(100, 100), seen=seen, stall=(5, 100))
-    assert result == "lost" and len(reached) == 5
+    result, _, reached, returns = search(monkeypatch, sprinkler=(100, 100), seen=seen, stall=(8, 100))
+    assert result == "lost" and len(reached) == 8
     assert not seen and not returns
 
 

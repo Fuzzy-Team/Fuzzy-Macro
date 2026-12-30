@@ -10,10 +10,11 @@ HEALTH_RED = 0x6B131A
 HEALTH_GREEN = 0x1FE744
 SPRINKLER = 0x01D8FF
 LOST_AFTER = 60             # seconds without the health bar before giving up on this mondo
-# The search for a lost bar as (keys, tiles): a growing diamond, then straight back to where it began.
-# It stays within 5.7 tiles of there, and mountain top reaches 6.75 tiles each side of its middle.
-# tileWait walks each leg 1/32 tile short. That cancels out on the diamond, so only the way back adds it on.
-SEARCH_LEGS = ((("a", "s"), 2), (("s", "d"), 4), (("d", "w"), 6), (("w", "a"), 8), (("s",), 4 * 2 ** 0.5 + 1 / 32))
+# The search for a lost bar as (keys, tiles): a growing diamond that ends where it began. It stays within 5.7 tiles
+# of there, and mountain top reaches 6.75 tiles each side of its middle. Every leg runs a little long or short, by
+# more at high speeds, so each direction is walked as many times as its opposite and the errors cancel out.
+SEARCH_LEGS = ((("a", "s"), 2), (("s", "d"), 4), (("d", "w"), 3), (("d", "w"), 3),
+               (("w", "a"), 4), (("w", "a"), 4), (("a", "s"), 4), (("s", "d"), 4))
 RED_ONLY_AFTER = 10         # seconds of looking for red and green before only red is looked for
 # After the bar is seen, the walk aims this far (right, down) from it. At loop 200-202 it changes,
 # and at 202 the counter starts again.
@@ -158,7 +159,8 @@ class MondoMixin:
                     self.keyboard.multiTileWalk(*SEARCH_LEGS[leg])
                     leg = (leg + 1) % len(SEARCH_LEGS)
                     # nothing around here, so search from the sprinkler, unless the minute ran out on that leg
-                    if leg == 0 and anchored and not is_stopped() and time.monotonic() - lastSeen <= LOST_AFTER:
+                    lost = time.monotonic() - lastSeen - (paused_seconds() - pausedSeen)
+                    if leg == 0 and anchored and not is_stopped() and lost <= LOST_AFTER:
                         sprinkler = self.mondoSprinkler()
                         if sprinkler and not is_stopped():
                             self.mondoGoTo(*sprinkler)
