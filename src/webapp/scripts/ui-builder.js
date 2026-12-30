@@ -33,6 +33,13 @@ function settingDropdown(id, title, desc, data, triggerFunction = saveProfileTri
   return { id, title, desc, type };
 }
 
+// a dropdown with too many options to scroll through: typing while it is open filters them
+function settingSearchDropdown(...args) {
+  const setting = settingDropdown(...args);
+  setting.type.search = true;
+  return setting;
+}
+
 // a few short options are all shown as buttons. Lists filled in later start empty and stay dropdowns.
 // choices: "" keeps a dropdown, for options whose names change
 function fitsButtons({ name, multiple, choices, data }) {
@@ -232,10 +239,11 @@ function buildInput(id, type) {
     const defaultDataValue = type.multiple ? "[]" : "none";
     const parts = [`
         <div data-onchange="${type.triggerFunction
-      }" id = ${id} class="custom-select poppins-regular" data-default="${type.default ?? ""}" data-multiple="${type.multiple ? "true" : "false"}" data-max-selections="${type.maxSelections ? type.maxSelections : 0}" style="width: ${type.length ? type.length : 10
+      }" id = ${id} class="custom-select${type.search ? " searchable" : ""} poppins-regular" data-default="${type.default ?? ""}" data-multiple="${type.multiple ? "true" : "false"}" data-max-selections="${type.maxSelections ? type.maxSelections : 0}" style="width: ${type.length ? type.length : 10
       }rem; margin-top: 0.6rem;">
             <div class="select-area" tabindex="0" role="combobox" aria-haspopup="listbox" aria-controls="${id}-options" aria-expanded="false"${type.label ? ` aria-label="${type.label}"` : ""}>
-                <div class = "value" data-value='${defaultDataValue}'>None</div>
+                <div class = "value" data-value='${defaultDataValue}'>None</div>${type.search ? `
+                <input type="text" class="dropdown-search" placeholder="Search" aria-label="Search" aria-autocomplete="list" aria-controls="${id}-options" autocomplete="off" spellcheck="false">` : ""}
                 <div class = "chevron"></div>
             </div>
             <div class="select-menu-relative">

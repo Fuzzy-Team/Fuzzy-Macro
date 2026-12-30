@@ -241,11 +241,10 @@ class BoxReader:
 
 
 def draw_on_frame(frame, monitor, view):
-    """Draw a BoxReader's boxes on a BGRA capture of `monitor`, which may have been resized. Returns the frame."""
+    """Draw a BoxReader's boxes on a BGRA capture of `monitor`, which may have been resized. Returns a new frame."""
     import cv2
 
-    if not frame.flags.writeable:
-        frame = frame.copy()
+    frame = frame.copy()  # the capture may be handed out again
     ratio_x, ratio_y = frame.shape[1] / monitor["width"], frame.shape[0] / monitor["height"]
     scale = max(view["w"] * ratio_x / BASE_WIDTH, 1.0)
     font, font_size, pad = cv2.FONT_HERSHEY_DUPLEX, 0.45 * scale, round(5 * scale)
