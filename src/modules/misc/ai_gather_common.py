@@ -920,6 +920,7 @@ def delete_model_path(model_path, debug_log_fn=None):
 
 # A model this slow keeps the processor busy, and Roblox needs it too.
 SLOW_SCAN_SECONDS = 0.06
+MAX_SCAN_REST = 1.0  # or the last sprinkler sighting is too old to walk by
 
 
 def run_model(runtime, prefix, image):
@@ -929,13 +930,17 @@ def run_model(runtime, prefix, image):
     ended = time.monotonic()
     slow = ended - started > SLOW_SCAN_SECONDS
     rest = (ended - started) * runtime.get("scan_rests", {}).get(prefix, 0) if slow else 0
-    runtime[f"{prefix}_rest_until"] = ended + rest
+    runtime[f"{prefix}_rest_until"] = ended + min(rest, MAX_SCAN_REST)
     return output
 
 
 def rest_left(runtime, prefix):
     """Seconds left of the rest after the last scan with this model."""
-    return max(0.0, runtime.get(f"{prefix}_rest_until", 0.0) - time.monotonic())
+    now = time.monotonic()
+    lost = runtime.get("_lost_sprinkler") if prefix == "sprinkler" else None
+    if lost and now - lost["last"] < _LOST_POSITION_MAX_GAP_S:
+        return 0.0  # the sightings that correct a wrong position have to follow each other closely
+    return max(0.0, runtime.get(f"{prefix}_rest_until", 0.0) - now)
 
 
 def _run_model(runtime, prefix, image):

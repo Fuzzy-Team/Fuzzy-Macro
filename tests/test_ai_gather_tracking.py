@@ -1233,7 +1233,7 @@ def test_blooms_only_works_a_lost_bloom_it_got_close_to(monkeypatch, bloom_y, st
 
 
 @pytest.mark.parametrize("seconds,rests,expected", [
-    (0.05, {"sprinkler": 3}, 0), (0.5, {"sprinkler": 3}, 1.5), (0.5, {"bloom": 1}, 0), (0.5, None, 0)])
+    (0.05, {"sprinkler": 3}, 0), (0.2, {"sprinkler": 3}, 0.6), (2.0, {"sprinkler": 3}, 1.0), (0.5, {"bloom": 1}, 0), (0.5, None, 0)])
 def test_only_a_slow_scan_is_followed_by_a_rest(monkeypatch, seconds, rests, expected):
     clock = [100.0]
     monkeypatch.setattr(agc.time, "monotonic", lambda: clock[0])
@@ -1244,6 +1244,24 @@ def test_only_a_slow_scan_is_followed_by_a_rest(monkeypatch, seconds, rests, exp
     assert agc.rest_left(runtime, "sprinkler") == pytest.approx(expected)
     clock[0] += 5
     assert agc.rest_left(runtime, "sprinkler") == 0
+
+
+@pytest.mark.parametrize("seconds", [0.6, 1.6, 2.2])
+def test_a_wrong_position_is_still_corrected_when_sprinkler_scans_are_slow(monkeypatch, seconds):
+    clock = [200.0]
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: [_det(0, 0)], current_x=6.0)
+    runtime["scan_rests"] = {"sprinkler": 3}
+    monkeypatch.setattr(agc.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(agc, "_run_model", lambda *_: clock.__setitem__(0, clock[0] + seconds))
+    monkeypatch.setattr(agc, "_infer_sprinkler_coalesced", lambda rt, frame: agc.run_model(rt, "sprinkler", frame))
+    found = []
+    for _ in range(7):
+        clock[0] += agc.rest_left(runtime, "sprinkler")
+        found.append(_find(runtime, frame_time=clock[0]))
+    assert any(found)
+    clock[0] += 3  # and it rests again once the sprinkler is out of sight
+    agc.run_model(runtime, "sprinkler", None)
+    assert agc.rest_left(runtime, "sprinkler") == 1.0
 
 
 def test_the_scan_loops_wait_out_the_rest():
