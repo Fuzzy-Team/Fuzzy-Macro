@@ -12,11 +12,11 @@ time.sleep(0.6)
 self.keyboard.slowPress("space")
 time.sleep(0.5)
 self.keyboard.walk("w",1.8)
-#Jump up to Riley Bee. Set distances, so Haste doesn't carry the player past him
+#Jump up to Riley Bee. The walking parts are set distances, so Haste doesn't carry the player past him
 self.keyboard.keyDown("w", False)
 self.keyboard.tileWait(1.5)
 self.keyboard.press("space", 0.05)
-sleep(0.18) #rise past the ledge first, Haste doesn't make a jump faster
+self.keyboard.hold(0.18) #rise past the ledge first, Haste doesn't make a jump faster
 self.keyboard.tileWait(2.3)
 self.keyboard.keyUp("w", False)
 

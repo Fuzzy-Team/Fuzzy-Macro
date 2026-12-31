@@ -30,7 +30,7 @@ def approach(prompt_after=None, stop_after=None):
         def keyDown(self, *args):
             pass
 
-        keyUp = press = tileWait = keyDown
+        keyUp = press = hold = tileWait = keyDown
 
     class Macro:
         keyboard = Keyboard()

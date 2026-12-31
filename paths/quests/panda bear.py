@@ -6,7 +6,7 @@ for _ in range(2):
     self.keyboard.keyDown("d", False)
     self.keyboard.tileWait(0.8)
     self.keyboard.press("space", 0.05)
-    sleep(0.18) #rise past the ledge first, Haste doesn't make a jump faster
+    self.keyboard.hold(0.18) #rise past the ledge first, Haste doesn't make a jump faster
     self.keyboard.tileWait(2.3)
     self.keyboard.keyUp("d", False)
     sleep(0.5) #land first, a second Space in the air opens the glider

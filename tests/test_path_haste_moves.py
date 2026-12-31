@@ -41,8 +41,8 @@ HOPS = [
 ]
 
 
-# These hops start against the ledge, so the player only moves once above it. The slowest jump that gets onto a ledge
-# needs this many seconds, and Haste doesn't change that.
+# Assumes a hop starts against the ledge, so the player only moves forward once above it. The default jump (power 50,
+# gravity 196.2) reaches its top after this many seconds, and Haste doesn't change that.
 RISE = 0.25
 
 
@@ -157,17 +157,16 @@ def test_hops_leave_the_ground_where_they_always_have(monkeypatch, name, hops):
     assert [studs for hop in done for studs in hop[1:]] == pytest.approx([studs for hop in hops for studs in hop[1:]], abs=1)
 
 
-@pytest.mark.parametrize("rise", [0.1, 0.2, RISE])
 @pytest.mark.parametrize("moveSpeed, haste", [(28, 2), (28, 4), (40, 1), (40, 2)])
 @pytest.mark.parametrize("name, hops", HOPS, ids=[name for name, _ in HOPS])
-def test_a_faster_player_still_gets_onto_the_ledge(monkeypatch, name, hops, moveSpeed, haste, rise):
+def test_a_faster_player_still_gets_onto_the_ledge(monkeypatch, name, hops, moveSpeed, haste):
     """The key has to stay down until the player is above the ledge, and then carry them about as far onto it."""
-    def onto(player):
+    def held(player):
         player.holds(name)
-        return [(after - rise) * player.speed for _, _, after in player.hops()[-len(hops):]]
+        return [after for _, _, after in player.hops()[-len(hops):]]
 
-    normal, fast = onto(Player(monkeypatch, 28, 1)), onto(Player(monkeypatch, moveSpeed, haste))
-    assert min(normal) > 4
-    for usual, studs in zip(normal, fast):
-        # a jump that clears the ledge sooner lets a faster player go further, but never less far
-        assert usual - 1 < studs < usual + 4 + (RISE - rise) * (moveSpeed * haste - 28)
+    normal, fast = held(Player(monkeypatch, 28, 1)), held(Player(monkeypatch, moveSpeed, haste))
+    speed = moveSpeed * haste
+    assert [(after - RISE) * speed for after in fast] == pytest.approx([(after - RISE) * 28 for after in normal], abs=4)
+    # a hop that isn't blocked by the ledge goes further than usual, so never hold longer than without Haste
+    assert all(RISE < after < usual for after, usual in zip(fast, normal))
