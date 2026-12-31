@@ -190,8 +190,9 @@ class NavigationMixin:
         )
 
     #get ready for goToField: the cannon, or the foot of the ramp when the field is walked to
-    def travelToField(self, field, context="Travel", resetIfAway=True, convertOnReset=False):
-        if not self.walksToField(field):
+    #walk: go to the ramp whatever the field is, for places outside the fields that have their own ramp path
+    def travelToField(self, field, context="Travel", resetIfAway=True, convertOnReset=False, walk=False):
+        if not walk and not self.walksToField(field):
             return self.travelViaCannon(context, resetIfAway, convertOnReset)
         if resetIfAway and self.location != "spawn":
             self.logger.webhook("", f"Returning to hive before {context.lower()}", "light blue")
