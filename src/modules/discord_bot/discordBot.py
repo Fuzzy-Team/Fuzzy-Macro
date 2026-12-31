@@ -219,7 +219,13 @@ def clear_settings_cache():
 
 def _has_video_stream_key(stream_url):
     """True only when a stream URL carries the key that opens the screen stream."""
-    return bool(stream_url and parse_qs(urlsplit(stream_url).query).get("k"))
+    if not stream_url:
+        return False
+    parts = urlsplit(stream_url)
+    path = parts.path.rstrip("/") or "/"
+    if path == "/report" or path.startswith("/report/"):
+        return False
+    return bool(parse_qs(parts.query).get("k"))
 
 
 TAD_ALT_SYNC_HELP_TEXT = (
@@ -3758,9 +3764,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     break
                 await asyncio.sleep(1)
             if url:
-                # The file holds the screen-stream link, whose key must not reach a report-only user.
                 parts = urlsplit(url)
-                await interaction.followup.send(f"📊 **Interactive Report:**\n{parts.scheme}://{parts.netloc}/report", ephemeral=True)
+                key = parse_qs(parts.query).get("k", [""])[0]
+                link = f"{parts.scheme}://{parts.netloc}/report"
+                if key:
+                    link += f"?k={key}"
+                await interaction.followup.send(f"📊 **Interactive Report:**\n{link}", ephemeral=True)
             else:
                 await interaction.followup.send("❌ The link did not open in time. Cloudflared must be installed; check the macro's terminal for details.")
         except Exception as e:

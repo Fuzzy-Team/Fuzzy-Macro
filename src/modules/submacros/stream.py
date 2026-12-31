@@ -62,10 +62,11 @@ class cloudflaredStream:
         self.publicURL = None
         # Set when the last stream_url.txt write failed, so a later enable retries it.
         self.url_file_dirty = False
-        # The screen stream needs this key in every link; the report does not, so
-        # a report link cannot open the video. It is not a cookie, because browsers send
-        # those to every port on this computer. It changes whenever the
-        # tunnel is retired or the video is stopped.
+        # Every public link needs this key, including the interactive report.
+        # Cloudflare reaches the local server from loopback, so a loopback
+        # exception would leave the public report open. It is not a cookie,
+        # because browsers send those to every port on this computer. It
+        # changes whenever the tunnel is retired or the video is stopped.
         self.videoKey = secrets.token_urlsafe(16)
         self.cfProc = None
         self.cfToken = None
@@ -632,18 +633,16 @@ class cloudflaredStream:
                 self.wfile.write(body)
 
             def _holdsKey(self):
-                """Whether the link has the screen-stream key."""
+                """Whether the link has the stream key."""
                 self.videoKey = stream.videoKey
                 inLink = parse_qs(urlsplit(self.path).query).get("k", [""])[0]
                 return hmac.compare_digest(inLink.encode(), self.videoKey.encode())
 
             def do_GET(self):
                 path = self.path.split("?", 1)[0]
-                if path != "/report" and not path.startswith("/report/"):
-                    # Everything outside the report is the screen stream.
-                    if not self._holdsKey():
-                        self._send(403, "text/plain", b"Forbidden")
-                        return
+                if not self._holdsKey():
+                    self._send(403, "text/plain", b"Forbidden")
+                    return
                 if path == "/":
                     self._send(200, "text/html; charset=utf-8", stream.index(self.videoKey).encode("utf-8"))
                 elif path == "/fps":
@@ -1004,10 +1003,17 @@ class cloudflaredStream:
 
     @property
     def streamURL(self):
-        """The public link that opens the screen stream; publicURL alone opens only the report."""
+        """The public link that opens the screen stream."""
         if not self.publicURL:
             return None
         return f"{self.publicURL}/?k={self.videoKey}"
+
+    @property
+    def reportURL(self):
+        """The public link that opens the interactive report."""
+        if not self.publicURL:
+            return None
+        return f"{self.publicURL}/report?k={self.videoKey}"
 
     def _retireVideoLocked(self):
         # Retire the frame and its producer together. A new start can land while
@@ -1038,7 +1044,7 @@ class cloudflaredStream:
         if not self.publicURL:
             self._clearStreamURLFile()
             return None
-        url = self.streamURL if self.videoActive else f"{self.publicURL}/report"
+        url = self.streamURL if self.videoActive else self.reportURL
         self.url_file_dirty = not self._writeStreamURLFile(url)
         return url
 
