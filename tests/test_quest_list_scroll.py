@@ -88,7 +88,7 @@ def macro():
 def test_a_pulsing_row_does_not_keep_the_list_from_ending(monkeypatch, macro):
     game = Game(monkeypatch)
     assert macro._scrollQuestsToTop()
-    assert game.shots == 13
+    assert game.shots == 27 and game.position == 0  # 13 to settle, 1 to check the wheel, 13 to settle again
 
 
 @pytest.mark.parametrize("stale", [3, 6, 11])
@@ -152,10 +152,22 @@ def test_every_title_and_row_is_whole_on_a_screen(monkeypatch, macro, view, notc
         assert game.shots - shots <= 60
 
 
+@pytest.mark.parametrize("start", [0, 1250, 3300])
+@pytest.mark.parametrize("lag", [0, 20, 50])
+def test_reversed_wheel_still_scans_from_the_top_and_returns_to_a_card(monkeypatch, macro, start, lag):
+    game = Game(monkeypatch, lag=lag)
+    game.position = start
+    monkeypatch.setattr(quests.mouse, "scroll", lambda clicks, pause=False: game.scroll(-clicks))
+    scan(monkeypatch, macro, game, keepOpen=True)
+    assert macro.questScrollUp == -1
+    macro.scrollQuestListTo(400)
+    assert game.position == macro.questMenuStep == 400
+
+
 def test_a_long_list_is_scanned_in_long_scrolls(monkeypatch, macro):
     game = Game(monkeypatch)
     assert len(scan(monkeypatch, macro, game)) < game.end / game.notch / 4
-    assert game.shots < 95  # about 35 of them to be sure that the list is at its top and at its end
+    assert game.shots < 105  # about 45 of them to be sure that the list is at its top and at its end
 
 
 def test_a_scroll_the_game_misses_does_not_end_the_scan(monkeypatch, macro):
@@ -404,3 +416,11 @@ def test_a_stop_at_the_end_of_a_search_leaves_the_mouse_alone_on_the_next_one(mo
     objective = {"giver": "onett", "id": 1, "title": "star journey 1"}
     assert macro.readWatchedQuestObjective(objective, reposition=True) == "unknown"
     assert did == []
+
+
+def test_first_title_with_only_its_padding_clipped_is_read(monkeypatch, macro):
+    game = Game(monkeypatch, cards=4)
+    game.position = 7
+    screen = game.screenshot()
+    assert quests.findTitleBars(np.array(screen)[..., 2::-1])[0] == (0, 23)
+    assert macro.readQuestTitles(screen)[0][0][0][1] == 8

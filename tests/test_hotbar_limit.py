@@ -319,6 +319,40 @@ def test_an_interrupted_inventory_search_keeps_only_a_use_that_was_made(clock, p
     assert hotbar_limit.available(host.setdat, 1) is left
 
 
+def test_sprouts_never_press_the_sprinkler_when_the_bean_slot_conflicts(monkeypatch):
+    from modules.macro import sprouts
+    host = sprouts.SproutMixin()
+    host.setdat = dict(sprouts_enable=True, sprinkler_slot=1, sprouts_magic_bean_slot=1, sprouts_field="clover")
+    host.sproutBeansUsed = 0
+    host.location = "clover"
+    host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
+    slots = []
+    host.gather = lambda field, options: slots.append(options["sprout_magic_bean_slot"])
+    host.detectMagicBeanSlot = lambda: 4
+    assert host.collectSprouts()
+    assert slots == [4]
+    host.detectMagicBeanSlot = lambda: None
+    assert not host.collectSprouts()
+    assert slots == [4]
+
+
+def test_bean_detection_requires_a_unique_hotbar_icon(monkeypatch):
+    import cv2
+    import numpy as np
+    from modules.macro import sprouts
+
+    host = sprouts.SproutMixin()
+    host.robloxWindow = types.SimpleNamespace(mx=0, my=0, mw=1920, mh=1080)
+    bar = np.full((100, 525, 4), 200, np.uint8)
+    monkeypatch.setattr(sprouts, "mssScreenshotNP", lambda *args: bar)
+    assert host.detectMagicBeanSlot() is None
+    icon = cv2.resize(cv2.imread("./images/memorymatch/normal/magic bean.webp", -1), (40, 40))
+    bar[12:52, 239:279] = icon
+    assert host.detectMagicBeanSlot() == 4
+    bar[12:52, 89:129] = icon
+    assert host.detectMagicBeanSlot() is None
+
+
 @pytest.mark.parametrize("cancelled, failure", [(True, "search_cancelled"), (False, "missing_inventory")])
 def test_a_planter_is_only_missing_when_the_search_could_look_for_it(monkeypatch, cancelled, failure):
     host = PlanterMixin.__new__(PlanterMixin)
