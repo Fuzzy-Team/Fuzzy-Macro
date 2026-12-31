@@ -71,6 +71,17 @@ upgrade_pip_tools() {
 chip=$(arch)
 os_ver=$(sw_vers -productVersion)
 
+# Reject a download whose SHA-256 does not match the pinned digest.
+verify_sha256() {
+	local file="$1" expected="$2" actual
+	actual=$(shasum -a 256 "$file" | awk '{print $1}')
+	if [ "$actual" != "$expected" ]; then
+		rm -f "$file"
+		printf "\033[31;1m%s did not match the expected SHA-256. The file was deleted.\033[0m\n" "$file"
+		return 1
+	fi
+}
+
 # BSD sort on macOS supports version sorting.
 version_at_least() {
 	# sw_vers reports ".0" releases without the patch number (13.0), which sort -V
@@ -152,15 +163,18 @@ if [ "$chip" = 'arm64' ]; then
 	if [ -z "$python_ver" ]; then
 		python_ver="3.12"
 		python_link="/www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg"
+		python_sha="8373e58da4ea146b3eb1c1f9834f19a319440b6b679b06050b1f9ee3237aa8e4"
 	fi
 elif [ "$chip" = 'i386' ]; then
 	if version_at_least "$os_ver" "10.15.0"; then
 		python_ver="3.8"
 		python_link="/www.python.org/ftp/python/3.8.0/python-3.8.0-macosx10.9.pkg"
+		python_sha="30961fe060da9dc5afdc4e789a57fe9bcc0d20244474e9f095d7bfc89d2e1869"
 		constraints=$'numpy<2\npyobjc-core<11.0\npyobjc<11.0'
 	else 
 		python_ver="3.7"
 		python_link="/www.python.org/ftp/python/3.7.9/python-3.7.9-macosx10.9.pkg"
+		python_sha="bf54a14eef23467991e8c7a88c7307762e484c024a94ec1ee292ac1db3d41fc9"
 		# urllib3 2.x needs OpenSSL 1.1.1+, and python.org's Python 3.7.0 to 3.7.3 ship 1.1.0.
 		constraints=$'numpy<2\npyobjc-core<10.0\npyobjc<10.0\nurllib3<2'
 	fi
@@ -185,7 +199,9 @@ if [ -z "$venv_ready" ]; then
 		printf "\033[1;35mPython is not installed, installing python ${python_ver}\nThere should be a popup for the python installer.\n\033[0m"
 		PYTHON_CMD="/Library/Frameworks/Python.framework/Versions/$python_ver/bin/python$python_ver"
 		filename=${python_link##*/}
-		curl -fO "https:/${python_link}" && open "${filename}" || exit 1
+		curl -fO "https:/${python_link}" || exit 1
+		verify_sha256 "${filename}" "$python_sha" || exit 1
+		open "${filename}" || exit 1
 		# Wait until python installation has finished.
 		until "$PYTHON_CMD" --version &> /dev/null; do
 		  sleep 5;
@@ -368,22 +384,39 @@ EOF
 # Keep the tunnel binary inside the macro environment; no Homebrew is needed.
 cf_arch=amd64
 [ "$chip" = "arm64" ] && cf_arch=arm64
-cf_release=latest/download
-# Older Macs can't run the latest cloudflared. 2025.2.1 is built with Go 1.22, which needs macOS
+cf_ver=2026.12.2
+cf_sha=f64432dc7b116f78f70853900cc2bb2fd8bc2d9b38acd704b23dcdce2cacfa97
+[ "$cf_arch" = "arm64" ] && cf_sha=9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3
+# Older Macs can't run the current cloudflared. 2025.2.1 is built with Go 1.22, which needs macOS
 # 10.15, and 2023.8.2 with Go 1.20, the last to support macOS 10.13 and 10.14.
 if ! version_at_least "$os_ver" "10.15.0"; then
-    cf_release=download/2023.8.2
+    cf_ver=2023.8.2
+    cf_sha=154395f8f7da7c3af799f73c07386e16e162152cbb1d8a1e9035db706c03687c
 elif ! version_at_least "$os_ver" "13.0.0"; then
-    cf_release=download/2025.2.1
+    cf_ver=2025.2.1
+    cf_sha=1ef8e2dab7fe4932a3a72b053b38ea4f1ee63a2941780ecfaf8401218bc38748
+    [ "$cf_arch" = "arm64" ] && cf_sha=a4dbe2adc1fb1731b2de65b44354f8a813892f608952fbbbee9ff2881cbe7e9d
 fi
-cf_tmp=$(mktemp -d) || exit 1
-if ! curl -fL --retry 3 "https://github.com/cloudflare/cloudflared/releases/$cf_release/cloudflared-darwin-$cf_arch.tgz" -o "$cf_tmp/cloudflared.tgz" ||
-   ! tar -xzf "$cf_tmp/cloudflared.tgz" -C "$cf_tmp" ||
-   ! chmod +x "$cf_tmp/cloudflared" ||
-   ! "$cf_tmp/cloudflared" --version ||
-   ! mv "$cf_tmp/cloudflared" "$VENV_PATH/bin/cloudflared"; then
-    echo "Installing cloudflared failed. Run this installer again."
-    exit 1
+cf_installed=""
+if [ -x "$VENV_PATH/bin/cloudflared" ]; then
+	cf_installed=$("$VENV_PATH/bin/cloudflared" --version 2>/dev/null || true)
 fi
+case "$cf_installed" in
+	*"version ${cf_ver} "*) ;;
+	*)
+		cf_tmp=$(mktemp -d) || exit 1
+		if ! curl -fL --retry 3 "https://github.com/cloudflare/cloudflared/releases/download/$cf_ver/cloudflared-darwin-$cf_arch.tgz" -o "$cf_tmp/cloudflared.tgz" ||
+		   ! verify_sha256 "$cf_tmp/cloudflared.tgz" "$cf_sha" ||
+		   ! tar -xzf "$cf_tmp/cloudflared.tgz" -C "$cf_tmp" ||
+		   ! chmod +x "$cf_tmp/cloudflared" ||
+		   ! "$cf_tmp/cloudflared" --version ||
+		   ! mv "$cf_tmp/cloudflared" "$VENV_PATH/bin/cloudflared"; then
+			rm -rf "$cf_tmp"
+			echo "Installing cloudflared failed. Run this installer again."
+			exit 1
+		fi
+		rm -rf "$cf_tmp"
+		;;
+esac
 
 printf "\n\n\n\033[32;1mInstallation complete!\033[0m\n"

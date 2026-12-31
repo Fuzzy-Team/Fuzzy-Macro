@@ -63,6 +63,32 @@ class WindowsInstallerProbeTests(unittest.TestCase):
                 self.check_probe(minor, "AMD64", "AMD64", 1)
 
 
+class WindowsPinnedDownloadTests(unittest.TestCase):
+    def test_windows_installer_pins_and_hashes_third_party_downloads(self):
+        source = INSTALLER.read_text(encoding="utf-8")
+        self.assertNotIn("releases/latest", source)
+        self.assertNotIn("latest/download", source)
+        self.assertNotIn("aka.ms/vs/17/release/vc_redist.x64.exe", source)
+        self.assertIn("https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe", source)
+        self.assertIn(
+            "https://download.visualstudio.microsoft.com/download/pr/ced55bd0-7b56-4221-832d-ba87f2f40e8c/"
+            "CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe",
+            source,
+        )
+        self.assertIn(
+            "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-windows-amd64.exe",
+            source,
+        )
+        for digest in (
+            "67b5635e80ea51072b87941312d00ec8927c4db9ba18938f7ad2d27b328b95fb",
+            "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
+            "6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264",
+        ):
+            self.assertIn(digest, source)
+        self.assertIn("Get-FileHash -Algorithm SHA256", source)
+        self.assertIn("*version ' + $pinned + ' *", source)
+
+
 class WindowsBitmapMatcherTests(unittest.TestCase):
     def test_x64_python_on_an_arm_pc_loads_the_x64_matcher(self):
         from modules import bitmap_matcher
