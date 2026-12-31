@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from modules.misc import ai_gather_common as agc
+from modules.misc.ai_gather_common import _CAMERA_BACK, _CAMERA_UP, _FOCAL, _PITCH
 
 SHADE_RADIUS = 5.0            # tiles around the point under a balloon
 NEAR_SHADE = 2.0              # a token this close to the shade still counts as by the balloons
@@ -27,12 +28,6 @@ _BAR_SHAPE = 4.5              # width / height
 _BAR_TILES = 1.2              # width in the game
 _BAR_HEIGHT = (4.6, 6.4)      # tiles above the field. Grass and leaves of the same green are never up here
 _MAX_FRAME_HEIGHT = 1080
-
-# The camera every AI gather sets up, from the same calibration as agc.NORMALIZED_CAL_RATIOS
-_FOCAL = 0.714                # of the picture's height
-_PITCH = math.radians(33.57)
-_CAMERA_BACK = 12.55          # tiles behind the player
-_CAMERA_UP = 9.30
 
 
 def _add_faded(frame, empty, mask, longest):
@@ -122,18 +117,6 @@ def find_bars(frame):
             (right, depth * math.cos(_PITCH) - down * math.sin(_PITCH) - _CAMERA_BACK),
             ((x + width / 2) / scale, (y + height / 2) / scale, width / scale)))
     return found
-
-
-def spot_at_height(px, py, width, height, up):
-    """The field position, as tiles (right, forward) from the player, of what a frame shows at a pixel, if it is up tiles
-    above the field. None where the camera sees nothing at that height."""
-    focal = _FOCAL * height
-    right, down = (px - width / 2) / focal, (py - height / 2) / focal
-    fall = math.sin(_PITCH) + down * math.cos(_PITCH)
-    if fall <= 0.05:
-        return None
-    depth = (_CAMERA_UP - up) / fall
-    return right * depth, depth * math.cos(_PITCH) - down * depth * math.sin(_PITCH) - _CAMERA_BACK
 
 
 def shade_at(balloons, x, y, radius=SHADE_RADIUS):

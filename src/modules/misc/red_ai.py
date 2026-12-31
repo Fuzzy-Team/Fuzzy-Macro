@@ -56,6 +56,10 @@ MARK_REACH = {
     "Festive Mark Station": 2.5,
 }
 
+HOVER_HEIGHT = 3.5          # tiles above the field that duped tokens float
+HOVER_SECONDS = 1.3         # they only count after the player has stood under them for a second
+HOVER_REACH = 0.7           # still under it
+
 TARGET_RADIUS = 0.75
 REACHED = 0.3
 CLEAR_DISTANCE = 1.1        # standing or walking this far from a target's middle can't hit it
@@ -140,6 +144,11 @@ def make_plan(settings):
         number("star_purple", default.star_far, 0, 3),
         number("star_marks", default.star_marks, 0, 3),
     )
+
+
+def hovers(name):
+    """Whether a token floats over the field until the player has stood under it. Smileys only come as duped ones."""
+    return name == "Smiley" or name.startswith("Duped ")
 
 
 def distance(a, b):
@@ -569,6 +578,7 @@ class RedBrain:
         self.marks = []     # {name, x, y, seen, sightings}
         self.tokens = []    # {name, x, y, seen, sightings}
         self.taken = []     # tokens just walked over: (name, x, y, time)
+        self.under = None   # {name, x, y, until} of the duped token the player is standing under
         self.search = None  # where to walk to find the sprinkler again
         self.hits = deque()
         self.stacks = 0
@@ -632,11 +642,12 @@ class RedBrain:
             self.star_tries = 0
         self.tokens = [t for t in self.tokens if now - t["seen"] <= TOKEN_MEMORY]
         # one that wasn't picked up isn't tried over and over
-        self.taken = [t for t in self.taken if now - t[3] <= (PRACTICE_MEMORY if t[0] == PRACTICE_TOKEN else 1.0)]
+        self.taken = [t for t in self.taken
+                      if now - t[3] <= (PRACTICE_MEMORY if t[0] == PRACTICE_TOKEN or hovers(t[0]) else 1.0)]
 
     def shift(self, dx, dy):
         """The tracked position was off by this much, and so was everything placed from it."""
-        for item in self.targets + self.marks + self.tokens:
+        for item in self.targets + self.marks + self.tokens + ([self.under] if self.under else []):
             item["x"] += dx
             item["y"] += dy
         self.taken = [(name, x + dx, y + dy, when) for name, x, y, when in self.taken]
@@ -784,6 +795,8 @@ class RedBrain:
             self._mark_started_sets()
         elif goal.kind == "search":
             self.search = None
+        elif goal.kind == "token" and hovers(goal.name):
+            self.under = {"name": goal.name, "x": goal.x, "y": goal.y, "until": now + HOVER_SECONDS}
         elif goal.kind == "token":
             reached = [t for t in self.tokens if t["name"] == goal.name
                        and distance(self._token_spot(t), (goal.x, goal.y)) < SAME_TARGET]
@@ -796,6 +809,25 @@ class RedBrain:
                 self.triangle = self._open_triangle((goal.x, goal.y), now)
         elif goal.kind == "stretch" and self.triangle:
             self.triangle["reached"] = True
+
+    def _standing_under(self, position, now):
+        """Whether to stay under a duped token. Once it is gone or has had its time, it is done with."""
+        under = self.under
+        if not under:
+            return False
+        spot = under["x"], under["y"]
+        if distance(position, spot) > HOVER_REACH:
+            self.under = None       # a target came first
+            return False
+        there = [t for t in self.tokens if t["name"] == under["name"] and distance((t["x"], t["y"]), spot) < SAME_TARGET]
+        if there and now < under["until"]:
+            return True
+        self.under = None
+        self.taken.append((under["name"], *spot, now))
+        self.tokens = [t for t in self.tokens if t not in there]
+        if self.triangles and under["name"] in TRIANGLE_TOKENS:
+            self.triangle = self._open_triangle(spot, now)
+        return False
 
     # --- buffs ---
 
@@ -889,6 +921,8 @@ class RedBrain:
         if self.triangle and now >= self.triangle["until"]:
             self.triangle = None
         goal = self._target_goal(position, now, mode, current) or self._last_shot_goal(position, now, mode)
+        if goal is None and self._standing_under(position, now):
+            return None
         if goal is None and self.triangle and not self.triangle["reached"]:
             goal = Goal("stretch", "", *self.triangle["end"])
         if goal is None and self.search:

@@ -59,7 +59,7 @@ def find_bubbles(runtime, frame):
                 bars = [bar for _spot, bar in balloons.find_bars(frame)]
             if any(_is_balloon(box, bar) for bar in bars):
                 continue
-        spot = balloons.spot_at_height((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, width, height, _CENTER_HEIGHT)
+        spot = agc.spot_at_height((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, width, height, _CENTER_HEIGHT)
         if spot:
             found.append((*spot, class_id == _GOLD))
     return found

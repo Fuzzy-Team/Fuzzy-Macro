@@ -1047,6 +1047,25 @@ def relative_distance(x, y, homography):
     return float(tx), float(-ty)
 
 
+# The camera every AI gather sets up, from the same calibration as NORMALIZED_CAL_RATIOS
+_FOCAL = 0.714                # of the picture's height
+_PITCH = math.radians(33.57)
+_CAMERA_BACK = 12.55          # tiles behind the player
+_CAMERA_UP = 9.30
+
+
+def spot_at_height(px, py, width, height, up):
+    """The field position, as tiles (right, forward) from the player, of what a frame shows at a pixel, if it is up tiles
+    above the field. None where the camera sees nothing at that height."""
+    focal = _FOCAL * height
+    right, down = (px - width / 2) / focal, (py - height / 2) / focal
+    fall = math.sin(_PITCH) + down * math.cos(_PITCH)
+    if fall <= 0.05:
+        return None
+    depth = (_CAMERA_UP - up) / fall
+    return right * depth, depth * math.cos(_PITCH) - down * depth * math.sin(_PITCH) - _CAMERA_BACK
+
+
 def resolve_sprinkler_model(model_dir=None, tag="ai_gather", download=True):
     model_dir = Path(model_dir or MODEL_DIR)
     sprinkler_model_kind = None
