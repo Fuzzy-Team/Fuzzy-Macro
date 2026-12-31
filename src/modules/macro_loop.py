@@ -22,9 +22,9 @@ from modules.misc.badgeData import badge_id_from_task, gather_overrides, get_bad
 from modules.submacros.player_list import capturePlayerList, takeRequests as takePlayerListRequests
 from modules.submacros.tadAltSync import PREP, PREP_BOOSTERS, broadcast_to_field_alts, is_field_alt, main_field_for_alt
 from modules.quest_planning import (quest_giver_order, bee_locked_quest_givers, choose_quest_gather, is_gather_objective, allowed_fields,
-                                    quest_uses_ant_challenge, kill_objective_mob, manual_objective_name, objective_allowed,
+                                    quest_uses_ant_challenge, kill_objective_mob, manual_objective_name, quest_title_label, objective_allowed,
                                     FIXED_LINE_GIVERS, QUEST_BLENDER_SETTING,
-                                    BEESMAS_QUESTS, blocked_beesmas_row, empty_hand_in_switch_off, loot_tasks)
+                                    BEESMAS_QUESTS, beesmas_quest_task_keys, blocked_beesmas_row, empty_hand_in_switch_off, loot_tasks)
 from modules.controls.sleep import (
     InterruptRequested,
     INTERRUPT_NONE,
@@ -366,6 +366,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     macro.completedQuestWatchTasks = set()
     macro.completedQuestWatchObjectives = set()
     macro.manualQuestNotices = {}
+    macro.skippedBeesmasQuests = set()
     
     macro.start()
     lastIdleClick = time.time()
@@ -1049,6 +1050,46 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             return not loot_tasks(row, savedSettings())
         return blocked_beesmas_row(row, savedSettings(), getattr(macro, "fieldSettings", {}))
 
+    def disableManualOnlyBeesmasQuest(questGiver):
+        """Disable a Beesmas quest once every remaining row is manual."""
+        allRows = macro.questObservations.get(questGiver) or []
+        beesmasRows = [row for row in allRows if row["title"] in BEESMAS_QUESTS]
+        if not beesmasRows:
+            return False
+        remaining = [row for row in beesmasRows if row["status"] != "complete"]
+        if not remaining or not all(row["status"] == "incomplete" and row["kind"] == "manual" for row in remaining):
+            return False
+        titles = list(dict.fromkeys(row["title"] for row in beesmasRows))
+        currentOff = savedSettings().get("quest_beesmas_off_tasks")
+        newOff = list(currentOff) if isinstance(currentOff, list) else []
+        changed = False
+        for questTitle in titles:
+            for key in beesmas_quest_task_keys(questGiver, questTitle):
+                if key not in newOff:
+                    newOff.append(key)
+                    changed = True
+        if changed:
+            macro.setdat["quest_beesmas_off_tasks"] = newOff
+            profile = getattr(macro, "_loadedProfile", None)
+            if isinstance(profile, dict) and isinstance(profile.get("settings"), dict):
+                profile["settings"]["quest_beesmas_off_tasks"] = list(newOff)
+            settingsManager.saveProfileSetting("quest_beesmas_off_tasks", newOff)
+        macro.skippedBeesmasQuests.add(questGiver)
+        macro.questCards.get(questGiver, {}).pop(True, None)
+        macro.questObservations[questGiver] = [row for row in allRows if row["title"] not in BEESMAS_QUESTS] or None
+        if macro.onlyBeesmasQuests(questGiver):
+            skippedQuestGivers.add(questGiver)
+            questCache.pop(questGiver, None)
+        names = [manual_objective_name(row["action"]) for row in remaining]
+        title = " & ".join(titles)
+        notice = (title, tuple(names))
+        if macro.manualQuestNotices.get(questGiver) != notice:
+            macro.manualQuestNotices[questGiver] = notice
+            macro.logger.webhook(f"{questGiver.title()} - {quest_title_label(title)}",
+                                 "Only manual tasks left. Disabled this Beesmas quest:\n" + "\n".join(names),
+                                 "light blue", ping_category="ping_quests", route_category="quests")
+        return True
+
     def noticeManualObjectives(questGiver):
         """Tell the user once when everything left in a quest is theirs to do."""
         rows = [row for row in (macro.questObservations.get(questGiver) or []) if row["status"] != "complete"]
@@ -1062,7 +1103,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         if macro.manualQuestNotices.get(questGiver) == notice:
             return
         macro.manualQuestNotices[questGiver] = notice
-        macro.logger.webhook(f"{questGiver.title()} - {title.title()}",
+        macro.logger.webhook(f"{questGiver.title()} - {quest_title_label(title)}",
                              "Waiting on you for:\n" + "\n".join(names), "light blue",
                              ping_category="ping_quests", route_category="quests")
 
@@ -1157,6 +1198,15 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             questCache.pop(questGiver, None)
             macro.completedQuestWatchTasks.clear()
             macro.completedQuestWatchObjectives.clear()
+        if disableManualOnlyBeesmasQuest(questGiver):
+            if not macro.questObservations.get(questGiver):
+                questCache.pop(questGiver, None)
+                macro.questGatherInterruptMobs.pop(questGiver, None)
+                for task, watchers in macro.questTaskWatchers.items():
+                    macro.questTaskWatchers[task] = [watcher for watcher in watchers if watcher[0] != questGiver]
+                return [], []
+            objectives = macro.pendingQuestRows(questGiver)
+            questCache[questGiver] = objectives
         noticeManualObjectives(questGiver)
         requiredTasks, feeds = [], []
         macro.questGatherInterruptMobs.pop(questGiver, None)

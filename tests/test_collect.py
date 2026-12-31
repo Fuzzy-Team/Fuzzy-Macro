@@ -435,3 +435,20 @@ def test_the_wind_shrine_clicks_land_on_the_pickers_buttons(monkeypatch, platfor
 
     # the first click answers the shrine's question
     assert [button(*click) for click in clicks[1:]] == ["next", "next", "more", "more", "donate"]
+
+
+@pytest.mark.parametrize("result", ["confirmed", "unconfirmed", "stopped"])
+def test_memory_match_result_is_reported_unless_stopped(monkeypatch, result):
+    macro = MagicMock(setdat={}, collectCooldowns={"extreme_memory_match": 3600})
+    macro.isBesideE.return_value = "play extreme memory match"
+    macro.memoryMatchRewards.return_value = ([], [])
+    solve = macro.memoryMatch.solveMemoryMatch
+    solve.return_value = result == "confirmed"
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: result == "stopped" and solve.called)
+    monkeypatch.setattr(collectibles.time, "sleep", lambda seconds: None)
+    collectibles.CollectiblesMixin.collect(macro, "extreme_memory_match")
+    solve.assert_called_once_with("extreme", [], [])
+    messages = [c.args[1] for c in macro.logger.webhook.call_args_list]
+    assert ("Completed: Extreme Memory Match" in messages) == (result == "confirmed")
+    assert ("Could not confirm completion of Extreme Memory Match" in messages) == (result == "unconfirmed")
+    assert macro.saveTiming.called == (result != "stopped")

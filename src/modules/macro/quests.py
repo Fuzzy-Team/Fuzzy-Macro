@@ -17,7 +17,7 @@ from modules import bitmap_matcher
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep, wait_while_paused
 from modules.macro.game_data import HAND_IN_DECLINED, quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
 from modules.quest_planning import (BEESMAS_QUESTS, GATHER_LABELS, QUEST_GIVERS, make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
-                                    quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS, beesmas_task_off)
+                                    quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS, beesmas_task_off, manual_objective_name, quest_title_label)
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotPillowRGBA
 from modules.logging import terminal
@@ -236,7 +236,9 @@ def objectiveLabel(action):
             return GATHER_LABELS[action]
         if field:
             return f"Gather Petals in {field.title()} Field"
-    return action
+    label = manual_objective_name(action)
+    return f"{label} (manual)" if action.startswith("manual_") else label
+
 
 
 def formatQuestReport(completed, incomplete, unread):
@@ -261,9 +263,10 @@ def readsAs(text, phrase):
     return bool(re.search(misreadPattern(phrase), text))
 
 
-# "Complete 1 Polar Bear Quest" is the one objective worded with "complete". The OCR can read its 1 as l, i, | or !.
+# Objectives worded with "complete". OCR can read digits as l, i, | or !.
 COMPLETE_OBJECTIVE = re.compile(
-    rf"(?:{misreadPattern('complete')})[0-9li|!]*(?=(?:{misreadPattern('polarbearquest')}))")
+    rf"(?:{misreadPattern('complete')})[0-9li|!]*"
+    rf"(?=(?:{misreadPattern('polarbearquest')}|{misreadPattern('honeyconversionlinks')}))")
 
 
 def saysComplete(text):
@@ -507,7 +510,12 @@ class QuestMixin:
         cards = self.questCards.setdefault(questGiver, {})  # is the Beesmas one -> rows left, or None when it isn't there
         wanted = [False, True]
         previous = self.questObservations.get(questGiver)
-        if not self.doesBeesmasQuests():
+        beesmasSkipped = questGiver in getattr(self, "skippedBeesmasQuests", ())
+        if beesmasSkipped and self.onlyBeesmasQuests(questGiver):
+            cards.pop(True, None)
+            self.questObservations[questGiver] = None
+            return None
+        if not self.doesBeesmasQuests() or beesmasSkipped:
             cards.pop(True, None)
             wanted = [False]
             previous = [row for row in previous or [] if row["title"] not in BEESMAS_QUESTS] or None
@@ -668,7 +676,7 @@ class QuestMixin:
                 self.moveMouseToDefault()
                 self.logger.webhook(
                     "Live Quest Progress",
-                    f"Watching {questGiver.title()}: {objective.replace('_', ' ').title()}",
+                    f"Watching {questGiver.title()}: {objectiveLabel(objective)}",
                     "light blue",
                 )
                 return {
@@ -1712,11 +1720,8 @@ class QuestMixin:
             if logDetection:
                 cv2.imwrite(questImgPath, screenshotStack)
                 self.logger.webhook(
-                    f"Detected Brown Bear Quest: {questTitle.title()}",
-                    "**Completed Objectives:**\n{}\n\n**Incomplete Objectives:**\n{}".format(
-                        '\n'.join(completedObjectives) if completedObjectives else "None",
-                        '\n'.join(incompleteObjectives) if incompleteObjectives else "None"
-                    ),
+                    f"Detected Brown Bear Quest: {quest_title_label(questTitle)}",
+                    formatQuestReport(completedObjectives, incompleteObjectives, []),
                     "light blue",
                     imagePath=questImgPath
                 )
@@ -1770,6 +1775,7 @@ class QuestMixin:
         # Where a row cut off by the bottom edge starts, however little of it shows. It is read whole
         # from the next screen.
         cutOffTop = None
+        cutOffRow = None
         lastPanel = detectObjectivePanels(screen, 1)[-1:]
         if lastPanel and not bottomIsQuestEnd and lastPanel[0]["y"] + lastPanel[0]["bbox"][3] >= screen.shape[0] - 3*self.robloxWindow.multi:
             cutOffTop = lastPanel[0]["y"]
@@ -2013,16 +2019,15 @@ class QuestMixin:
                 observedRow = observeRow(i, completionText, panel["status"],
                                          saidComplete or bottomIsQuestEnd or y + h < screen.shape[0])
                 if cutOffTop is not None and y >= cutOffTop:
+                    cutOffRow = (observedRow, y, h)
                     cutOffTop = y + h  # the quest picture must not crop this row off
                 addCardRow(y, h, observedRow, panel["status"], completionText, None)
                 if observedRow is None:
                     unidentifiedPanels += 1
-                label = objectives[observedRow] if observedRow is not None else completionText
                 color = (0, 255, 0) if panel["status"] == "complete" else (0, 0, 255)
 
                 drawY = y+endIndex
                 cv2.rectangle(screenOriginal, (x, drawY), (x+w, drawY+h), color, 2)
-                cv2.putText(screenOriginal, label, (x, max(0, drawY-10)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
         elif not titleCutOff:
             contourReadings = []
             objectiveTextChunks = []
@@ -2062,7 +2067,6 @@ class QuestMixin:
                 #draw bounding boxes and add the quest text
                 drawY = y+endIndex
                 cv2.rectangle(screenOriginal, (x, drawY), (x+w, drawY+h), color, 2)
-                cv2.putText(screenOriginal, objectives[i], (x, drawY-10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
 
                 i += 1
 
@@ -2102,6 +2106,10 @@ class QuestMixin:
             if wholeTitle is not None:
                 screenOriginal = wholeTitle
             elif rowsRead and cutOffTop is not None:
+                if (cutOffRow is not None and cutOffRow[0] in rowsRead
+                        and rowsRead[cutOffRow[0]][0].shape[0] > cutOffRow[2]):
+                    titleScreenRows.discard(cutOffRow[0])
+                    cutOffTop = cutOffRow[1]
                 screenOriginal = screenOriginal[:endIndex + cutOffTop]
             for objectiveRow, (pixels, status) in sorted(rowsRead.items()):
                 if objectiveRow in titleScreenRows:
@@ -2114,7 +2122,7 @@ class QuestMixin:
                 cv2.rectangle(row, (0, 0), (row.shape[1] - 1, row.shape[0] - 1), color, 2)
                 screenOriginal = np.vstack([screenOriginal, row])
             cv2.imwrite(questImgPath, screenOriginal)
-            self.logger.webhook(f"Detected {questGiver.title()} Quest: {questTitle.title()}",
+            self.logger.webhook(f"Detected {questGiver.title()} Quest: {quest_title_label(questTitle)}",
                                 formatQuestReport(completedObjectives, incompleteObjectives, unreadObjectives),
                                 "light blue", imagePath=questImgPath)
         if manageQuestUi and not keepQuestMenuOpen and not is_stopped():
