@@ -202,20 +202,36 @@ class LiveBalloonReport(LiveGatherReport):
         self.image_filename = "live_balloon_report.png"
 
     def _capture_balloon(self):
-            rw = self.roblox_window
-            width_fraction, height_fraction = self.REFERENCE_BALLOON_CAPTURE
-            view_h = max(1, rw.mh - rw.yOffset)
-            capture_w = max(1, int(round(rw.mw*width_fraction)))
-            capture_h = max(1, int(round(view_h*height_fraction)))
-            capture_x = int(round(rw.mx + (rw.mw-capture_w) /2))
-            capture_y = int(round(rw.yOffset + rw.my + (view_h - capture_h)/2))
-            return mssScreenshot(capture_x, capture_y, capture_w, capture_h, hide_notifications=True).convert("RGBA")
+        rw = self.roblox_window
+        width_fraction, height_fraction = self.REFERENCE_BALLOON_CAPTURE
+        view_h = max(1, rw.mh - rw.yOffset)
+        capture_w = max(1, int(round(rw.mw*width_fraction)))
+        capture_h = max(1, int(round(view_h*height_fraction)))
+        capture_x = int(round(rw.mx + (rw.mw-capture_w) /2))
+        capture_y = int(round(rw.yOffset + rw.my + (view_h - capture_h)/2))
+        return mssScreenshot(capture_x, capture_y, capture_w, capture_h, hide_notifications=True).convert("RGBA")
             
 
     def _capture_honey_pollen(self):
         out = io.BytesIO()
         self._capture_balloon().save(out, format="PNG")
         return out.getvalue()
+
+    def _build_embed(self, field, gather_time_limit, elapsed_seconds, activity="Converting Balloon"):
+            now = self._clock_time()
+            elapsed = self._format_duration(elapsed_seconds)
+            field_name = str(field).replace("_", " ").title()
+            if activity == "Converting Balloon":
+                title = f"[{now}] Converting Balloon: {elapsed}"
+                color = 0xA52A2A
+            else:
+                title = f"[{now}] Converting: {elapsed}"
+                color = 0xA52A2A
+            return {
+                "title": title,
+                "color": color,
+                "image": {"url": f"attachment://{self.image_filename}"},
+            }
 
 class LiveQuestProgressReport(LiveGatherReport):
     """An auto-updating Discord attachment showing the visible quest panel."""
