@@ -202,6 +202,36 @@ def test_macos_installer_pins_and_hashes_third_party_downloads():
 
 
 @bash_only
+@pytest.mark.parametrize(
+    "chip,os_ver,expected",
+    [
+        ("arm64", "14.0", ("2026.12.2", "arm64", "9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3")),
+        ("i386", "14.0", ("2026.12.2", "amd64", "f64432dc7b116f78f70853900cc2bb2fd8bc2d9b38acd704b23dcdce2cacfa97")),
+        ("arm64", "12.6", ("2025.2.1", "arm64", "a4dbe2adc1fb1731b2de65b44354f8a813892f608952fbbbee9ff2881cbe7e9d")),
+        ("i386", "12.6", ("2025.2.1", "amd64", "1ef8e2dab7fe4932a3a72b053b38ea4f1ee63a2941780ecfaf8401218bc38748")),
+        ("i386", "10.14.6", ("2023.8.2", "amd64", "154395f8f7da7c3af799f73c07386e16e162152cbb1d8a1e9035db706c03687c")),
+    ],
+)
+def test_macos_cloudflared_pin_matches_os_and_arch(chip, os_ver, expected):
+    """Selecting the wrong digest for an arch would make a valid download fail SHA checks."""
+    script = INSTALLER.read_text(encoding="utf-8")
+    helpers = _between(script, "version_at_least() {", "\n#check mac compatibility")
+    selection = _between(
+        script,
+        "cf_arch=amd64\n",
+        "\ncf_installed=\"\"",
+    )
+    result = _bash(
+        helpers
+        + f'\nchip="{chip}"\nos_ver="{os_ver}"\n'
+        + selection
+        + '\nprintf "%s %s %s\\n" "$cf_ver" "$cf_arch" "$cf_sha"',
+        cwd=ROOT,
+    )
+    assert tuple(result.stdout.strip().split()) == expected
+
+
+@bash_only
 def test_macos_sha256_check_deletes_a_mismatched_download(tmp_path):
     payload = tmp_path / "payload.bin"
     payload.write_bytes(b"altered")
