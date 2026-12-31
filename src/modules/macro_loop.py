@@ -482,10 +482,15 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if countedRuns[taskId] != countedBefore:
                 recordRuleRun(taskId)
 
+    def questGiverSkipped(giver):
+        # A finished-with Beesmas quest only holds the giver back while nothing else is wanted from it.
+        return giver in skippedQuestGivers or (
+            giver in macro.skippedBeesmasQuests and macro.onlyBeesmasQuests(giver))
+
     def questGivers():
         """quest_giver_order without the givers whose rules hold them back."""
         return [giver for giver in quest_giver_order(macro.setdat)
-                if giver not in skippedQuestGivers
+                if not questGiverSkipped(giver)
                 if not ruleBlocked("quest_" + giver.replace(" ", "_"))]
 
     def canVisitQuestGiver(giver, *readTimings):
@@ -1061,24 +1066,19 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             return False
         titles = list(dict.fromkeys(row["title"] for row in beesmasRows))
         currentOff = savedSettings().get("quest_beesmas_off_tasks")
-        newOff = list(currentOff) if isinstance(currentOff, list) else []
-        changed = False
-        for questTitle in titles:
-            for key in beesmas_quest_task_keys(questGiver, questTitle):
-                if key not in newOff:
-                    newOff.append(key)
-                    changed = True
-        if changed:
-            macro.setdat["quest_beesmas_off_tasks"] = newOff
-            profile = getattr(macro, "_loadedProfile", None)
-            if isinstance(profile, dict) and isinstance(profile.get("settings"), dict):
-                profile["settings"]["quest_beesmas_off_tasks"] = list(newOff)
-            settingsManager.saveProfileSetting("quest_beesmas_off_tasks", newOff)
+        currentOff = list(currentOff) if isinstance(currentOff, list) else []
+        added = [key for key in dict.fromkeys(key for questTitle in titles
+                                              for key in beesmas_quest_task_keys(questGiver, questTitle))
+                 if key not in currentOff]
+        if added:
+            macro.setdat["quest_beesmas_off_tasks"] = currentOff + added
+            macro._loadedProfile["settings"]["quest_beesmas_off_tasks"] = currentOff + added
+            # The user may have switched profiles or edited the list since this pass loaded it.
+            settingsManager.addToProfileList(macro._loadedProfile["profile"], "quest_beesmas_off_tasks", added)
         macro.skippedBeesmasQuests.add(questGiver)
         macro.questCards.get(questGiver, {}).pop(True, None)
         macro.questObservations[questGiver] = [row for row in allRows if row["title"] not in BEESMAS_QUESTS] or None
         if macro.onlyBeesmasQuests(questGiver):
-            skippedQuestGivers.add(questGiver)
             questCache.pop(questGiver, None)
         names = [manual_objective_name(row["action"]) for row in remaining]
         title = " & ".join(titles)
@@ -2173,7 +2173,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
             if taskId.startswith("quest_"):
                 giver = taskId[6:].replace("_", " ")
-                if giver in skippedQuestGivers or giver not in quest_giver_order(macro.setdat) or not canVisitQuestGiver(giver):
+                if questGiverSkipped(giver) or giver not in quest_giver_order(macro.setdat) or not canVisitQuestGiver(giver):
                     return False
                 # Other quests already known to be finished are handed in first, before any new quest's feeding.
                 givers = list(dict.fromkeys([giver] + completedQuestGivers()))

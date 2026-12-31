@@ -244,7 +244,9 @@ ONETT_LID_ART = "onett's yard art on the lid"
 SCIENCE_LIGHTS = "science bear's beesmas lights"
 
 
-def _run_onett_case(monkeypatch, tmp_path, *, only_beesmas, beesmas_statuses, normal_rows=(), passes=3):
+def _run_onett_case(monkeypatch, tmp_path, *, only_beesmas, beesmas_statuses, normal_rows=(), passes=3, **methods):
+    """only_beesmas can be a function, for a setting that changes during the run."""
+    only_beesmas_now = only_beesmas if callable(only_beesmas) else lambda: only_beesmas
     saved, notices, gathered = [], [], []
     beesmas_actions = load_quest_catalog()["onett"][ONETT_LID_ART]
     beesmas_objs = make_quest_objectives("onett", ONETT_LID_ART, beesmas_actions, beesmas_statuses)
@@ -255,7 +257,7 @@ def _run_onett_case(monkeypatch, tmp_path, *, only_beesmas, beesmas_statuses, no
         "bees": 50,
         "onett_quest": True,
         "quest_beesmas": True,
-        "quest_only_beesmas": only_beesmas,
+        "quest_only_beesmas": only_beesmas_now(),
         "macro_mode": "quest",
         "task_priority_order": ["quest_onett"],
     }
@@ -264,7 +266,7 @@ def _run_onett_case(monkeypatch, tmp_path, *, only_beesmas, beesmas_statuses, no
     def findQuest(self, name, **_kwargs):
         finds.append(name)
         beesmas_skipped = name in getattr(self, "skippedBeesmasQuests", ())
-        if beesmas_skipped and only_beesmas:
+        if beesmas_skipped and only_beesmas_now():
             return None
         kept = [] if beesmas_skipped else beesmas_objs
         self.questObservations[name] = (normal_objs + kept) or None
@@ -279,6 +281,7 @@ def _run_onett_case(monkeypatch, tmp_path, *, only_beesmas, beesmas_statuses, no
         self.manualQuestNotices, self.questItemShort, self.questCollectBackoff = {}, {}, {}
         self.skippedBeesmasQuests = set()
         self.questMenuOpen = False
+        self._loadedProfile = {"profile": "scanned", "settings": dict(settings_)}
         self.logger = SimpleNamespace(
             webhook=lambda title, body, *args, **kwargs: notices.append((title, body)),
             log=lambda *args, **kwargs: None,
@@ -286,7 +289,7 @@ def _run_onett_case(monkeypatch, tmp_path, *, only_beesmas, beesmas_statuses, no
         self.hourlyReport = SimpleNamespace(addHourlyStat=lambda *_args: None)
         self.fieldSettings = {"mountain top": {"shape": "cornerxe_snake"}}
 
-    monkeypatch.setattr(macro_loop.settingsManager, "saveProfileSetting", lambda key, val: saved.append((key, val)))
+    monkeypatch.setattr(macro_loop.settingsManager, "addToProfileList", lambda *change: saved.append(change))
     _run_passes(monkeypatch, tmp_path, settings_, passes, {},
                 start=start, findQuest=findQuest,
                 questFieldSettings=lambda self: self.fieldSettings,
@@ -303,8 +306,8 @@ def _run_onett_case(monkeypatch, tmp_path, *, only_beesmas, beesmas_statuses, no
                 directPath=lambda self, *_args: False,
                 noteWork=lambda self, *_args: None,
                 gather=lambda self, field, *_args: gathered.append(field),
-                onlyBeesmasQuests=lambda self, giver: only_beesmas and giver != "polar bear",
-                doesBeesmasQuests=lambda self: True)
+                onlyBeesmasQuests=lambda self, giver: only_beesmas_now() and giver != "polar bear",
+                doesBeesmasQuests=lambda self: True, **methods)
     return saved, notices, gathered, finds
 
 
@@ -314,7 +317,7 @@ def test_beesmas_quest_with_only_manual_tasks_left_is_auto_disabled(monkeypatch,
     saved, notices, gathered, finds = _run_onett_case(
         monkeypatch, tmp_path, only_beesmas=True, beesmas_statuses=statuses, passes=3)
     expected_keys = beesmas_quest_task_keys("onett", ONETT_LID_ART)
-    assert expected_keys and saved == [("quest_beesmas_off_tasks", expected_keys)]
+    assert expected_keys and saved == [("scanned", "quest_beesmas_off_tasks", expected_keys)]
     assert gathered == []
     assert len(finds) == 1
     assert len(notices) == 1
@@ -328,11 +331,49 @@ def test_auto_disabling_beesmas_quest_keeps_normal_quest_running(monkeypatch, tm
     normal = make_quest_objectives("onett", "star journey 1", ["gather_mountain top"], ["incomplete"])
     saved, notices, gathered, _finds = _run_onett_case(
         monkeypatch, tmp_path, only_beesmas=False, beesmas_statuses=statuses, normal_rows=normal, passes=2)
-    assert saved == [("quest_beesmas_off_tasks", beesmas_quest_task_keys("onett", ONETT_LID_ART))]
+    assert saved == [("scanned", "quest_beesmas_off_tasks", beesmas_quest_task_keys("onett", ONETT_LID_ART))]
     assert "mountain top" in gathered
     assert [title for title, body in notices if "Disabled this Beesmas quest" in body] == [
         "Onett - Onett's Yard Art On The Lid"
     ]
+
+
+def test_turning_off_only_beesmas_brings_the_giver_back(monkeypatch, tmp_path):
+    actions = load_quest_catalog()["onett"][ONETT_LID_ART]
+    statuses = ["complete" if not a.startswith("manual_") else "incomplete" for a in actions]
+    normal = make_quest_objectives("onett", "star journey 1", ["gather_mountain top"], ["incomplete"])
+    checks = []
+
+    def reload_settings(self):
+        checks.append(True)
+        return len(checks) == 3  # the switch goes off before the third pass
+
+    _saved, _notices, gathered, finds = _run_onett_case(
+        monkeypatch, tmp_path, only_beesmas=lambda: len(checks) < 3, beesmas_statuses=statuses,
+        normal_rows=normal, passes=4, checkAndReloadSettings=reload_settings)
+    assert len(finds) >= 2
+    assert "mountain top" in gathered
+
+
+def test_switching_tasks_off_keeps_newer_edits_and_the_other_profile(monkeypatch, tmp_path):
+    store = MacroProfileStore(str(tmp_path), settingsManager.getDefaultProfileSettings(),
+                              settingsManager.getDefaultGeneralSettings(), settingsManager.loadDefaultFields(),
+                              field_normalizer=settingsManager.normalizeFieldSettings)
+    monkeypatch.setattr(settingsManager, "_getMacroProfileStore", lambda: store)
+    keys = beesmas_quest_task_keys("onett", ONETT_LID_ART)
+    for name in ("scanned", "selected"):
+        (tmp_path / name).mkdir()
+        for filename, values in ((store.PROFILE_FILE, settingsManager.getDefaultProfileSettings()),
+                                 (store.GENERAL_FILE, settingsManager.getDefaultGeneralSettings())):
+            settingsManager.saveDict(str(tmp_path / name / filename), values)
+    store.apply_change("scanned", "profile", "quest_beesmas_off_tasks", ["edited later", keys[0]])
+    before = (tmp_path / "selected" / store.PROFILE_FILE).read_text()
+
+    settingsManager.addToProfileList("scanned", "quest_beesmas_off_tasks", keys)
+
+    saved = settingsManager.readSettingsFile(str(tmp_path / "scanned" / store.PROFILE_FILE))
+    assert saved["quest_beesmas_off_tasks"] == ["edited later"] + keys
+    assert (tmp_path / "selected" / store.PROFILE_FILE).read_text() == before
 
 
 @pytest.mark.parametrize("kind", ["unknown", "incomplete_macro", "all_complete"])
@@ -386,12 +427,13 @@ def test_all_manual_beesmas_quest_skips_without_saving_empty_task_list(monkeypat
         self.manualQuestNotices, self.questItemShort, self.questCollectBackoff = {}, {}, {}
         self.skippedBeesmasQuests = set()
         self.questMenuOpen = False
+        self._loadedProfile = {"profile": "scanned", "settings": dict(settings_)}
         self.logger = SimpleNamespace(
             webhook=lambda title, body, *args, **kwargs: notices.append((title, body)),
             log=lambda *args, **kwargs: None,
         )
 
-    monkeypatch.setattr(macro_loop.settingsManager, "saveProfileSetting", lambda key, val: saved.append((key, val)))
+    monkeypatch.setattr(macro_loop.settingsManager, "addToProfileList", lambda *change: saved.append(change))
     _run_passes(monkeypatch, tmp_path, settings_, 3, {},
                 start=start, findQuest=findQuest,
                 pendingQuestRows=lambda self, name: [r["action"] for r in (self.questObservations.get(name) or []) if r["status"] != "complete"],
