@@ -140,7 +140,7 @@ def test_start_honey_gets_its_lost_digits_back(statisticsFile, tmp_path, monkeyp
     class Host(hive.HiveMixin, reports.ReportMixin):
         startHoneyUnchecked = True
         hourlyReport = HourlyReport()
-        keyboard = SimpleNamespace(press=lambda key: startAtPress.append(host.hourlyReport.hourlyReportStats["start_honey"]))
+        keyboard = SimpleNamespace(press=lambda key, *_: startAtPress.append(host.hourlyReport.hourlyReportStats["start_honey"]))
 
         def getHoney(self):
             return reads.pop(0) if len(reads) > 1 else reads[0]
@@ -184,7 +184,7 @@ def test_a_failed_start_honey_check_does_not_stop_the_conversion(statisticsFile,
     class Host(hive.HiveMixin, reports.ReportMixin):
         startHoneyUnchecked = True
         hourlyReport = HourlyReport()
-        keyboard = SimpleNamespace(press=presses.append)
+        keyboard = SimpleNamespace(press=lambda key, *_: presses.append(key))
 
         def getHoney(self):
             if failing and problem == "stop":
