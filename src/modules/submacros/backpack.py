@@ -9,70 +9,6 @@ def getPixelColor(x, y):
 def rgb_to_dec(r, g, b):
       return (r * 256 * 256) + (g * 256) + b
     
-# Fallback stops for the Bee Swarm pollen bar gradient when display color
-# management (e.g. macOS Display P3, True Tone, or Night Shift) shifts a pixel
-# outside Natro's exact sRGB hex buckets.
-_POLLEN_GRADIENT_STOPS = (
-    # sRGB bucket midpoints (5% .. 100%)
-    (5,   0x42, 0xFE, 0x82),
-    (10,  0x43, 0xFC, 0x84),
-    (15,  0x46, 0xF8, 0x83),
-    (20,  0x49, 0xF4, 0x81),
-    (25,  0x4D, 0xEE, 0x7E),
-    (30,  0x52, 0xE7, 0x7B),
-    (35,  0x58, 0xDF, 0x78),
-    (40,  0x5E, 0xD6, 0x74),
-    (45,  0x65, 0xCC, 0x70),
-    (50,  0x6E, 0xC1, 0x6A),
-    (55,  0x76, 0xB4, 0x65),
-    (60,  0x80, 0xA6, 0x5F),
-    (65,  0x8A, 0x97, 0x58),
-    (70,  0x96, 0x87, 0x51),
-    (75,  0xA2, 0x76, 0x4A),
-    (80,  0xAF, 0x64, 0x42),
-    (85,  0xBD, 0x52, 0x3B),
-    (90,  0xCC, 0x3E, 0x32),
-    (95,  0xDC, 0x2B, 0x2A),
-    (100, 0xF7, 0x00, 0x17),
-    # Same stops converted from sRGB to Display P3 (D65)
-    (5,   129, 250, 143),
-    (10,  129, 249, 145),
-    (15,  128, 245, 143),
-    (20,  128, 241, 141),
-    (25,  127, 235, 138),
-    (30,  127, 228, 134),
-    (35,  127, 220, 131),
-    (40,  127, 211, 126),
-    (45,  128, 202, 122),
-    (50,  130, 191, 115),
-    (55,  132, 178, 110),
-    (60,  136, 165, 103),
-    (65,  140, 151, 95),
-    (70,  147, 136, 88),
-    (75,  155, 120, 81),
-    (80,  165, 104, 73),
-    (85,  176, 88,  66),
-    (90,  188, 73,  58),
-    (95,  202, 61,  53),
-    (100, 227, 49,  43),
-)
-
-
-def _nearest_pollen_percent(r, g, b):
-    # Neutral gray/white/black/warm-gray pixels belong to an empty bar, HUD text, or wood/stone,
-    # never the colored pollen fill (every stop in sRGB and Display P3 has chroma >= 56).
-    if max(r, g, b) - min(r, g, b) < 45:
-        return 0
-    best_pct = 0
-    best_dist2 = 22 * 22 + 1
-    for pct, sr, sg, sb in _POLLEN_GRADIENT_STOPS:
-        dist2 = (r - sr) * (r - sr) + (g - sg) * (g - sg) + (b - sb) * (b - sb)
-        if dist2 < best_dist2:
-            best_dist2 = dist2
-            best_pct = pct
-    return best_pct
-
-
 def bpc(x,y):
     pix = getPixelColor(x,y)
     col = rgb_to_dec(*pix)
@@ -147,10 +83,8 @@ def bpc(x,y):
                 if((col & 0xFF0000 <= 0xD30000) and (col & 0x00FFFF <= 0x004A37) and (col & 0x00FFFF > 0x00322E)) : #less or equal to 95%
                     perc=90
                 else: #greater than 95%
-                    if col == 0xF70017 or (pix[0] >= 0xE0 and pix[1] <= 0x34 and pix[2] <= 0x34): #is equal to 100%
+                    if col == 0xF70017 or ((col & 0xFF0000 >= 0xE00000) and (col & 0x00FFFF <= 0x002427) and (col & 0x00FFFF > 0x001000)): #is equal to 100%
                         perc=100
                     elif((col & 0x00FFFF <= 0x00342E)):
                         perc=95
-    if perc == 0:
-        perc = _nearest_pollen_percent(*pix)
     return perc

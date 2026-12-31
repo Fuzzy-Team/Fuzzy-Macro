@@ -1,49 +1,6 @@
 from types import SimpleNamespace
 
 
-def test_bpc_reads_display_p3_and_warm_pollen_bars(monkeypatch):
-    from modules.submacros import backpack
-
-    def read(rgb):
-        monkeypatch.setattr(backpack, "getPixelColor", lambda x, y: rgb)
-        return backpack.bpc(0, 0)
-
-    # Standard sRGB stops and overfilled red stay accurate
-    assert read((0xF7, 0x00, 0x17)) == 100
-    assert read((255, 0, 0)) == 100
-    assert read((220, 43, 42)) == 95
-    assert read((0x6E, 0xC1, 0x6A)) == 50
-    assert read((0x43, 0xFC, 0x84)) == 10
-
-    # Display P3 (macOS Retina) and True Tone / Night Shift red full-bar shifts
-    assert read((227, 49, 43)) == 100
-    assert read((227, 46, 36)) == 100
-    assert read((227, 40, 25)) == 100
-    assert read((227, 57, 37)) == 100
-    assert read((225, 65, 30)) == 100
-    assert read((176, 88, 66)) == 85
-    assert read((155, 120, 81)) == 75
-    assert read((130, 191, 115)) == 50
-    assert read((129, 249, 145)) == 10
-
-    # Empty bar, text, warm grays, and unrelated world/HUD colors must still read as 0
-    for rgb in (
-        (65, 65, 65),
-        (45, 45, 48),
-        (110, 108, 105),
-        (135, 125, 100),
-        (140, 135, 105),
-        (140, 140, 105),
-        (255, 255, 255),
-        (0, 0, 0),
-        (130, 185, 225),
-        (255, 210, 60),
-        (240, 225, 95),
-        (135, 95, 55),
-    ):
-        assert read(rgb) == 0, f"unexpected pollen reading for {rgb}"
-
-
 def _make_convert_host(monkeypatch, prompts, backpacks, convert_balloon="never"):
     from modules.macro import hive
 
