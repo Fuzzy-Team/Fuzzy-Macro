@@ -174,6 +174,7 @@ def test_suggestions_are_the_tasks_that_can_change(discord_app):  # noqa: F811
 
 def test_the_prefix_commands_and_their_help(profile, monkeypatch):  # noqa: F811
     save(wealth_clock=False)
+    settingsManager.saveGeneralSetting("discord_permission_configuration_ids", "1")  # blank is the bot's owner only
     bot = botWithoutLogin(monkeypatch, command_style="prefix")
     sent = []
 
