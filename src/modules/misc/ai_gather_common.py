@@ -365,7 +365,7 @@ def decode_detections(runtime, prefix, output, confidence_threshold):
 
 
 def build_capture(viewport, capture_backend="auto"):
-    from modules.screen import virtual_display
+    from modules.screen import virtual_display, windows_scale
     if virtual_display.active():
         virtual_display.state(require_window=True)
         width, height = virtual_display.size()
@@ -389,27 +389,33 @@ def build_capture(viewport, capture_backend="auto"):
             monitor = primary_monitor(session.monitors)
             left = int(monitor["left"])
             top = int(monitor["top"])
-            width_px = int(monitor["width"])
-            height_px = int(monitor["height"])
-        monitor = {"left": left, "top": top, "width": width_px, "height": height_px}
+            width_px = grab_w = int(monitor["width"])
+            height_px = grab_h = int(monitor["height"])
+        else:
+            left, top, grab_w, grab_h = windows_scale.toScreenArea(left, top, width_px, height_px)
+        monitor = {"left": left, "top": top, "width": grab_w, "height": grab_h}
         return {
             "backend": "mss",
             "viewport": viewport,
             "session": session,
             "monitor": monitor,
+            "scale": grab_w / width_px,
             "width": width_px,
             "height": height_px,
         }
 
     if backend in ("auto", "pil", "pillow") and ImageGrab is not None:
         if width_px <= 0 or height_px <= 0:
-            width_px, height_px = _grab_pillow({}).size
+            width_px, height_px = grab_w, grab_h = _grab_pillow({}).size
             left = 0
             top = 0
+        else:
+            left, top, grab_w, grab_h = windows_scale.toScreenArea(left, top, width_px, height_px)
         return {
             "backend": "pil",
             "viewport": viewport,
-            "bbox": (left, top, left + width_px, top + height_px),
+            "bbox": (left, top, left + grab_w, top + grab_h),
+            "scale": grab_w / width_px,
             "width": width_px,
             "height": height_px,
         }
@@ -2389,6 +2395,11 @@ def publish_live_overlay(runtime, enabled, detections, target, labels, ignored_t
         if sprinkler:
             name = str(seen.get("label") or "Sprinkler")
             boxes.append((*sprinkler[:4], name if name == "Sprinkler" else f"{name} Sprinkler", sprinkler[5]))
+        # The boxes are drawn over the real game, which is bigger than the frames at a Windows display scale over 100%.
+        scale = capture.get("scale", 1.0)
+        if scale != 1.0:
+            width, height = round(width * scale), round(height * scale)
+            boxes = [(*(round(edge * scale) for edge in box[:4]), *box[4:]) for box in boxes]
         stop_event = runtime.get("scanner_stop_event")
         # The scanner carries on through a pause, so the boxes are held back here and time out.
         shown = {"origin": capture_origin(capture), "size": (width, height), "boxes": boxes,

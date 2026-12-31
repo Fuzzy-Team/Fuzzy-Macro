@@ -273,9 +273,11 @@ def _tracker_spot(width, height, scale=1):
     """Where the tracker window's top left goes: on screen, and clear of the buff bar it reads, which
     runs along the top of Roblox."""
     from modules.misc import appManager
+    from modules.screen import windows_scale
     screen_width, screen_height = appManager.mw, appManager.mh
     try:
-        left, top, roblox_width, _ = appManager.getWindowSize("roblox roblox")
+        # windows are placed in real pixels
+        left, top, roblox_width, _ = windows_scale.toScreenArea(*appManager.getWindowSize("roblox roblox"))
     except Exception:
         left, top, roblox_width = 0, 0, screen_width  # as if Roblox filled the screen
     x = max(0, min(left + roblox_width - width - 10, screen_width - width))

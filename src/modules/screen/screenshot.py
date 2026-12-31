@@ -8,7 +8,7 @@ import os
 import tempfile
 import subprocess
 from modules.screen.screenData import getScreenData
-from modules.screen import virtual_display, screen_stream, capture_timing
+from modules.screen import virtual_display, screen_stream, capture_timing, windows_scale
 from modules.screen.mss_session import get_mss
 from modules.misc.appManager import getWindowSize
 from modules.controls.sleep import heartbeat
@@ -66,6 +66,17 @@ def _grabMss(x, y, w, h):
     return sct_img
 
 
+def _grabScaled(x, y, w, h):
+    """BGRA array of this area, shrunk to how it looks at a Windows display scale of 100%. None when it isn't scaled."""
+    if windows_scale.current() == 1.0:
+        return None
+    area = windows_scale.toScreenArea(x, y, w, h)
+    screen = screen_stream.grab(*area)
+    if screen is None:
+        screen = np.asarray(_grabMss(*area))
+    return cv2.resize(screen, (int(w), int(h)), interpolation=cv2.INTER_AREA)
+
+
 #returns an NP array, useful for cv2
 def mssScreenshotNP(x,y,w,h, save = False):
     heartbeat()
@@ -77,6 +88,10 @@ def mssScreenshotNP(x,y,w,h, save = False):
         screen_bgra = cv2.cvtColor(screen, cv2.COLOR_RGB2BGRA)
         return screen_bgra
 
+    screen = _grabScaled(x, y, w, h)
+    if screen is not None:
+        if save: cv2.imwrite(f"screen-{time.time()}.png", screen[:, :, :3])
+        return screen
     if not save and not virtual_display.active():
         screen = screen_stream.grab(x, y, w, h)
         if screen is not None:
@@ -99,13 +114,14 @@ def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None, hide_notif
         if save: img.save(filename if filename else f"screen-{time.time()}.png")
         return img
 
-    if not virtual_display.active():
+    screen = _grabScaled(x, y, w, h)
+    if screen is None and not virtual_display.active():
         grab = screen_stream.grab_without_notifications if hide_notifications else screen_stream.grab
         screen = grab(x, y, w, h)
-        if screen is not None:
-            img = Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGRA2RGB))
-            if save: img.save(filename if filename else f"screen-{time.time()}.png")
-            return img
+    if screen is not None:
+        img = Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGRA2RGB))
+        if save: img.save(filename if filename else f"screen-{time.time()}.png")
+        return img
     sct_img = _grabMss(x, y, w, h)
     img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
     if save: mss.tools.to_png(sct_img.rgb, sct_img.size, output=filename if filename else f"screen-{time.time()}.png")
@@ -155,6 +171,9 @@ def mssScreenshotPillowRGBA(x=0,y=0,w=None,h=None):
     if virtual_display.active() or usePillow:
         return mssScreenshot(x, y, w, h).convert("RGBA")
     w, h = int(mw if w is None else w), int(mh if h is None else h)
+    screen = _grabScaled(x, y, w, h)
+    if screen is not None:
+        return Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGRA2RGB)).convert("RGBA")
     screen = screen_stream.grab(x, y, w, h)
     if screen is not None:
         return Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGRA2RGBA))

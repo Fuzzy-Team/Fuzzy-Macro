@@ -185,7 +185,7 @@ def runApp(macroTarget):
     import gui
     import modules.screen.screenData as screenData
     from modules.controls.keyboard import keyboard as keyboardModule
-    from modules.screen import virtual_display
+    from modules.screen import virtual_display, windows_scale
     import modules.misc.appManager as appManager
     import modules.misc.diagnostics as diagnostics
     from modules.submacros.stream import cloudflaredStream
@@ -1293,7 +1293,10 @@ def runApp(macroTarget):
                     start_details.append(f"Alt Field: {active_alt_field.title() or 'Waiting for Host'}")
                 else:
                     start_details.append("Alt Field: Waiting for Host")
-            start_details.append(f'Display: {screenInfo["display_type"]}, {screenInfo["screen_width"]}x{screenInfo["screen_height"]}')
+            getWindowSize("roblox roblox") # looks up the scale again, which can have changed since the last run
+            scale = windows_scale.current()
+            start_details.append(f'Display: {screenInfo["display_type"]}, {screenInfo["screen_width"]}x{screenInfo["screen_height"]}'
+                                 + (f", {round(scale * 100)}% scale" if scale != 1.0 else ""))
             logger.webhook("Macro Started", "\n".join(start_details), "purple", route_category="macro_status")
             autoStopStartTime = remoteState.startedAt = time.time()
             autoStopHours = parseAutoStopHours(setdat)

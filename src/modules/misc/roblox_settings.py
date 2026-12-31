@@ -99,7 +99,7 @@ def setting_problems(setdat, field_settings, hop_only=False, settings=None, scal
     problems = []
 
     if scale is not None and scale != 100:
-        problems.append(f"Windows display scale is {scale}%, so the macro can't recognise what is on screen. Set it to 100% in Windows Settings > System > Display > Scale, then restart Roblox.")
+        problems.append(f"Windows display scale is {scale}%, which the macro adjusts to, but this is new. Restart Roblox if you changed it or moved Roblox to another display while it was open. If the macro misses buttons, prompts or items in the Item Monitor, set it to 100% in Windows Settings > System > Display > Scale and restart Roblox.")
     if settings.get("PerformanceStatsVisible") == "true":
         shortcut = " or press Ctrl+Alt+F7" if sys.platform == "win32" else ""
         problems.append(f"Performance Stats is on and covers the Claim Hive prompt. Turn it off in Roblox's settings menu{shortcut}.")

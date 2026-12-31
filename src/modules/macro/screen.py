@@ -1,5 +1,4 @@
 import cv2
-import math
 import re
 import numpy as np
 from difflib import SequenceMatcher
@@ -55,25 +54,12 @@ class ScreenMixin:
     def convertCyrillic(self, original):
         return "".join(cyrillicToLatin.get(x, x) for x in original)
 
-    def _besideEPromptRect(self, scaleTop=False):
+    def _besideEPromptRect(self):
         rw = self.robloxWindow
-        try:
-            uiScale = float(getattr(rw, "uiScale", 1.0) or 1.0)
-        except (TypeError, ValueError):
-            uiScale = 1.0
-        if not math.isfinite(uiScale) or uiScale <= 1.0:
-            return rw.mx + (rw.mw // 2 - 200), rw.my + rw.yOffset + 34, 400, 140
-        halfW = int(round(200 * uiScale))
-        height = int(round(140 * uiScale))
-        left = max(0, rw.mw // 2 - halfW)
-        width = min(halfW * 2, max(1, rw.mw - left))
-        rawTop = int(round((rw.yOffset + 34) * uiScale)) if scaleTop else (rw.yOffset + 34)
-        top = max(0, min(rawTop, max(0, rw.mh - 1)))
-        capHeight = min(height, max(1, rw.mh - top))
-        return rw.mx + left, rw.my + top, width, capHeight
+        return rw.mx + (rw.mw // 2 - 200), rw.my + rw.yOffset + 34, 400, 140
 
     def getTextBesideE(self):
-        img = mssScreenshot(*self._besideEPromptRect(scaleTop=True))
+        img = mssScreenshot(*self._besideEPromptRect())
         textRaw = ''.join([x[1][0] for x in ocr.ocrRead(img)]).lower()
         return self.convertCyrillic(textRaw)
 
@@ -159,28 +145,10 @@ class ScreenMixin:
         return False
 
     def isBesideEImage(self, name, screen=None):
-        try:
-            uiScale = float(getattr(self.robloxWindow, "uiScale", 1.0) or 1.0)
-        except (TypeError, ValueError):
-            uiScale = 1.0
-        if not math.isfinite(uiScale) or uiScale <= 0:
-            uiScale = 1.0
-        if screen is None:
-            x, y, w, h = self._besideEPromptRect()
-            if uiScale == 1.0:
-                template = self.adjustImage("./images/menu", name)
-                return locateTransparentImageOnScreen(template, x, y, w, h, 0.75)
-            screen = mssScreenshotNP(x, y, w, h)
-        elif uiScale == 1.0:
-            template = self.adjustImage("./images/menu", name)
+        template = self.adjustImage("./images/menu",name)
+        if screen is not None:
             return locateTransparentImage(template, screen, 0.75)
-
-        template = adjustImage("./images/menu", name, self.robloxWindow.display_type, scale=uiScale)
-        match = locateTransparentImage(template, screen, 0.75)
-        if match is not None:
-            return match
-        # Fall back to 1x if Windows scale changed without restarting Roblox or a DPI override is active.
-        return locateTransparentImage(self.adjustImage("./images/menu", name), screen, 0.75)
+        return locateTransparentImageOnScreen(template, *self._besideEPromptRect(), 0.75)
 
     def isMakeHoneyPrompt(self, log=False):
         if self.isBesideEImage("makehoney"):

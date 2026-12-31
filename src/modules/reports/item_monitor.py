@@ -434,7 +434,7 @@ class ItemMonitor:
 
     def _create_haystack(self, stickers=False):
         # On macOS, window bounds and mssScreenshotPillowRGBA use logical points while
-        # returning physical (backing) pixels; on Windows they use physical pixels.
+        # returning physical (backing) pixels; on Windows both use the same pixels.
         coord_scale = 1 if sys.platform == "darwin" else self._scale()
         w = HAYSTACK_W * coord_scale
         h = HAYSTACK_H * coord_scale

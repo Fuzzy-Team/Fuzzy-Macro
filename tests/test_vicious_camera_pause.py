@@ -123,7 +123,8 @@ def replay(changes=(), *, windows=True, virtual=False, stalled=False):
             display = load('vicious_camera_display', FILES[1])
         display.POINTER = str(session / 'no-adopted-session')
         display.time = clock
-        mouse = functions(FILES[2], ('moveTo', 'reportMove', 'rightDragBy'),
+        mouse = functions(FILES[2], ('_toGlobal', 'moveTo', 'reportMove', 'rightDragBy'),
+                          windows_scale=SimpleNamespace(toScreen=lambda x, y: (x, y)),
                           virtual_display=display, IS_WINDOWS=windows, time=clock, pag=pag,
                           robloxWindowGone=lambda: False,
                           ctypes=SimpleNamespace(windll=SimpleNamespace(user32=SimpleNamespace(mouse_event=win_event))),

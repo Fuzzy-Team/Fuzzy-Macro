@@ -11,7 +11,7 @@ from modules.misc import roblox_launcher
 #A cursor resting on a screen corner makes the next pyautogui call raise, which crashed the macro and the GUI.
 #Every process that moves the mouse or presses keys imports this module, so it is turned off here once.
 pag.FAILSAFE = False
-from modules.screen import virtual_display
+from modules.screen import virtual_display, windows_scale
 IS_WINDOWS = sys.platform == "win32"
 if not IS_WINDOWS:
     from AppKit import NSWorkspace
@@ -700,9 +700,10 @@ def mainRobloxWindowWin(windows=None):
     return best
 
 def getWindowSizeWin(windowName):
+    """Roblox's bounds the way they would be at a display scale of 100%."""
     hwnd = mainRobloxWindowWin()
     # Window not found or minimised, assume fullscreen
-    return _clientBounds(hwnd) if hwnd else (0, 0, mw, mh)
+    return windows_scale.track(hwnd, _clientBounds(hwnd) if hwnd else (0, 0, mw, mh))
 
 def robloxWindowVisibleWin():
     return mainRobloxWindowWin() is not None
