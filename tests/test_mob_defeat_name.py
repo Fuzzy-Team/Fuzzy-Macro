@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 from modules.macro import mobs, screen
+from modules.screen import imageSearch
 
 LINE_HEIGHT = 120
 
@@ -55,19 +56,24 @@ def test_defeated_counts_only_when_it_can_be_the_target(monkeypatch, messages, s
     assert host.mobRunStatus == status
 
 
-@pytest.mark.parametrize("gap", [18, 22, 26])
-@pytest.mark.parametrize("gift_first", [True, False])
-def test_a_gift_line_does_not_hide_a_misread_defeat_beside_it(monkeypatch, gift_first, gap):
+@pytest.mark.parametrize("display, scale", [("built-in", 1), ("retina", 1), ("retina", 0.5)])
+@pytest.mark.parametrize("gap", [1, 1.2, 1.45])
+@pytest.mark.parametrize("messages, other", [
+    (["+4 Pineapples (from Festive Gift)", "Deleafed Monclo Chick!"], False),
+    (["Deleafed Monclo Chick!", "+4 Pineapples (from Festive Gift)"], False),
+    (["+4 Pineapples (from Festive Gift)", "+235,648 Honey (from Festive Gift)"], True),
+    (["+4 Pineapples (from Festive Gift)"], True),
+], ids=["defeat-below", "defeat-above", "two-gifts", "gift"])
+def test_a_gift_line_does_not_hide_a_misread_defeat_beside_it(monkeypatch, messages, other, gap, display, scale):
     host = type("Host", (mobs.MobMixin, screen.ScreenMixin), {})()
-    host.robloxWindow = type("Window", (), {"display_type": "built-in"})()
+    host.robloxWindow = type("Window", (), {"display_type": display})()
+    monkeypatch.setattr(imageSearch, "getScreenData", lambda: {"display_type": display})
     template = host.adjustImage("./images/blue", "defeated")[:, :, :3]
+    template = cv2.resize(template, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     height, width = template.shape[:2]
-    messages = ["+4 Pineapples (from Festive Gift)", "Deleafed Monclo Chick!"]
-    if not gift_first:
-        messages.reverse()
-    frame = np.zeros((200, 600, 3), np.uint8)
-    for i in range(2):
-        top = 60 + i * gap
+    frame = np.zeros((300, 600, 3), np.uint8)
+    for i in range(len(messages)):
+        top = 100 + int(i * gap * height)
         frame[top:top + height, 100:100 + width] = template
         frame[top:top + height, 590] = i + 1  # tells the fake reader which message each row belongs to
 
@@ -82,4 +88,4 @@ def test_a_gift_line_does_not_hide_a_misread_defeat_beside_it(monkeypatch, gift_
         return found
 
     monkeypatch.setattr(mobs.ocr, "ocrRead", read)
-    assert not host.defeatNamesOtherMob("mondo", frame)
+    assert host.defeatNamesOtherMob("mondo", frame) is other

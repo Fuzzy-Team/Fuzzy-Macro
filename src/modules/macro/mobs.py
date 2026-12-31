@@ -340,25 +340,31 @@ class MobMixin:
             y = match[1][1]
             top = max(0, y - height // 2)
             line = slice(top, y + height * 3 // 2)
-            middle = y - top + height / 2
+            blank = line
+            gift = False
             try:
                 # only this line is read, so other messages in the feed don't decide it
                 read = ocr.ocrRead(Image.fromarray(screen[line].copy()), bgr=True)
                 text = self.convertCyrillic("".join(item[1][0] for item in read).lower()).lower()  # it can add a capital B
-                # the edges can hold part of the next message, so a gift is judged by the matched one alone
-                row = "".join(item[1][0] for item in read
-                              if min(p[1] for p in item[0]) <= middle <= max(p[1] for p in item[0])).lower()
+                if "from" in text:
+                    # the edges can hold part of the next message, so a gift is judged by the matched one alone:
+                    # the text whose top is nearest the match, which can be half or twice the picture's size
+                    rows = [(min(p[1] for p in item[0]), max(p[1] for p in item[0]), item[1][0]) for item in read]
+                    start, end, _text = min(rows, key=lambda row: abs(row[0] - (y - top)))
+                    message = "".join(row[2] for row in rows if row[0] < (start + end) / 2 < row[1]).lower()
+                    gift = "from" in message and "defeat" not in message
+                    if gift:
+                        blank = slice(y, top + int(end) + 1)
             except InterruptRequested:
                 raise
             except Exception:
                 return False
             text = "".join(filter(str.isalpha, text))
             named = [name for name in mobRespawnTimes if name in text]
-            gift = "from" in row and "defeat" not in row
             # bosses aren't in mobRespawnTimes, so look for the name itself
             if mob in text or not (named or gift):
                 return False
-            screen[y:y + height] = 0  # look for the next message
+            screen[blank] = 0  # look for the next message
         return True
 
     #background thread function to determine if player has defeated the mob
