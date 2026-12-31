@@ -332,10 +332,92 @@ def test_stalled_or_incomplete_bottom_jump_falls_back_to_top_down_and_finds_plan
     # Recovered by switching to downward scroll (-2) and finding Plastic Planter at page 14.
     assert -2 in host_stalled.state.scrolls
 
-    # Case 2: Bottom jump moves slowly and hits maxScrolls before confirming the bottom edge (reachedEdge=False).
+    # Case 2: Same stalled bottom jump in the image-template path (_findItemInInventory) must
+    # recover to top-down before breaking on unchanged frames, with zero false "Could not find" webhooks.
+    template = np.random.default_rng(13).integers(0, 255, (40, 60, 3), np.uint8)
+    host_img = _make_inventory_host(monkeypatch, FULL_INVENTORY_PAGES, template=template, template_pages={14: 90})
+    orig_img_scroll = inventory.mouse.scroll
+
+    def ignore_bottom_jump_img(clicks, pause=False):
+        if clicks <= -50:
+            host_img.state.scrolls.append(clicks)
+            return
+        orig_img_scroll(clicks, pause)
+
+    monkeypatch.setattr(inventory.mouse, "scroll", ignore_bottom_jump_img)
+    pos_img = host_img._findItemInInventory("plasticplanter")
+    assert pos_img == (40, 170)
+    assert -2 in host_img.state.scrolls
+    assert host_img.state.webhooks == []
+
+    # Case 3: Bottom jump moves slowly and hits maxScrolls before confirming the bottom edge (reachedEdge=False).
     host_slow = _make_inventory_host(monkeypatch, FULL_INVENTORY_PAGES)
     monkeypatch.setattr(host_slow, "_openInventoryAtEdge", lambda *a, **k: False)
     monkeypatch.setattr(host_slow, "_scrollInventoryToEdge", lambda *a, **k: (setattr(host_slow.state, "index", 0), True)[1])
     pos2 = host_slow._findItemInInventoryByText("plasticplanter")
     assert pos2 is not None
+
+
+def test_truncated_ticket_on_bottom_page_does_not_reverse_upward_scan(monkeypatch):
+    # Tier 0 ("Ticket") alone must not look like a stalled top landing (could be truncated "Ticket Planter").
+    assert inventory.InventoryMixin._bottomJumpStuckNearTop([_box("Ticket")], "up") is False
+    assert inventory.InventoryMixin._bottomJumpStuckNearTop([_box("Gumdrops x50")], "up") is True
+
+    pages = [
+        ["Soft Wax x10"],
+        ["Ticket"],  # bottom page whose only recognized OCR title is truncated "Ticket"
+    ]
+    host_txt = _make_inventory_host(monkeypatch, pages)
+    assert host_txt._findItemInInventoryByText("Soft Wax") is not None
+    assert 100 not in host_txt.state.scrolls
+    assert [c for c in host_txt.state.scrolls if abs(c) == 2] == [2]
+
+    host_name = _make_inventory_host(monkeypatch, pages)
+    found = host_name.findItemByName("Soft Wax")
+    assert found is not None and found[0] == "Soft Wax x10"
+    assert 100 not in host_name.state.scrolls
+    assert [c for c in host_name.state.scrolls if abs(c) == 2] == [2]
+
+
+@pytest.mark.parametrize("page0_labels", [["Unrecognized Relic x1"], ["Ticket x500"]])
+def test_stalled_bottom_jump_without_landing_landmarks_recovers_all_search_paths(monkeypatch, page0_labels):
+    # When page 0 has no non-Tier-0 landmarks and the bottom jump stalls at page 0,
+    # upward scans never confirm the bottom edge and must fall back to top-down before exiting.
+    pages = [page0_labels] + list(FULL_INVENTORY_PAGES[1:])
+    template = np.random.default_rng(17).integers(0, 255, (40, 60, 3), np.uint8)
+
+    def _stall_bottom(host):
+        orig_scroll = inventory.mouse.scroll
+
+        def ignore_bottom(clicks, pause=False):
+            if clicks <= -50:
+                host.state.scrolls.append(clicks)
+                return
+            orig_scroll(clicks, pause)
+
+        monkeypatch.setattr(inventory.mouse, "scroll", ignore_bottom)
+
+    host_txt = _make_inventory_host(monkeypatch, pages)
+    _stall_bottom(host_txt)
+    assert host_txt._findItemInInventoryByText("plasticplanter") is not None
+    assert -2 in host_txt.state.scrolls
+
+    host_name = _make_inventory_host(monkeypatch, pages)
+    _stall_bottom(host_name)
+    found = host_name.findItemByName("Plastic Planter")
+    assert found is not None and found[0] == "Plastic Planter x1"
+    assert -2 in host_name.state.scrolls
+
+    host_img = _make_inventory_host(monkeypatch, pages, template=template, template_pages={14: 90})
+    _stall_bottom(host_img)
+    assert host_img._findItemInInventory("plasticplanter") == (40, 170)
+    assert -2 in host_img.state.scrolls
+    assert host_img.state.webhooks == []
+
+    # A genuinely missing bottom-half item still scans downward and terminates cleanly after fallback.
+    host_missing = _make_inventory_host(monkeypatch, pages)
+    _stall_bottom(host_missing)
+    assert host_missing._findItemInInventoryByText("blueclayplanter") is None
+    assert -2 in host_missing.state.scrolls
+
 

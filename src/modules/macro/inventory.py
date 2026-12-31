@@ -270,13 +270,14 @@ class InventoryMixin:
                 return None
             return result
 
-    def _scrollInventoryToEdge(self, direction="down", stop_event=None):
+    def _scrollInventoryToEdge(self, direction="down", stop_event=None, maxScrolls=None):
         """Jump to the starting edge of the inventory before scanning ('down' -> top, 'up' -> bottom).
 
         Returns True when consecutive identical frames confirmed the list reached the edge.
         """
         scrollClicks = -100 if direction == "up" else 100
-        maxScrolls = 30 if direction == "up" else 9
+        if maxScrolls is None:
+            maxScrolls = 30 if direction == "up" else 9
         hashes = []
         for _ in range(maxScrolls):
             if self.checkPauseAndWait(stop_event=stop_event):
@@ -338,8 +339,19 @@ class InventoryMixin:
         """True when a bottom-up scan landed in the top half instead of reaching the bottom."""
         if direction != "up":
             return False
-        tiers = cls._pageTiersFromOCRBoxes(ocrBoxes, direction="down")
+        tiers = cls._pageTiersFromOCRBoxes(ocrBoxes, direction="up")
         return bool(tiers) and max(tiers) < BOTTOM_UP_MIN_TIER
+
+    def _fallbackToTopDownScan(self, stop_event=None):
+        """Scroll back to the top edge before switching an unconfirmed upward scan downward.
+
+        Returns False if paused/stopped while scrolling, else True.
+        """
+        self._scrollInventoryToEdge("down", stop_event=stop_event, maxScrolls=30)
+        if self.checkPauseAndWait(stop_event=stop_event):
+            return False
+        time.sleep(0.3)
+        return not self.checkPauseAndWait(stop_event=stop_event)
 
     def findItemReport(self, query):
         """findItemByName as (message, screenshot of the row or None)."""
@@ -401,16 +413,31 @@ class InventoryMixin:
                     hash = average_hash(page)
                     unchanged = unchanged + 1 if hash == prevHash else 0
                     if unchanged >= 3:
+                        if direction == "up" and not confirmedBottom:
+                            if not self._fallbackToTopDownScan():
+                                return None
+                            direction = "down"
+                            scrollDelta = -2
+                            prevHash = None
+                            unchanged = 0
+                            pastTargetCount = 0
+                            confirmedBottom = True
+                            continue
                         break
                     prevHash = hash
                     # Only advance the early-exit counter on newly scrolled pages so one lagged frame cannot count twice.
                     if step == 0 or unchanged == 0:
                         if not confirmedBottom:
                             if self._bottomJumpStuckNearTop(boxes, direction):
+                                if not self._fallbackToTopDownScan():
+                                    return None
                                 direction = "down"
                                 scrollDelta = -2
+                                prevHash = None
+                                unchanged = 0
                                 pastTargetCount = 0
                                 confirmedBottom = True
+                                continue
                             elif self._pageTiersFromOCRBoxes(boxes, direction="up"):
                                 confirmedBottom = True
                         if confirmedBottom and self._isPagePastTargetTier(boxes, targetTier, direction):
@@ -510,6 +537,16 @@ class InventoryMixin:
                 # A frame lagging behind a scroll can't end the scan above the item's row.
                 unchanged = unchanged + 1 if hash == prevHash else 0
                 if unchanged >= 3:
+                    if direction == "up" and not confirmedBottom:
+                        if not self._fallbackToTopDownScan(stop_event=stop_event):
+                            return None
+                        direction = "down"
+                        scrollDelta = -2
+                        prevHash = None
+                        unchanged = 0
+                        pastTargetCount = 0
+                        confirmedBottom = True
+                        continue
                     break
                 prevHash = hash
             listBGR = cv2.cvtColor(listCapture, cv2.COLOR_BGRA2BGR)
@@ -531,10 +568,15 @@ class InventoryMixin:
                     return None
                 if not confirmedBottom:
                     if self._bottomJumpStuckNearTop(labelBoxes, direction):
+                        if not self._fallbackToTopDownScan(stop_event=stop_event):
+                            return None
                         direction = "down"
                         scrollDelta = -2
+                        prevHash = None
+                        unchanged = 0
                         pastTargetCount = 0
                         confirmedBottom = True
+                        continue
                     elif self._pageTiersFromOCRBoxes(labelBoxes, direction="up"):
                         confirmedBottom = True
                 if confirmedBottom and self._isPagePastTargetTier(labelBoxes, targetTier, direction):
@@ -700,15 +742,30 @@ class InventoryMixin:
             #same 3-screen rule as findItemByName: one lagged or colliding hash must not end the scan
             unchanged = unchanged + 1 if hash == prevHash else 0
             if unchanged >= 3:
+                if direction == "up" and not confirmedBottom:
+                    if not self._fallbackToTopDownScan(stop_event=stop_event):
+                        return None
+                    direction = "down"
+                    scrollDelta = -2
+                    prevHash = None
+                    unchanged = 0
+                    pastTargetCount = 0
+                    confirmedBottom = True
+                    continue
                 break
             prevHash = hash
             if step == 0 or unchanged == 0:
                 if not confirmedBottom:
                     if self._bottomJumpStuckNearTop(boxes, direction):
+                        if not self._fallbackToTopDownScan(stop_event=stop_event):
+                            return None
                         direction = "down"
                         scrollDelta = -2
+                        prevHash = None
+                        unchanged = 0
                         pastTargetCount = 0
                         confirmedBottom = True
+                        continue
                     elif self._pageTiersFromOCRBoxes(boxes, direction="up"):
                         confirmedBottom = True
                 if confirmedBottom and self._isPagePastTargetTier(boxes, targetTier, direction):
