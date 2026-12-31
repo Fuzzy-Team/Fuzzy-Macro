@@ -85,7 +85,9 @@ class WindowsPinnedDownloadTests(unittest.TestCase):
             "6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264",
         ):
             self.assertIn(digest, source)
-        self.assertIn("Get-FileHash -Algorithm SHA256", source)
+        # Get-FileHash lives in a script module that some PCs refuse to load.
+        self.assertNotIn("Get-FileHash", source)
+        self.assertEqual(source.count("[Security.Cryptography.SHA256]::Create()"), 2)
         self.assertIn("*version ' + $pinned + ' *", source)
 
 
