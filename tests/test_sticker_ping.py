@@ -226,6 +226,7 @@ def test_the_capture_is_read_at_retina_size(monkeypatch, retina):
 
 @pytest.mark.parametrize("retina", [True, False])
 def test_a_narrow_window_is_captured_as_far_as_it_goes(monkeypatch, retina):
+    on_windows(monkeypatch)
     scale = 2 if retina else 1
     monkeypatch.setattr(item_monitor, "mssScreenshotPillowRGBA", lambda left, top, w, h: Image.new("RGBA", (w, h)))
     window = SimpleNamespace(isRetina=retina, multi=scale, mx=0, my=0, mw=500 * scale, mh=260 * scale)
