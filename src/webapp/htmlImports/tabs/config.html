@@ -746,11 +746,12 @@
         </div>
       `);
 
-      buildStandardContainer(configUpdates, "Export Debug", "Create a zip with your exported profile, recent logs, system and macro version, chip info and the last performance diagnostics result.", [
+      buildStandardContainer(configUpdates, "Export Debug", "Create a zip with your exported profile, recent logs, system and macro version, chip info, the last performance diagnostics result and the saved failure recordings.", [
+        settingSwitch("failure_recorder", "Record Failures", "When the macro misses a field, gets stuck, dies or can't find the hive or cannon, save small pictures of Roblox from the 30 seconds before, with the keys it pressed. They can show usernames and chat. The last 10 stay on this computer in the log folder, and go into Export Debug. Starts the next time the macro starts", saveGeneralTriggerFunction),
         {
           id: "export_debug_button",
           title: "Export Debug Folder",
-          desc: "Downloads a zip containing your profile export, recent logs, and system info",
+          desc: "Downloads a zip containing your profile export, recent logs, saved failure recordings, and system info",
           type: {
             name: "button",
             text: "Export Debug Folder",

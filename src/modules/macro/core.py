@@ -881,6 +881,10 @@ class macro(
         if not self.hourlyReport.reportHour:
             self.hourlyReport.reportHour = hourStart(self.hourlyReport.snapshotSavedAt or time.time())
 
+        if self.setdat.get("failure_recorder"):
+            from modules.logging.failure_recorder import FailureRecorder
+            self.logger.failureRecorder = FailureRecorder(self.robloxWindow).start()
+
         backgroundThread = threading.Thread(target=self.background, daemon=True)
         backgroundThread.start()
 

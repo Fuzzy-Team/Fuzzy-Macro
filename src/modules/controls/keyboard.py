@@ -49,6 +49,20 @@ else:
     useSessionEventTap()
     keys = pag
 
+def watchKeys(note):
+    """Call note(key, down) for every key this process sends from now on."""
+    def watched(send, downs):
+        def wrapper(key, *args, **kwargs):
+            if key != "fn": #let go of before every key on a Mac
+                for down in downs:
+                    note(key, down)
+            return send(key, *args, **kwargs)
+        return wrapper
+    keys.keyDown = watched(keys.keyDown, (True,))
+    keys.keyUp = watched(keys.keyUp, (False,))
+    if sys.platform == "darwin": #pydirectinput's press goes through the two above
+        keys.press = watched(keys.press, (True, False))
+
 class _Hold(str):
     """The name of a key and the thread that holds it. down is False while a pause has let go of it."""
     def __new__(cls, key, down=True):

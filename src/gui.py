@@ -41,7 +41,7 @@ from modules.reports import pattern_trips
 from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.screen.robloxWindow import RobloxWindowBounds
 import modules.logging.log as logModule
-from modules.logging import app_log, terminal, terminal_log
+from modules.logging import app_log, failure_recorder, terminal, terminal_log
 from modules.submacros import tadAltSync
 
 # eel parses every matching file for eel.expose() at launch. Only these scripts expose
@@ -1392,6 +1392,12 @@ def exportDebugZip(profile_name=None):
                     zf.writestr("performance_diagnostics.txt", performance.encode("utf-8"))
             except Exception as e:
                 zf.writestr("performance_diagnostics.txt", f"Failed to include diagnostics: {e}".encode("utf-8"))
+
+            for path in failure_recorder.saved():
+                try:
+                    zf.write(path, f"failures/{os.path.basename(path)}")
+                except OSError:
+                    pass # a new recording replaced it
 
             try:
                 machine = platform.machine() or "unknown"

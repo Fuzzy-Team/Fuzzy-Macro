@@ -1,0 +1,185 @@
+"""Keeps the last seconds of play in memory, and saves them when the macro reports that something went wrong.
+
+A saved recording is a sheet of small game pictures and a text file with the keys and messages of the same
+seconds. Both stay on this computer, in the folder Open Log Folder shows.
+"""
+import os
+import re
+import threading
+import time
+from collections import deque
+
+import cv2
+import numpy as np
+
+import modules.screen.screenshot as screenshot
+from modules.controls import keyboard
+from modules.controls.sleep import is_paused
+from modules.logging import app_log, terminal
+from modules.logging.log import getLogDir
+from modules.misc import appManager
+from modules.screen import virtual_display
+
+SECONDS = 30  # how far back a recording goes
+FRAME_SECONDS = 1
+SLOW_FRAME = 0.3  # a capture that takes longer is followed by a longer wait
+SAME_FAILURE_SECONDS = 300  # a failure that keeps repeating must not push the others out
+KEEP = 10
+TILE_WIDTH = 480
+COLUMNS = 6
+LABEL_HEIGHT = 24
+
+# What the macro says when it is lost or stuck. The name is used for the files.
+FAILURES = (
+    ("missed the field", "failed to land"),
+    ("hive not found", "can't find hive"),
+    ("cannon not found", "could not find cannon"),
+    ("stuck", "stuck for"),
+    ("died", "player died"),
+    ("respawn not seen", "unable to detect that player respawned"),
+    ("hive not claimed", "failed to claim hive"),
+    ("planter not found", "unable to find planter"),
+    ("place not reached", "failed to reach"),
+    ("place not reached", "could not reach"),
+)
+
+
+def failureName(message):
+    message = message.lower()
+    return next((name for name, text in FAILURES if text in message), None)
+
+
+def folder():
+    return os.path.join(getLogDir(), "failures")
+
+
+def saved():
+    """The files of the recordings, oldest first."""
+    try:
+        return [os.path.join(folder(), name) for name in sorted(os.listdir(folder())) if name.endswith((".jpg", ".txt"))]
+    except OSError:
+        return []
+
+
+def heldKeys(keys, moment):
+    """The keys that were down at this moment."""
+    held = []
+    for when, key, down in keys:
+        if when > moment:
+            break
+        if key in held:
+            held.remove(key)
+        if down:
+            held.append(key)
+    return held
+
+
+def contactSheet(frames, keys, end):
+    """All frames in one picture, each with its time before the failure and the keys held then."""
+    height = max(frame.shape[0] for _, frame in frames) + LABEL_HEIGHT
+    rows = -(-len(frames) // COLUMNS)
+    sheet = np.zeros((rows * height, min(len(frames), COLUMNS) * TILE_WIDTH, 3), np.uint8)
+    for index, (when, frame) in enumerate(frames):
+        top, left = index // COLUMNS * height, index % COLUMNS * TILE_WIDTH
+        label = " ".join([f"{when - end:.1f} s"] + heldKeys(keys, when))
+        cv2.putText(sheet, label, (left + 6, top + 17), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+        sheet[top + LABEL_HEIGHT:top + LABEL_HEIGHT + frame.shape[0], left:left + TILE_WIDTH] = frame
+    return sheet
+
+
+def describe(message, keys, messages, end):
+    """The text file: what went wrong, then every key and message with its time before the failure."""
+    lines = []
+    for index, (when, key, down) in enumerate(keys):
+        if down:
+            up = next((later for later, other, pressed in keys[index + 1:] if other == key and not pressed), None)
+            lines.append((when, f"key {key} " + ("still held" if up is None else f"held for {up - when:.2f} s")))
+    lines += [(when, text) for when, text in messages]
+    lines.sort(key=lambda line: line[0])
+    return "\n".join([message, time.strftime("%Y-%m-%d %H:%M:%S"), "", "Seconds before the failure:"]
+                     + [f"{when - end:7.2f}  {text}" for when, text in lines]) + "\n"
+
+
+class FailureRecorder:
+    def __init__(self, window):
+        self.window = window
+        self.frames = deque()
+        self.keys = deque()
+        self.messages = deque()
+        self._savedAt = {}
+        self._failures = deque()
+        self._wake = threading.Event()
+        self._warned = False
+
+    def start(self):
+        keyboard.watchKeys(self.noteKey)
+        threading.Thread(target=self._run, daemon=True, name="failure recorder").start()
+        return self
+
+    def noteKey(self, key, down):
+        self.keys.append((time.monotonic(), str(key), down))
+
+    def noteMessage(self, title, desc):
+        """Called with every message of the macro. Never waits: the pictures are taken and saved on the recorder's thread."""
+        now = time.monotonic()
+        message = re.sub(r"\s+", " ", ": ".join(part for part in (str(title or ""), str(desc or "")) if part))
+        self.messages.append((now, message))
+        name = failureName(message)
+        if name and now - self._savedAt.get(name, -SAME_FAILURE_SECONDS) >= SAME_FAILURE_SECONDS:
+            self._savedAt[name] = now
+            self._failures.append((now, name, message))
+            self._wake.set()
+
+    def _run(self):
+        wait = FRAME_SECONDS
+        while True:
+            self._wake.wait(wait)
+            self._wake.clear()
+            started = time.monotonic()
+            self._try(self._takeFrame)
+            took = time.monotonic() - started
+            wait = FRAME_SECONDS if took < SLOW_FRAME else took * 10
+            while self._failures:
+                self._try(self._save, *self._failures.popleft())
+
+    def _try(self, action, *args):
+        """The macro goes on without a recording when one can't be made."""
+        try:
+            action(*args)
+        except Exception as error:
+            if not self._warned:
+                self._warned = True
+                terminal.warn(f"The failure recorder had a problem: {error}")
+
+    def _takeFrame(self):
+        """Remember what the game looks like now, unless it isn't in front or taking a picture is slow here."""
+        self._forget(time.monotonic() - SECONDS)
+        if screenshot.usePillow or is_paused() or not (virtual_display.active() or appManager.robloxInFront()):
+            return
+        window = self.window
+        image = np.asarray(screenshot.mssScreenshot(window.mx, window.my, window.mw, window.mh, hide_notifications=True))
+        height = max(1, round(image.shape[0] * TILE_WIDTH / image.shape[1]))
+        small = cv2.resize(image, (TILE_WIDTH, height), interpolation=cv2.INTER_AREA)
+        self.frames.append((time.monotonic(), cv2.cvtColor(small, cv2.COLOR_RGB2BGR)))
+
+    def _forget(self, before):
+        for remembered in (self.frames, self.keys, self.messages):
+            while remembered and remembered[0][0] < before:
+                remembered.popleft()
+
+    def _save(self, end, name, message):
+        # The last frame was taken just after the message
+        frames, keys, messages = list(self.frames), list(self.keys), list(self.messages)
+        os.makedirs(folder(), exist_ok=True)
+        path = os.path.join(folder(), f"{time.strftime('%Y-%m-%d_%H-%M-%S')} {name}")
+        with open(path + ".txt", "w", encoding="utf-8") as file:
+            file.write(describe(message, keys, messages, end))
+        if frames:
+            _, picture = cv2.imencode(".jpg", contactSheet(frames, keys, end), [cv2.IMWRITE_JPEG_QUALITY, 80])
+            with open(path + ".jpg", "wb") as file:  # cv2.imwrite can't write to every folder name on Windows
+                file.write(picture.tobytes())
+        recordings = sorted({os.path.splitext(file)[0] for file in saved()})
+        for file in saved():
+            if os.path.splitext(file)[0] in recordings[:-KEEP]:
+                os.remove(file)
+        app_log.tell("Failure Recorder", f"Saved the last {SECONDS} seconds. Config > Updates > Open Log Folder shows it")
