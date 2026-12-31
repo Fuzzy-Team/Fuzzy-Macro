@@ -277,6 +277,34 @@ def test_an_unreached_sticker_stack_is_left_for_half_an_hour(monkeypatch):
     macro.saveTiming.assert_not_called()  # the buff length was not read, so its cooldown is left alone
 
 
+def test_an_active_sticker_stack_is_left_for_15_minutes(monkeypatch):
+    """The saved time still said it was due, so the macro went back to it after every task."""
+    macro, _visit = _walker(monkeypatch)
+    macro.stickerStackRetryAt = 0
+    macro.isBesideE.return_value = "your sticker stack is active"
+    monkeypatch.setattr(collectibles.time, "time", lambda: 1000)
+    monkeypatch.setattr(collectibles.time, "sleep", lambda _seconds: None)
+    collectibles.CollectiblesMixin.collect(macro, "sticker_stack")
+    macro.claimStickerStack.assert_not_called()
+    assert macro.stickerStackRetryAt == 1000 + 15 * 60
+    assert macro.collectBackedOff == "sticker_stack"
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_feeding_a_bee_closes_the_inventory(monkeypatch, found):
+    """The next task isn't a reset, so it started with the panel over the left of the game."""
+    macro = MagicMock()
+    macro.findItemInInventory.return_value = (100, 200)
+    macro.robloxWindow = MagicMock(mx=0, my=0, mw=800, mh=600, yOffset=0, multi=1)
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    monkeypatch.setattr(collectibles, "mouse", MagicMock())
+    monkeypatch.setattr(collectibles.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(collectibles, "locateImageOnScreen", lambda *_args: (1, (10, 10)) if found else None)
+    collectibles.CollectiblesMixin.feedBee(macro, "strawberry", 5)
+    macro.toggleInventory.assert_called_once_with("close")
+    assert macro.keyboard.write.called is found
+
+
 def test_an_unreached_sticker_printer_is_left_for_half_an_hour(monkeypatch):
     macro, _visit = _walker(monkeypatch)
     macro.collectCooldowns = {"sticker_printer": 60 * 60}
