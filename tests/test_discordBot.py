@@ -1272,11 +1272,13 @@ def discord_app(profile, monkeypatch):
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
     discordBot.clear_settings_cache()
     standby = SimpleNamespace(active=False)
-    discordBot.discordBot("offline", run=SimpleNamespace(value=3), status=SimpleNamespace(value=""), skipTask=None, updateGUI=updateGUI, standby_state=standby)
+    discordBot.discordBot("offline", run=SimpleNamespace(value=3), status=SimpleNamespace(value=""), skipTask=None, updateGUI=updateGUI, standby_state=standby,
+                          stream_control_queue=Queue())
 
     def interact(callback, *args):
-        response = SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock(), is_done=lambda: False)
-        asyncio.run(callback(SimpleNamespace(user=SimpleNamespace(id=1), channel_id=None, message=None, response=response), *args))
+        response = SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock(), is_done=lambda: False,
+                                   defer=AsyncMock(), followup=SimpleNamespace(send=AsyncMock()))
+        asyncio.run(callback(SimpleNamespace(user=SimpleNamespace(id=1), channel_id=None, message=None, response=response, followup=response.followup), *args))
         return response
 
     def choose(view, placeholder, *values):
@@ -1335,6 +1337,19 @@ def test_interactivereport_says_at_once_that_standby_is_on(discord_app):
     discord_app.standby.active = True
     reply = discord_app.command("interactivereport").send_message.await_args.args[0]
     assert "standby" in reply
+
+
+@pytest.mark.parametrize("saved", [
+    "https://x.trycloudflare.com/?k=VIDEO&r=REPORT",
+    "https://x.trycloudflare.com/report?k=REPORT",
+], ids=["video on", "report only"])
+def test_interactivereport_never_gives_out_the_video_key(discord_app, monkeypatch, tmp_path, saved):
+    from modules.discord_bot import discordBot
+
+    monkeypatch.setattr(discordBot, "__file__", str(tmp_path / "modules" / "discord_bot" / "discordBot.py"))
+    (tmp_path / "stream_url.txt").write_text(saved)
+    reply = discord_app.command("interactivereport").followup.send.await_args.args[0]
+    assert reply.endswith("https://x.trycloudflare.com/report?k=REPORT")
 
 
 def test_help_fields_fit_a_discord_embed(discord_app):
