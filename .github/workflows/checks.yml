@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Run on the feature branch itself when it has no pull request.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -55,6 +57,9 @@ jobs:
           python .github/scripts/build_release.py --out dist
           # The release folder leaves out the .fuzzignore files
           test ! -e dist/Fuzzy-Macro-dev/tests && test -f dist/Fuzzy-Macro-dev/src/main.py
+      - name: Nightly and test packages
+        if: ${{ !cancelled() }}
+        run: python .github/scripts/publish.py package --out dist/packages
 
   windows:
     name: Windows portable tests

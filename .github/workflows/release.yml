@@ -3,27 +3,75 @@ name: Release
 on:
   release:
     types: [published]
-  # Rebuild and re-upload the zip for an existing release
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to rebuild
+        description: Version tag, for example 1.5.2 or 1.5.2a
         required: true
+      action:
+        description: Prepare a new draft from checked main or rebuild an existing release
+        type: choice
+        options: [draft, rebuild]
+        default: draft
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     name: Build release folder
+    # Keep the verified asset attached to a draft when it goes public. Older releases
+    # created directly in GitHub still get an asset after publication.
+    if: >-
+      github.repository == 'Fuzzy-Team/Fuzzy-Macro' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'release' && !contains(github.event.release.assets.*.name,
+      format('Fuzzy-Macro-{0}.zip', github.event.release.tag_name))))
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      GH_TOKEN: ${{ github.token }}
+      PREPARE: ${{ inputs.action == 'draft' }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
-      - run: python .github/scripts/build_release.py "$TAG" --out dist
-      # The updater looks for this exact asset name and falls back to the source archive without it
-      - run: gh release upload "$TAG" "dist/Fuzzy-Macro-$TAG.zip" --clobber
+          ref: ${{ inputs.action == 'draft' && github.sha || format('refs/tags/{0}', github.event.release.tag_name || inputs.tag) }}
+          persist-credentials: false
+      - name: Confirm the draft is based on passing checks
+        if: inputs.action == 'draft'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import os, sys
+          sys.path.insert(0, ".github/scripts")
+          from publish import checks_problem
+          problem = checks_problem(os.environ["GITHUB_SHA"], "main")
+          if problem:
+              sys.exit(problem)
+          PY
+      - name: Build and verify the release archive
+        run: |
+          [[ "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+[a-z]?$ ]] || exit 1
+          python .github/scripts/build_release.py "$TAG" --out dist
+          python -m zipfile -t "dist/Fuzzy-Macro-$TAG.zip"
+      - name: Attach the package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asset="dist/Fuzzy-Macro-$TAG.zip"
+          if [[ "$PREPARE" == true ]]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/$TAG"; then
+              echo "That tag already exists. Use rebuild for an existing release."
+              exit 1
+            else
+              test "$?" -eq 2 || exit 1
+            fi
+            flags=()
+            if [[ "$TAG" =~ [a-z]$ ]]; then flags+=(--prerelease); fi
+            gh release create "$TAG" "$asset" --draft --target "$GITHUB_SHA" --title "$TAG" --generate-notes "${flags[@]}"
+          else
+            gh release upload "$TAG" "$asset" --clobber
+          fi

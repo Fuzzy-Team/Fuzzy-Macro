@@ -17,6 +17,8 @@ from modules.misc.docs import docsUrl
 from modules.macro.game_data import MAIN_GAME_PLACE_ID, MOB_LOOT_IGNORED_TOKENS, MOB_LOOT_TOKEN_PRIORITY, stickerNames
 import os
 import modules.misc.update as updateModule
+import recover
+from modules.misc import testing_library, pilot_features
 import modules.misc.diagnostics as diagnostics
 import modules.misc.modelManager as modelManager
 import modules.misc.appBrowser as appBrowser
@@ -1418,6 +1420,7 @@ def exportDebugZip(profile_name=None):
                     f"macro_version={macrov}\n"
                 )
                 zf.writestr("system_info.txt", sysinfo.encode("utf-8"))
+                zf.writestr("build.json", json.dumps(testing_library.report(), indent=2))
             except Exception as e:
                 zf.writestr("system_info.txt", f"Failed to gather system info: {e}".encode("utf-8"))
 
@@ -1914,50 +1917,109 @@ def syncToolSession(session_id):
         "status": _all_tool_statuses(),
     }
 
-def _run_update(update_fn):
-    def send_update_progress(percent, message):
+pilot_features.setBusyCheck(lambda: getRunState() != 3 or isAnyToolRunning())
+restartRequested = False
+_update_lock = gevent.lock.Semaphore()
+
+
+def _updateChannel():
+    return testing_library.channel(settingsManager.loadAllSettings().get("update_channel", "stable"))
+
+
+@eel.expose
+def getUpdateState():
+    current = testing_library.initialize(_updateChannel())
+    return {"channel": current["channel"], "enabled": current["enabled"],
+            "open": os.environ.pop("FUZZY_OPEN_LIBRARY", ""), "build": current.get("build")}
+
+
+@eel.expose
+def getTestingLibrary(refresh=True):
+    try:
+        return gevent.get_hub().threadpool.apply(testing_library.library, (refresh,))
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
+@eel.expose
+def getFeaturePanels():
+    return testing_library.panels()
+
+
+@eel.expose
+def featureAction(feature, action, *args):
+    module = testing_library.active().get(feature)
+    callback = getattr(module, "ACTIONS", {}).get(action)
+    if callback is None:
+        raise ValueError("This feature action is unavailable.")
+    return callback(*args)
+
+
+@eel.expose
+def confirmUpdateStartup():
+    recover.ready(testing_library.ROOT)
+
+
+def _blockedUpdate():
+    return (restartRequested or getRunState() != 3 or isAnyToolRunning() or
+            _model_download_running or _update_lock.locked())
+
+
+@eel.expose
+def applyTests(codes, sequence, previous):
+    global restartRequested
+    if _blockedUpdate():
+        return {"error": "Stop the macro and any running tools or downloads first."}
+    with _update_lock:
+        try:
+            testing_library.apply(codes, sequence, previous, _updateChannel())
+            restartRequested = True
+            return {"ok": True}
+        except Exception as exc:
+            return {"error": str(exc)}
+
+
+@eel.expose
+def update(channel=None):
+    def progress(percent, message):
         try:
             eel.updateProgress(percent, message)()
         except Exception:
             pass
 
     try:
-        updated = update_fn(send_update_progress)
-    except Exception:
-        updated = False
-    if updated:
-        eel.closeWindow()
-        sys.exit()
-    else:
-        try:
-            eel.updateButtonReset()()
-        except Exception:
-            pass
+        if _blockedUpdate():
+            return {"error": "Stop the macro and any running tools or downloads first."}
+        with _update_lock:
+            updated = updateModule.update(update_channel=channel or _updateChannel(), switching=channel is not None,
+                                          progress_callback=progress)
+        if updated:
+            eel.closeWindow()
+            sys.exit()
+        return {"channel": _updateChannel()}
+    except Exception as error:
+        return {"error": str(error)}
+    finally:
+        eel.updateButtonReset()()
 
-
-@eel.expose
-def update():
-    def run(progress_callback):
-        update_channel = settingsManager.loadAllSettings().get("update_channel", "stable")
-        return updateModule.update(update_channel=update_channel, progress_callback=progress_callback)
-    return _run_update(run)
-
-
-@eel.expose
-def updateFromHash(commit_hash):
-    return _run_update(lambda progress_callback: updateModule.update_from_commit(commit_hash, progress_callback=progress_callback))
 
 @eel.expose
 def checkForUpdates():
-    """Check for updates silently and return update information"""
+    def check(channel):
+        result = updateModule.check_for_updates_silent(channel) or {}
+        try:
+            # Nightly already refreshes the signed catalog when checking the base.
+            result["test_notice"] = testing_library.selection_notice(channel != "nightly")
+        except (OSError, ValueError) as error:
+            terminal.warn(f"Could not check test revisions: {error}")
+        return result
+
     try:
-        update_channel = settingsManager.loadAllSettings().get("update_channel", "stable")
-        
-        # The GitHub request blocks, so run it on a worker; on eel's loop it froze the window until GitHub answered.
-        return gevent.get_hub().threadpool.apply(updateModule.check_for_updates_silent, (update_channel,))
+        return gevent.get_hub().threadpool.apply(check, (_updateChannel(),))
     except Exception as e:
         terminal.warn(f"Error checking for updates: {e}")
         return None
+
 
 @eel.expose
 def getBeesmasOn():

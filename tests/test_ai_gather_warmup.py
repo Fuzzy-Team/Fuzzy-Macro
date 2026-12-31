@@ -229,7 +229,7 @@ def _gather_warmup_block():
     gather = next((node for node in ast.walk(ast.parse(source))
                    if isinstance(node, ast.FunctionDef) and node.name == "gather"), None)
     block = (next((node for node in ast.walk(gather)
-                   if isinstance(node, ast.If) and ast.unparse(node.test) == "pattern == 'fuzzy_ai_gather'"), None)
+                   if isinstance(node, ast.If) and ast.unparse(node.test).startswith("pattern == 'fuzzy_ai_gather'")), None)
              if gather is not None else None)
     assert gather is not None and block is not None, "gather()'s AI warm-up block was not found"
     module = ast.Module(body=[ast.parse("preloadedAIGatherNameSpace = None").body[0], block], type_ignores=[])
@@ -255,6 +255,8 @@ def test_the_gather_call_site_hands_the_macro_to_the_warmup(tmp_path, no_models)
         "field_pattern_variables": field_pattern_variables,
         "patternEnvironment": patternEnvironment,
         "patternRunner": runner,
+        "featurePattern": None,
+        "featureVariables": {},
         "terminal": terminal,
         "InterruptRequested": InterruptRequested,
     }

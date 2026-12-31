@@ -1,0 +1,94 @@
+#testing-library {
+  display: flex;
+}
+
+#testing-library .modal-dialog {
+  max-width: 750px;
+  padding: 1.25rem 1.5rem;
+}
+
+#testing-library .library-header,
+#testing-library .library-actions,
+#testing-library .library-more {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+}
+
+#testing-library .library-header {
+  justify-content: space-between;
+  margin-bottom: 0.25rem;
+}
+
+#testing-library h3,
+#testing-library .purple-button {
+  margin: 0;
+}
+
+#testing-library .library-close {
+  font-size: 1.5rem;
+  color: var(--text-dim);
+  padding: 0 0.35rem;
+}
+
+#testing-library .profiles-filter-input {
+  max-width: 24rem;
+}
+
+#testing-library .profile-item {
+  flex-shrink: 0;
+  padding: 0 1rem 0 0;
+}
+
+#testing-library .library-more {
+  flex: 1;
+  min-width: 0;
+  padding: 0.75rem 0 0.75rem 1rem;
+}
+
+#testing-library .library-more img {
+  width: 2.45rem;
+  height: 2.45rem;
+  object-fit: contain;
+}
+
+#testing-library .profile-item-name {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+#testing-library small,
+#testing-library .library-code,
+#testing-library [role="status"] {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.825rem;
+}
+
+#testing-library .library-code {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+#testing-library .library-actions {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+#testing-library [role="status"] {
+  flex: 1 1 12rem;
+}
+
+#testing-library button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+#testing-library .purple-button:disabled,
+#testing-library input:disabled + .checkmark {
+  opacity: 0.5;
+  cursor: default;
+}

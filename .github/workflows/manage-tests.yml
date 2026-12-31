@@ -1,0 +1,40 @@
+name: Manage tests
+
+# Withdraws published builds and blocks combinations of tests that don't work together.
+# Does nothing until the repository variable TEST_PUBLISHING_ENABLED is "true".
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Withdrawing a test can't be undone. Publish a new revision instead.
+        type: choice
+        options: [withdraw, withdraw-nightly, block, unblock, initialize]
+        default: withdraw
+      target:
+        description: A code such as RED-AI-4, or for block and unblock the feature IDs separated by commas
+      reason:
+        description: Saved in the public history. Required for everything except initialize.
+
+permissions:
+  contents: read
+
+jobs:
+  manage:
+    name: Update catalog
+    if: github.repository == 'Fuzzy-Team/Fuzzy-Macro' && github.ref == 'refs/heads/main' && vars.TEST_PUBLISHING_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: distribution
+    permissions:
+      contents: write
+    concurrency:
+      group: distribution
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
+          ACTION: ${{ inputs.action }}
+          TARGET: ${{ inputs.target }}
+          REASON: ${{ inputs.reason }}
+        run: python3 .github/scripts/publish.py manage --action="$ACTION" --target="$TARGET" --reason="$REASON"

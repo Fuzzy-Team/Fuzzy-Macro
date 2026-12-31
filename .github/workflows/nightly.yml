@@ -1,0 +1,30 @@
+name: Nightly
+
+# Publishes the newest commit on main if its checks passed and it ships different files than the last nightly.
+# Nothing is published until the repository variable TEST_PUBLISHING_ENABLED is "true".
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish nightly
+    if: github.repository == 'Fuzzy-Team/Fuzzy-Macro' && github.ref == 'refs/heads/main' && vars.TEST_PUBLISHING_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: distribution
+    permissions:
+      actions: read # the result of the checks
+      contents: write
+    concurrency:
+      group: distribution
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
+        run: python3 .github/scripts/publish.py nightly

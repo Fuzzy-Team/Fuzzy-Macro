@@ -62,6 +62,22 @@ if __name__ == "__main__":
     try:
         # Check all startup imports before deleting backups, downloading models, or launching the app.
         import requests  # noqa: F401
+        import recover
+        root = recover.installation()
+        installation_lock = recover.acquire(root)
+        if not recover.begin_launch(root):
+            messageBox.msgBox("Update restored", "The last update did not finish. Your previous version and profiles are back. Open Fuzzy again.")
+            sys.exit(0)
+        from modules.misc import testing_library
+        try:
+            testing_library.active()
+        except Exception as error:
+            if recover.state(root).get("pending"):
+                recover.restore(root)
+            else:
+                recover.disable(root)
+            messageBox.msgBox("Test could not load", str(error) + "\nThe selection was reset. Open Fuzzy again.")
+            sys.exit(1)
         from modules.app import runApp, shutDown
         from modules.macro_loop import macro
         import gui  # noqa: F401
@@ -111,3 +127,36 @@ if __name__ == "__main__":
         runApp(macro)
     finally:
         shutDown()
+        installation_lock.close()
+    if gui.restartRequested:
+        os.environ.pop("FUZZY_AUTOSTART", None)
+        os.environ.pop("FUZZY_OPEN_LIBRARY", None)
+        args = getattr(sys, "orig_argv", None)
+        if args and "-c" in args:
+            command = [sys.executable] + args[1:]
+        elif os.environ.get("FUZZY_RUN_STATE_FILE"):
+            # Python 3.7–3.9 don't expose orig_argv. Preserve the launcher's optional window and Remote.
+            bootstrap = (
+                "import importlib.util, os, runpy; "
+                "window = os.environ.get('FUZZY_WINDOW_SCRIPT') or "
+                "(os.path.join(os.environ['FUZZY_WINDOW_ROOT'], 'launch.py') if 'FUZZY_WINDOW_ROOT' in os.environ else None); "
+                "window and runpy.run_path(window); "
+                "importlib.util.find_spec('fuzzy_remote') and __import__('fuzzy_remote').attach(); "
+                "runpy.run_path('main.py', run_name='__main__')"
+            )
+            command = [sys.executable, "-s", "-c", bootstrap]
+        else:
+            command = [sys.executable, "main.py"]
+        if sys.platform == "win32":
+            # Keep the PID the launcher waits for, without stacking one more parent per toggle.
+            if os.environ.get("FUZZY_RESTART_CHILD"):
+                sys.exit(79)
+            os.environ["FUZZY_RESTART_CHILD"] = "1"
+            while True:
+                result = subprocess.call(command)
+                if result != 79:
+                    sys.exit(result)
+        import signal
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_DFL)
+        os.execv(sys.executable, command)

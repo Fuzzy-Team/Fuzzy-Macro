@@ -941,6 +941,8 @@ def runApp(macroTarget):
         # Keep Eel responsive so GUI controls and hotkey recording checks can
         # complete. Standby still skips settings refresh and macro supervision.
         eel.sleep(1 if standbyState.active else 0.5)
+        if gui.restartRequested is True:
+            return
         if quitRequested:
             sys.exit(0)
 

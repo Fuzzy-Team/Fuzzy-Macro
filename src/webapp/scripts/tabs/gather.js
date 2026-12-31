@@ -495,6 +495,7 @@ function updateGatherPatternUI() {
   document.querySelector('#gather-sections [data-section="pinedupe"]').hidden = pattern !== "pine_dupe";
   updateSections(document.getElementById("gather-settings"));
   drawOpenGatherCard();
+  document.dispatchEvent(new Event("gatherfieldshown")); // tests with settings for each field show theirs
 }
 
 //show this gather-list entry's saved settings

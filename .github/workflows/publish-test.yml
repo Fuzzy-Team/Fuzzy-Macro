@@ -1,0 +1,69 @@
+name: Publish test
+
+# Packages features/<id> from an official branch for the Testing Library and gives it the next code.
+# Publishing the same files again with another visibility changes the existing code instead.
+# Nothing is published until the repository variable TEST_PUBLISHING_ENABLED is "true".
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Official branch with passing Checks. Without a PR, run Checks on that branch first.
+        required: true
+      feature:
+        description: Feature ID, the folder name in features/
+        required: true
+      visibility:
+        description: Unlisted tests are found by code only. They are not private.
+        type: choice
+        options: [unlisted, public]
+        default: unlisted
+
+permissions:
+  contents: read
+
+jobs:
+  # Pin the commit, so the checks and the package use the same source even if the branch moves
+  resolve:
+    name: Pin and validate
+    permissions:
+      contents: read
+      actions: read
+    if: github.repository == 'Fuzzy-Team/Fuzzy-Macro' && github.ref == 'refs/heads/main' && vars.TEST_PUBLISHING_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.pin.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_BRANCH: ${{ inputs.branch }}
+          FEATURE: ${{ inputs.feature }}
+        run: python3 .github/scripts/publish.py resolve --branch="$SOURCE_BRANCH" --feature="$FEATURE"
+
+  # Read the branch's existing result. Running its code from a main workflow
+  # would let it write caches in the default branch's security context.
+  publish:
+    name: Publish
+    needs: resolve
+    if: github.repository == 'Fuzzy-Team/Fuzzy-Macro' && github.ref == 'refs/heads/main' && vars.TEST_PUBLISHING_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: distribution
+    permissions:
+      contents: write
+    # Catalog changes run one at a time, across every workflow that makes them
+    concurrency:
+      group: distribution
+      cancel-in-progress: false
+    steps:
+      # The scripts come from main, never from the branch being published
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
+          COMMIT: ${{ needs.resolve.outputs.commit }}
+          FEATURE: ${{ inputs.feature }}
+          VISIBILITY: ${{ inputs.visibility }}
+        run: python3 .github/scripts/publish.py test --commit="$COMMIT" --feature="$FEATURE" --visibility="$VISIBILITY"

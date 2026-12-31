@@ -1,0 +1,12 @@
+{
+  "id": "server_finder",
+  "prefix": "SERVER",
+  "name": "Private Server Finder",
+  "api": 1,
+  "icon": "honeybee",
+  "summary": "Lists private servers that players share on Fuzzy Servers.",
+  "instructions": "Open Tools, then Server Finder. Filter the list, open a server to read its rules, and save it for rejoining or join it. Joining needs the macro and every tool stopped.",
+  "issues": [
+    "Reporting a server and adding your own happen on the website."
+  ]
+}
