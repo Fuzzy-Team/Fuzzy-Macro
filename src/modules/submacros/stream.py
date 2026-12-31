@@ -458,7 +458,7 @@ class cloudflaredStream:
         # imported once so the loop can tell a window that is not ready yet
         # (DisplayError) from a real capture failure
         from modules.screen import overlay, screen_stream, virtual_display
-        from modules.screen.mss_session import new_mss
+        from modules.screen.mss_session import new_mss, primary_monitor
         last_error = None
         detections = overlay.BoxReader(overlay.STREAM_FILE)
         last_screen = None
@@ -482,7 +482,7 @@ class cloudflaredStream:
                         self._capture_fps = self.target_fps
                         screen_stream.stop()
                         screen_stream.start(self._capture_fps)
-                    monitor = sct.monitors[1]
+                    monitor = primary_monitor(sct.monitors)
                     screen = None
                     if virtual_display.active():
                         x, y = virtual_display.origin()

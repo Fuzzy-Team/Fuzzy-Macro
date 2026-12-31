@@ -85,3 +85,12 @@ def get_mss():
     if owned is None:
         owned = _local._sct = _OwnedSession(new_mss())
     return owned.session
+
+
+def primary_monitor(monitors):
+    """Return the primary monitor at (0, 0), falling back to the first individual monitor."""
+    individual = monitors[1:] if len(monitors) > 1 else monitors
+    for mon in individual:
+        if mon.get("left") == 0 and mon.get("top") == 0:
+            return mon
+    return individual[0]
