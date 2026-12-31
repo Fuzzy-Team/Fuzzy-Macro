@@ -472,6 +472,7 @@ ROBLOX_EXES = ("RobloxPlayerBeta.exe", "Windows10Universal.exe")
 if IS_WINDOWS:
     import psutil
     import pydirectinput
+    pydirectinput.FAILSAFE = False #it has the same corner check as pyautogui, on every key
     from ctypes import wintypes
     user32 = ctypes.windll.user32
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
