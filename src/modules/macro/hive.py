@@ -154,7 +154,7 @@ class HiveMixin:
         self.converting = True
         self.convertingBalloon = False #a night check can start this conversion inside another one
         liveGatherReport = None
-        liveBallonReport = None
+        liveBalloonReport = None
         try:
             # Honey only rises while converting, so the balance here is a floor for every later
             # read: a balloon start that lost digits sits below it and cannot report more than the
@@ -360,9 +360,9 @@ class HiveMixin:
             if liveGatherReport:
                 liveGatherReport.stop()
                 liveGatherReport = None
-            if liveBallonReport:
-                liveBallonReport.stop()
-                liveBallonReport = None
+            if liveBalloonReport:
+                liveBalloonReport.stop()
+                liveBalloonReport = None
             endHoney = balloonBlessing = 0
             if convertBalloon and convertedBackpack:
                 # One read can gain a digit (a spike) or lose one, and either lands in the balloon
@@ -408,8 +408,8 @@ class HiveMixin:
         finally:
             if liveGatherReport:
                 liveGatherReport.stop()
-            if liveBallonReport:
-                liveBallonReport.stop()
+            if liveBalloonReport:
+                liveBalloonReport.stop()
             self.converting = False
             self.convertingBalloon = False
 
