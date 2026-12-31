@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from modules.macro import core, mobs
+from modules.macro.linked import LinkMixin
 
 
 @pytest.mark.parametrize("fights, trips, done", [
@@ -19,7 +20,7 @@ def test_mondo_is_left_alone_after_three_more_deaths(monkeypatch, fights, trips,
     monkeypatch.setattr(mobs, "time", SimpleNamespace(sleep=lambda seconds: None))
     monkeypatch.setattr(core, "time", SimpleNamespace(time=lambda: now[0]))
 
-    class Host(mobs.MobMixin):
+    class Host(LinkMixin, mobs.MobMixin):
         hasRespawned = core.macro.hasRespawned
         setdat = {"mondo_buff_damage": False, "mondo_buff_loot": True, "mondo_loot_times": 1, "mondo_buff_hop": False,
                   "mondo_prep_time": 0, "gifted_vicious": False, "stick_bug_amulet": 0, "icicles_beequip": 0}

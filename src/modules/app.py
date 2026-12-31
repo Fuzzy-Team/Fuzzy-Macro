@@ -24,6 +24,8 @@ from modules.misc.appManager import getWindowSize, isRobloxPlayerRunningMac, mis
 from modules.misc.imageManipulation import adjustImage
 from modules.reports import session_end
 from modules.screen.imageSearch import locateImageOnScreen
+from modules.submacros import macroLink
+from modules.submacros.altCommands import handle_linked_command
 from modules.submacros.convertAhkPattern import ahkPatternToPython
 from modules.submacros.tadAltSync import host_sync
 
@@ -617,6 +619,7 @@ def runApp(macroTarget):
 
     gui.run = run
     settingsManager.setAppRunState(run)
+    macroLink.start_receiver(lambda command: handle_linked_command(command, run))
     gui.launch()
     # Ensure GUI loads current settings immediately on open (adds missing default task priorities)
     try:

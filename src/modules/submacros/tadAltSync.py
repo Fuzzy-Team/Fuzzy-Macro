@@ -6,7 +6,7 @@ import urllib.request
 
 from modules.logging import terminal
 from modules.misc import settingsManager
-from modules.submacros import patternSync
+from modules.submacros import macroLink, patternSync
 from modules.misc.macro_profile import fileLock, readFile, replaceFile
 from modules.misc.settings_defaults import glitter_slot, glitter_slot_label
 
@@ -51,8 +51,9 @@ def record_alt_buff_state(state, active):
     settingsManager.saveUserLiteral(ALT_BUFF_STATES_FILE, {name: states for name, states in seen.items() if states})
 
 
-def record_material_request(settings, webhook_id, created):
-    if not webhook_id or str(webhook_id) != str(settings.get("alt_material_webhook_id", "")).strip():
+def record_material_request(settings, webhook_id, created, linked=False):
+    # the link has already checked the key, so only a webhook has to be the configured one
+    if not linked and (not webhook_id or str(webhook_id) != str(settings.get("alt_material_webhook_id", "")).strip()):
         return
     if settings.get("macro_mode") != "alt" and not is_field_alt(settings):
         return
@@ -230,6 +231,9 @@ class TadAltSync:
 
     @staticmethod
     def _post_command(url, command):
+        if macroLink.is_address(url):
+            macroLink.send_command(url, command)
+            return
         body = json.dumps({"content": command}).encode("utf-8")
         request = urllib.request.Request(
             url,

@@ -63,6 +63,10 @@ function updateToolCards() {
   const hop = toolStates.serverHop;
   describeToolCard("tools-server-hop", hop?.paused ? "Paused" : hop?.hopping ? "Hopping" : checked("server_hop_keep_hopping") ? "Keeps hopping" : "One server", hop?.hopping);
 
+  const link = toolStates.link;
+  const linked = link?.live?.state === "connected";
+  describeToolCard("tools-linked", !link?.config.enabled ? "Off" : linked ? "Linked" : link.config.take_commands && !link.altError ? "Takes Alt Sync" : "Not linked", linked);
+
   describeToolCard("tools-bond-calculator", `Level ${value("bond-calc-start-level")} to ${value("bond-calc-end-level")}`);
   describeToolCard("tools-ticket-calculator", `Next costs ${formatCompactHoney(normalizeTicketPrice(value("ticket-calc-next-price"), value("ticket-calc-next-price-unit")))}`);
 }
@@ -1523,6 +1527,106 @@ async function clearPatternResults() {
   refreshPatternResults();
 }
 
+// Linked Macros. The fields are filled from the saved settings, but never while one is being typed in.
+function renderLinkState(state) {
+  const config = state.config;
+  toolStates.link = state;
+  for (const name of ["enabled", "hand_off", "take_mondo", "take_commands"]) {
+    document.getElementById(`link-${name.replace("_", "-")}`).checked = config[name];
+  }
+  setDropdownValue(document.getElementById("link-role"), config.role);
+  for (const name of ["address", "port", "key", "name"]) {
+    const input = document.getElementById(`link-${name}`);
+    if (input !== document.activeElement) input.value = config[name];
+  }
+  const hosting = config.role === "host";
+  updateSubSettings();
+  document.getElementById("link-address-field").style.display = hosting ? "none" : "";
+  document.getElementById("link-key-new").style.display = hosting ? "" : "none";
+  const address = document.getElementById("link-host-address");
+  address.style.display = hosting ? "" : "none";
+  address.textContent = state.addresses.length
+    ? `Others join at ${state.addresses.join(" or ")}, port ${config.port}.`
+    : "No home network address found. Connect this computer to your network.";
+
+  const alt = document.getElementById("link-alt-address");
+  alt.style.display = config.take_commands ? "" : "none";
+  if (state.altError) alt.textContent = `${state.altError}.`;
+  else if (config.key.length < 8) alt.textContent = "Enter the host's shared key to take Alt Sync commands.";
+  else if (state.addresses.length) alt.textContent = `On the host, enter ${state.addresses[0]}:${state.altPort} as this alt under Boost, Alt Sync.`;
+  else alt.textContent = "No home network address found. Connect this computer to your network.";
+  // an alt with no host to join has no Mondo link to report on
+  const commandsOnly = config.take_commands && !hosting && !config.address;
+
+  const live = state.live;
+  let status = "";
+  if (!config.enabled) status = state.running && live ? "Stop the macro to close the current link." : "Linking is off.";
+  else if (state.problem) status = `${state.problem}.`;
+  else if (commandsOnly) status = "Not joined to a host for Mondo finds.";
+  else if (!state.running) status = "Press Start to link.";
+  else if (!live) status = "Starting. If you just turned linking on, stop and start the macro.";
+  else if (live.state === "connected") status = hosting ? "Hosting" : "Connected to the host";
+  else status = `${live.message}.`;
+  document.getElementById("link-status").textContent = status;
+  renderLinkPeers(state);
+}
+
+function renderLinkPeers(state) {
+  const { config, live } = state;
+  let peers = live ? live.peers : [];
+  // with no link there is still this macro's own tally
+  if (!peers.length && config.enabled && state.counts) {
+    peers = [{ id: config.id, name: config.name, counts: state.counts }];
+  }
+  document.getElementById("link-peers").replaceChildren(
+    ...peers.map((peer) => {
+      const item = document.createElement("li");
+      // names come from other computers, so they only ever go in as text
+      const name = document.createElement("strong");
+      name.textContent = peer.id === config.id ? `${peer.name} (this macro)` : peer.name;
+      const doing = document.createElement("span");
+      if (peer.doing !== undefined) {
+        const task = peer.doing ? peer.doing.replace(/_/g, " ") : "between tasks";
+        doing.textContent = peer.takes.length ? `${task}, takes Mondo` : task;
+      }
+      const counts = document.createElement("span");
+      counts.className = "server-detail";
+      const { found, handed, taken, done } = peer.counts;
+      counts.textContent = `Found ${found}, handed off ${handed}, took ${taken}, finished ${done}`;
+      item.append(name, doing, counts);
+      return item;
+    })
+  );
+}
+
+async function refreshLinkStatus() {
+  if (!window.eel || typeof eel.getLinkState !== "function") return;
+  try {
+    renderLinkState(await eel.getLinkState()());
+  } catch (error) {
+    console.error("Failed to read Linked Macros status:", error);
+  }
+}
+
+async function saveLinkSetting(name, value) {
+  renderLinkState(await eel.saveLinkSettings({ [name]: value })());
+}
+
+function saveLinkRole() {
+  return saveLinkSetting("role", getInputValue("link-role"));
+}
+
+async function newLinkKeyTool() {
+  renderLinkState(await eel.newLinkKey()());
+}
+
+function toggleLinkKey() {
+  const input = document.getElementById("link-key");
+  const hidden = input.type === "password";
+  input.type = hidden ? "text" : "password";
+  document.getElementById("link-key-show").textContent = hidden ? "Hide" : "Show";
+}
+
 function switchToolsTab(target) {
   openSplitPage("tools", target);
 }
@@ -1538,6 +1642,7 @@ async function refreshToolStatuses() {
     refreshAlarmStatus(),
     refreshAutoGiftedBasicBeeStatus(),
     refreshServerHopStatus(),
+    refreshLinkStatus(),
     refreshSsaRollerStatus(),
     document.getElementById("tools-compare-patterns-tab").offsetParent && refreshPatternResults(),
   ]);

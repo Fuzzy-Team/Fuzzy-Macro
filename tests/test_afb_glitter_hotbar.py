@@ -1091,6 +1091,7 @@ def test_a_request_that_ends_the_wait_does_not_stop_the_hive_reset(tmp_path, mon
     import numpy as np
     from modules.controls.sleep import INTERRUPT_NONE, arm_interrupts
     from modules.macro import hive as hiveModule
+    from modules.macro.linked import LinkMixin
 
     class SleepClock(FakeClock):
         def sleep(self, seconds):
@@ -1124,7 +1125,7 @@ def test_a_request_that_ends_the_wait_does_not_stop_the_hive_reset(tmp_path, mon
     keyStates = []
     writes = []
 
-    class ResetHost(afbModule.AFBMixin, hiveModule.HiveMixin):
+    class ResetHost(LinkMixin, afbModule.AFBMixin, hiveModule.HiveMixin):
         def __init__(self):
             self.setdat = {
                 "AFB_rebuff": 1, "AFB_glitter": True, "AFB_dice": "field dice",

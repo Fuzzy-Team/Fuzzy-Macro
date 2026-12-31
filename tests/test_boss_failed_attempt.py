@@ -21,6 +21,7 @@ import modules.macro_loop as macro_loop
 import modules.misc.settingsManager as settingsManager
 from modules.controls.sleep import INTERRUPT_NONE
 from modules.macro.core import macro as MacroCore
+from modules.macro.linked import LinkMixin
 
 # What src/modules/macro_loop.py asks before it queues a boss.
 BOSS_COOLDOWNS = {"coconut_crab": 36 * 60 * 60, "king_beetle": 24 * 60 * 60, "tunnel_bear": 48 * 60 * 60}
@@ -622,7 +623,7 @@ class StopPasses(Exception):
     pass
 
 
-class QueueBosses(mobs.MobMixin):
+class QueueBosses(LinkMixin, mobs.MobMixin):
     """What the real task dispatcher runs, with everything but the boss gate replaced."""
 
     def __init__(self, settings, hold, calls):

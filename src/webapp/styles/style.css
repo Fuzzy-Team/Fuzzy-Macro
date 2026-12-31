@@ -2829,6 +2829,25 @@ select:focus {
   display: none;
 }
 
+/* Linked Macros tool */
+.link-key-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.standard-container p.link-note:last-child {
+  padding-top: 0.75rem;
+}
+
+.standard-container .link-note {
+  margin-top: 0.75rem;
+  font-size: 0.85rem;
+  color: var(--text-dim);
+}
+
 .server-list {
   list-style: none;
   margin: 0;

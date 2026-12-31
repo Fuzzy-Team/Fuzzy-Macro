@@ -659,6 +659,7 @@ class RejoinMixin:
         and joinWasSaving a failed join that says nothing bad about the server. With returnOnSaving the caller
         can check its own deadline after the wait."""
         self.lastJoinLoaded = self.joinWasSaving = False
+        self.currentServerId = None
         try:
             return self._rejoin(rejoinMsg, placeId, claimHive, usePrivateServer, nightOnly, allowPublicFallback,
                                 serverId, forced_convert_balloon, returnOnSaving)
@@ -1221,6 +1222,7 @@ class RejoinMixin:
             # it is fullscreen and read its bounds.
             self.setRobloxWindowInfo(setYOffset=True)
             self.lastJoinLoaded = True
+            self.currentServerId = None if joinPS else deeplink.partition("&gameInstanceId=")[2] or None
             backOnline(self)
 
             if not detectStarted:

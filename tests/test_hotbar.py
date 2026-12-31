@@ -396,6 +396,7 @@ def _gatherHost(monkeypatch, events, shift_lock=False):
     host.liveGatherReportEnabled.return_value = False
     host.waitForPatternSync.return_value = True
     host.checkPauseAndWait.return_value = False
+    host.linkJobWaiting.return_value = False
     host.collectCooldowns = {}
 
     def acquire():

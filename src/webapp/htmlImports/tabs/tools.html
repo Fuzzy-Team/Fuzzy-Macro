@@ -16,6 +16,7 @@
         ["auto-gifted-basic-bee", "items/royal_jelly.png", "Gifted Basic Bee"],
         ["ssa-roller", "items/star_shower.png", "SSA Roller"],
         ["server-hop", "icons/whirligig.png", "Server Hop"],
+        ["linked", "icons/night_bell.png", "Linked Macros"],
         "Calculators",
         ["bond-calculator", "items/treat.png", "Bonds"],
         ["ticket-calculator", "items/ticket.png", "Ticket Prices"],
@@ -409,6 +410,112 @@
       </div>
       <button type="button" id="server-hop-stop" class="purple-button" onclick="stopServerHopTool()" style="display:none;"><span>Stop</span></button>
     </div>
+  </div>
+
+  <div id="tools-linked-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Linked Macros</h2>
+    </div>
+    <div class="split-settings">
+      <div class="poppins-medium standard-container">
+        <p>
+          Macros on the same home network share Mondo finds. A macro that is Mondo hopping hands the server to another that is free, then keeps hopping. Alt Sync can also reach an alt this way, without a Discord webhook.
+          One computer hosts and the others join it with the same key. Changes apply the next time you press Start.
+        </p>
+        <form onsubmit="return false">
+          <div>
+            <label for="link-enabled">Link This Macro</label>
+            <p>An alt that takes Alt Sync commands listens while the app is open. Everything else only runs with the macro</p>
+          </div>
+          <label class="checkbox-container switch">
+            <input type="checkbox" role="switch" id="link-enabled" aria-label="Link This Macro" onchange="saveLinkSetting('enabled', this.checked)">
+            <span class="checkmark"></span>
+          </label>
+        </form>
+        <div id="link-options" class="sub-settings" data-when='{"link-enabled":true}' hidden>
+          <div id="link-role-row"></div>
+          <p id="link-host-address" class="link-note"></p>
+          <form onsubmit="return false" id="link-address-field">
+            <div>
+              <label for="link-address">Host Address</label>
+              <p>The address shown on the computer that hosts</p>
+            </div>
+            <input type="text" id="link-address" class="textbox" maxlength="253" placeholder="192.168.1.20" autocomplete="off" spellcheck="false" onchange="saveLinkSetting('address', this.value)">
+          </form>
+          <form onsubmit="return false">
+            <div>
+              <label for="link-port">Port</label>
+              <p>The same on every computer</p>
+            </div>
+            <input type="number" id="link-port" class="textbox" min="1024" max="65535" onchange="saveLinkSetting('port', Number(this.value))">
+          </form>
+          <form onsubmit="return false">
+            <div>
+              <label for="link-key">Shared Key</label>
+              <p>The same on every computer, at least 8 characters</p>
+            </div>
+            <div class="link-key-row">
+              <input type="password" id="link-key" class="textbox" maxlength="128" autocomplete="off" spellcheck="false" onchange="saveLinkSetting('key', this.value)">
+              <button type="button" id="link-key-show" class="bar-button" onclick="toggleLinkKey()">Show</button>
+              <button type="button" id="link-key-new" class="bar-button" onclick="newLinkKeyTool()">New Key</button>
+            </div>
+          </form>
+          <form onsubmit="return false">
+            <div>
+              <label for="link-name">Name</label>
+              <p>How the other macros see this one</p>
+            </div>
+            <input type="text" id="link-name" class="textbox" maxlength="24" autocomplete="off" onchange="saveLinkSetting('name', this.value)">
+          </form>
+          <form onsubmit="return false">
+            <div>
+              <label for="link-hand-off">Hand Off My Finds</label>
+              <p>While Mondo hopping. If no linked macro is free, this one loots as usual</p>
+            </div>
+            <label class="checkbox-container switch">
+              <input type="checkbox" role="switch" id="link-hand-off" aria-label="Hand Off My Finds" onchange="saveLinkSetting('hand_off', this.checked)">
+              <span class="checkmark"></span>
+            </label>
+          </form>
+          <form onsubmit="return false">
+            <div>
+              <label for="link-take-mondo">Loot Mondo Chicks for Others</label>
+              <p>Stops the current task, joins their server and uses your Mondo Buff settings. It then returns to your private server, if you set one</p>
+            </div>
+            <label class="checkbox-container switch">
+              <input type="checkbox" role="switch" id="link-take-mondo" aria-label="Loot Mondo Chicks for Others" onchange="saveLinkSetting('take_mondo', this.checked)">
+              <span class="checkmark"></span>
+            </label>
+          </form>
+          <form onsubmit="return false">
+            <div>
+              <label for="link-take-commands">Take Alt Sync Commands</label>
+              <p>For an alt in Alt Mode. The host can start and stop it and choose its field and pattern</p>
+            </div>
+            <label class="checkbox-container switch">
+              <input type="checkbox" role="switch" id="link-take-commands" aria-label="Take Alt Sync Commands" onchange="saveLinkSetting('take_commands', this.checked)">
+              <span class="checkmark"></span>
+            </label>
+          </form>
+          <p id="link-alt-address" class="link-note"></p>
+          <p class="link-note">
+            Hosting may bring up a firewall prompt: on Windows, allow Python on private networks; on macOS, allow incoming connections.
+            On macOS 15 or later, also allow Local Network access for Terminal if asked.
+          </p>
+        </div>
+      </div>
+      <div class="poppins-medium standard-container">
+        <h2>Macros</h2>
+        <p id="link-status" role="status"></p>
+        <ul id="link-peers" class="server-list"></ul>
+      </div>
+    </div>
+    <script>
+      document.getElementById("link-role-row").outerHTML = settingRowHTML(settingDropdown("link-role", "This Macro", "One computer hosts and the others join it", [
+        { value: "join", label: "Joins a Host" },
+        { value: "host", label: "Hosts the Link" },
+      ], "saveLinkRole()"));
+    </script>
   </div>
 
   <div id="tools-bond-calculator-tab" class="split-panel sub-tab-panel">
