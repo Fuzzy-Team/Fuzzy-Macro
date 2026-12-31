@@ -238,13 +238,7 @@ async function loadMiniSettings(force = false) {
     };
     miniMode = MINI_MODE_LABELS[settings.macro_mode] || "";
     // This window may not share the main window's storage, so take the look from the settings
-    const colors = { ...CUSTOM_THEME_COLORS };
-    for (const id of Object.keys(colors)) {
-      if (HEX_COLOR.test(settings[id])) colors[id] = normalizeHex(settings[id]);
-    }
-    setCustomColors(colors);
-    applyTheme(settings.gui_theme);
-    applyFont(settings.gui_font);
+    applyThemeFromSettings(settings);
     await loadMiniAlts(settings, request);
   } finally {
     if (request === miniSettingsVersion) miniSettingsInFlight = false;

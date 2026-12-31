@@ -94,12 +94,12 @@ class AFBMixin:
             return time.time()
         return data[name]
 
-    def hasAFBRespawned(self, name, cooldown, applyMobRespawnBonus = False, timing = None):
+    def hasAFBRespawned(self, name, cooldown, timing = None):
         if timing is None: timing = self.getAFBtiming(name)
         if not isinstance(timing, float) and not isinstance(timing, int):
             terminal.warn(f"The saved time for {name} is not a number: {timing}")
             timing = 0 #treat a corrupted entry as never done
-        return self.hasRespawned(name, cooldown, applyMobRespawnBonus, timing)
+        return self.hasRespawned(name, cooldown, False, timing)
 
     def _AFBSaveCooldown(self, name, pressTime):
         """Write a cooldown. The hotbar path passes the moment the slot was pressed; every other
@@ -539,7 +539,6 @@ class AFBMixin:
             self.afb = False
 
     def _AFBRun(self, gatherInterrupt):
-        returnVal = None
         # Only true when the inventory dice search ran and left the inventory open.
         # Initialized here because the cleanup below runs even when the dice branch is skipped.
         closeInventoryAfterDice = False
@@ -547,6 +546,11 @@ class AFBMixin:
         leftField = False
         def failedExit():
             return leftField if gatherInterrupt else None
+
+        def restoreCamera():
+            self.keyboard.press("pagedown")
+            for _ in range(3):
+                self.keyboard.press("o")
 
         if self._AFBTimeLimitReached():
             return False
@@ -563,6 +567,21 @@ class AFBMixin:
         if not glitter:
             self.AFBglitter = False
             self.cAFBglitter = False
+
+        def saveDiceCooldowns(succeeded):
+            self.saveAFB("AFB_dice_cd")
+            if glitter:
+                self.AFBglitter = succeeded
+                self.saveAFB("AFB_glitter_cd")
+            elif not succeeded:
+                self.AFBglitter = False
+
+        def finishDiceAttempt(succeeded):
+            restoreCamera()
+            if diceslot == 0:
+                self.toggleInventory("close")
+            saveDiceCooldowns(succeeded)
+
         diceReady = self.AFBDiceReady()
         glitterReady = self.AFBGlitterReady()
 
@@ -604,17 +623,13 @@ class AFBMixin:
                     if "loaded" in dice:
                         if not self.travelToField(targetFields[0], "Auto Field Boost"):
                             if not is_stopped():
-                                self.keyboard.press("pagedown")
-                                for _ in range(3):
-                                    self.keyboard.press("o")
+                                restoreCamera()
                             return failedExit()
                         if is_stopped():
                             return failedExit()
                         if self.goToField(targetFields[0]) is False:
                             if not is_stopped():
-                                self.keyboard.press("pagedown")
-                                for _ in range(3):
-                                    self.keyboard.press("o")
+                                restoreCamera()
                             return failedExit()
 
                     diceCoords = None
@@ -661,16 +676,8 @@ class AFBMixin:
                                 break
                             if time.monotonic() >= deadline:
                                 self.logger.webhook("", "Auto Field Boost: Timeout", "pink")
-                                self.keyboard.press("pagedown")
-                                for _ in range(3):
-                                    self.keyboard.press("o")
-                                if diceslot == 0:
-                                    self.toggleInventory("close")
-                                self.saveAFB("AFB_dice_cd")
-                                if glitter:
-                                    # Otherwise the Glitter still counts as due, and AFB is called after every task.
-                                    self.saveAFB("AFB_glitter_cd")
-                                self.AFBglitter = False
+                                # Otherwise the Glitter still counts as due, and AFB is called after every task.
+                                finishDiceAttempt(succeeded=False)
                                 return failedExit()
                             time.sleep(0.05)
 
@@ -709,17 +716,8 @@ class AFBMixin:
                             if boostedField is not None:
                                 self.logger.webhook("", f"Boosted Field: {boostedField}", "bright green", "blue")
                                 self.fieldBoost = (boostedField, time.time())
-                                returnVal = targetFields
-                                self.keyboard.press("pagedown")
-                                for _ in range(3):
-                                    self.keyboard.press("o")
-                                if diceslot == 0:
-                                    self.toggleInventory("close")
-                                self.saveAFB("AFB_dice_cd")
-                                if glitter:
-                                    self.AFBglitter = True
-                                    self.saveAFB("AFB_glitter_cd")
-                                return returnVal
+                                finishDiceAttempt(succeeded=True)
+                                return targetFields
                             continue
 
                         boostedFields = detectedBoostedFields
@@ -728,38 +726,23 @@ class AFBMixin:
                         if targetBoostedFields:
                             self.logger.webhook("", f"Boosted Fields: {', '.join(targetBoostedFields)}", "blue")
                             self.fieldBoost = (targetBoostedFields[0], time.time())
-                            returnVal = targetFields
-                            self.keyboard.press("pagedown")
-                            for _ in range(3):
-                                self.keyboard.press("o")
-                            if diceslot == 0:
-                                self.toggleInventory("close")
-                            self.saveAFB("AFB_dice_cd")
-                            if glitter:
-                                self.AFBglitter = True
-                                self.saveAFB("AFB_glitter_cd")
-                            return returnVal
+                            finishDiceAttempt(succeeded=True)
+                            return targetFields
 
                         if boostedFields:
                             self.logger.webhook("", f"Boosted Fields: {', '.join(boostedFields)}", "red")
                         else:
                             self.logger.webhook("", "Boosted Fields: None", "red")
 
-            if returnVal is None:
-                if is_stopped():
-                    return failedExit()
-                self.failed = True
-                if not diceSearchCancelled or self._robloxInFront():
-                    self.keyboard.press("pagedown")
-                    for _ in range(3):
-                        self.keyboard.press("o")
-                self.logger.webhook("", f"Failed to boost {', '.join(targetFields)}", "red")
-                if not diceSearchCancelled:
-                    self.saveAFB("AFB_dice_cd")
-                    if glitter:
-                        self.saveAFB("AFB_glitter_cd")
-                        self.AFBglitter = False
-                if closeInventoryAfterDice:
-                    self.toggleInventory("close")
+            if is_stopped():
                 return failedExit()
+            self.failed = True
+            if not diceSearchCancelled or self._robloxInFront():
+                restoreCamera()
+            self.logger.webhook("", f"Failed to boost {', '.join(targetFields)}", "red")
+            if not diceSearchCancelled:
+                saveDiceCooldowns(succeeded=False)
+            if closeInventoryAfterDice:
+                self.toggleInventory("close")
+            return failedExit()
         return failedExit()
