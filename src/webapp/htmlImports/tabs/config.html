@@ -53,6 +53,7 @@
         },
         settingSwitch("disable_tool_at_hive", "Disable Tool at Hive", "Stops mouse clicking while converting at your hive, so your equipped tool is not used", saveGeneralTriggerFunction),
         settingTextbox("bees", "Bees", "The number of bees in your hive", "int", 2, saveGeneralTriggerFunction),
+        settingSwitch("wait_for_bees_after_death", "Wait for Bees After Dying", "After dying, stay at the hive until your bees wake up before going to the next mob, boss, Mondo or Ant Challenge. About 10 seconds, or longer with 40 bees or fewer. Leave it off if your bees are already awake when you get there", saveGeneralTriggerFunction),
       ]);
 
       buildStandardContainer(configHive, "Travel", "", [
