@@ -36,7 +36,8 @@ if errorlevel 1 goto :failed
 :venv_ready
 "%PYTHON_EXE%" -c "%VERSION_CHECK%"
 if errorlevel 1 (
-    echo The virtual environment at "%VENV_PATH%" is not Windows x64 Python 3.9 to 3.12.
+    echo The virtual environment at "%VENV_PATH%" could not start, or is not Windows x64 Python 3.9 to 3.12.
+    echo If your antivirus blocked its python.exe, check its quarantine or notifications.
     echo The bitmap matcher and DirectML wheels require x64 Python, even on an Arm PC.
     echo Rename or delete that folder and run this again.
     goto :failed
@@ -100,7 +101,7 @@ echo onnxruntime-directml could not load on this PC.>"%ONNX_CPU_ONLY%"
 
 :: Download the text models while online, so the macro can read text without internet later.
 pushd "%PROJECT_ROOT%src"
-"%PYTHON_EXE%" -c "from modules.misc import modelManager as m; raise SystemExit(1 if m.ensure_missing_models(m.TEXT_MODELS)['failures'] else 0)"
+"%PYTHON_EXE%" -c "from modules.misc.windows_certificates import trustWindowsCertificates; trustWindowsCertificates(); from modules.misc import modelManager as m; raise SystemExit(1 if m.ensure_missing_models(m.TEXT_MODELS)['failures'] else 0)"
 if errorlevel 1 echo Could not download the text models. The macro will try again the first time it reads text.
 popd
 
@@ -110,9 +111,12 @@ popd
 :: PowerShell's progress bar makes downloads many times slower, so every download here turns it off.
 echo Checking the remote access tool (cloudflared)...
 powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $exe = $env:VENV_PATH + '\Scripts\cloudflared.exe'; $pinned = '2026.12.2'; $sha = '6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264'; try { $info = New-Object Diagnostics.ProcessStartInfo($exe, '--version'); $info.UseShellExecute = $false; $info.RedirectStandardOutput = $true; $check = [Diagnostics.Process]::Start($info); if (-not $check.WaitForExit(10000)) { $check.Kill(); $null = $check.WaitForExit(5000) } elseif ($check.ExitCode -eq 0 -and $check.StandardOutput.ReadToEnd() -like ('*version ' + $pinned + ' *')) { exit 0 } } catch { }; try { $download = $exe + '.download'; Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-windows-amd64.exe' -OutFile $download; $file = [IO.File]::OpenRead($download); try { $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($file)).Replace('-', '') } finally { $file.Close() }; if ($hash -ne $sha) { Remove-Item -Force $download; Write-Error 'cloudflared SHA-256 mismatch'; exit 1 }; Move-Item -Force $download $exe } catch { Write-Error $_; if (Test-Path ($exe + '.download')) { Remove-Item -Force ($exe + '.download') }; exit 1 }"
-if errorlevel 1 goto :failed
-"%VENV_PATH%\Scripts\cloudflared.exe" --version
-if errorlevel 1 goto :failed
+if not errorlevel 1 "%VENV_PATH%\Scripts\cloudflared.exe" --version
+:: Only streaming needs it, so carry on without it.
+if errorlevel 1 (
+    echo Could not install the remote access tool ^(cloudflared^). Streaming may not work, but everything else will.
+    echo If your antivirus blocked it, check its quarantine or notifications. Run this installer again to retry.
+)
 
 :: run_macro.bat takes this folder as a sign that an installation is running or was interrupted, so delete it last.
 call :clear_onnx_download
@@ -129,7 +133,8 @@ powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; [Net.S
 if errorlevel 1 exit /b 0
 call :verify_sha256 "%PY_INSTALLER%" 67b5635e80ea51072b87941312d00ec8927c4db9ba18938f7ad2d27b328b95fb
 if errorlevel 1 (
-    echo The Python installer did not match the expected SHA-256. It was deleted.
+    echo The Python installer could not be read or did not match the expected SHA-256, so it was not used.
+    echo If your antivirus blocked it, check its quarantine or notifications.
     exit /b 1
 )
 echo Installing Python 3.12.10 x64...
@@ -145,7 +150,8 @@ powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; [Net.S
 if errorlevel 1 exit /b 0
 call :verify_sha256 "%VC_INSTALLER%" cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b
 if errorlevel 1 (
-    echo The Visual C++ installer did not match the expected SHA-256. It was deleted.
+    echo The Visual C++ installer could not be read or did not match the expected SHA-256, so it was not used.
+    echo If your antivirus blocked it, check its quarantine or notifications.
     exit /b 0
 )
 start /wait "" "%VC_INSTALLER%" /install /quiet /norestart
@@ -155,7 +161,7 @@ exit /b 0
 :verify_sha256
 set "VERIFY_FILE=%~1"
 set "VERIFY_HASH=%~2"
-powershell -NoProfile -Command "$hash = ''; try { $file = [IO.File]::OpenRead($env:VERIFY_FILE); try { $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($file)).Replace('-', '') } finally { $file.Close() } } catch { }; if ($hash -ne $env:VERIFY_HASH) { if (Test-Path -LiteralPath $env:VERIFY_FILE) { Remove-Item -Force -LiteralPath $env:VERIFY_FILE }; exit 1 }"
+powershell -NoProfile -Command "$hash = ''; try { $file = [IO.File]::OpenRead($env:VERIFY_FILE); try { $hash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($file)).Replace('-', '') } finally { $file.Close() } } catch { Write-Host $_ }; if ($hash -ne $env:VERIFY_HASH) { if (Test-Path -LiteralPath $env:VERIFY_FILE) { Remove-Item -Force -LiteralPath $env:VERIFY_FILE }; exit 1 }"
 exit /b %errorlevel%
 
 :try_python
