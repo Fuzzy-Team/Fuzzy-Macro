@@ -50,7 +50,7 @@ def load_keyboard(monkeypatch, system):
     monkeypatch.setitem(sys.modules, "pyautogui", backend("pyautogui", 0.01))
     monkeypatch.setitem(sys.modules, "pydirectinput", backend("pydirectinput", 0))
     monkeypatch.setitem(sys.modules, "modules.misc.appManager",
-                        SimpleNamespace(robloxWindowGone=lambda: False, useSessionEventTap=lambda: None))
+                        SimpleNamespace(robloxWindowGone=lambda: False, robloxTakesText=lambda: True, useSessionEventTap=lambda: None))
     monkeypatch.setattr(sys, "platform", "darwin" if system == "mac" else "win32")
     monkeypatch.setattr(sys, "version_info", (3, 10, 11) if system == "old windows" else (3, 11, 0))
     spec = importlib.util.spec_from_file_location("keyboard_under_test", ROOT / "src/modules/controls/keyboard.py")

@@ -179,3 +179,72 @@ def test_the_certificate_link_leaves_homebrews_file_alone(tmp_path, monkeypatch,
 
     assert link.resolve() == (original if shared else Path(certifi.where())).resolve()
     assert original.read_text() == "original"
+
+
+def test_macos_installer_pins_and_hashes_third_party_downloads():
+    script = INSTALLER.read_text(encoding="utf-8")
+    assert "latest/download" not in script
+    assert "releases/latest" not in script
+    for digest in (
+        "8373e58da4ea146b3eb1c1f9834f19a319440b6b679b06050b1f9ee3237aa8e4",
+        "30961fe060da9dc5afdc4e789a57fe9bcc0d20244474e9f095d7bfc89d2e1869",
+        "bf54a14eef23467991e8c7a88c7307762e484c024a94ec1ee292ac1db3d41fc9",
+        "f64432dc7b116f78f70853900cc2bb2fd8bc2d9b38acd704b23dcdce2cacfa97",
+        "9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3",
+        "1ef8e2dab7fe4932a3a72b053b38ea4f1ee63a2941780ecfaf8401218bc38748",
+        "a4dbe2adc1fb1731b2de65b44354f8a813892f608952fbbbee9ff2881cbe7e9d",
+        "154395f8f7da7c3af799f73c07386e16e162152cbb1d8a1e9035db706c03687c",
+    ):
+        assert digest in script
+    assert "releases/download/$cf_ver/cloudflared-darwin-$cf_arch.tgz" in script
+    assert "verify_sha256" in script
+    assert "shasum -a 256" in script
+
+
+@bash_only
+@pytest.mark.parametrize(
+    "chip,os_ver,expected",
+    [
+        ("arm64", "14.0", ("2026.12.2", "arm64", "9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3")),
+        ("i386", "14.0", ("2026.12.2", "amd64", "f64432dc7b116f78f70853900cc2bb2fd8bc2d9b38acd704b23dcdce2cacfa97")),
+        ("arm64", "12.6", ("2025.2.1", "arm64", "a4dbe2adc1fb1731b2de65b44354f8a813892f608952fbbbee9ff2881cbe7e9d")),
+        ("i386", "12.6", ("2025.2.1", "amd64", "1ef8e2dab7fe4932a3a72b053b38ea4f1ee63a2941780ecfaf8401218bc38748")),
+        ("i386", "10.14.6", ("2023.8.2", "amd64", "154395f8f7da7c3af799f73c07386e16e162152cbb1d8a1e9035db706c03687c")),
+    ],
+)
+def test_macos_cloudflared_pin_matches_os_and_arch(chip, os_ver, expected):
+    """Selecting the wrong digest for an arch would make a valid download fail SHA checks."""
+    script = INSTALLER.read_text(encoding="utf-8")
+    helpers = _between(script, "version_at_least() {", "\n#check mac compatibility")
+    selection = _between(
+        script,
+        "cf_arch=amd64\n",
+        "\ncf_installed=\"\"",
+    )
+    result = _bash(
+        helpers
+        + f'\nchip="{chip}"\nos_ver="{os_ver}"\n'
+        + selection
+        + '\nprintf "%s %s %s\\n" "$cf_ver" "$cf_arch" "$cf_sha"',
+        cwd=ROOT,
+    )
+    assert tuple(result.stdout.strip().split()) == expected
+
+
+@bash_only
+def test_macos_sha256_check_deletes_a_mismatched_download(tmp_path):
+    payload = tmp_path / "payload.bin"
+    payload.write_bytes(b"altered")
+    helper = _between(INSTALLER.read_text(encoding="utf-8"), "verify_sha256() {", "\n# BSD sort")
+    rejected = _bash(
+        helper + '\nverify_sha256 "' + str(payload) + '" "0000000000000000000000000000000000000000000000000000000000000000"',
+        cwd=tmp_path,
+        check=False,
+    )
+    assert rejected.returncode != 0
+    assert not payload.exists()
+    payload.write_bytes(b"altered")
+    digest = subprocess.check_output(["shasum", "-a", "256", str(payload)], text=True).split()[0]
+    accepted = _bash(helper + '\nverify_sha256 "' + str(payload) + '" "' + digest + '"', cwd=tmp_path)
+    assert accepted.returncode == 0
+    assert payload.exists()

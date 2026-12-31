@@ -7,9 +7,9 @@ CONFIG = ROOT / "src/webapp/htmlImports/tabs/config.html"
 DEFAULTS = ROOT / "src/modules/misc/settings_defaults.py"
 
 # The settings page is the only place a user sees the permission boxes, so the text above them has to say
-# that leaving a box empty is not a restriction. The bot reads an empty box as "everyone". The boxes
-# themselves list only their commands; repeating the warning under each one made the page hard to read.
-WARNINGS = ("blank", "everyone who can message the bot", "shared server")
+# who can use the commands while the boxes are blank. The boxes themselves list only their commands;
+# repeating it under each one made the page hard to read.
+WARNINGS = ("made the discord bot", "other people", "public info is blank")
 
 
 def permission_entries():
@@ -34,7 +34,7 @@ def permission_section_heading():
     return page.split('"Bot Command Permissions",', 1)[1].split("discordPermissionCategories.map", 1)[0]
 
 
-def test_the_permission_heading_says_that_blank_allows_everyone_who_can_message_the_bot():
+def test_the_permission_heading_says_who_can_use_the_commands_while_the_boxes_are_blank():
     lowered = permission_section_heading().lower()
     for phrase in WARNINGS:
         assert phrase in lowered, f"the permission heading does not mention {phrase!r}"
@@ -44,7 +44,9 @@ def test_the_permission_heading_says_that_blank_allows_everyone_who_can_message_
 def test_the_boxes_do_not_repeat_the_blank_warning():
     # The first box has said "Leave blank" since before this test existed; the others stay short.
     for setting, desc in permission_entries().items():
-        assert "everyone who can message the bot" not in desc.lower(), f"{setting} repeats the heading: {desc}"
+        if setting == "discord_permission_public_info_ids":
+            continue
+        assert "leave blank" not in desc.lower(), f"{setting} repeats the heading: {desc}"
 
 
 def test_every_shipped_permission_setting_has_a_box_on_the_settings_page():

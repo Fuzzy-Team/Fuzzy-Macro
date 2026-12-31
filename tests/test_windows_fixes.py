@@ -5,6 +5,10 @@ from pathlib import Path
 import subprocess
 import sys
 import types
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -407,6 +411,13 @@ def test_on_exit_releases_inputs_before_diagnostics_and_stop_app_restores_live_c
         stop_fn(keepReport=True, fast=True)
     assert get_proc() is stub_proc
 
+    # A macro that died on its own may have left the shortcut key down
+    released = []
+    stop_scope["keyboardModule"] = types.SimpleNamespace(releaseShortcut=lambda: released.append(True))
+    dead_proc = types.SimpleNamespace(is_alive=lambda: False)
+    stop_scope["make_stop"](dead_proc, threading.Lock())[0](keepReport=True, fast=True)
+    assert released == [True]
+
     # 3. Windows console close callback sets run.value = 0 and releases inputs before shutDown()
     close_events = []
     quit_list = []
@@ -421,3 +432,94 @@ def test_on_exit_releases_inputs_before_diagnostics_and_stop_app_restores_live_c
     close_scope["onConsoleClose"](2)
     assert quit_list == [2]
     assert close_events == [("release_inputs", 0), ("shutDown", 0)]
+
+
+@pytest.mark.parametrize("gone, front, other, expected", [
+    (False, 70, False, True), (False, 99, False, False), (False, 99, True, True), (True, 70, True, False), (False, None, False, False)])
+def test_text_is_typed_only_while_roblox_is_in_front(monkeypatch, gone, front, other, expected):
+    from modules.misc import appManager
+    monkeypatch.setattr(appManager, "IS_WINDOWS", True)
+    monkeypatch.setattr(appManager, "robloxWindowGone", lambda: gone)
+    monkeypatch.setattr(appManager, "_inputWindow", None if gone else (7, 1))
+    monkeypatch.setattr(appManager, "isAppFocusedWin", lambda: other)
+    monkeypatch.setattr(appManager, "user32", SimpleNamespace(
+        GetForegroundWindow=lambda: front, GetAncestor=lambda hwnd, _flag: hwnd * 10), raising=False)
+    assert appManager.robloxTakesText() is expected
+
+
+def test_text_is_not_typed_when_another_thread_drops_the_window(monkeypatch):
+    from modules.misc import appManager
+    monkeypatch.setattr(appManager, "IS_WINDOWS", True)
+    monkeypatch.setattr(appManager, "robloxWindowGone", lambda: False)
+    monkeypatch.setattr(appManager, "_inputWindow", None)
+    assert appManager.robloxTakesText() is False
+
+
+def test_text_is_not_typed_when_roblox_closes_with_nothing_in_front(monkeypatch):
+    from modules.misc import appManager
+    monkeypatch.setattr(appManager, "IS_WINDOWS", True)
+    monkeypatch.setattr(appManager, "robloxWindowGone", lambda: False)
+    monkeypatch.setattr(appManager, "_inputWindow", (7, 1))
+    monkeypatch.setattr(appManager, "user32", SimpleNamespace(
+        GetForegroundWindow=lambda: None, GetAncestor=lambda hwnd, _flag: None), raising=False)
+    assert appManager.robloxTakesText() is False
+
+
+def test_text_is_not_typed_when_macos_cannot_say_what_is_in_front(monkeypatch):
+    from modules.misc import appManager
+    monkeypatch.setattr(appManager, "IS_WINDOWS", False)
+    monkeypatch.setattr(appManager.subprocess, "run", MagicMock(side_effect=OSError))
+    assert appManager.robloxTakesText() is False
+
+
+def test_images_load_from_a_folder_opencv_cannot_open(monkeypatch):
+    """On Windows, cv2.imread gives None for a full path with letters like é or 中 in it."""
+    from modules.macro import events
+    from modules.reports import buffs
+    from modules.screen import shiftLock, template_loader
+
+    monkeypatch.chdir(SRC)
+    monkeypatch.setattr(template_loader.cv2, "imread", lambda *_args: None)
+    monkeypatch.setattr(shiftLock, "_template_cache", None)
+    monkeypatch.setattr(buffs, "_blessingMaskCache", {})
+    events._vicious_bitmap.cache_clear()
+    template_loader._load_template_for_display.cache_clear()
+
+    assert set(shiftLock._load_templates()) == {"on", "off"}
+    assert events._vicious_bitmap(next((SRC / "images/vicious").glob("*.png")).stem).ndim == 3
+    assert buffs._loadBlessingMask()[0].any()
+    template = next(path for path in (SRC / "images/menu").glob("*.png") if not path.stem.endswith("-retina"))
+    assert template_loader.load_template_for_display(str(template.with_suffix("")), "standard").size
+    assert template_loader.read_image(SRC / "images/missing.png") is None
+
+
+def test_the_ssa_roller_reads_its_prompt_from_a_pillow_capture(monkeypatch):
+    """A Mac with a slow screen capture uses screencapture, whose pictures have a fourth value per pixel."""
+    from PIL import Image
+    from modules.screen import screenshot
+    from modules.submacros import ssaRoller
+
+    monkeypatch.setattr(screenshot, "usePillow", True)
+    monkeypatch.setattr(screenshot.virtual_display, "active", lambda: False)
+    monkeypatch.setattr(screenshot, "pillowGrab", lambda x, y, w, h: prompt)
+    prompt = Image.new("RGBA", (117, 17), (30, 90, 200, 255))
+    roller = SimpleNamespace(_prompt_center=lambda: (400, 400), _roll_offset=lambda: 50)
+    assert ssaRoller.SsaRollerRunner._prompt_visible(roller) is False
+    prompt.paste((40, 200, 60, 255), (0, 0, 17, 17))
+    prompt.paste((220, 40, 40, 255), (100, 0, 117, 17))
+    assert ssaRoller.SsaRollerRunner._prompt_visible(roller) is True
+
+
+def test_a_capture_without_alpha_keeps_its_colours_when_resized(monkeypatch):
+    """Item Monitor enlarges the capture before reading it, and Pillow makes see-through pixels black."""
+    from PIL import Image
+    from modules.screen import screenshot
+
+    shot = SimpleNamespace(size=(4, 4), bgra=bytes((200, 100, 10, 0)) * 16)
+    monkeypatch.setattr(screenshot, "usePillow", False)
+    monkeypatch.setattr(screenshot.virtual_display, "active", lambda: False)
+    monkeypatch.setattr(screenshot.screen_stream, "grab", lambda *_args: None)
+    monkeypatch.setattr(screenshot, "_grabMss", lambda *_args: shot)
+    image = screenshot.mssScreenshotPillowRGBA(0, 0, 4, 4)
+    assert image.mode == "RGBA"
+    assert image.resize((8, 8), Image.Resampling.LANCZOS).getpixel((4, 4)) == (10, 100, 200, 255)

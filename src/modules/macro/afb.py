@@ -1,5 +1,4 @@
 import re
-import threading
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.controls.keyboard import HotbarDispatch
@@ -201,64 +200,28 @@ class AFBMixin:
                 self.toggleInventory("close")
             return False
 
-        if glitterslot == 0 and glitterCoords:
+        if glitterslot == 0:
             if is_stopped():
                 return False
-            if self.useItemInInventory(x=glitterCoords[0], y=glitterCoords[1], closeInventoryAfter=False) is None:
-                self.toggleInventory("close")
-                # the box couldn't be confirmed: go back to dice, or every gather would be interrupted to try again
-                self.AFBglitter = self.cAFBglitter = False
-                return False
-            if is_stopped():
-                return False
+            # The game refuses Glitter outside a field, and that would still count as a boost here.
             if self.goToField(targetField) is False:
                 if not is_stopped():
                     self.toggleInventory("close")
                 return False
             if is_stopped():
                 return False
-            self.clickYes()
+            used = self.useItemInInventory("glitter", *(glitterCoords or ()))
             if is_stopped():
                 return False
-            self.toggleInventory("close")
-        elif glitterslot == 0:
-            results = {}
-            def runInThread(name, func, *args):
-                try:
-                    results[name] = func(*args)
-                except BaseException as e:
-                    results[name] = e
-            glitterThread = threading.Thread(target=runInThread, args=("glitter", self.useItemInInventory, "glitter"))
-            fieldThread = threading.Thread(target=runInThread, args=("field", self.goToField, targetField))
-            glitterThread.start()
-            fieldThread.start()
-            # Plain joins: goToField and useItemInInventory take longer than a timeout and
-            # handle stop internally, so a short timeout would cut a normal run short.
-            fieldThread.join()
-            glitterThread.join()
-            for result in results.values():
-                if isinstance(result, InterruptRequested):
-                    raise result
-            if any(isinstance(result, BaseException) for result in results.values()) or results.get("field") is False:
-                if not is_stopped():
-                    self.toggleInventory("close")
-                return False
-            if is_stopped():
-                return False
-            if results.get("glitter") is None:
-                self.AFBglitter = self.cAFBglitter = False  # not confirmed: back to dice, as above
-                return False
-            if not results.get("glitter"):
-                self.logger.webhook("", "Glitter: Not found in inventory", "red")
-                # go back to dice, or every gather would be interrupted to look for Glitter again
-                self.AFBglitter = False
-                self.cAFBglitter = False
+            if not used:
+                missing = used is False and not glitterCoords
+                if not (missing and self.inventorySearchCancelled):
+                    if missing:
+                        self.logger.webhook("", "Glitter: Not found in inventory", "red")
+                    # not used: go back to dice, or every gather would be interrupted to try again
+                    self.AFBglitter = self.cAFBglitter = False
                 # Return to the hive; only convert when not already inside convert().
-                if not is_stopped():
-                    self.reset(convert=not getattr(self, "converting", False))
-                return False
-            self.clickYes()
-            if is_stopped():
+                self.reset(convert=not getattr(self, "converting", False))
                 return False
         else:
             if is_stopped():
@@ -528,6 +491,7 @@ class AFBMixin:
         # Only true when the inventory dice search ran and left the inventory open.
         # Initialized here because the cleanup below runs even when the dice branch is skipped.
         closeInventoryAfterDice = False
+        diceSearchCancelled = False
         leftField = False
         def failedExit():
             return leftField if gatherInterrupt else None
@@ -633,7 +597,9 @@ class AFBMixin:
                             if is_stopped():
                                 return failedExit()
                             if diceCoords is None:
-                                self.logger.webhook("", f"{str(dice).title()}: Not found in inventory", "red")
+                                diceSearchCancelled = self.inventorySearchCancelled
+                                if not diceSearchCancelled:
+                                    self.logger.webhook("", f"{str(dice).title()}: Not found in inventory", "red")
                                 attempts = 0 # skip the attempts, the failure path below puts the camera back and starts the cooldown
 
                     for attempt in range(attempts):
@@ -642,7 +608,7 @@ class AFBMixin:
 
                         if diceslot == 0:
                             if diceCoords:
-                                self.useItemInInventory(x=diceCoords[0], y=diceCoords[1], closeInventoryAfter=False)
+                                self.useItemInInventory(self.setdat['AFB_dice'], *diceCoords, closeInventoryAfter=False)
                                 if is_stopped():
                                     return failedExit()
                         elif not self.pressHotbarSlot(diceslot):
@@ -720,9 +686,11 @@ class AFBMixin:
             if is_stopped():
                 return failedExit()
             self.failed = True
-            restoreCamera()
+            if not diceSearchCancelled or self._robloxInFront():
+                restoreCamera()
             self.logger.webhook("", f"Failed to boost {', '.join(targetFields)}", "red")
-            saveDiceCooldowns(succeeded=False)
+            if not diceSearchCancelled:
+                saveDiceCooldowns(succeeded=False)
             if closeInventoryAfterDice:
                 self.toggleInventory("close")
             return failedExit()

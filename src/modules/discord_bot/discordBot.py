@@ -15,6 +15,7 @@ import os
 import re
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timezone
 import json
 import ast
 import math
@@ -219,7 +220,13 @@ def clear_settings_cache():
 
 def _has_video_stream_key(stream_url):
     """True only when a stream URL carries the key that opens the screen stream."""
-    return bool(stream_url and parse_qs(urlsplit(stream_url).query).get("k"))
+    if not stream_url:
+        return False
+    parts = urlsplit(stream_url)
+    path = parts.path.rstrip("/") or "/"
+    if path == "/report" or path.startswith("/report/"):
+        return False
+    return bool(parse_qs(parts.query).get("k"))
 
 
 TAD_ALT_SYNC_HELP_TEXT = (
@@ -363,7 +370,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
         "label": "Configuration",
         "setting": "discord_permission_configuration_ids",
         "commands": [
-            "collectible", "collectibles", "disablegoo", "enablegoo", "field", "fields",
+            "collectible", "collectibles", "disablegoo", "disabletask", "enablegoo", "enabletask", "field", "fields",
             "goostatus", "hiveslot", "macromode", "mob", "mobs", "movetask", "planters", "quest",
             "quests", "setmaxplanters", "setplantermode", "setting", "settings", "shiftlock", "swapfield",
         ],
@@ -917,21 +924,38 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     async def _send_permission_denied(interaction, category_key):
         label = DISCORD_COMMAND_PERMISSION_CATEGORIES.get(category_key, {}).get("label", category_key)
-        message = f"❌ You do not have permission to use this command. Required category: **{label}**."
+        message = (f"❌ You do not have permission to use this command. Required category: **{label}**.\n"
+                   f"To allow it, add the ID `{interaction.user.id}` to that box in the macro's Config tab, under Bot Command Permissions.")
         if interaction.response.is_done():
             await interaction.followup.send(message, ephemeral=True)
         else:
             await interaction.response.send_message(message, ephemeral=True)
+
+    bot_owner_ids = set()
+
+    async def load_bot_owners():
+        """Whoever made the bot in Discord's developer portal, or the members of the team that did."""
+        if bot_owner_ids:
+            return
+        try:
+            info = await bot.application_info()
+            people = info.team.members if info.team else [info.owner]
+            bot_owner_ids.update(str(person.id) for person in people)
+        except Exception:
+            terminal.exception("Could not look up the Discord bot's owner; only listed users can use its commands")
 
     def _user_can_use_permission_category(interaction, category_key):
         category = DISCORD_COMMAND_PERMISSION_CATEGORIES.get(category_key)
         if not category:
             return False
 
+        if str(interaction.user.id) in bot_owner_ids:
+            return True
         settings = get_cached_settings()
         allowed_ids = _parse_allowed_discord_ids(settings.get(category["setting"], ""))
         if not allowed_ids:
-            return True
+            # /help and /ping are harmless; everything else is for the owner until others are listed.
+            return category_key == "public_info"
         return str(interaction.user.id) in allowed_ids
 
     def requires_discord_permission(category_key):
@@ -957,6 +981,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     @bot.event
     async def on_ready():
+        await load_bot_owners()
         terminal.info("Discord bot is ready")
         app_log.tell("Discord bot", "Connected.", "bright green", every=3600)
         if not prefixMode:
@@ -1028,7 +1053,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if message.webhook_id is not None:
             if message.content.strip().lower() == "?materials":
                 if run.value == 2:
-                    record_material_request(settingsManager.loadAllSettings(), message.webhook_id, message.created_at.timestamp())
+                    # discord.py 1.x gives UTC without a timezone, which timestamp() would read as local time
+                    created = message.created_at.replace(tzinfo=timezone.utc).timestamp()
+                    record_material_request(settingsManager.loadAllSettings(), message.webhook_id, created)
                 return
             sync_message = patternSync.parse(message.content)
             if sync_message is not None:
@@ -1524,17 +1551,20 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if updateGUI is not None:
             updateGUI.value = 1
 
-    async def _save_toggles(changes: Dict) -> bool:
-        """Save all changed settings in one write, off the event loop."""
+    async def _save_toggles(changes) -> bool:
+        """Save all changed settings in one write, off the event loop. changes can be a function, as in apply_changes."""
         if not changes:
             return True
+        # /swapprofile can run before the save does, and the changes are for the profile they were made from
+        profile = settingsManager.getCurrentProfile()
         try:
-            await asyncio.get_running_loop().run_in_executor(None, settingsManager.saveDictProfileSettings, changes)
-            clear_settings_cache()
+            await asyncio.get_running_loop().run_in_executor(None, settingsManager.saveDictProfileSettings, changes, profile)
             _refresh_app()
             return True
         except Exception:
             return False
+        finally:
+            clear_settings_cache()  # after a refused save too, or a panel keeps showing the old profile
 
     def _is_category_item_on(category_key: str, key: str, settings: Dict) -> bool:
         # utility lists task ids, the other categories list setting keys
@@ -3185,6 +3215,90 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         await interaction.response.send_message(
             f"✅ Moved {_format_task_name(tasks[wanted])} to number {position}" if success else "❌ Could not save the task order.")
 
+    def _switchable_tasks(settings: Dict) -> List[Tuple[str, str, bool]]:
+        """Every task with an on/off switch, as (key, name, is it on). Each entry in the gather list has its own switch."""
+        fields = settings.get("fields", [])
+        fields_enabled = settings.get("fields_enabled", [])
+        tasks = [(key, _format_task_name(key), _is_task_toggle_enabled(key, settings))
+                 for key in dict.fromkeys(_get_task_list_order(settings)) if not key.startswith(("gather_", "slot:"))]
+        for i, field in enumerate(fields):
+            name = _format_task_name(f"gather_{field}") + (f" (Gather Field {i + 1})" if fields.count(field) > 1 else "")
+            tasks.append((f"slot:{i}", name, i < len(fields_enabled) and bool(fields_enabled[i])))
+        return tasks
+
+    def _find_switchable_tasks(text: str, tasks: List[Tuple[str, str, bool]]) -> List[Tuple[str, str, bool]]:
+        """The tasks a typed name can mean. "spider" fits a mob, a badge and a field."""
+        def plain(name):
+            return re.sub(r"[^a-z0-9]", "", name.lower())
+
+        wanted = plain(text)
+        exact = [task for task in tasks if wanted in (plain(task[0]), plain(task[1]))]
+        if exact or not wanted:
+            return exact
+        found = []
+        for task in tasks:
+            name = task[1].partition(" (")[0]
+            if wanted in (plain(name), plain(name.partition(": ")[2])):
+                found.append(task)
+        return found
+
+    async def _switch_task(interaction: discord.Interaction, text: str, enabled: bool):
+        clear_settings_cache()
+        settings = get_cached_settings()
+        found = _find_switchable_tasks(text, _switchable_tasks(settings))
+        if not found:
+            await interaction.response.send_message(
+                f"❌ There is no task called \"{text[:100]}\". A field has to be in the gather list first.")
+            return
+        if len(found) > 1:
+            names = ", ".join(f"`{name}`" for _, name, _ in found)
+            await interaction.response.send_message(f"❌ \"{text[:100]}\" fits more than one task. Use one of: {names}")
+            return
+        key, name, is_on = found[0]
+        state = "on" if enabled else "off"
+        if is_on == enabled:
+            await interaction.response.send_message(f"{name} is already {state}.")
+            return
+        if key.startswith("slot:"):
+            index = int(key[5:])
+
+            def changes(current):
+                switches = list(current.get("fields_enabled", []))
+                switches += [False] * (index + 1 - len(switches))
+                switches[index] = enabled
+                return {"fields_enabled": switches}
+        else:
+            setting, value = _task_toggle_change(key, enabled, settings)
+            changes = {setting: value}
+        saved = await _save_toggles(changes)
+        await interaction.response.send_message(f"✅ Turned {state} {name}" if saved else f"❌ Could not turn {state} {name}.")
+
+    def _suggest_switchable_tasks(current: str, is_on: bool) -> List[app_commands.Choice]:
+        return [app_commands.Choice(name=name, value=key) for key, name, on in _switchable_tasks(get_cached_settings())
+                if on == is_on and current.lower() in name.lower()][:25]
+
+    async def enable_task_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
+        """Suggest the tasks that are off"""
+        return _suggest_switchable_tasks(current, False)
+
+    async def disable_task_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
+        """Suggest the tasks that are on"""
+        return _suggest_switchable_tasks(current, True)
+
+    @bot.tree.command(name="enabletask", description="Turn on a task")
+    @requires_discord_permission("configuration")
+    @app_commands.describe(task="Task to turn on, such as Wealth Clock or Ladybug")
+    @app_commands.autocomplete(task=enable_task_autocomplete)
+    async def enable_task(interaction: discord.Interaction, task: str):
+        await _switch_task(interaction, task, True)
+
+    @bot.tree.command(name="disabletask", description="Turn off a task")
+    @requires_discord_permission("configuration")
+    @app_commands.describe(task="Task to turn off, such as Wealth Clock or Ladybug")
+    @app_commands.autocomplete(task=disable_task_autocomplete)
+    async def disable_task(interaction: discord.Interaction, task: str):
+        await _switch_task(interaction, task, False)
+
     @bot.tree.command(name="nectar", description="Show current nectar percentages")
     @requires_discord_permission("observation")
     async def show_nectar(interaction: discord.Interaction):
@@ -3693,7 +3807,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 from modules.logging.log import delivery_uses_bot_commands
                 target = settingsManager.loadMacroProfile(profile)["settings"]
                 allowed_ids = _parse_allowed_discord_ids(target.get(DISCORD_COMMAND_PERMISSION_CATEGORIES["profile_access"]["setting"], ""))
-                if allowed_ids and str(interaction.user.id) not in allowed_ids:
+                if str(interaction.user.id) not in allowed_ids | bot_owner_ids:
                     await interaction.response.send_message(f"❌ {profile} doesn't let you swap profiles, so you couldn't switch back.", ephemeral=True)
                     return
                 if not (delivery_uses_bot_commands(target) and str(target.get("discord_bot_token") or "").strip()):
@@ -3728,6 +3842,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 with open(stream_url_file, 'r') as f:
                     stream_url = f.read().strip()
                 if _has_video_stream_key(stream_url):
+                    stream_url = stream_url.split("&r=", 1)[0]
                     await interaction.response.send_message(f"🔗 **Current Stream URL:**\n{stream_url}", ephemeral=True)
                 else:
                     await interaction.response.send_message("❌ No active stream URL found. Make sure streaming is enabled and running.\nGuide: <" + docsUrl("discord-setup/stream-setup") + ">")
@@ -3758,9 +3873,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     break
                 await asyncio.sleep(1)
             if url:
-                # The file holds the screen-stream link, whose key must not reach a report-only user.
+                # While the video is on, the file holds its link, whose k must not reach a report-only user.
                 parts = urlsplit(url)
-                await interaction.followup.send(f"📊 **Interactive Report:**\n{parts.scheme}://{parts.netloc}/report", ephemeral=True)
+                keys = parse_qs(parts.query)
+                key = keys.get("k" if parts.path == "/report" else "r", [""])[0]
+                link = f"{parts.scheme}://{parts.netloc}/report?k={key}"
+                await interaction.followup.send(f"📊 **Interactive Report:**\n{link}", ephemeral=True)
             else:
                 await interaction.followup.send("❌ The link did not open in time. Cloudflared must be installed; check the macro's terminal for details.")
         except Exception as e:
@@ -3789,6 +3907,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                         stream_url = f.read().strip()
 
                 if _has_video_stream_key(stream_url):
+                    stream_url = stream_url.split("&r=", 1)[0]
                     await interaction.response.send_message(f"✅ Stream is enabled and active:\n{stream_url}", ephemeral=True)
                 elif stream_url:
                     await interaction.response.send_message("⏹️ Stream video is off. The interactive report is active.", ephemeral=True)
@@ -4709,7 +4828,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Profile Management**", value="`/swapprofile <name>` - Switch to a different profile (macro must be stopped)\n`/backupserver [slot] [link]` - Show, set or clear the backup private servers", inline=False)
 
-        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/movetask <task> <position>` - Move a task in the task list\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/cooldownreset <item>` - Make the macro try an item again now\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
+        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/movetask <task> <position>` - Move a task in the task list\n`/enabletask <task>` / `/disabletask <task>` - Turn a task on or off\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/cooldownreset <item>` - Make the macro try an item again now\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
         
         embed.add_field(name="**Advanced**", value="`/amulet <keep/replace>` - Choose amulet action\n`/close <both/roblox/macro>` - Close both, Roblox only, or macro only", inline=False)
 
@@ -4729,7 +4848,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         ]
         embed.add_field(
             name="**Permission Categories**",
-            value="\n".join(permission_lines) + "\nLeave a category blank to allow everyone, or add Discord user IDs to restrict it.",
+            value="\n".join(permission_lines) + "\nThe bot's owner can use every command. Add Discord user IDs to allow other people. Anyone can use Public Info while it is blank.",
             inline=False,
         )
 

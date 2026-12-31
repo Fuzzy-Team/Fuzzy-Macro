@@ -55,6 +55,11 @@ def dml_compatible_model(data):
     return data if at < 0 else data[:at + 3] + b"\x15" + data[at + 4:]
 
 
+def _opencv_net(path):
+    # Given the path, OpenCV can't open a file in a folder with letters like é or 中 in its name on Windows.
+    return cv2.dnn.readNetFromONNX(np.fromfile(path, dtype=np.uint8))
+
+
 def _directml_session(path):
     """An ONNX Runtime session on the graphics card, or None when DirectML isn't there or doesn't start."""
     import onnxruntime as ort
@@ -111,7 +116,7 @@ class OrtNet:
             except Exception as exc:
                 # A driver reset or a full card loses the session for good, so the rest runs on the CPU.
                 terminal.warn(f"{Path(self.path).name} failed on the GPU ({exc}); using the CPU.", "ai")
-                self.cpu_net = cv2.dnn.readNetFromONNX(self.path)
+                self.cpu_net = _opencv_net(self.path)
                 self.session = None  # frees the graphics card's memory
                 self.interval = 0  # the cap is only for the graphics card
         self.cpu_net.setInput(self.blob)
@@ -144,4 +149,4 @@ def read_net(path):
                 return OrtNet(path, session, max_fps)
         except Exception as exc:
             _print_once(f"Could not load {name} on the GPU ({exc}); using the CPU.")
-    return cv2.dnn.readNetFromONNX(str(path))
+    return _opencv_net(path)
