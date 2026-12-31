@@ -832,6 +832,8 @@ class CollectiblesMixin:
                 time.sleep(2)
                 if completed:
                     self.logger.webhook("", f"Completed: {displayName}", "bright green", "blue")
+                elif not is_stopped():
+                    self.logger.webhook("", f"Could not confirm completion of {displayName}", "orange", "screen")
             elif objective in fieldBoosterData:
                 claimedAt = time.time()
                 sleep(3)

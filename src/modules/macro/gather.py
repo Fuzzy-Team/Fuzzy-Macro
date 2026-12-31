@@ -652,8 +652,11 @@ class GatherMixin:
             getattr(self, "noteWork", lambda _name: None)("gather") #a bean is spent, so the run counts
             sproutBeansUsedThisGather += 1
             time.sleep(0.6)
+            planted = False
             for _ in range(5):
                 sproutInfo = self.blueSproutMessageInfo()
+                if sproutInfo and "planted" in sproutInfo.get("text", ""):
+                    planted = True
                 if sproutInfo and sproutInfo.get("rarity"):
                     currentSproutRarity = sproutInfo["rarity"]
                 if sproutInfo and "already" in sproutInfo.get("text", "") and "field" in sproutInfo.get("text", ""):
@@ -663,11 +666,20 @@ class GatherMixin:
                     self.logger.webhook("Sprouts", "A sprout is already in this field; Magic Bean use was not counted. Continuing to collect.", "orange", "screen", route_category="activities")
                     return "already"
                 time.sleep(0.4)
+            if not planted:
+                # Keep the press against the limits even if OCR missed a successful use.
+                self.logger.webhook("Sprouts", f"Could not confirm planting from slot {sproutSlot}. Checking for a sprout pop.",
+                                    "orange", "screen", route_category="activities")
+                return "unconfirmed"
             return "planted"
 
         if not altMode and fieldSetting.get("plant_sprout", False):
             self.ensure_shift_lock_off("sprouts")
             initialSproutPlantResult = plantSproutBean()
+            if initialSproutPlantResult == "unsent":
+                self.sproutRetryAt = time.time() + 60
+                self.reset()
+                return
             if initialSproutPlantResult == "limit":
                 self.logger.webhook("", "Sprout bean limit reached before planting", "orange", route_category="activities")
                 return
@@ -1438,6 +1450,11 @@ class GatherMixin:
                 self.logger.webhook("", "No hive to the left, sweeping back to the right", "orange", "screen")
             walkEnd = None #a full screen image, so not held through the conversion
             if missed:
+                if self.checkPauseAndWait() or is_stopped():
+                    return False
+                # The return can land on the path in front of the pads. Sweeping back
+                # along that same line misses every prompt a second time.
+                self.keyboard.tileWalk("w", 1.7)
                 if self.checkPauseAndWait() or is_stopped():
                     return False
                 try:

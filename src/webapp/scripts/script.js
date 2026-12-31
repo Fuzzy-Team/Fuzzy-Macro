@@ -866,6 +866,7 @@ function normalizeKeybindKey(key) {
     Spacebar: "Space",
     Control: "Ctrl",
     Option: "Alt",
+    AltGraph: "Alt",
     Meta: "Cmd",
     Command: "Cmd",
     Esc: "Escape",

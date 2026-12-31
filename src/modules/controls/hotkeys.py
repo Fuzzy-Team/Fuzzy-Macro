@@ -30,7 +30,7 @@ MODIFIER_KEYS = ["Ctrl", "Alt", "Shift", "Cmd"]
 IGNORED_KEYS = {"Fn"}
 KEY_ALIASES = {
     "ctrl_l": "Ctrl", "ctrl_r": "Ctrl", "control": "Ctrl", "ctrl": "Ctrl",
-    "alt_l": "Alt", "alt_r": "Alt", "option": "Alt", "alt": "Alt",
+    "alt_l": "Alt", "alt_r": "Alt", "alt_gr": "Alt", "altgraph": "Alt", "option": "Alt", "alt": "Alt",
     "shift_l": "Shift", "shift_r": "Shift", "shift": "Shift",
     "cmd_l": "Cmd", "cmd_r": "Cmd", "cmd": "Cmd", "meta": "Cmd", "command": "Cmd",
     "space": "Space", "spacebar": "Space",
@@ -49,6 +49,11 @@ KEY_ALIASES = {
     "page_up": "PageUp", "pageup": "PageUp",
     "page_down": "PageDown", "pagedown": "PageDown",
     "insert": "Insert",
+    "pause": "Pause",
+    "print_screen": "PrintScreen", "printscreen": "PrintScreen",
+    "scroll_lock": "ScrollLock", "scrolllock": "ScrollLock",
+    "num_lock": "NumLock", "numlock": "NumLock",
+    "menu": "ContextMenu", "contextmenu": "ContextMenu",
     "fn": "Fn",
     # characters macOS produces when Option is held
     "¡": "1", "™": "2", "£": "3", "¢": "4", "∞": "5",
@@ -94,12 +99,13 @@ else:
 def listener_key_name(key):
     """The canonical name of a key from the pynput listener."""
     char = getattr(key, "char", None)
-    if char and char.isdigit() and getattr(key, "vk", None) in NUMPAD_DIGITS:
-        return NUMPAD_DIGITS[key.vk]
-    if sys.platform == "win32" and char and len(char) == 1 and 1 <= ord(char) <= 26:
-        # Windows reports a letter held with Ctrl as a control character (Ctrl+G is \x07). On macOS
-        # numpad Enter is \x03, which is not Ctrl+C.
-        char = chr(ord(char) + 64)
+    vk = getattr(key, "vk", None)
+    if vk in NUMPAD_DIGITS:
+        return NUMPAD_DIGITS[vk]
+    if sys.platform == "win32" and vk is not None and 0x41 <= vk <= 0x5A:
+        # On Windows the character depends on the modifiers and the layout: \x07 for Ctrl+G, none for
+        # Ctrl+Alt+G. The key code of a letter is always the letter.
+        return chr(vk)
     return normalize_key_name(char or str(key))
 
 

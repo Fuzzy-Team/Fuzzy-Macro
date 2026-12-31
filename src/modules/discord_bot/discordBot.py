@@ -1242,6 +1242,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 # A webhook that isn't Discord's can answer with any message's ID.
                 terminal.warn("The posted stream link was not found, so nothing was pinned")
                 return
+        except discord.Forbidden:
+            terminal.warn("Stream link posted, but the bot cannot read it to pin it. "
+                          "Check View Channel and Read Message History for the bot in the stream channel.")
+            return
         except Exception:
             terminal.exception("Could not find the stream message to pin")
             return
