@@ -168,6 +168,22 @@ def test_a_gather_waits_for_roblox_when_a_search_ends_with_another_app_in_front(
     assert shiftLock == [False, True] and pressed == [1]
 
 
+@pytest.mark.parametrize("change", [{"isGathering": False}, {"_gatherLostRoblox": True}])
+def test_a_search_does_not_wait_for_a_gather_that_is_already_over(monkeypatch, change):
+    monkeypatch.setattr(inventory, "mouse", SimpleNamespace(mouseUp=lambda: None, mouseDown=lambda: None))
+    monkeypatch.setattr(inventory_search, "robloxTakesText", lambda: True)
+    host = inventory.InventoryMixin()
+    host._inventoryInteractionLock, host._gatherInputLock = threading.RLock(), threading.RLock()
+    host.isGathering, host.run, host.died = True, None, False
+    host._detect_shift_lock_state_with_retries = lambda: None
+    host.moveMouseToDefault = lambda: None
+    with host.inventoryInteraction():
+        host._robloxAway = True
+        vars(host).update(change)
+        host._waitForRobloxInFront = MagicMock()
+    assert not host._waitForRobloxInFront.called
+
+
 def _losingHost(monkeypatch, when="timers", **options):
     """A gather whose inventory use finds another app in front: its own, or another thread's while it waits or walks."""
     host = _gatherHost(monkeypatch, [], **options)

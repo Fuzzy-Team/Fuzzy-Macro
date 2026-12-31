@@ -455,6 +455,16 @@ def test_text_is_not_typed_when_another_thread_drops_the_window(monkeypatch):
     assert appManager.robloxTakesText() is False
 
 
+def test_text_is_not_typed_when_roblox_closes_with_nothing_in_front(monkeypatch):
+    from modules.misc import appManager
+    monkeypatch.setattr(appManager, "IS_WINDOWS", True)
+    monkeypatch.setattr(appManager, "robloxWindowGone", lambda: False)
+    monkeypatch.setattr(appManager, "_inputWindow", (7, 1))
+    monkeypatch.setattr(appManager, "user32", SimpleNamespace(
+        GetForegroundWindow=lambda: None, GetAncestor=lambda hwnd, _flag: None), raising=False)
+    assert appManager.robloxTakesText() is False
+
+
 def test_text_is_not_typed_when_macos_cannot_say_what_is_in_front(monkeypatch):
     from modules.misc import appManager
     monkeypatch.setattr(appManager, "IS_WINDOWS", False)

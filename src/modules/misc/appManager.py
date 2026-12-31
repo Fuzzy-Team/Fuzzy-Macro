@@ -653,8 +653,11 @@ def robloxTakesText():
     window = _inputWindow #read once: another thread can clear it
     if not window:
         return False
+    foreground = user32.GetForegroundWindow()
+    if not foreground: #a window that just closed has no ancestor either, and the two would match
+        return False
     # The window it just saw is cheap to compare, and Roblox can have another one
-    return user32.GetForegroundWindow() == user32.GetAncestor(window[0], 2) or isAppFocusedWin()
+    return foreground == user32.GetAncestor(window[0], 2) or isAppFocusedWin()
 
 def openAppWin(app="Roblox"):
     windows = _robloxWindows()
