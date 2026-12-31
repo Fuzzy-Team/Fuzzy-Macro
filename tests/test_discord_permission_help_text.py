@@ -7,10 +7,9 @@ CONFIG = ROOT / "src/webapp/htmlImports/tabs/config.html"
 DEFAULTS = ROOT / "src/modules/misc/settings_defaults.py"
 
 # The settings page is the only place a user sees the permission boxes, so the text above them has to say
-# that a blank Public Info box still allows /help and /ping, and that any other blank box denies the
-# category. The boxes themselves list only their commands; repeating the warning under each one made
-# the page hard to read.
-WARNINGS = ("public info", "blank", "deny")
+# who can use the commands while the boxes are blank. The boxes themselves list only their commands;
+# repeating it under each one made the page hard to read.
+WARNINGS = ("made the discord bot", "other people", "public info is blank")
 
 
 def permission_entries():
@@ -35,7 +34,7 @@ def permission_section_heading():
     return page.split('"Bot Command Permissions",', 1)[1].split("discordPermissionCategories.map", 1)[0]
 
 
-def test_the_permission_heading_says_that_blank_public_info_stays_open_and_other_blank_categories_deny():
+def test_the_permission_heading_says_who_can_use_the_commands_while_the_boxes_are_blank():
     lowered = permission_section_heading().lower()
     for phrase in WARNINGS:
         assert phrase in lowered, f"the permission heading does not mention {phrase!r}"
@@ -48,7 +47,6 @@ def test_the_boxes_do_not_repeat_the_blank_warning():
         if setting == "discord_permission_public_info_ids":
             continue
         assert "leave blank" not in desc.lower(), f"{setting} repeats the heading: {desc}"
-        assert "deny" not in desc.lower(), f"{setting} repeats the heading: {desc}"
 
 
 def test_every_shipped_permission_setting_has_a_box_on_the_settings_page():

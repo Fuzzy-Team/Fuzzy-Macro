@@ -43,6 +43,11 @@ USER_EXTENSIBLE_FOLDERS = {"paths"}
 GITHUB_RELEASES_API = "https://api.github.com/repos/Fuzzy-Team/Fuzzy-Macro/releases?per_page=100"
 RELEASE_DOWNLOAD_PREFIX = "https://github.com/Fuzzy-Team/Fuzzy-Macro/releases/download/"
 
+# Preserve this flag across importlib.reload().  It prevents the freshly
+# loaded updater from handing off to itself a second time.
+if "_UPDATER_HANDOFF_ACTIVE" not in globals():
+    _UPDATER_HANDOFF_ACTIVE = False
+
 # Helper: parse version strings like 1.2.3 or 1.2.3a
 def _parse_version(v):
     if not v:
@@ -610,6 +615,80 @@ def _check_ai_models():
     importlib.reload(modelManager).ensure_supported_models()
 
 
+def _refresh_updater(destination, progress_callback=None):
+    update_py_url = "https://raw.githubusercontent.com/Fuzzy-Team/Fuzzy-Macro/refs/heads/main/src/modules/misc/update.py"
+    headers = {
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "Pragma": "no-cache",
+        "Expires": "0",
+    }
+    _report_update_progress(progress_callback, 5, "Refreshing updater")
+    response = requests.get(update_py_url, timeout=20, headers=headers)
+    response.raise_for_status()
+
+    target_update = os.path.join(destination, "src", "modules", "misc", "update.py")
+    compile(response.text, target_update, "exec")
+    tmp_path = target_update + ".tmp"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            fh.write(response.text)
+        os.replace(tmp_path, target_update)
+    finally:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except Exception:
+            pass
+
+
+def _run_refreshed_updater(destination, entry_point, *args, **kwargs):
+    """Refresh update.py and run its latest entry point in this update run.
+
+    Return ``None`` when the current updater should continue as a safe
+    fallback; otherwise return ``(True, result)`` from the refreshed updater.
+    """
+    global _UPDATER_HANDOFF_ACTIVE
+    if _UPDATER_HANDOFF_ACTIVE:
+        return None
+
+    try:
+        _refresh_updater(destination, kwargs.get("progress_callback"))
+    except Exception as exc:
+        terminal.warn(f"Could not refresh updater; continuing with current version: {exc}", "updater")
+        return None
+
+    current_module = sys.modules.get(__name__)
+
+    try:
+        _UPDATER_HANDOFF_ACTIVE = True
+        cached_bytecode = getattr(current_module, "__cached__", None)
+        if cached_bytecode and os.path.exists(cached_bytecode):
+            try:
+                os.remove(cached_bytecode)
+            except OSError:
+                # Reload can still validate the source itself; a read-only
+                # bytecode cache should not prevent a normal update.
+                pass
+        importlib.invalidate_caches()
+        refreshed_module = importlib.reload(current_module)
+
+        # The refreshed entry point begins with the same handoff check.  Make
+        # its refresh call a no-op so it proceeds directly with the newly
+        # loaded implementation instead of fetching/reloading recursively.
+        original_refresh = refreshed_module._refresh_updater
+        refreshed_module._refresh_updater = lambda *unused_args, **unused_kwargs: None
+        try:
+            terminal.info("Running refreshed updater", "updater")
+            return True, getattr(refreshed_module, entry_point)(*args, **kwargs)
+        finally:
+            refreshed_module._refresh_updater = original_refresh
+    except Exception as exc:
+        terminal.warn(f"Could not reload refreshed updater; continuing with current version: {exc}", "updater")
+        return None
+    finally:
+        _UPDATER_HANDOFF_ACTIVE = False
+
+
 def _merge_overwrite(src, dst, protected_files, old_manifest, new_manifest):
     """Copy only changed shipped files, never through a destination symlink.
 
@@ -1016,6 +1095,16 @@ def update(t="main", update_channel="stable", progress_callback=None):
         _report_update_progress(progress_callback, 100, "Update failed: invalid installation folder")
         return False
 
+    refreshed_result = _run_refreshed_updater(
+        destination,
+        "update",
+        t=t,
+        update_channel=update_channel,
+        progress_callback=progress_callback,
+    )
+    if refreshed_result is not None:
+        return refreshed_result[1]
+
     backup_path = os.path.join(destination, "backup_macro.zip")
     local_version = _read_local_version(destination)
 
@@ -1096,6 +1185,15 @@ def update_from_commit(commit_hash, progress_callback=None):
         terminal.error(f"Refusing update: {exc}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: invalid installation folder")
         return False
+
+    refreshed_result = _run_refreshed_updater(
+        destination,
+        "update_from_commit",
+        commit_hash=commit_hash,
+        progress_callback=progress_callback,
+    )
+    if refreshed_result is not None:
+        return refreshed_result[1]
 
     if not msgBoxOkCancel("Update available", f"Press OK to update to commit {commit_hash}. Do not close the terminal while it updates."):
         _report_update_progress(progress_callback, 100, "Update cancelled")

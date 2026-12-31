@@ -1,4 +1,4 @@
-"""Discord command permissions fail closed when a sensitive category is left blank."""
+"""Until others are listed, only the bot's owner can use its commands."""
 import asyncio
 import inspect
 from types import SimpleNamespace
@@ -39,7 +39,8 @@ def bot(monkeypatch):
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda started, token: bots.append(started))
     discordBot.discordBot("offline", run=SimpleNamespace(value=3), status=SimpleNamespace(value=""), skipTask=None)
     inner = innerBotFunctions(bots[0])
-    return SimpleNamespace(client=bots[0], settings=settings, can=inner["_user_can_use_permission_category"])
+    return SimpleNamespace(client=bots[0], settings=settings, can=inner["_user_can_use_permission_category"],
+                           load_owners=inner["load_bot_owners"])
 
 
 def interaction(user_id):
@@ -47,9 +48,29 @@ def interaction(user_id):
 
 
 @pytest.mark.parametrize("category", SENSITIVE)
-def test_a_blank_sensitive_category_denies_everyone(bot, category):
+def test_a_blank_sensitive_category_denies_everyone_but_the_owner(bot, category):
     bot.settings[DISCORD_COMMAND_PERMISSION_CATEGORIES[category]["setting"]] = ""
     assert bot.can(interaction(1), category) is False
+    bot.client.application_info = AsyncMock(return_value=SimpleNamespace(team=None, owner=SimpleNamespace(id=1)))
+    asyncio.run(bot.load_owners())
+    assert bot.can(interaction(1), category) is True
+    assert bot.can(interaction(2), category) is False
+
+
+def test_a_team_bot_belongs_to_its_members(bot):
+    members = [SimpleNamespace(id=3), SimpleNamespace(id=4)]
+    bot.client.application_info = AsyncMock(return_value=SimpleNamespace(
+        team=SimpleNamespace(members=members), owner=SimpleNamespace(id=99)))
+    asyncio.run(bot.load_owners())
+    assert [bot.can(interaction(user), "macro_control") for user in (3, 4, 99)] == [True, True, False]
+
+
+def test_listed_users_still_work_when_the_owner_lookup_fails(bot):
+    bot.client.application_info = AsyncMock(side_effect=OSError("offline"))
+    asyncio.run(bot.load_owners())
+    bot.settings["discord_permission_macro_control_ids"] = "2"
+    assert bot.can(interaction(2), "macro_control") is True
+    assert bot.can(interaction(1), "macro_control") is False
 
 
 def test_a_blank_public_info_category_still_allows_help_and_ping(bot):
