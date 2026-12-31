@@ -95,7 +95,7 @@ def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None, hide_notif
     h = default_h if h is None else h
     x, y = virtual_display.to_global(x, y)
     if usePillow:
-        img = _grabPillow(x, y, w, h)
+        img = _grabPillow(x, y, w, h).convert("RGB")  # as from the other captures, not screencapture's RGBA
         if save: img.save(filename if filename else f"screen-{time.time()}.png")
         return img
 
@@ -159,4 +159,5 @@ def mssScreenshotPillowRGBA(x=0,y=0,w=None,h=None):
     if screen is not None:
         return Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGRA2RGBA))
     shot = _grabMss(x, y, w, h)
-    return Image.frombytes("RGBA", shot.size, shot.bgra, "raw", "BGRA")
+    # The capture's alpha is undefined and often 0, which Pillow turns into black when it resizes the image.
+    return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX").convert("RGBA")

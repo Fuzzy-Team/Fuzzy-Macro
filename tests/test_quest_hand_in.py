@@ -285,13 +285,14 @@ def test_afb_goes_back_to_dice_when_glitter_cannot_be_confirmed(monkeypatch, coo
     macro.useItemInInventory = lambda *args, **kwargs: None
     macro.travelToField = macro.goToField = lambda *args: True
     macro.toggleInventory = lambda state: None
+    macro.reset = lambda **kwargs: None
     macro.saveAFB = lambda name: pytest.fail("counted as used")
     assert macro._AFBApplyGlitter("clover", 0) is False
     assert not macro.AFBglitter and not macro.cAFBglitter
 
 
 @pytest.mark.parametrize("coords", [(1, 1), None])
-def test_afb_counts_glitter_that_was_used_when_no_second_box_shows(monkeypatch, coords):
+def test_afb_counts_glitter_that_was_used(monkeypatch, coords):
     monkeypatch.setattr(afb, "is_stopped", lambda: False)
     macro = afb.AFBMixin()
     saved = []
@@ -302,7 +303,6 @@ def test_afb_counts_glitter_that_was_used_when_no_second_box_shows(monkeypatch, 
     macro.travelToField = lambda *args: True
     macro.goToField = lambda field: True
     macro.toggleInventory = lambda state: None
-    macro.clickYes = lambda detectOnly=False: None
     macro.saveAFB = saved.append
     macro.reset = lambda **kwargs: None
     macro.afb = False

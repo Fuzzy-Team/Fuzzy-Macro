@@ -1,6 +1,7 @@
 import re
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from hypothesis import example, given, strategies as st
@@ -34,6 +35,14 @@ def _convert(ahk):
     worker.join(5)
     assert not worker.is_alive(), "ahkPatternToPython did not finish"
     return result[0]
+
+
+def _run(ahk):
+    """What a converted pattern does, in order."""
+    done = []
+    keyboard = SimpleNamespace(press=lambda key: done.append(("press", key)), tileWait=lambda tiles: done.append(("tileWait", tiles)))
+    exec(_convert(ahk), {"self": SimpleNamespace(keyboard=keyboard), "sleep": lambda seconds: done.append(("sleep", seconds)), "width": 1})
+    return done
 
 
 # repeat counts stay small: the converter expands each count into separate commands
@@ -99,3 +108,29 @@ def test_diamonds_sides_match_the_original():
     exec(pattern.read_text(encoding="utf-8"), {"self": macro, "width": 3, "size": 0.5, **keys})
     walks = [call.args[0] for call in macro.keyboard.tileWait.call_args_list]
     assert walks == [side for side in (3.5, 4.5, 5.5) for _ in range(4)]
+
+
+@pytest.mark.parametrize("header", [
+    "/******\n * @name Zigzag\n * @author someone's friend\n ******/\n",
+    "\ufeff/* one line */\n",
+    "\t/*\nSend {a}\n\t*/ \n;/* not a block\n",
+])
+def test_a_block_comment_is_left_out(header):
+    """Every pattern in Natro's collection starts with one, and the converted pattern was a syntax error."""
+    assert _run(header + "Walk(5)\nSend {w}") == [("tileWait", 5), ("press", "w")]
+
+
+@pytest.mark.parametrize("end", ["\n", " ; end\n", " "])
+def test_code_between_two_block_comments_is_kept(end):
+    """A block can also close at the start of a line that goes on."""
+    assert _run("/* a */\nSend {d}\n/*\nb\n*/" + end + "Send {w}\n/* c */\nSend {s}") == [("press", "d"), ("press", "w"), ("press", "s")]
+
+
+def test_hypersleep_is_a_sleep():
+    """Natro's Auryn pattern pauses with it, and the pattern stopped there with an unknown name."""
+    assert _run("Loop reps {\n\tHyperSleep(50)\n}\nSend {w}") == [("sleep", 0.05), ("press", "w")]
+
+
+@pytest.mark.parametrize("line", ["HyperSleep := 50", "HyperSleep(ms) {"])
+def test_a_pattern_with_its_own_hypersleep_keeps_it(line):
+    assert "hypersleep" in _convert(line + "\nWalk(5)")

@@ -635,11 +635,11 @@ class InventoryMixin(InventorySearchMixin):
                     texts.append(text)
         return texts
 
-    def _otherItemInBox(self, itemName, mustName=False):
+    def _otherItemInBox(self, itemName):
         """The item a "Use <item>?" or "Place <planter>?" box names when it isn't itemName, else None. A list still moving
         under the click opens the box of the row beside the one that was found.
-        A planter, or any item with mustName, has to be named: "nothing" when no title could be read. Other items may
-        open no box, or one with other words, so those count as theirs unless another item was named."""
+        A planter has to be named: "nothing" when no title could be read. Other items may open no box, or one with
+        other words, so those count as theirs unless another item was named."""
         win = self.robloxWindow
         wanted = _normalizeItemOCRText(itemName).replace("_", "")
         if wanted == "planterofplentyplanter":
@@ -673,9 +673,9 @@ class InventoryMixin(InventorySearchMixin):
                 other = placed or names[-1]
                 if boxOpen:
                     return other
-            elif not (mustName or planter or boxOpen or other):
+            elif not (planter or boxOpen or other):
                 return None
-        return other or ("nothing" if mustName or planter else None)
+        return other or ("nothing" if planter else None)
 
     def _answerNoToOpenBox(self):
         """Answer No to a Yes/No box that was already up, so a Yes meant for another item can't accept it.
