@@ -201,19 +201,20 @@ class cloudflaredStream:
                 document.addEventListener('DOMContentLoaded', function() {
                     const img = document.querySelector('.video-container img');
                     const fpsCounter = document.getElementById('fps-counter');
-                    let errorCount = 0;
                     let paused = false;
+                    let retry;
+
+                    function loadVideo() {
+                        clearTimeout(retry);
+                        if (!paused) img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
+                    }
                     
                     if (img) {
                         img.onerror = function() {
-                            errorCount++;
-                            if (errorCount > 3) {
-                                console.log("Stream error detected, reconnecting...");
-                                setTimeout(() => {
-                                    if (!paused) img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
-                                    errorCount = 0;
-                                }, 1000);
-                            }
+                            // the browser reports a failed video once and doesn't try it again
+                            console.log("Stream error detected, reconnecting...");
+                            clearTimeout(retry);
+                            retry = setTimeout(loadVideo, 2000);
                         };
                         
                         // Check stream health periodically
@@ -274,7 +275,7 @@ class cloudflaredStream:
                     function updateVisibility() {
                         paused = document.hidden;
                         if (img && paused) img.removeAttribute('src');
-                        else if (img) img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
+                        else if (img) loadVideo();
                         loadCooldowns();
                     }
 
@@ -286,9 +287,7 @@ class cloudflaredStream:
                     const refreshButton = document.getElementById('refresh-stream');
                     if (refreshButton) {
                         refreshButton.addEventListener('click', function() {
-                            if (img) {
-                                img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
-                            }
+                            if (img) loadVideo();
                         });
                     }
                 });

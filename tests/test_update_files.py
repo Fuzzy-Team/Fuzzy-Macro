@@ -200,7 +200,7 @@ def test_an_older_windows_launcher_stops_in_the_new_file():
         line = text.rindex(b"\n", 0, offset) + 1
         assert offset == line or text.startswith(b":: ", line)
     # Later versions are safe because the last line holds everything this copy still has to do.
-    assert re.fullmatch(rb'"%PYTHON_EXE%" main\.py & \(if errorlevel 1 pause\) & exit /b\r\n', text[start:])
+    assert re.fullmatch(rb'"%PYTHON_EXE%" main\.py & \(if errorlevel 1 pause\) & \(if not errorlevel 0 pause\) & exit /b\r\n', text[start:])
 
 
 def test_the_backup_stores_ai_models_without_compressing_them(tmp_path):

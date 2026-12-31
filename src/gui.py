@@ -1917,7 +1917,7 @@ def syncToolSession(session_id):
 def _run_update(update_fn):
     def send_update_progress(percent, message):
         try:
-            eel.updateProgress(percent, message)()
+            eel.updateProgress(percent, message)
         except Exception:
             pass
 
@@ -1930,7 +1930,7 @@ def _run_update(update_fn):
         sys.exit()
     else:
         try:
-            eel.updateButtonReset()()
+            eel.updateButtonReset()
         except Exception:
             pass
 
@@ -2048,7 +2048,8 @@ def updateGUI():
     eel.loadInputs(settings)
     eel.loadTasks()
     try:
-        eel.refreshCurrentTabContent(settingsManager.getCurrentProfile())()
+        # not waited for: with only the Mini window open nothing answers, which held up the app for 10 seconds
+        eel.refreshCurrentTabContent(settingsManager.getCurrentProfile())
     except Exception:
         pass
 
