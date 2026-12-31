@@ -131,6 +131,7 @@ def runPlan(monkeypatch, tmp_path, trackAppProcesses):
                  "DisplayColorProfile", "offerFastCapture", "RichPresenceManager", "adjustImage"):
         monkeypatch.setattr(app, name, MagicMock())
     monkeypatch.setattr(app, "missingPermissions", lambda: [])
+    monkeypatch.setattr(app, "robloxRunsAsAdmin", lambda: False)
     monkeypatch.setattr(app, "gather_entries", lambda *a: [])
     monkeypatch.setattr(app, "getWindowSize", lambda name: (0, 0, 800, 600))
     monkeypatch.setattr(app, "isRobloxPlayerRunningMac", lambda: True)
@@ -340,6 +341,10 @@ def missingPermission(monkeypatch, app):
     monkeypatch.setattr(app, "missingPermissions", lambda: ["Accessibility"])
 
 
+def robloxAsAdmin(monkeypatch, app):
+    monkeypatch.setattr(app, "robloxRunsAsAdmin", lambda: True)
+
+
 def failedVirtualDisplay(monkeypatch, app):
     import modules.misc.settingsManager as settingsManager
     import modules.screen.virtual_display as virtual_display
@@ -351,8 +356,9 @@ def failedVirtualDisplay(monkeypatch, app):
 
 @pytest.mark.parametrize("title, refuse, text", [
     ("Missing Permission", missingPermission, "Terminal does not have the Accessibility permission"),
+    ("Roblox Runs As Administrator", robloxAsAdmin, "Roblox is running as administrator"),
     ("Virtual Display Error", failedVirtualDisplay, "Fuzzy Display stopped responding"),
-], ids=["missing permission", "virtual display"])
+], ids=["missing permission", "roblox as administrator", "virtual display"])
 def test_a_refused_start_is_sent_to_discord_instead_of_waiting_at_the_mac(runPlan, monkeypatch, tmp_path, title, refuse, text):
     """A native dialog waits for a click, so a /start from Discord could not finish and /stop was not
     acted on while it was up. The start is still refused."""
@@ -428,8 +434,9 @@ def replies(interaction):
 
 @pytest.mark.parametrize("title, refuse, text", [
     ("Missing Permission", missingPermission, "Terminal does not have the Accessibility permission"),
+    ("Roblox Runs As Administrator", robloxAsAdmin, "Roblox is running as administrator"),
     ("Virtual Display Error", failedVirtualDisplay, "Fuzzy Display stopped responding"),
-], ids=["missing permission", "virtual display"])
+], ids=["missing permission", "roblox as administrator", "virtual display"])
 def test_a_start_from_discord_that_is_refused_is_answered_and_the_macro_stays_stopped(runPlan, monkeypatch, tmp_path, title, refuse, text):
     import gevent
     monkeypatch.delenv("FUZZY_AUTOSTART")

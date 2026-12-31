@@ -167,6 +167,8 @@ class fieldDriftCompensation():
         return self._sprinkler_target_label
 
     def getSprinklerInImage(self, imgSRC):
+        if imgSRC is None:
+            return None
         if not self._load_sprinkler_model():
             return None
 
@@ -206,15 +208,14 @@ class fieldDriftCompensation():
             return self.getSaturatorLocation()
         from modules.misc import ort_backend
         ort_backend.wait_turn(self._sprinkler_session)
-        screenshot = cv2.cvtColor(
-            mssScreenshotNP(
-                self.robloxWindow.mx,
-                self.robloxWindow.my + 100,
-                self.robloxWindow.mw,
-                self.robloxWindow.mh - 100,
-            ),
-            cv2.COLOR_BGRA2BGR,
+        screenshot = mssScreenshotNP(
+            self.robloxWindow.mx,
+            self.robloxWindow.my + 100,
+            self.robloxWindow.mw,
+            self.robloxWindow.mh - 100,
         )
+        if screenshot is None:
+            return None
         sprinklerLocation = self.getSprinklerInImage(screenshot)
         if self._sprinkler_model_failed:
             # Loaded model failed during inference: use saturator detection now,
@@ -326,6 +327,8 @@ class fieldDriftCompensation():
                     if (vmove == "w" and y >= winUp) or (vmove == "s" and y <= winDown):
                         keyboard.keyUp(vmove, False)
                         vmove = ""
+                    if not (hmove or vmove):
+                        break
                 
                     time.sleep(0.02)
                     #taking too long, just give up
@@ -351,9 +354,9 @@ class fieldDriftCompensation():
                                     return
                                 #move towards saturator
                                 if hmove:
-                                    keyboard.keyDown(hmove)
+                                    keyboard.keyDown(hmove, False)
                                 if vmove:
-                                    keyboard.keyDown(vmove)
+                                    keyboard.keyDown(vmove, False)
                                 x,y = saturatorLocation
                                 break
                         else: #still cant find it, give up

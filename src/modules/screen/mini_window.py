@@ -61,7 +61,31 @@ if sys.platform == "win32":
     import ctypes.wintypes
 
     _user32 = ctypes.WinDLL("user32", use_last_error=True)
-    # Without these, ctypes passes -1 as 32 bits and 64-bit Windows rejects HWND_TOPMOST as an invalid window.
+    _ENUM_PROC = ctypes.WINFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
+    # Without explicit argtypes/restype, ctypes defaults to 32-bit c_int, which truncates 64-bit handles
+    # (HWND/HMONITOR) and passes -1 as 32 bits so 64-bit Windows rejects HWND_TOPMOST as invalid.
+    _user32.EnumWindows.argtypes = [_ENUM_PROC, ctypes.wintypes.LPARAM]
+    _user32.EnumWindows.restype = ctypes.wintypes.BOOL
+    _user32.GetWindowTextLengthW.argtypes = [ctypes.wintypes.HWND]
+    _user32.GetWindowTextLengthW.restype = ctypes.c_int
+    _user32.GetWindowTextW.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.LPWSTR, ctypes.c_int]
+    _user32.GetWindowTextW.restype = ctypes.c_int
+    _user32.IsWindowVisible.argtypes = [ctypes.wintypes.HWND]
+    _user32.IsWindowVisible.restype = ctypes.wintypes.BOOL
+    _user32.IsWindow.argtypes = [ctypes.wintypes.HWND]
+    _user32.IsWindow.restype = ctypes.wintypes.BOOL
+    _user32.IsIconic.argtypes = [ctypes.wintypes.HWND]
+    _user32.IsIconic.restype = ctypes.wintypes.BOOL
+    _user32.GetWindowRect.argtypes = [ctypes.wintypes.HWND, ctypes.POINTER(ctypes.wintypes.RECT)]
+    _user32.GetWindowRect.restype = ctypes.wintypes.BOOL
+    _user32.GetClientRect.argtypes = [ctypes.wintypes.HWND, ctypes.POINTER(ctypes.wintypes.RECT)]
+    _user32.GetClientRect.restype = ctypes.wintypes.BOOL
+    _user32.MonitorFromPoint.argtypes = [ctypes.wintypes.POINT, ctypes.wintypes.DWORD]
+    _user32.MonitorFromPoint.restype = ctypes.wintypes.HMONITOR
+    _user32.ShowWindow.argtypes = [ctypes.wintypes.HWND, ctypes.c_int]
+    _user32.ShowWindow.restype = ctypes.wintypes.BOOL
+    _user32.SetForegroundWindow.argtypes = [ctypes.wintypes.HWND]
+    _user32.SetForegroundWindow.restype = ctypes.wintypes.BOOL
     _user32.SetWindowPos.argtypes = [ctypes.wintypes.HWND, ctypes.wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                      ctypes.c_int, ctypes.c_int, ctypes.wintypes.UINT]
     _user32.SetWindowPos.restype = ctypes.wintypes.BOOL
@@ -80,7 +104,7 @@ if sys.platform == "win32":
         found = []
         suffixes = _BROWSER_SUFFIXES if browser_titles else ()
 
-        @ctypes.WINFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
+        @_ENUM_PROC
         def check(hwnd, _):
             length = _user32.GetWindowTextLengthW(hwnd)
             if length and _user32.IsWindowVisible(hwnd):

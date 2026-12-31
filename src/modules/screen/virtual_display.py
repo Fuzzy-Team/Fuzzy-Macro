@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -57,7 +58,11 @@ def session_dir():
     if directory:
         # close() deletes the session directory, so a child spawned during a session that
         # still has the variable afterwards must not keep using the dead path.
-        return directory if os.path.isdir(directory) else adopted_session()
+        if os.path.isdir(directory):
+            return directory
+        return adopted_session() if sys.platform == "darwin" else None
+    if sys.platform != "darwin":
+        return None
     return adopted_session()
 
 

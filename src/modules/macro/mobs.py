@@ -88,6 +88,10 @@ class MobMixin:
     def collectMondoBuff(self, deathRetries = 0):
         self.set_task_status("mondo_buff", activity="mondo")
         self.logger.webhook("","Travelling: Mondo Buff","light blue")
+        if getattr(self, "beesRestingAfterDeath", False) is True and hasattr(self, "waitForBeesAtHive"):
+            if not self.waitForBeesAtHive(onlyAfterDeath=True):
+                self.clear_task_status()
+                return False
         if not self.travelViaCannon("Mondo Buff"):
             self.clear_task_status()
             return False
@@ -118,6 +122,8 @@ class MobMixin:
             self.saveTiming("mondo")
             if result == "died":
                 self.died = True
+                if hasattr(self, "notePlayerDied"):
+                    self.notePlayerDied()
                 self.logger.webhook("", "Player Died", "red", "screen", ping_category="ping_character_deaths")
             elif self.mondoSeen:
                 self.logger.webhook("","Collected: Mondo Buff","light green", ping_category="ping_mondo_buff")
@@ -138,6 +144,8 @@ class MobMixin:
                 raise
             if result == "died":
                 self.died = True
+                if hasattr(self, "notePlayerDied"):
+                    self.notePlayerDied()
                 self.releaseShiftLock()
                 self.logger.webhook("", "Player Died", "red", "screen", ping_category="ping_character_deaths")
                 self.reset(convert=False)
@@ -327,8 +335,9 @@ class MobMixin:
         settingsManager.saveDict(settingsManager.getUserDataPath("timings.txt"), timings)
 
     def defeatNamesOtherMob(self, mob, screen):
-        """Whether every Defeated message in this frame names a bug other than this one, such as a rhino beetle
-        beaten on the way to a werewolf. A message that names no bug may be this one's, so it counts."""
+        """Whether no Defeated message in this frame can be this bug's: each one names another bug, such as a
+        rhino beetle beaten on the way to a werewolf, or is a gift line that only looks like one, such as
+        "+4 Pineapples (from Festive Gift)". Any other message that names no bug may be this one's, so it counts."""
         template = self.adjustImage("./images/blue", "defeated")
         height = template.shape[0]
         screen = screen.copy()
@@ -337,20 +346,35 @@ class MobMixin:
             if not match:
                 break
             y = match[1][1]
-            line = slice(max(0, y - height // 2), y + height * 3 // 2)
+            top = max(0, y - height // 2)
+            line = slice(top, y + height * 3 // 2)
+            blank = line
+            gift = False
             try:
                 # only this line is read, so other messages in the feed don't decide it
                 read = ocr.ocrRead(Image.fromarray(screen[line].copy()), bgr=True)
                 text = self.convertCyrillic("".join(item[1][0] for item in read).lower()).lower()  # it can add a capital B
+                if "from" in text:
+                    # the edges can hold part of the next message, so a gift is judged by the matched one alone:
+                    # the text whose top is nearest the match, which can be half or twice the picture's size
+                    rows = [(min(p[1] for p in item[0]), max(p[1] for p in item[0]), item[1][0]) for item in read]
+                    start, end, _text = min(rows, key=lambda row: abs(row[0] - (y - top)))
+                    message = "".join(row[2] for row in rows if row[0] < (start + end) / 2 < row[1]).lower()
+                    # farther away, it's another message and the matched one couldn't be read
+                    near = abs(start - (y - top)) <= height / 4
+                    gift = near and "from" in message and "defeat" not in message
+                    if gift:
+                        blank = slice(y, top + int(end) + 1)
             except InterruptRequested:
                 raise
             except Exception:
                 return False
             text = "".join(filter(str.isalpha, text))
             named = [name for name in mobRespawnTimes if name in text]
-            if mob in text or not named:  # bosses aren't in mobRespawnTimes, so look for the name itself
+            # bosses aren't in mobRespawnTimes, so look for the name itself
+            if mob in text or not (named or gift):
                 return False
-            screen[line] = 0  # look for the next message
+            screen[blank] = 0  # look for the next message
         return True
 
     #background thread function to determine if player has defeated the mob
@@ -534,10 +558,15 @@ class MobMixin:
         attackThread.daemon = True
         if walkPath is None:
             try:
-                self.waitForBees()
-                if is_stopped():
-                    self.clear_task_status()
-                    return
+                if hasattr(self, "waitForBeesAtHive"):
+                    if not self.waitForBeesAtHive():
+                        self.clear_task_status()
+                        return
+                else:
+                    self.waitForBees()
+                    if is_stopped():
+                        self.clear_task_status()
+                        return
                 if not self.travelToField(field, f"{mobName.title()}"):
                     self.clear_task_status()
                     return
@@ -623,6 +652,8 @@ class MobMixin:
             self.clear_task_status()
             return
         if self.mobRunStatus == "dead":
+            if hasattr(self, "notePlayerDied"):
+                self.notePlayerDied()
             self.logger.webhook("","Player died", "red","screen", ping_category="ping_character_deaths")
             updateHourlyTime()
             self.clear_task_status()
@@ -734,6 +765,9 @@ class MobMixin:
             for _ in range(3):
                 if is_stopped():
                     return False
+                if getattr(self, "beesRestingAfterDeath", False) is True and hasattr(self, "waitForBeesAtHive"):
+                    if not self.waitForBeesAtHive(onlyAfterDeath=True):
+                        return False
                 if self.walksToField("stump"):
                     self.walkToRamp()
                 elif not self.cannon():
@@ -1052,6 +1086,11 @@ class MobMixin:
         confirmedDefeat = False
         try:
             for attempt in range(2):
+                if getattr(self, "beesRestingAfterDeath", False) is True and hasattr(self, "waitForBeesAtHive"):
+                    if not self.waitForBeesAtHive(onlyAfterDeath=True):
+                        if attempt > 0 and not is_stopped():
+                            break
+                        return
                 travelled = self.travelToField("coconut", "Coconut Crab")
                 if not travelled:
                     # An attempt that already fought still has to record its outcome when the trip back
@@ -1103,6 +1142,8 @@ class MobMixin:
                 if is_stopped():
                     return
                 if self.died:
+                    if hasattr(self, "notePlayerDied"):
+                        self.notePlayerDied()
                     self.logger.webhook("", "Died to Coconut Crab", "red", ping_category="ping_character_deaths")
                     if attempt == 0:
                         self.reset(convert=False)
@@ -1150,6 +1191,12 @@ class MobMixin:
     def _runSimpleBoss(self, field, field_key, label, path, timeout, timing_key, collect_loot, amulet=None):
         st = time.time()
         for attempt in range(2):
+            if getattr(self, "beesRestingAfterDeath", False) is True and hasattr(self, "waitForBeesAtHive"):
+                if not self.waitForBeesAtHive(onlyAfterDeath=True):
+                    if attempt > 0 and not is_stopped():
+                        break
+                    self.clear_task_status()
+                    return
             travelled = self.travelToField(field, label)
             if not travelled:
                 # An attempt that already fought still has to record its outcome when the trip back fails,
@@ -1195,6 +1242,8 @@ class MobMixin:
                 collect_loot()
 
             if self.died:
+                if hasattr(self, "notePlayerDied"):
+                    self.notePlayerDied()
                 self.logger.webhook("", f"Died to {label}", "red", ping_category="ping_character_deaths")
                 if attempt == 0:
                     self.reset(convert=False)

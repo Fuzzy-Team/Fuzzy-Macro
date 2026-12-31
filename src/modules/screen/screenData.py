@@ -28,6 +28,15 @@ def _get_reference_scale(screen_data=None):
     )
 
 
+def primaryMonitor(monitors):
+    """Return the primary monitor at (0, 0), falling back to the first individual monitor."""
+    individual = monitors[1:] if len(monitors) > 1 else monitors
+    for mon in individual:
+        if mon.get("left") == 0 and mon.get("top") == 0:
+            return mon
+    return individual[0]
+
+
 def setScreenData():
     if virtual_display.active():
         return
@@ -46,29 +55,27 @@ def setScreenData():
         "x_length_multiplier": 1
     }
 
-    #for macs: check if its reina, set the screen width and height, set multipliers
-    #grab 150x150 points; a 300 px wide result means retina
-    region={'top':0,'left':0,'width':150,'height':150}
+    # On macOS, grab 150x150 points: a 300 px wide capture means a 2x Retina backing scale.
+    # On Windows, SetProcessDpiAwareness(2) uses 1:1 physical pixels, never a 2x Retina backing scale.
+    is_macos = sys.platform == "darwin"
     with new_mss() as sct:
-        shot=sct.grab(region)
-    sw = shot.width
-    if sw == 300: #check if retina (screenshot size is twice)
-        screenData["display_type"] = "retina"
-    # Determine the true (physical) screen resolution using mss monitors
-    with new_mss() as sct:
+        if is_macos:
+            shot = sct.grab({'top': 0, 'left': 0, 'width': 150, 'height': 150})
+            if shot.width == 300:
+                screenData["display_type"] = "retina"
         try:
-            mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+            mon = primaryMonitor(sct.monitors)
             physical_w, physical_h = mon['width'], mon['height']
         except Exception:
             # fallback: grab a full-screen shot
             shot = sct.grab({'top': 0, 'left': 0, 'width': wwd, 'height': whd})
             physical_w, physical_h = shot.width, shot.height
 
-    # Normal retina detection for everything else
     if physical_w != wwd or physical_h != whd:
         screenData["screen_width"] = physical_w
         screenData["screen_height"] = physical_h
-        screenData["display_type"] = "retina"
+        if is_macos:
+            screenData["display_type"] = "retina"
 
     screenData["x_scale"], screenData["y_scale"] = _get_reference_scale(screenData)
     screenData["x_multiplier"] = BASE_SCREEN_WIDTH / screenData["screen_width"]

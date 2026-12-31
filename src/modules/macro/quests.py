@@ -27,6 +27,57 @@ from modules.logging import terminal
 DIGIT_LOOKALIKES = {"l": "1", "i": "1", "|": "1", "!": "1", "j": "1", "7": "1", "z": "2", "8": "3",
                     "s": "5", "b": "6", "g": "6"}
 
+_QUEST_GIVER_TEMPLATE_CACHE = {}
+_QUEST_TITLE_PRIMARY_SCALES = (1.0, 1.2, 1.1, 0.9, 0.8, 0.7, 1.3)
+
+
+def _buildScaledTemplates(image, scales, label):
+    templates = []
+    for scale in scales:
+        if scale == 1.0:
+            templates.append((scale, image, label))
+            continue
+        width = max(1, int(image.size[0] * scale))
+        height = max(1, int(image.size[1] * scale))
+        templates.append((scale, image.resize((width, height), Image.LANCZOS), label))
+    return templates
+
+
+def _getQuestGiverTemplates(questGiver, displayType, isWin32=None):
+    if isWin32 is None:
+        isWin32 = sys.platform == "win32"
+    questDir = os.path.abspath("./images/quest")
+    cacheKey = (questDir, questGiver, displayType, bool(isWin32))
+    cached = _QUEST_GIVER_TEMPLATE_CACHE.get(cacheKey)
+    if cached is not None:
+        return cached
+
+    templates = []
+    # The title image is only a fallback for OCR, so a giver without one just reads by OCR.
+    try:
+        titleFile = f"./images/quest/{questGiver}-{displayType}.png"
+        # Windows draws some of these names larger than the macOS 1x files, so it has its own crops
+        if isWin32 and os.path.exists(f"./images/quest/{questGiver}-windows.png"):
+            titleFile = f"./images/quest/{questGiver}-windows.png"
+        with Image.open(titleFile) as rawImg:
+            questGiverImg = rawImg.convert('RGBA')
+        templates.extend(_buildScaledTemplates(questGiverImg, _QUEST_TITLE_PRIMARY_SCALES, displayType))
+    except FileNotFoundError:
+        pass
+
+    fallbackDisplayType = "built-in" if displayType == "retina" else "retina"
+    fallbackScales = _QUEST_TITLE_PRIMARY_SCALES if fallbackDisplayType == "built-in" else (0.7,)
+    try:
+        with Image.open(f"./images/quest/{questGiver}-{fallbackDisplayType}.png") as rawFallback:
+            fallbackImg = rawFallback.convert('RGBA')
+        templates.extend(_buildScaledTemplates(fallbackImg, fallbackScales, fallbackDisplayType))
+    except Exception:
+        pass
+
+    if templates or os.path.isdir("./images/quest"):
+        _QUEST_GIVER_TEMPLATE_CACHE[cacheKey] = templates
+    return templates
+
 
 def screenshotQuest(window):
     return mssScreenshotPillowRGBA(window.mx, window.my+150, 300, window.mh-150)
@@ -1340,39 +1391,7 @@ class QuestMixin:
             sleep(0.4)
         questTitle = None
         questTitleYPos = None
-
-        def buildScaledTemplates(image, scales, label):
-            templates = []
-            for scale in scales:
-                if scale == 1.0:
-                    templates.append((scale, image, label))
-                    continue
-                width = max(1, int(image.size[0] * scale))
-                height = max(1, int(image.size[1] * scale))
-                templates.append((scale, image.resize((width, height), Image.LANCZOS), label))
-            return templates
-
-        primaryScales = [1.0, 1.2, 1.1, 0.9, 0.8, 0.7, 1.3]
-
-        questGiverTemplates = []
-        # The title image is only a fallback for OCR, so a giver without one just reads by OCR.
-        try:
-            titleFile = f"./images/quest/{questGiver}-{self.robloxWindow.display_type}.png"
-            # Windows draws some of these names larger than the macOS 1x files, so it has its own crops
-            if sys.platform == "win32" and os.path.exists(f"./images/quest/{questGiver}-windows.png"):
-                titleFile = f"./images/quest/{questGiver}-windows.png"
-            questGiverImg = Image.open(titleFile).convert('RGBA')
-            questGiverTemplates.extend(buildScaledTemplates(questGiverImg, primaryScales, self.robloxWindow.display_type))
-        except FileNotFoundError:
-            pass
-
-        fallbackDisplayType = "built-in" if self.robloxWindow.display_type == "retina" else "retina"
-        fallbackScales = primaryScales if fallbackDisplayType == "built-in" else [0.7]
-        try:
-            fallbackImg = Image.open(f"./images/quest/{questGiver}-{fallbackDisplayType}.png").convert('RGBA')
-            questGiverTemplates.extend(buildScaledTemplates(fallbackImg, fallbackScales, fallbackDisplayType))
-        except Exception:
-            pass
+        questGiverTemplates = None
         nextScreen = None  # the screen the last scroll brought up
         screenSource = questScreens if questScreens is not None else range(150)
         for i, screenEntry in enumerate(screenSource):
@@ -1402,11 +1421,16 @@ class QuestMixin:
 
             res = None
             matchedTemplate = None
-            for scale, template, label in [] if beesmas else questGiverTemplates:
-                res = bitmap_matcher.find_bitmap_cython(screen, template, variance=7, h=300, w=template.size[0]) #searching only the top 300 pixels to avoid false matches in the quest description, since the quest giver is always above that. variance is set to 7 to allow for some minor color differences but not too much to cause false positives, since the template is a solid color image of the quest giver's name.
-                if res:
-                    matchedTemplate = template
-                    break
+            if not beesmas:
+                if questGiverTemplates is None:
+                    questGiverTemplates = _getQuestGiverTemplates(
+                        questGiver, self.robloxWindow.display_type, sys.platform == "win32"
+                    )
+                for scale, template, label in questGiverTemplates:
+                    res = bitmap_matcher.find_bitmap_cython(screen, template, variance=7, h=300, w=template.size[0]) #searching only the top 300 pixels to avoid false matches in the quest description, since the quest giver is always above that. variance is set to 7 to allow for some minor color differences but not too much to cause false positives, since the template is a solid color image of the quest giver's name.
+                    if res:
+                        matchedTemplate = template
+                        break
             if res:
                 rx, ry = res
                 rw, rh = matchedTemplate.size
@@ -1501,7 +1525,6 @@ class QuestMixin:
                 titleScreen, objectiveScreen, parseScreen, objectiveChunks, questEnded = extractQuestObjectiveChunks(screen, questTitleYPos, readChunks=False)
             if not manageQuestUi and rowsCutOff():
                 return None  # the captured screens never showed all the rows; the caller reads this giver on its own
-            titleScreen, objectiveScreen, parseScreen, objectiveChunks, questEnded = extractQuestObjectiveChunks(screen, questTitleYPos, readChunks=True)
             incompleteObjectives = []
             completedObjectives = []
             observedStatuses = {}
@@ -1574,6 +1597,7 @@ class QuestMixin:
             else:
                 # Fallback for unusual themes or OCR captures where colored
                 # panels were not found.
+                _, _, _, objectiveChunks, _ = extractQuestObjectiveChunks(screen, questTitleYPos, readChunks=True)
                 for chunk in objectiveChunks:
                     textChunk = chunk["text"]
                     x, y, w, h = chunk["bbox"]

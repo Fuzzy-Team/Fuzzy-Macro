@@ -126,6 +126,8 @@ class ViciousMixin:
         """After dying mid fight, walk back to the same field on this server."""
         field = self.viciousField
         self.keyboard.releaseMovement()
+        if hasattr(self, "notePlayerDied"):
+            self.notePlayerDied()
         self.logger.webhook("Stinger Hunt", f"Died fighting the Vicious Bee in {field.title()}, returning to the same field", "red", "screen", ping_category="ping_character_deaths")
         if self.checkPauseAndWait():
             return False

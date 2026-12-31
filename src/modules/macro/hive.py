@@ -501,6 +501,13 @@ class HiveMixin:
                 time.sleep(0.25)
                 self.keyboard.press('enter')
                 time.sleep(0.4)
+            # If an earlier death's rest window already elapsed before this unrelated reset,
+            # clear the flag so a non-death reset isn't treated as a fresh post-death wait.
+            if getattr(self, "beesRestingAfterDeath", False) is True:
+                prev_rest = getattr(self, "lastBeeRestTime", 0) or 0
+                stale_secs = getattr(self, "BEE_DEATH_STALE_SECS", 30)
+                if prev_rest > 0 and time.time() - prev_rest >= stale_secs:
+                    self.beesRestingAfterDeath = False
             self.moveMouseToDefault()
             
             emptyHealth = self.adjustImage("./images/menu", "emptyhealth_new")

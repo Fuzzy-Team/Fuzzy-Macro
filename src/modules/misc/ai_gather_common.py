@@ -1018,15 +1018,18 @@ def run_model(runtime, prefix, image):
         times = runtime.get("scan_rests", {}).get(prefix, 0)
         return min(seconds * times, MAX_SCAN_REST) if seconds > SLOW_SCAN_SECONDS else 0
 
-    started = time.monotonic()
-    expected = runtime.get(f"{prefix}_scan_seconds", 0)
-    if rest_after(expected):
-        # Two threads look for the sprinkler. Without this, one starts while the other's slow scan still runs.
-        runtime[f"{prefix}_rest_until"] = started + expected + rest_after(expected)
-    output = _run_model(runtime, prefix, image)
-    ended = time.monotonic()
-    runtime[f"{prefix}_scan_seconds"] = ended - started
-    runtime[f"{prefix}_rest_until"] = ended + rest_after(ended - started)
+    # One run at a time. Blooms scans after each walk while its scanner thread is also running, and two threads
+    # in one OpenCV model mix up its data: it sees blooms everywhere, or crashes the macro.
+    with runtime.setdefault(f"{prefix}_run_lock", threading.Lock()):
+        started = time.monotonic()
+        expected = runtime.get(f"{prefix}_scan_seconds", 0)
+        if rest_after(expected):
+            # Two threads look for the sprinkler. Without this, one starts while the other's slow scan still runs.
+            runtime[f"{prefix}_rest_until"] = started + expected + rest_after(expected)
+        output = _run_model(runtime, prefix, image)
+        ended = time.monotonic()
+        runtime[f"{prefix}_scan_seconds"] = ended - started
+        runtime[f"{prefix}_rest_until"] = ended + rest_after(ended - started)
     return output
 
 
