@@ -71,6 +71,21 @@ def loadBlenderData():
     return {"item": 1, "collectTime": 0}
 
 
+def blenderDue(setdat):
+    """The saved Blender state when Blender is on and has something to do now, or None."""
+    if not setdat.get("blender_enable", False):
+        return None
+    blenderData = loadBlenderData()
+    # -1 is saved when no slot could be crafted. Start again once one can, or Blender would stay off for good.
+    if blenderData["collectTime"] < 0 and any(
+        setdat.get(f"blender_item_{slot}", "none") != "none"
+        and (setdat.get(f"blender_repeat_{slot}", 0) > 0 or setdat.get(f"blender_repeat_inf_{slot}", False))
+        for slot in range(1, setdat.get("blender_slots", 0) + 1)
+    ):
+        blenderData["collectTime"] = 0
+    return blenderData if 0 <= blenderData["collectTime"] < time.time() else None
+
+
 def emptyManualPlanterData():
     return {
         # 0 means the slot has not been planted yet: start at its first configured cycle.
@@ -1710,9 +1725,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             continue
                         if item != "wreath" or isBackpackReadyForWreath():
                             return True
-                elif task == "blender" and mode == "normal" and macro.setdat.get("blender_enable", False):
-                    blender = loadBlenderData()
-                    if blender["collectTime"] > -1 and time.time() > blender["collectTime"]:
+                elif task == "blender" and mode == "normal":
+                    if blenderDue(macro.setdat):
                         return True
                 elif planters and task == "planters" and mode in ("normal", "quest") and macro.setdat.get("planters_mode", 0):
                     # Only skip the capped planter; other due planters may still cut the gather short
@@ -2354,12 +2368,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 return False
 
             if taskId == "blender":
-                if macro.setdat["blender_enable"]:
-                    blenderData = loadBlenderData()
-                    if blenderData["collectTime"] > -1 and time.time() > blenderData["collectTime"]:
-                        runTask(macro.blender, args=(blenderData,))
-                        executedTasks.add(taskId)
-                        return True
+                blenderData = blenderDue(macro.setdat)
+                if blenderData:
+                    runTask(macro.blender, args=(blenderData,))
+                    executedTasks.add(taskId)
+                    return True
                 return False
             
             if taskId == "planters":
@@ -3228,10 +3241,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     runTask(macro.collect, args=(k,))
             
             #blender
-            if macro.setdat["blender_enable"]:
-                blenderData = loadBlenderData()
-                if blenderData["collectTime"] > -1 and time.time() > blenderData["collectTime"]:
-                    runTask(macro.blender, args=(blenderData,))
+            blenderData = blenderDue(macro.setdat)
+            if blenderData:
+                runTask(macro.blender, args=(blenderData,))
 
         # A stop in the priority loop must not start the gathers and idle work below.
         if run.value == 0:
