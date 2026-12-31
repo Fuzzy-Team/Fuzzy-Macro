@@ -288,7 +288,8 @@ class InventoryMixin(InventorySearchMixin):
                 name = compactText(text)
                 if not name or _readsAsOtherPlanter(query, name):
                     continue
-                if name in (query, query + "s") and not self._inMergedRow(bbox, merged):
+                title = re.sub(r"x?\d+$", "", name)  # without the stack count
+                if title in (query, query + "s") and not self._inMergedRow(bbox, merged):
                     score = 2.0
                 else:
                     score = 1.0 if query in name else self.getStringSimilarity(query, name)

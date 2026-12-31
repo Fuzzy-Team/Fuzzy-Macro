@@ -378,6 +378,13 @@ def test_finditem_prefers_the_exact_name(game, monkeypatch, hasBox, query, row):
     assert Host().findItemByName(query)[0] == row
 
 
+@pytest.mark.parametrize("hasBox", [True, False])
+def test_finditem_prefers_the_exact_name_with_a_stack_count(game, monkeypatch, hasBox):
+    monkeypatch.setitem(globals(), "ITEMS", ["Ticket", "Star Treat x1", "Glitter", "Oil", "Glue", "Enzymes", "Treat x12", "Coconut"])
+    game.hasBox = hasBox
+    assert Host().findItemByName("treat")[0] == "Treat x12"
+
+
 def test_unticks_grid_view_once_the_list_is_at_the_top(game, monkeypatch):
     tops = []
     game.hasBox, game.top = False, 5
