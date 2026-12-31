@@ -8,7 +8,6 @@ from modules.misc.settings_defaults import DEFAULT_GENERAL_SETTINGS
 # The dark palette every report theme starts from. The first block mirrors the
 # webapp's default tokens; the second is the panel and graph chrome.
 _REPORT_BASE = {
-    "bg":             (18, 18, 18),    # webapp --background  #121212
     "text_primary":   (224, 224, 224), # webapp --text-main   #E0E0E0
     "text_secondary": (160, 160, 160), # webapp --text-dim    #A0A0A0
     "gather":         (166, 255, 124),
@@ -33,7 +32,6 @@ _REPORT_BASE = {
 # and the activity colours keep most of their own identity to stay legible.
 # The canvas stays nearly neutral so the panels stand out from it.
 _MIX_RATIOS = {
-    "bg":             0.09,
     "text_primary":   0.04,
     "text_secondary": 0.16,
     "gather":         0.07,
@@ -77,7 +75,6 @@ REPORT_THEMES = {
     "spicy_bee":   {"accent": (207, 32,  19)},   # Spicy Bee    #cf2013
     "beesmas": {                                 # Beesmas      #ff6b6b on winter blue
         "accent":         (255, 107, 107),
-        "bg":             (13,  31,  60),
         "text_primary":   (238, 244, 255),
         "text_secondary": (168, 188, 220),
         "canvas":         (11,  26,  51),
@@ -141,7 +138,6 @@ def customThemeSpec(setdat):
     bg, section, text = color("gui_color_background"), color("gui_color_section"), color("gui_color_text")
     return {
         "accent":         color("gui_color_accent"),
-        "bg":             bg,
         "canvas":         bg,
         "panel":          section,
         "panel_outline":  mixColor(section, text, 0.15),

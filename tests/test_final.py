@@ -28,7 +28,6 @@ def runReport(monkeypatch, readBuffs, saved):
     monkeypatch.setattr(final, "FinalReportDrawer", Drawer)
     monkeypatch.setattr(final, "saveReportCanvas", lambda canvas, name: None)
     monkeypatch.setattr(final, "loadReportPlanterData", lambda setdat: "")
-    monkeypatch.setattr(final, "enabledFieldPatterns", lambda setdat: ([], {}))
     data = types.SimpleNamespace(
         loadHourlyReportData=lambda: None, buffDetector=types.SimpleNamespace(getBuffsWithImage=readBuffs),
         hourlyReportStats={}, sessionReportStats={"honey_per_min": [1000, 2000]},
