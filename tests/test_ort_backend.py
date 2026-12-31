@@ -253,3 +253,15 @@ def test_the_launcher_notices_a_running_installer(tmp_path, installing):
         if installer:
             subprocess.run(["taskkill", "/PID", str(installer.pid), "/T", "/F"], capture_output=True)
             installer.wait(timeout=30)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="runs a line of run_macro.bat")
+@pytest.mark.parametrize("code, pauses", [(0, False), (1, True), (-1073741819, True)])
+def test_the_launcher_window_stays_open_after_a_crash(tmp_path, code, pauses):
+    """A crash in a native library ends with a negative code, and the window closed before anyone could read it."""
+    launcher = (Path(__file__).resolve().parents[1] / "run_macro.bat").read_text(encoding="utf-8")
+    (tmp_path / "main.py").write_text(f"import os\nos._exit({code})\n")
+    (tmp_path / "last_line.bat").write_text("@echo off\n" + launcher.splitlines()[-1] + "\n")
+    ran = subprocess.run(["cmd", "/c", "last_line.bat"], cwd=tmp_path, stdin=subprocess.DEVNULL, capture_output=True,
+                         timeout=50, env={**os.environ, "PYTHON_EXE": sys.executable})
+    assert bool(ran.stdout.strip()) is pauses

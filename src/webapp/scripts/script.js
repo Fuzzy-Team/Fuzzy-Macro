@@ -308,6 +308,14 @@ window.refreshCurrentTabContent = async function (profile) {
           typeof loadPlanters === "function"
             ? loadPlanters({ saveDefaults: false })
             : undefined,
+        config: () => {
+          // The open page can be Task Rules or Profiles, which loadInputs doesn't fill in. This also
+          // runs after most tasks, when a reload would only lose a rule that isn't saved yet
+          const page = document.querySelector("#config-placeholder .config-tab-item.active");
+          if (!page || configProfile === profile) return;
+          configProfile = profile;
+          return switchConfigTab(page);
+        },
       };
       for (const [tab, load] of Object.entries(hiddenTabs)) {
         if (tab === activeMainTab) continue;
@@ -337,6 +345,7 @@ window.refreshCurrentTabContent = async function (profile) {
       } else if (activeMainTab === "config") {
         const activeConfigTab = document.querySelector("#config-placeholder .config-tab-item.active");
         if (activeConfigTab) {
+          configProfile = profile;
           await switchConfigTab(activeConfigTab);
         } else {
           await loadConfig();
@@ -1609,7 +1618,7 @@ function initializeImageZoom() {
   });
 
   zoomModal.onclick = (e) => {
-    if (e.target === zoomModal) {
+    if (e.target === zoomModal || e.target === imageContainer) {
       closeZoomModal();
     }
   };
