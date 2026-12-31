@@ -1,6 +1,7 @@
 """Read buff stacks and nectar levels from the screen, plus the buff lists reports track."""
 import ast
 import hashlib
+import os
 import re
 from collections import OrderedDict
 from threading import Lock
@@ -325,6 +326,31 @@ def normalizeHotbarBuffConditions(raw):
     return [key for key in HOTBAR_BUFF_CONDITIONS if key in selected]
 
 
+_blessingMaskCache = {}
+
+
+def _loadBlessingMask():
+    maskPath = os.path.abspath("./images/buffs/blessingmask-windows.png")
+    cached = _blessingMaskCache.get(maskPath)
+    if cached is not None:
+        return cached
+    mask = cv2.imread(maskPath)
+    if mask is None:
+        return None
+    balloon, surround, notch = (mask[:, :, channel] > 127 for channel in range(3))
+    entry = (
+        balloon,
+        surround,
+        notch,
+        balloon.astype(np.float32),
+        surround.astype(np.float32),
+        float(balloon.sum()),
+        float(surround.sum()),
+    )
+    _blessingMaskCache[maskPath] = entry
+    return entry
+
+
 class BuffDetector():
     def __init__(self, robloxWindow: RobloxWindowBounds):
 
@@ -468,11 +494,13 @@ class BuffDetector():
                 end += width // 4 + int(np.flatnonzero(isSide)[-1]) + 1
         return end
 
-    def findDrainedPopStar(self, screen):
+    def findDrainedPopStar(self, screen, barWidth=None):
         # The blue fill drains away, leaving the teal star and pale bubbles.
         scale = self._stripScale(screen)
         width = BUFF_TILE_WIDTH * scale
-        for left in range(0, self.buffBarWidth(screen), width):
+        if barWidth is None:
+            barWidth = self.buffBarWidth(screen)
+        for left in range(0, barWidth, width):
             tile = screen[:36 * scale, left:left + width, :3]
             star = cv2.inRange(tile, (212, 199, 134), (228, 215, 150))
             bubbles = cv2.inRange(tile, (233, 226, 193), (249, 242, 209))
@@ -480,13 +508,15 @@ class BuffDetector():
                 return (left, 0, width, width)
         return None
 
-    def findFillTile(self, screen, key):
+    def findFillTile(self, screen, key, barWidth=None):
         """The tile of a TILE_FILL_COLORS buff as (x, y, w, h), or None."""
         scale = self._stripScale(screen)
         width = BUFF_TILE_WIDTH * scale
         height = screen.shape[0]
         colour = np.array([TILE_FILL_COLORS[key] >> shift & 0xFF for shift in (0, 8, 16)])
-        for left in range(0, self.buffBarWidth(screen), width):
+        if barWidth is None:
+            barWidth = self.buffBarWidth(screen)
+        for left in range(0, barWidth, width):
             tile = screen[max(0, height - 41 * scale):height - 3 * scale, left:left + width, :3]
             if key == "bomb_combo":
                 # An animated tile can shift right and carry its bottom below the strip.
@@ -508,10 +538,10 @@ class BuffDetector():
             return (left, height - 41 * scale, width, 38 * scale)
         return None
 
-    def getFillTileStacks(self, screen, key):
+    def getFillTileStacks(self, screen, key, barWidth=None):
         """Stack count on a TILE_FILL_COLORS buff's tile, or "0" when it is not on the bar."""
         screen = self._ensureBgrBuffScreen(screen)
-        tile = self.findFillTile(screen, key)
+        tile = self.findFillTile(screen, key, barWidth=barWidth)
         return self.getBuffQuantityFromDetectedRect(screen, tile, xOffset=0, buff=key) if tile else "0"
 
     def _tileCropRight(self, screen, cropX, iconX, buff=None):
@@ -726,18 +756,19 @@ class BuffDetector():
         much that plain icons were missed, while scenery and the Blue Boost icon passed. What stays put
         is a bright blue balloon with no blue around it, the gold plus over its lower right and a white
         stack count."""
-        mask = cv2.imread("./images/buffs/blessingmask-windows.png")
-        balloon, surround, notch = (mask[:, :, channel] > 127 for channel in range(3))
+        cached = _loadBlessingMask()
+        if cached is None:
+            return None
+        _balloon, surround, notch, balloonF32, surroundF32, balloonSum, surroundSum = cached
         # the icons sit on the bottom row of the strip
         tiles = cv2.cvtColor(self._ensureBgrBuffScreen(screen)[-41:-3], cv2.COLOR_BGR2HSV)
         hue, saturation, value = tiles[:, :, 0], tiles[:, :, 1], tiles[:, :, 2]
         blue = (hue >= 100) & (hue <= 135) & (saturation >= 110) & (value >= 120)
         yellow = (hue >= 18) & (hue <= 40) & (saturation >= 60)
         white = (saturation <= 40) & (value >= 215)
-        onBalloon, aroundIt = (
-            cv2.matchTemplate(blue.astype(np.float32), part.astype(np.float32), cv2.TM_CCORR)[0] / part.sum()
-            for part in (balloon, surround)
-        )
+        blueF32 = blue.astype(np.float32)
+        onBalloon = cv2.matchTemplate(blueF32, balloonF32, cv2.TM_CCORR)[0] / balloonSum
+        aroundIt = cv2.matchTemplate(blueF32, surroundF32, cv2.TM_CCORR)[0] / surroundSum
         # saved frames: Blessing covers at least 0.94 of the balloon, with at most 0.07 blue around it
         fit = np.where((onBalloon >= 0.94) & (aroundIt <= 0.12), onBalloon - aroundIt, 0)
         for x in np.argsort(-fit):

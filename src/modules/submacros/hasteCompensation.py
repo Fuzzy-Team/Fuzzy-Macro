@@ -75,11 +75,16 @@ class HasteCompensationRevamped():
             fg = fgMask.astype(np.float32)
             ring = ringMask.astype(np.float32)
             bg = bgMask.astype(np.float32)
+            fgNorm = fg / fg.sum()
+            ringNorm = ring / ring.sum()
+            bgNorm = bg / bg.sum()
+            whiteKernel = (fgNorm - 0.6 * ringNorm - 0.3 * bgNorm).astype(np.float32)
             templates.append((
                 value,
-                fg / fg.sum(),
-                ring / ring.sum(),
-                bg / bg.sum(),
+                fgNorm,
+                ringNorm,
+                bgNorm,
+                whiteKernel,
             ))
         return templates
 
@@ -198,16 +203,42 @@ class HasteCompensationRevamped():
             return count
         return 1
 
+    @staticmethod
+    def _cropTile(screen, x0, y0, x1, y1, dtype=None):
+        """Extract a clamped RGB slice [y0:y1, x0:x1] before converting a PIL screen to numpy."""
+        if isinstance(screen, Image.Image):
+            w, h = screen.size
+            cx0 = min(w, max(0, int(x0)))
+            cy0 = min(h, max(0, int(y0)))
+            cx1 = w if x1 is None else min(w, max(cx0, int(x1)))
+            cy1 = h if y1 is None else min(h, max(cy0, int(y1)))
+            if cx1 <= cx0 or cy1 <= cy0:
+                return np.empty((0, 0, 3), dtype=dtype or np.uint8)
+            arr = np.asarray(screen.crop((cx0, cy0, cx1, cy1)), dtype=dtype)
+            return arr[:, :, :3]
+        arr = np.asarray(screen)
+        h, w = arr.shape[:2]
+        cx0 = min(w, max(0, int(x0)))
+        cy0 = min(h, max(0, int(y0)))
+        cx1 = w if x1 is None else min(w, max(cx0, int(x1)))
+        cy1 = h if y1 is None else min(h, max(cy0, int(y1)))
+        tile = arr[cy0:cy1, cx0:cx1, :3]
+        return tile.astype(dtype, copy=False) if dtype is not None else tile
+
     def readStandardCount(self, screen, hasteX):
         """The number is 12 pixels tall at the bottom of the icon, with a dark outline that parts it from the white icon."""
-        tile = np.asarray(screen)[25:42, hasteX:hasteX + 38, :3]
+        tile = self._cropTile(screen, hasteX, 25, hasteX + 38, 42)
+        if tile.size == 0:
+            return 1
         white = (tile.min(axis=2) >= 190).astype(np.uint8)
         #the x in front of the number is 9 tall
         return self._countFromDigits(self._findDigits(white, (11, 13), 10, 20), self.digitMasks, 4)
 
     def readRetinaCount(self, screen, hasteX):
         """The number is drawn in #f3f3f3, a shade the icon itself doesn't use."""
-        tile = np.asarray(screen, dtype=np.int16)[:, hasteX:hasteX + 76, :3]
+        tile = self._cropTile(screen, hasteX, 0, hasteX + 76, None, dtype=np.int16)
+        if tile.size == 0:
+            return 1
         white = (np.abs(tile - 243).max(axis=2) <= 1).astype(np.uint8)
         #the x in front of the number is lower
         return self._countFromDigits(self._findDigits(white, (20, 27), 22, 60), self.countBitmaps, 8)
@@ -216,18 +247,26 @@ class HasteCompensationRevamped():
         """A buff's stack count from the digits on its tile, or None when they don't settle it.
         screen is the buff bar, and counts go up to 13. unmarked is returned for a tile with no number on it."""
         if self.robloxWindow.isRetina:
-            tile = np.asarray(screen, dtype=np.int16)[:, tileLeft:tileLeft + 76, :3]
-            white = (np.abs(tile - 243).max(axis=2) <= 1).astype(np.uint8)
-            digits, masks, oneWidth, minArea = self._findDigits(white, (20, 27), 22, 60), self.countBitmaps, 8, 60
+            tile = self._cropTile(screen, tileLeft, 0, tileLeft + 76, None, dtype=np.int16)
+            white = (np.abs(tile - 243).max(axis=2) <= 1).astype(np.uint8) if tile.size else np.empty((0, 0), dtype=np.uint8)
+            digits, masks, oneWidth, minArea = (
+                self._findDigits(white, (20, 27), 22, 60) if white.size else [],
+                self.countBitmaps, 8, 60,
+            )
         else:
-            tile = np.asarray(screen)[25:42, tileLeft:tileLeft + 38, :3]
-            white = (tile.min(axis=2) >= 190).astype(np.uint8)
-            digits, masks, oneWidth, minArea = self._findDigits(white, (11, 13), 10, 20), self.digitMasks, 4, 20
+            tile = self._cropTile(screen, tileLeft, 25, tileLeft + 38, 42)
+            white = (tile.min(axis=2) >= 190).astype(np.uint8) if tile.size else np.empty((0, 0), dtype=np.uint8)
+            digits, masks, oneWidth, minArea = (
+                self._findDigits(white, (11, 13), 10, 20) if white.size else [],
+                self.digitMasks, 4, 20,
+            )
         # A far looser white than the digits are read with, so a number dimmed or blurred past reading
         # isn't taken for a tile without one.
         if not digits and unmarked is not None:
             scale = 2 if self.robloxWindow.isRetina else 1
-            bottom = np.asarray(screen)[25 * scale:42 * scale, tileLeft:tileLeft + 38 * scale, :3].astype(np.int16)
+            bottom = self._cropTile(screen, tileLeft, 25 * scale, tileLeft + 38 * scale, 42 * scale, dtype=np.int16)
+            if bottom.size == 0:
+                return unmarked
             low = bottom.min(axis=2)
             if ((low >= 150) & (bottom.max(axis=2) - low <= 50)).sum() < minArea:
                 return unmarked
@@ -288,28 +327,26 @@ class HasteCompensationRevamped():
 
     def readWindowsStackCount(self, screen, iconX):
         """Read the anti-aliased white-on-dark stack digit on a Windows buff tile."""
-        strip = np.asarray(screen)[:, :, :3]
-        h, w = strip.shape[:2]
-        y0, y1 = 23, min(h, 44)
-        x0, x1 = max(0, iconX + 21), min(w, iconX + 40)
-        if y1 <= y0 or x1 <= x0:
+        roi = self._cropTile(screen, iconX + 21, 23, iconX + 40, 44)
+        if roi.size == 0:
             return 1
-
-        roi = strip[y0:y1, x0:x1]
         white = ((roi.min(axis=2) >= 160) & (np.ptp(roi, axis=2) <= 45)).astype(np.float32)
         dark = (roi.max(axis=2) <= 135).astype(np.float32)
 
         bestCount = 1
         bestScore = float("-inf")
-        for value, fg, ring, bg in self.windowsDigitTemplates:
+        for entry in self.windowsDigitTemplates:
+            if len(entry) == 5:
+                value, fg, ring, _bg, whiteKernel = entry
+            else:
+                value, fg, ring, bg = entry
+                whiteKernel = (fg - 0.6 * ring - 0.3 * bg).astype(np.float32)
             th, tw = fg.shape
             if roi.shape[0] < th or roi.shape[1] < tw:
                 continue
             score = (
-                cv2.matchTemplate(white, fg, cv2.TM_CCORR)
+                cv2.matchTemplate(white, whiteKernel, cv2.TM_CCORR)
                 + cv2.matchTemplate(dark, ring, cv2.TM_CCORR)
-                - 0.6 * cv2.matchTemplate(white, ring, cv2.TM_CCORR)
-                - 0.3 * cv2.matchTemplate(white, bg, cv2.TM_CCORR)
             )
             candidate = float(score.max())
             if candidate > bestScore:
@@ -321,9 +358,16 @@ class HasteCompensationRevamped():
         """Whether the icon at left is Melody with little time left. Its note is dimmed then, so the exact colour isn't there.
         The round head at the lower left of the note is still dark, with something lighter above it. Haste has neither there."""
         scale = max(1, int(self.robloxWindow.multi))
-        tile = np.asarray(screen)[:, left:left + 38 * scale, :3].mean(axis=2)
-        head = np.median(tile[33 * scale:36 * scale, 6 * scale:11 * scale])
-        above = np.median(tile[21 * scale:25 * scale, 3 * scale:13 * scale])
+        tile = self._cropTile(screen, left, 0, left + 38 * scale, None)
+        if tile.size == 0:
+            return False
+        tile = tile.mean(axis=2)
+        headSlice = tile[33 * scale:36 * scale, 6 * scale:11 * scale]
+        aboveSlice = tile[21 * scale:25 * scale, 3 * scale:13 * scale]
+        if headSlice.size == 0 or aboveSlice.size == 0:
+            return False
+        head = np.median(headSlice)
+        above = np.median(aboveSlice)
         return bool(head <= 60 and above - head >= 25)
 
     def isShadedWhite(self, screen, x, y):
@@ -341,23 +385,24 @@ class HasteCompensationRevamped():
         haste = 0
         icons = self.findHasteIcons(screen) if self.hasteFigure is not None else []
 
-        x = 0
-        # white hives, walls and name tags just above and below the icons match too, so only search the icons' own rows
-        scale = int(self.robloxWindow.multi)
-        iconRows = screen.crop((0, 4 * scale, screen.width, 42 * scale))
-        #locate haste. It shares the same color as melody
-        for _ in range(3 if self.hasteFigure is None else 0):
-            res = bitmap_matcher.find_bitmap_cython(iconRows, self.hasteBitmap, x=x, variance=0)
-            if not res:
-                break
-            x = res[0]
-            #can't find melody, so its haste
-            if not (bitmap_matcher.find_bitmap_cython(screen, self.melodyBitmap, x=x+2, w=16*self.robloxWindow.multi, variance=2)
-                    or self.isFadedMelody(screen, x)
-                    or self.isShadedWhite(screen, x, res[1] + 4 * scale)):
-                icons.append(res[0])
-            #skip this buff, whether it is melody or haste
-            x+= 40*self.robloxWindow.multi
+        if self.hasteFigure is None:
+            x = 0
+            # white hives, walls and name tags just above and below the icons match too, so only search the icons' own rows
+            scale = int(self.robloxWindow.multi)
+            iconRows = screen.crop((0, 4 * scale, screen.width, 42 * scale))
+            #locate haste. It shares the same color as melody
+            for _ in range(3):
+                res = bitmap_matcher.find_bitmap_cython(iconRows, self.hasteBitmap, x=x, variance=0)
+                if not res:
+                    break
+                x = res[0]
+                #can't find melody, so its haste
+                if not (bitmap_matcher.find_bitmap_cython(screen, self.melodyBitmap, x=x+2, w=16*self.robloxWindow.multi, variance=2)
+                        or self.isFadedMelody(screen, x)
+                        or self.isShadedWhite(screen, x, res[1] + 4 * scale)):
+                    icons.append(res[0])
+                #skip this buff, whether it is melody or haste
+                x+= 40*self.robloxWindow.multi
 
         #haste found, get count. Coconut Haste looks the same without a number and can come first
         for hasteX in icons:
