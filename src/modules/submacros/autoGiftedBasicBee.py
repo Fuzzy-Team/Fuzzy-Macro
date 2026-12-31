@@ -563,11 +563,13 @@ class AutoGiftedBasicBeeRunner:
         )
         lowered, collapsed = self._normalize_text(raw_text)
         tokens = self._word_tokens(raw_text)
-        has_gifted_star = self._match_template_on_image(result_image, self._templates["gifted_star_cv2"], 0.84)
         has_gifted_word = "gifted" in lowered or "gifted" in collapsed or self._contains_fuzzy_token(tokens, "gifted", 0.8)
         has_bee_word = "bee" in lowered or collapsed.endswith("bee") or self._contains_fuzzy_token(tokens, "bee", 0.72)
-        has_known_bee_name = any(self._contains_fuzzy_token(tokens, name, 0.82) for name in self.KNOWN_BEE_NAMES)
-        is_gifted = has_gifted_word and (has_bee_word or has_known_bee_name or has_gifted_star)
+        is_gifted = has_gifted_word and (
+            has_bee_word
+            or any(self._contains_fuzzy_token(tokens, name, 0.82) for name in self.KNOWN_BEE_NAMES)
+            or self._match_template_on_image(result_image, self._templates["gifted_star_cv2"], 0.84)
+        )
         is_basic = "basicbee" in collapsed or ("basic" in lowered and "bee" in lowered)
         is_mythic = "mythic" in lowered or any(name in collapsed for name in self.MYTHIC_NAMES)
         is_legendary = "legendary" in lowered or any(name in collapsed for name in self.LEGENDARY_NAMES)
