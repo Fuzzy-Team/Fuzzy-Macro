@@ -532,3 +532,27 @@ def test_starting_with_no_game_open_keeps_the_fast_capture(monkeypatch, session)
     assert screenshot.benchmarkMSS() is True
     assert screenshot.usePillow is False
     assert grabbed == [{"left": 0, "top": 0, "width": 100, "height": 100}]
+
+
+@pytest.mark.parametrize("state", [0, 2, 6])
+@pytest.mark.parametrize("front", [True, False])
+def test_a_text_box_can_be_left_during_stop_and_pause(monkeypatch, session, inputs, state, front):
+    (session / "size").write_text("1920x1080")
+    write(session, content=AREA)
+    monkeypatch.setattr(inputs.keyboard, "robloxTakesText", lambda: inputs.inFront)
+    inputs.run.value, inputs.inFront = state, front
+    assert inputs.keyboard.keyboard.tapKeys(["backspace"], 0, cleanup=True) is front
+    if front or state != 2:
+        inputs.pointer = (10, 10)
+        inputs.mouse.clickToLeaveText(312, 200)
+        assert inputs.pointer == ((2312, 300) if front else (10, 10))
+    assert inputs.sent == ["down backspace", "up backspace", "button", "button"] * front
+
+
+@pytest.mark.parametrize("state", [0, 6])
+def test_leaving_a_text_box_does_not_wait_out_a_stall(monkeypatch, session, inputs, state):
+    write(session, age=5, content=AREA)
+    inputs.run.value = state
+    whileWaiting(monkeypatch, lambda: pytest.fail("waited"))
+    inputs.mouse.clickToLeaveText(312, 200)
+    assert inputs.sent == []
