@@ -404,3 +404,11 @@ def test_a_stop_at_the_end_of_a_search_leaves_the_mouse_alone_on_the_next_one(mo
     objective = {"giver": "onett", "id": 1, "title": "star journey 1"}
     assert macro.readWatchedQuestObjective(objective, reposition=True) == "unknown"
     assert did == []
+
+
+def test_first_title_with_only_its_padding_clipped_is_read(monkeypatch, macro):
+    game = Game(monkeypatch, cards=4)
+    game.position = 7
+    screen = game.screenshot()
+    assert quests.findTitleBars(np.array(screen)[..., 2::-1])[0] == (0, 23)
+    assert macro.readQuestTitles(screen)[0][0][0][1] == 8

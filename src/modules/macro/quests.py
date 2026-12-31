@@ -160,9 +160,11 @@ def findTitleBars(scanScreen):
     # A long title leaves little of the bar's own color in the rows its text runs through
     isBar = np.concatenate(([False], np.mean(isTitle, axis=1) > 0.1, [False]))
     edges = np.flatnonzero(isBar[1:] != isBar[:-1])
-    # A bar is 30 points tall. One cut off by the edge of the log is whole on the next or previous screen.
-    minHeight = 25 * pixels.shape[1] / 300
-    return [(int(top), int(bottom)) for top, bottom in zip(edges[::2], edges[1::2]) if bottom - top >= minHeight]
+    # At the very top there may be no previous screen. The first card can lose its
+    # upper padding while all the letters still fit in the remaining 23 points.
+    scale = pixels.shape[1] / 300
+    return [(int(top), int(bottom)) for top, bottom in zip(edges[::2], edges[1::2])
+            if bottom - top >= (23 if top == 0 else 25) * scale]
 
 
 def listText(screen):
@@ -1339,6 +1341,18 @@ class QuestMixin:
                         continue
                 if isEventTitle(line):
                     continue
+                if questGiver == "polar bear" and questGiver not in line:
+                    # The title bar can lose the name beside the portrait, or OCR can join its words.
+                    prefix, colon, name = line.partition(":")
+                    if not colon or SequenceMatcher(None, prefix.replace(" ", ""), "polarbear").ratio() >= 0.75:
+                        compact = re.sub("[^a-z]", "", name if colon else line)
+                        for title in quest_data[questGiver]:
+                            if title in BEESMAS_QUESTS:
+                                continue
+                            expected = re.sub("[^a-z]", "", title)
+                            if compact in (expected, "polarbear" + expected):
+                                keepMatch(1.0, title, bbox)
+                                break
                 hasColon = ":" in line
                 # The end of a wrapped row, e.g. "science bear. 0/1" from "...to give to Science Bear. 0/1", is not a title
                 if not hasColon and (re.search(r"\d/\d", line) or (line.startswith(questGiver)

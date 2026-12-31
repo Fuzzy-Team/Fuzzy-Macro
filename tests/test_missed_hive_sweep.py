@@ -20,6 +20,7 @@ def walk_home(monkeypatch, tmp_path, hiveSide):
     swept, distances = [], []
 
     keyboard.keyDown, keyboard.keyUp = lambda key, *args: swept.append(key), lambda key, *args: None
+    keyboard.tileWalk = lambda key, tiles: None
     keyboard.tileWait = lambda tiles, until=None: distances.append(tiles) or until()
     owner = walk.__globals__["self"]
     owner.runPath = lambda path: None
@@ -150,3 +151,12 @@ def test_a_skip_ends_the_sweep_right(monkeypatch, tmp_path):
     with pytest.raises(InterruptRequested):
         walk()
     assert released == ["a", "d"]
+
+def test_return_in_front_of_the_pads_moves_toward_them_before_reversing(monkeypatch, tmp_path):
+    walk, swept, _ = walk_home(monkeypatch, tmp_path, None)
+    owner = walk.__globals__["self"]
+    moves = []
+    owner.keyboard.tileWalk = lambda key, tiles: moves.append((key, tiles))
+    owner.isBesideEImage = lambda name: moves == [("w", 1.7)] and swept[-1:] == ["d"]
+    assert walk(convertAtHive=False)
+    assert swept == ["a", "d"]
