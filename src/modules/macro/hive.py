@@ -304,7 +304,7 @@ class HiveMixin:
                             self.convertingBalloon = True
                             if liveGatherReport:
                                 liveBalloonReport = self.createLiveBalloonReport("conversion_events")
-                                liveBalloonReport.start("converting balloon", "", lambda: time.time() - st, activity="Converting Balloon")                            
+                                liveBalloonReport.start("converting balloon", "", lambda: time.time() - st, activity="Converting Balloon")
                 max_convert_time = self.setdat.get("max_convert_time", 5)
                 if time.time()-st > max_convert_time*60:
                     timeout_msg = f"Converting timeout ({max_convert_time}mins max)"

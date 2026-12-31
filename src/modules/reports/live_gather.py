@@ -218,20 +218,19 @@ class LiveBalloonReport(LiveGatherReport):
         return out.getvalue()
 
     def _build_embed(self, field, gather_time_limit, elapsed_seconds, activity="Converting Balloon"):
-            now = self._clock_time()
-            elapsed = self._format_duration(elapsed_seconds)
-            field_name = str(field).replace("_", " ").title()
-            if activity == "Converting Balloon":
-                title = f"[{now}] Converting Balloon: {elapsed}"
-                color = 0xA52A2A
-            else:
-                title = f"[{now}] Converting: {elapsed}"
-                color = 0xA52A2A
-            return {
-                "title": title,
-                "color": color,
-                "image": {"url": f"attachment://{self.image_filename}"},
-            }
+        now = self._clock_time()
+        elapsed = self._format_duration(elapsed_seconds)
+        if activity == "Converting Balloon":
+            title = f"[{now}] Converting Balloon: {elapsed}"
+            color = 0xA52A2A
+        else:
+            title = f"[{now}] Converting: {elapsed}"
+            color = 0xA52A2A
+        return {
+            "title": title,
+            "color": color,
+            "image": {"url": f"attachment://{self.image_filename}"},
+        }
 
 class LiveQuestProgressReport(LiveGatherReport):
     """An auto-updating Discord attachment showing the visible quest panel."""
