@@ -438,10 +438,24 @@ def test_red_ai_uses_the_red_order_whatever_the_hive_color_setting_is(monkeypatc
 def test_tokens():
     b = brain()
     b.observe([("Focus", 1, 0), ("Red Boost", 5, 0), ("Token Link", 0, 6)], 1)
-    assert b.choose((0, 0), 1).name == "Token Link"     # Focus is ignored, Red Boost isn't worth the walk
+    assert b.choose((0, 0), 1).name == "Token Link"     # Focus is ignored, and Red Boost only beats standing still
     b.arrived(Goal("token", "Token Link", 0, 6), 1)
     b.observe([("Token Link", 0, 6)], 1.2)               # still in a frame taken before it was picked up
-    assert b.choose((0, 0), 1.2) is None
+    assert b.choose((0, 0), 1.2).name == "Red Boost"
+    b.observe([("Token Link", 0, 6)], 1.6)
+    assert b.choose((0, 0), 1.6) is None
+
+
+def test_a_low_token_far_off_does_not_beat_a_mark():
+    b = brain()
+    b.observe([("Precise Mark Station", 0, 5), ("Red Boost", 5, 0)], 0)
+    assert b.choose((0, 0), 0).kind == "stay"
+    assert b.choose((0, 4), 0) is None
+    b = brain()
+    b.observe([("Red Boost", 5, 0), ("Honey Token", 0, 5)], 0)
+    assert b.choose((0, 0), 0).name == "Red Boost"      # one that isn't on the list is still left
+    b.observe([("Red Boost", 5, 0), (FAR, 0, 5)], 0.1)
+    assert b.choose((1, 0), 0.1, b.choose((0, 0), 0)).kind == "target"
 
 
 def test_token_on_a_target_left_for_red_boost_is_skipped():
