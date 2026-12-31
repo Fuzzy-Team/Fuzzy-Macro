@@ -1070,10 +1070,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
     def handleQuest(questGiver, executeQuest=True, keepMenuOpen=False):
         nonlocal questScanScreens, questScanOcrCache, taskCompleted
-        if (questGiver in askedForQuest and macro.onlyBeesmasQuests(questGiver)
-                and macro.questCards.get(questGiver) == {True: None}):
-            questCache[questGiver] = None
-            return [], []  # asked, and the quest log showed no Beesmas quest
+        # Only Beesmas with no card still re-reads the log: a miss must not lock the giver out for the run.
+        # askedForQuest + waiting below skips the visit without skipping later finds.
         reusable = questGiver in questCache and questCache[questGiver] is not None and not taskCompleted
         cached = reusable and not questReadStale(questGiver)
         previous = (questCache.get(questGiver), dict(macro.questCards.get(questGiver, {})),
@@ -1109,13 +1107,21 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if not macro.questObservations[questGiver]:
                 return [], []
             objectives = macro.pendingQuestRows(questGiver)
-        # Ask for the normal quest missing beside a Beesmas one: once per run, or when a timed bear's hour is up
-        normalMissing = cards.get(False, True) is None and cards.get(True) is not None and (
+        # Ask for the normal quest missing beside a Beesmas one: once per run, or when a timed bear's hour is up.
+        # Only Beesmas leaves normals alone, so never visit just to fill that gap.
+        normalMissing = (not macro.onlyBeesmasQuests(questGiver)
+                         and cards.get(False, True) is None and cards.get(True) is not None and (
             time.time() - macro.getTiming(f"{questGiver.replace(' ', '_')}_quest_cd") >= 60 * 60
-            if questGiver in ("brown bear", "black bear") else questGiver not in askedForQuest)
+            if questGiver in ("brown bear", "black bear") else questGiver not in askedForQuest))
         waiting = objectives is None and [] in cards.values()  # finished, but set aside for now
         if objectives is None and questGiver in askedForQuest and macro.onlyBeesmasQuests(questGiver):
             waiting = True  # already asked; the quest log just could not be read
+        # Talking with no Beesmas card accepts whatever the giver offers, often a normal quest.
+        # Mark the giver asked and leave the log alone until a Beesmas card shows up (or needs handing in).
+        if (executeQuest and macro.onlyBeesmasQuests(questGiver) and objectives is None
+                and not waiting and not normalMissing):
+            askedForQuest.add(questGiver)
+            return [], []
         if executeQuest and ((not objectives and not waiting) or normalMissing) and canVisitQuestGiver(questGiver):
             if normalMissing:
                 askedForQuest.add(questGiver)
