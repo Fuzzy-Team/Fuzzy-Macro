@@ -447,13 +447,23 @@ class ScreenMixin:
         image = np.asarray(mssScreenshotNP(*(int(x) for x in self._blueTextRegion()))).astype(np.int16)
         blue, green, red = image[..., 0], image[..., 1], image[..., 2]
         mint = (green >= 200) & (red <= 140) & (blue >= 110) & (blue <= 210) & (green - blue >= 50)
-        # The bar is nearly as wide as the region. The rows above and below its text have no gaps.
-        rows = np.flatnonzero(mint.mean(axis=1) >= 0.75)
-        height = image.shape[0]
-        if len(rows) < 3 or rows[-1] - rows[0] > height // 6:
-            return False # nothing there, or something bigger than a message
-        bar = image[rows[0]:rows[-1] + 1, :, :3]
-        return bool((bar.max(axis=2) < 80).mean() > 0.03) # black text
+        # The game draws the bar about 340 pixels wide whatever the window size, or twice that on a Retina screen.
+        # Only the few rows above its text have no gaps, so find its sides from those.
+        height, width = mint.shape
+        line = min(int(250 * self.robloxWindow.multi), width * 3 // 4)
+        solid = cv2.erode(mint.astype(np.uint8), np.ones((1, line), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        columns = np.flatnonzero(solid.any(axis=0))
+        if not len(columns):
+            return False
+        sides = slice(max(0, columns[0] - line // 2), columns[-1] + line // 2)
+        rows = np.flatnonzero(mint[:, sides].mean(axis=1) >= 0.5)
+        for block in np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1):
+            if len(block) < 3 or len(block) > height // 6:
+                continue # a stray line, or something bigger than a message
+            bar = image[block[0]:block[-1] + 1, sides, :3]
+            if (bar.max(axis=2) < 80).mean() > 0.03: # black text
+                return True
+        return False
 
     def touchingGummyBee(self, timeout=0.8):
         """Wait for the Gummy Bee message, which can take a moment while the character is still landing."""

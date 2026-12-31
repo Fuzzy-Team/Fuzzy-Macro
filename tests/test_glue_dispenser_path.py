@@ -160,21 +160,23 @@ MINT = (162, 254, 30)
 BLUE = (165, 85, 35)
 
 
-def _screen(monkeypatch, image, text="", stopped=False):
+def _screen(monkeypatch, image, text="", stopped=False, multi=1):
     macro = screen.ScreenMixin()
-    macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, mh=1080)
+    macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, mh=1080, multi=multi)
     macro.readBlueText = lambda: text
     monkeypatch.setattr(screen, "mssScreenshotNP", lambda x, y, w, h: image)
     monkeypatch.setattr(screen, "is_stopped", lambda: stopped)
     return macro
 
 
-def _feed(color=None, top=395, bottom=415, background=(150, 131, 94)):
-    image = np.full((432, 480, 4), 255, np.uint8)
+def _feed(color=None, top=395, bottom=415, background=(150, 131, 94), size=(480, 432), bar=339):
+    width, height = size
+    image = np.full((height, width, 4), 255, np.uint8)
     image[:, :, :3] = background
     if color:
-        image[top:bottom, 35:460, :3] = color
-        image[top + 4:top + 14, 120:360:3, :3] = 10 # text
+        left = (width - bar) // 2
+        image[top:bottom, left:left + bar, :3] = color
+        image[top + 3:bottom, left + bar // 7:left + bar * 6 // 7:3, :3] = 10 # text, with letters that reach the bottom
     return image
 
 
@@ -188,6 +190,27 @@ def _feed(color=None, top=395, bottom=415, background=(150, 131, 94)):
 ])
 def test_gummy_bee_message_is_found_by_its_mint_bar(monkeypatch, image, seen):
     assert _screen(monkeypatch, image).gummyBeeWantsGumdrops() is seen
+
+
+def test_gummy_bee_message_is_found_below_mint_scenery(monkeypatch):
+    image = _feed(MINT)
+    image[200:203, 100:300, :3] = MINT
+    assert _screen(monkeypatch, image).gummyBeeWantsGumdrops()
+
+
+@pytest.mark.parametrize("size, bar, multi", [
+    ((480, 432), 339, 1), # 1920x1080 on Windows
+    ((640, 576), 339, 1),
+    ((960, 864), 339, 1),
+    ((1280, 576), 339, 1),
+    ((720, 720), 698, 2), # 1440x900 on a Retina Mac
+    ((300, 270), 280, 1),
+])
+def test_gummy_bee_message_is_the_same_width_in_every_window(monkeypatch, size, bar, multi):
+    top = size[1] - 40 * multi
+    assert _screen(monkeypatch, _feed(MINT, top, top + 20 * multi, size=size, bar=bar), multi=multi).gummyBeeWantsGumdrops()
+    # half as wide is something else
+    assert not _screen(monkeypatch, _feed(MINT, top, top + 20 * multi, size=size, bar=bar // 2), multi=multi).gummyBeeWantsGumdrops()
 
 
 @pytest.mark.parametrize("image, text, stopped, touching", [
