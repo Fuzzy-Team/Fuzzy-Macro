@@ -34,7 +34,9 @@ def app():
 
     scope = dict(
         signal=SimpleNamespace(SIGTERM=signal.SIGTERM, SIG_IGN=signal.SIG_IGN, signal=lambda *args: None),
-        time=time, Thread=threading.Thread, macroProc=object(), nightHopRun=False,
+        time=time, Thread=threading.Thread, current_thread=threading.current_thread,
+        main_thread=threading.main_thread, _removeWindowsCloseHandler=lambda: None,
+        release_inputs=lambda: None, macroProc=object(), nightHopRun=False,
         standbyState=SimpleNamespace(active=False), run=SimpleNamespace(value=6),
         diagnostics=SimpleNamespace(stop=note("diagnostics")), stopStandbyKeepAwake=lambda: None,
         stopApp=note("macro stopped"), displaySession=SimpleNamespace(close=lambda: None),
@@ -208,7 +210,7 @@ def test_stop_keeps_the_helper_until_the_report_is_out(bot, sent, dismissed):
 
 def test_exit_cleanup_runs_once():
     ran = []
-    scope = {"_exitHandlers": [lambda: ran.append(1)]}
+    scope = {"_exitHandlers": [lambda: ran.append(1)], "_shutdownLock": threading.RLock()}
     exec(compileFunctions("shutDown"), scope)
     scope["shutDown"]()
     scope["shutDown"]()
