@@ -227,7 +227,8 @@ class MacroProfileStore:
     # The priority step runs a second time to add the quest giver tasks introduced after it first ran.
     MIGRATIONS = ("_migrate_legacy_settings", "_migrate_priority_tasks", "_migrate_priority_tasks",
                   "_migrate_gather_entry_settings", "_migrate_hive_skin_toggle", "_migrate_edited_gather_entries",
-                  "_migrate_vic_hop", "_migrate_sprinkler_spread", "_migrate_sprout_token_order")
+                  "_migrate_vic_hop", "_migrate_sprinkler_spread", "_migrate_sprout_token_order",
+                  "_migrate_afb_rebuff")
     # Gather patterns that lost their version suffix. Saved and imported `shape` values are mapped on load.
     PATTERN_RENAMES = {"bamb_dupe_v11": "bamb_dupe", "pine_dupe_v12": "pine_dupe", "octo_v4": "octo"}
 
@@ -655,6 +656,14 @@ class MacroProfileStore:
             return False, False
         profile_data["sprouts_preferred_tokens"] = profile_data["sprouts_ignored_tokens"] = ""
         return True, False
+
+    @staticmethod
+    def _migrate_afb_rebuff(profile_data, general_data, fields_data):
+        """Re-Buff Every used to default to 0, which rolled the dice over and over. Those profiles get the new default."""
+        if not profile_data.get("AFB_rebuff"):
+            profile_data["AFB_rebuff"] = 15
+        # A blank box is already read as 15, so save every 15 to replace the blank in the file.
+        return profile_data["AFB_rebuff"] == 15, False
 
     def _set_gather_entry(self, profile_data, fields_data, index, field, settings):
         """Set an entry's settings, recording the edit. Returns the settings to write."""

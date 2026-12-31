@@ -328,7 +328,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'cooldown_field': 'none',
  'Auto_Field_Boost': False,
  'AFB_field': 'sunflower',
- 'AFB_rebuff': 0,
+ 'AFB_rebuff': 15,
  'AFB_limit_on': False,
  'AFB_limit': 0,
  'AFB_dice': 'field dice',
