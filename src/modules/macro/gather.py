@@ -1490,13 +1490,13 @@ class GatherMixin:
             """True once back at the hive."""
             actualReturnType = returnType
             if not isHiveHubField and fieldSetting.get("low_backpack_reset", False):
-                lowBagPercentage = fieldSetting.get("low_backpack_percentage", 10)
+                lowBagPercentage = fieldSetting.get("low_backpack_reset_percentage", 10)
                 bag = self.getBackpack()
                 if not bag: 
                     time.sleep(0.3)
                     bag = self.getBackpack()
                 if bag <= lowBagPercentage:
-                    self.logger.webhook("", f"Backpack at {bag}\%<={lowBagPercentage}%, resetting instead of {returnType}-ing", "light blue") 
+                    self.logger.webhook("", f"Backpack at {bag}%<={lowBagPercentage}%, resetting instead of {returnType}-ing", "light blue") 
                     actualReturnType = "reset"
             #the conversion rules can send a gather that isn't full enough back to the hive without converting
             #balloon conversions that convert() decides on its own (every gather, blessing, timer) are never skipped by the rules
