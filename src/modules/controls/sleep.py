@@ -338,9 +338,7 @@ def sleep(duration, get_now=time.perf_counter):
         raise_if_walk_blocked()
 
         remaining = end - now
-        chunk = min(0.05, remaining)
-        if chunk > 0:
-            time.sleep(chunk)
+        time.sleep(min(0.05, remaining))
         now = get_now()
 
 # Kept for custom patterns that import it by name

@@ -445,7 +445,7 @@ def findColorObjectRGB(img, rgbTarget, variance=0, kernel=None, mode="point", be
         kernel (numpy.ndarray): Kernel for erosion (optional).
         mode (str): "point" to return center of bounding box, "box" to return bounding boxes.
         best (int): Number of top contours to return (default 1).
-        draw (bool): Whether to draw bounding boxes on the image.
+        draw (bool): Kept for backwards compatibility; ignored.
 
     Returns:
         tuple or list: Coordinates of the center or bounding boxes.
@@ -473,13 +473,6 @@ def findColorObjectRGB(img, rgbTarget, variance=0, kernel=None, mode="point", be
     for contour in (contours if best > 1 else [max(contours, key=cv2.contourArea)]):
         x, y, w, h = cv2.boundingRect(contour)
         results.append((x + w // 2, y + h // 2) if mode == "point" else (x, y, w, h))
-        if draw:
-            cv2.rectangle(img, (x, y), (x + w, y + h), (0, 0, 255), 2)
-    
-    if draw:
-        cv2.imshow("Result", img)
-        cv2.waitKey(0)
-        cv2.destroyAllWindows()
     
     return results if best > 1 else results[0]
 
