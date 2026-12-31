@@ -24,7 +24,9 @@ from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 # In points from the left and top of the Roblox window, from Windows captures
 HEADER_TOP, HEADER_WIDTH, HEADER_HEIGHT = 90, 310, 210  # holds the box both above an unscrolled list and pinned to the top
 CLICK_LEFT_OF_END = 15   # from the right end of the word "Search" to a spot inside the box
-EMPTY_SPOT = (20, 184)   # bare panel whether the list is scrolled or not; a click here leaves the box
+# A click here leaves the box. It is on the scroll bar's strip, beside the rows wherever the list is. The header isn't
+# safe: rows scrolled under it still take the click.
+LEAVE_SPOT = (312, 200)
 # Never press Enter in the box: it uses the item. Escape opens the Roblox menu if the box isn't focused.
 SELECT_ALL = ("command", "a") if sys.platform == "darwin" else ("ctrl", "a")
 KEY_INTERVAL = 0.03
@@ -33,6 +35,7 @@ MESSAGE_BOTTOM = 330     # the first line of the drop-down ends above this in bo
 TYPED_AREA = (150, 160, 310, 440)  # left, top, right, bottom of the box and its drop-down, in both positions
 JUMP_SECONDS = 0.15      # the list starts to move about 0.1 seconds after a letter
 SETTLE_SECONDS = 1
+NO_MATCH_READS = 3
 FAILURES_ALLOWED = 2     # searches in a row without a working box, before this server's searches only scroll
 
 # The box needs the game's own spacing. Names that may have a hyphen are searched by the part after it.
@@ -91,18 +94,37 @@ class InventorySearchMixin:
         win = self.robloxWindow
         return ocr.ocrRead(mssScreenshot(win.mx, win.my + HEADER_TOP, HEADER_WIDTH, HEADER_HEIGHT))
 
-    def _gameFindsNothing(self, text=None):
-        """True when the game says "No items match" below the box and, given a text, the box holds exactly that."""
+    def _readTypedArea(self):
+        """The lines of the box and the first one of its drop-down, in lower case."""
         win = self.robloxWindow
         left, top, right, _bottom = TYPED_AREA
         # Without the row beside it, which can keep the message from being read
         image = mssScreenshot(win.mx + left, win.my + top, right - left, MESSAGE_BOTTOM - top)
         # The spaces stay, since a name typed without one matches nothing either
-        lines = [re.sub(r"[^a-z0-9]+", " ", line.lower()).strip() for _bbox, (line, _conf) in ocr.ocrRead(image)]
+        return [re.sub(r"[^a-z0-9]+", " ", line.lower()).strip() for _bbox, (line, _conf) in ocr.ocrRead(image)]
+
+    def _gameFindsNothing(self, text=None, lines=None):
+        """True when the game says "No items match" below the box and, given a text, the box holds exactly that."""
+        lines = self._readTypedArea() if lines is None else lines
         if not any("noitemsmatch" in compactText(line) for line in lines):
             return False
         # The magnifying glass, the cursor and the clear button can read as letters
         return text is None or any(re.fullmatch("(?:. ?)?" + re.escape(text) + "(?: ?.{1,2})?", line) for line in lines)
+
+    def _noItemHas(self, text):
+        """True when the game finds no item with this text. One frame can miss it, with the message still being
+        drawn or the cursor on a letter, so look again unless the drop-down already shows an item."""
+        for attempt in range(NO_MATCH_READS):
+            if attempt:
+                raw_time.sleep(JUMP_SECONDS)
+            if any(check_run_state()):
+                return False
+            lines = self._readTypedArea()
+            if self._gameFindsNothing(text, lines):
+                return True
+            if sum(compactText(text) in compactText(line) for line in lines) > 1:
+                return False
+        return False
 
     def _boxTookText(self):
         """The game's answer to PROBE is the proof that the box has the focus. Anything unreadable is not."""
@@ -200,15 +222,14 @@ class InventorySearchMixin:
                     return False
                 self._waitForInventoryToSettle()
                 # A name with a lost letter also matches nothing, so the box is read as well
-                if compactText(itemName) in _CERTAIN_NAMES and self._gameFindsNothing(text):
+                if compactText(itemName) in _CERTAIN_NAMES and self._noItemHas(text):
                     return NO_MATCH
                 return True
             finally:
                 # The A of the shortcut would move the player if the box might not have the focus
                 keyboard.tapKeys([SELECT_ALL, "backspace"] if tookText else ["backspace"] * len(PROBE), KEY_INTERVAL, cleanup=True)
                 if robloxTakesText():
-                    mouse.moveTo(win.mx + EMPTY_SPOT[0], win.my + EMPTY_SPOT[1])
-                    mouse.click()
+                    mouse.clickToLeaveText(win.mx + LEAVE_SPOT[0], win.my + LEAVE_SPOT[1])
 
     def _reopenInventory(self):
         """The game empties the box when the inventory closes."""
@@ -217,18 +238,24 @@ class InventorySearchMixin:
 
     def _searchInventoryBox(self, itemName, findRow):
         """Jump to the item and return findRow(), None to scroll instead, or NO_MATCH when there is no such item."""
-        jumped = self._jumpToItem(itemName)
-        if not self._searchTextLeft:
-            return None
-        self.moveMouseToDefault()
-        if self.checkPauseAndWait():
-            return None
-        if not self._searchBoxIsEmpty():
-            self._inventorySearchFailed("could not be emptied")
-            self._reopenInventory()
-            if not self.checkPauseAndWait():
-                self._searchBoxIsEmpty()
-            return None
+        # Held until the box is seen empty. If it couldn't be left, a key from another thread would land in it.
+        with typing_text():
+            jumped = self._jumpToItem(itemName)
+            if not self._searchTextLeft:
+                return None
+            self.moveMouseToDefault()
+            if self.checkPauseAndWait():
+                return None
+            empty = self._searchBoxIsEmpty()
+            # An open box dims the list, so it can't be read
+            if not self._answerNoToOpenBox():
+                return None
+            if not empty and not self._searchBoxIsEmpty():
+                self._inventorySearchFailed("could not be emptied")
+                self._reopenInventory()
+                if not self.checkPauseAndWait():
+                    self._searchBoxIsEmpty()
+                return None
         if not jumped:
             return None
         self._searchFailures = 0

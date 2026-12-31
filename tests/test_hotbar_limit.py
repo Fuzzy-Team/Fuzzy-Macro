@@ -217,7 +217,7 @@ def test_a_planter_comes_from_the_inventory_when_its_slot_was_just_used_up(monke
     def find(name, stop_event=None):
         host.planterCoords = (3, 4)
 
-    def use(x, y):
+    def use(name, x, y):
         raise Placed((x, y))
 
     host.findPlanterInInventory = find

@@ -24,7 +24,7 @@ class Game:
         self.clears, self.reopenClears, self.dropped = True, True, ""
         self.shortcuts, self.events = [], []
         self.inFront, self.missedClick, self.readable = True, False, True
-        self.asked = 0
+        self.asked, self.prompt, self.answers = 0, None, []
         self.text, self.focused, self.selected, self.top = "", False, False, 0
         self.pointer, self.keys, self.scrolls, self.used = (0, 0), [], 0, []
         self.onKey = lambda key: None
@@ -41,7 +41,8 @@ class Game:
                 self.text = ""
             return
         self.focused = not self.missedClick and self.hasBox and 154 <= x <= 262 and abs(y - self.box[1]) < 10
-        if not self.focused and x < 306 and y > (200 if self.top else 290):
+        # Rows scrolled under the pinned header still take a click there, as on a Mac's Retina screen
+        if not self.focused and x < 306 and y > (169 if self.top else 290):
             self.used.append(self.pointer)
 
     def keyDown(self, key, _pause=True):
@@ -106,6 +107,7 @@ def game(monkeypatch):
     monkeypatch.setattr(keyboard_module, "keys", SimpleNamespace(keyDown=shortcutDown, keyUp=release))
     mouse = SimpleNamespace(moveTo=lambda x, y: setattr(game, "pointer", (x, y)), moveBy=lambda *a, **k: None,
                             click=game.click, scroll=game.scroll)
+    mouse.clickToLeaveText = lambda x, y: (mouse.moveTo(x, y), mouse.click())
     monkeypatch.setattr(inventory, "mouse", mouse)
     monkeypatch.setattr(inventory_search, "mouse", mouse)
     monkeypatch.setattr(inventory, "sleep", lambda seconds: None)
@@ -156,6 +158,9 @@ class Host(inventory.InventoryMixin, PlanterMixin):
 
     def adjustImage(self, folder, name):
         raise FileNotFoundError(name)
+
+    def _noButton(self):
+        return None
 
 
 def rowOf(game, name):
@@ -417,6 +422,63 @@ def test_stop_or_pause_while_typing_empties_and_leaves_the_box(game, state, lett
     assert left(game)
 
 
+@pytest.mark.parametrize("top", range(1, len(ITEMS)))
+def test_leaving_a_scrolled_list_never_clicks_a_row(game, top):
+    game.top = top
+    Host()._jumpToItem("glitter")
+    assert left(game)
+
+
+@pytest.mark.parametrize("search", ["findItemInInventory", "findItemByName"])
+def test_a_box_opened_while_leaving_is_answered_no(game, search):
+    host = Host()
+    boxes = [(1, 1)] * 2
+    host._noButton = lambda: boxes[-1] if boxes else None
+
+    def answerNo():
+        game.answers.append("no")
+        boxes.clear()
+
+    host.clearBlockingPopups = answerNo
+    assert getattr(host, search)("glitter")
+    assert game.answers == ["no"] and game.scrolls == 0
+
+
+def test_other_keys_wait_until_the_box_is_seen_empty(game):
+    host, waiting = Host(), []
+    host.moveMouseToDefault = lambda: waiting.append(keyboard_module._typingThread)
+    host.findItemInInventory("glitter")
+    assert threading.current_thread() in waiting
+    assert keyboard_module._typingThread is None
+
+
+@pytest.mark.parametrize("frames, nothing, reads", [
+    ([["pesticide"], ["pesticide", "No items match"]], True, 2),
+    ([["pestici|de", "No items match"], ["pesticide", "No items match"]], True, 2),
+    ([["pesticide", "Pesticide Planter"]], False, 1), ([["pesticide"]] * 3, False, 3)])
+def test_no_match_is_read_again_before_scrolling(game, monkeypatch, frames, nothing, reads):
+    seen = []
+    monkeypatch.setattr(inventory_search, "mssScreenshot", lambda *region: None)
+    monkeypatch.setattr(inventory_search.ocr, "ocrRead",
+                        lambda image: seen.append(1) or [(None, (line, 1)) for line in frames[len(seen) - 1]])
+    assert Host()._noItemHas("pesticide") is nothing and len(seen) == reads
+
+
+@pytest.mark.parametrize("parts, query, found", [
+    (("Pesticide", "Planter"), "Pesticide Planter", "Pesticide Planter"), (("Blue Clay", "Planter"), "Blue Clay Planter", "Blue Clay Planter"),
+    (("Sticker", "Planter"), "Ticket Planter", None), (("Ticket", "Planter"), "Sticker Planter", None),
+    (("Ticker", "Planter"), "Ticket Planter", None), (("Star", "Treat"), "Treat", "Star Treat")])
+def test_a_row_read_in_two_parts_counts_as_one_name(game, monkeypatch, parts, query, found):
+    game.hasBox = False
+
+    def ocrRead(image):
+        return [([(x, 240), (x + 60, 240), (x + 60, 260), (x, 260)], (text, 1)) for x, text in zip((120, 190), parts)]
+
+    monkeypatch.setattr(inventory.ocr, "ocrRead", ocrRead)
+    result = Host().findItemByName(query)
+    assert (result and result[0]) == found
+
+
 def test_an_error_while_typing_empties_and_leaves_the_box(game):
     host = Host()
 
@@ -525,7 +587,7 @@ def test_a_planter_search_waits_for_the_walk_when_it_can_type(monkeypatch, avail
         searchedOn.append(threading.current_thread() is threading.main_thread())
         host.planterCoords = (3, 4)
 
-    def use(x, y):
+    def use(name, x, y):
         raise Placed
 
     host.goToPlanter, host.findPlanterInInventory, host.useItemInInventory = walk, find, use

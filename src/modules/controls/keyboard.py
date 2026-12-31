@@ -70,6 +70,9 @@ def typing_text():
     """Keep the keys of other threads waiting while this one types into a text box. Gives False, and
     holds nothing back, while any key is down: a walk would type its key and stop moving."""
     global _typingThread
+    if _typingThread is threading.current_thread(): # already held further out
+        yield True
+        return
     end = time.monotonic() + 0.3 # long enough for a tap to finish
     while True:
         with _heldLock:
@@ -455,7 +458,7 @@ class keyboard:
         for name in names:
             if not cleanup and any(check_run_state()):
                 return False
-            if not virtual_display.input_allowed("cleanup" if cleanup else "key"):
+            if not virtual_display.input_allowed("leave" if cleanup else "key"):
                 return False
             if not robloxTakesText():
                 return False

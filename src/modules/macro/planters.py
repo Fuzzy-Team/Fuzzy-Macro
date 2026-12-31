@@ -288,7 +288,7 @@ class PlanterMixin:
                 if is_stopped():
                     updateHourlyTime()
                     return False
-                self.useItemInInventory(x=self.planterCoords[0], y=self.planterCoords[1])
+                self.useItemInInventory(f"{name}planter", self.planterCoords[0], self.planterCoords[1])
 
             #wait up to 6s for proof: the "-1 <planter>" message, or the new growth bar seen twice
             deadline = time.time() + 6

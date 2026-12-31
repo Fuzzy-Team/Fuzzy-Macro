@@ -14,7 +14,7 @@ USE_GLUE_BOX = Path(__file__).with_name("use-glue-box.png")
 @pytest.fixture
 def host(monkeypatch):
     """Clicks into an inventory that answers with the boxes a test queues up."""
-    state = SimpleNamespace(boxes=[], answers=[], searches=0, box=True, noWorks=True)
+    state = SimpleNamespace(boxes=[], answers=[], searches=0, box=True, noWorks=True, stale=[])
     monkeypatch.setattr(inventory.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(inventory, "mouse", SimpleNamespace(
         moveTo=lambda *a, **k: None, moveBy=lambda *a, **k: None, click=lambda: None))
@@ -49,6 +49,14 @@ def host(monkeypatch):
                 return state.box
             state.answers.append("yes")
             return True
+
+        def _noButton(self):
+            return state.stale[0] if state.stale else None
+
+        def clearBlockingPopups(self):
+            state.answers.append("stale no")
+            if state.noWorks:
+                state.stale.clear()
 
         def clickNo(self):
             state.answers.append("no")
@@ -134,3 +142,28 @@ def test_reads_a_title_with_no_space(host):
     host.state.boxes = ["UseGlue?"] * 2
     assert host.useItemInInventory("glitter") is False
     assert host.state.answers == ["no", "no"]
+
+
+@pytest.mark.parametrize("item", ["plasticplanter", None])
+def test_a_box_that_was_already_up_never_gets_the_yes(host, item):
+    host.state.stale, host.state.boxes = [(1, 1)], ["Place Plastic Planter?"]
+    assert host.useItemInInventory(item, 40, 300) is True
+    assert host.state.answers == ["stale no", "yes"]
+
+
+def test_a_box_that_stays_up_is_left_without_a_yes(host):
+    host.state.stale, host.state.noWorks = [(1, 1)], False
+    assert host.useItemInInventory("plasticplanter", 40, 300) is False
+    assert "yes" not in host.state.answers
+
+
+@pytest.mark.parametrize("asked, wanted, answers", [
+    ("Place Paper Planter?", "plasticplanter", ["no", "no"]), ("Place Sticker Planter?", "ticketplanter", ["no", "no"]),
+    ("Place Ticker Planter?", "ticketplanter", ["no", "no"]),
+    ("Use Loaded Dice?", "plasticplanter", ["no", "no"]), ("Place Ticket Planter?", "ticketplanter", ["yes"]),
+    ("Place Heat-Treated Planter?", "heattreatedplanter", ["yes"]), ("Place Planter of Plenty?", "planterofplentyplanter", ["yes"]),
+    ("Place Plastlc Planter?", "plasticplanter", ["yes"])])
+def test_a_planter_is_only_placed_from_its_own_box(host, asked, wanted, answers):
+    host.state.boxes = [asked, asked]
+    host.useItemInInventory(wanted, 40, 300)
+    assert host.state.answers == answers

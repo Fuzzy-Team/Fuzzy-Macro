@@ -255,11 +255,14 @@ class InventoryMixin(InventorySearchMixin):
             nonlocal best
             page = self._withoutTypedText(
                 mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my+90, 310, self.robloxWindow.mh-180), 0, 90)
-            for bbox, (text, _conf) in ocr.ocrRead(page):
+            boxes = list(ocr.ocrRead(page))
+            merged = self._mergeOCRBoxesByRow(boxes, " ")
+            # Whole rows first: OCR can split a name into parts, and "Treat" alone may be half of "Star Treat"
+            for bbox, (text, _conf) in merged + boxes:
                 name = compactText(text)
                 if not name or _readsAsOtherPlanter(query, name):
                     continue
-                if name in (query, query + "s"):
+                if name in (query, query + "s") and not self._inMergedRow(bbox, merged):
                     score = 2.0
                 else:
                     score = 1.0 if query in name else self.getStringSimilarity(query, name)
@@ -448,7 +451,7 @@ class InventoryMixin(InventorySearchMixin):
         return self._itemPositionInText(itemName, page)
 
     @staticmethod
-    def _mergeOCRBoxesByRow(ocrBoxes):
+    def _mergeOCRBoxesByRow(ocrBoxes, separator=''):
         """Join OCR boxes that sit on the same inventory row, left to right, so a name easyocr
         split into "Blue Clay" and "Planter" is also read as one label."""
         def center(bbox):
@@ -485,10 +488,18 @@ class InventoryMixin(InventorySearchMixin):
             points = [point for bbox in row["boxes"] for point in bbox]
             left, right = min(point[0] for point in points), max(point[0] for point in points)
             top, bottom = min(point[1] for point in points), max(point[1] for point in points)
-            text = ''.join(part for _cx, part, _conf in sorted(row["parts"]))
+            text = separator.join(part for _cx, part, _conf in sorted(row["parts"]))
             conf = min(conf for _cx, _text, conf in row["parts"])
             merged.append(([(left, top), (right, top), (right, bottom), (left, bottom)], (text, conf)))
         return merged
+
+    @staticmethod
+    def _inMergedRow(bbox, merged):
+        """True for a box that is one part of a merged row, not for the row itself."""
+        if len(bbox) < 4:
+            return False
+        cy = sum(point[1] for point in bbox) / len(bbox)
+        return any(row[0] is not bbox and row[0][0][1] <= cy <= row[0][2][1] for row in merged)
 
     def _itemPositionInText(self, itemName, page):
         '''Click position of the row on this page of the inventory whose label reads as the item, or None'''
@@ -498,12 +509,7 @@ class InventoryMixin(InventorySearchMixin):
         boxes = list(ocr.ocrRead(page))
         #read split rows whole instead of by part: easyocr can split "Star Treat" into "Star" and "Treat"
         merged = self._mergeOCRBoxesByRow(boxes)
-        def inMergedRow(bbox):
-            if len(bbox) < 4:
-                return False
-            cy = sum(point[1] for point in bbox) / len(bbox)
-            return any(row[0][0][1] <= cy <= row[0][2][1] for row in merged)
-        boxes = [box for box in boxes if not inMergedRow(box[0])] + merged
+        boxes = [box for box in boxes if not self._inMergedRow(box[0], merged)] + merged
         partial = None
         for bbox, (text, _conf) in boxes:
             rowText = compactText(text)
@@ -565,7 +571,7 @@ class InventoryMixin(InventorySearchMixin):
         return None
 
     def _otherItemInBox(self, itemName):
-        """The item a "Use <item>?" box names when it isn't itemName, else None. A list still moving
+        """The item a "Use <item>?" or "Place <planter>?" box names when it isn't itemName, else None. A list still moving
         under the click opens the box of the row beside the one that was found."""
         win = self.robloxWindow
         time.sleep(0.4)
@@ -574,14 +580,29 @@ class InventoryMixin(InventorySearchMixin):
         # OCR can split the title into "Use" and the name, so read each whole row as well
         lines = [text for _bbox, (text, _conf) in boxes + self._mergeOCRBoxesByRow(boxes)]
         # A space or a capital has to follow "Use", so words like "Useful" aren't read as a title
-        title = r"\s*[Uu][Ss][Ee](?:\s+(?:an?\s+)?|(?=[A-Z]))([A-Za-z][A-Za-z '-]*?)[\s?]*"
+        title = r"\s*(?:[Uu][Ss][Ee]|[Pp]lace)(?:\s+(?:an?\s+)?|(?=[A-Z]))([A-Za-z][A-Za-z '-]*?)[\s?]*"
         found = (re.fullmatch(title, line) for line in lines)
         names = [_normalizeItemOCRText(match.group(1)) for match in found if match]
         wanted = _normalizeItemOCRText(itemName)
-        if not names or any(self.getStringSimilarity(wanted, name) >= 0.8 for name in names):
+        if not names or any(self.getStringSimilarity(wanted, name) >= 0.8 and not _readsAsOtherPlanter(wanted, name)
+                            for name in names):
             return None
         # The words alone could be anything in the world behind, so there has to be a box too
         return names[-1] if self.clickYes(detectOnly=True) else None
+
+    def _answerNoToOpenBox(self):
+        """Answer No to a Yes/No box that was already up, so a Yes meant for another item can't accept it.
+        False if one is still there."""
+        for attempt in range(3):
+            if not self._noButton():
+                return True
+            if self.checkPauseAndWait():
+                return False
+            if attempt:  # the first look can catch the last answered box on its way out
+                terminal.warn("Answering No to a box that was open in front of the inventory")
+                self.clearBlockingPopups()
+            time.sleep(0.3)
+        return not self._noButton()
 
     def pressHotbarSlot(self, slot):
         """Press a slot because the macro needs its item. False if the macro was stopped first, or a limited slot was not pressed.
@@ -637,6 +658,8 @@ class InventoryMixin(InventorySearchMixin):
 
                 if self.checkPauseAndWait():
                     return False
+                if not self._answerNoToOpenBox():
+                    break
                 mouse.moveTo(self.robloxWindow.mx+x, self.robloxWindow.my+y)
                 mouse.moveBy(10,15)
                 for _ in range(3):

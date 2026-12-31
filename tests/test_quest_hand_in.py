@@ -220,6 +220,7 @@ def test_an_item_is_not_reported_used_when_yes_is_left_alone(monkeypatch, answer
     macro.checkPauseAndWait = lambda: False
     macro.robloxWindow = SimpleNamespace(mx=0, my=0)
     macro._otherItemInBox = lambda name: None
+    macro._noButton = lambda: None
     macro.clickYes = lambda: answer
     macro.clickNo = lambda: events.append("no")
     macro.toggleInventory = lambda state: None
