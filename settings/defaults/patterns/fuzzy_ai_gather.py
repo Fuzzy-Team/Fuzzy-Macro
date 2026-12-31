@@ -30,6 +30,9 @@ SPRINKLER_VIEW_DISTANCE = 5.0        # this close the sprinkler is well inside t
 CONTINUOUS_SCAN_INTERVAL = 0.08
 TARGET_LOCK_REACHED_DISTANCE = 0.18
 LEASH_NEAR_TOKEN_ALLOWANCE = 2.25
+UNDER_TOKEN_DISTANCE = 0.3           # this close to a duped token's spot it stops and waits for it
+DUPED_TOKEN_LOST_SECONDS = 0.5       # a duped token not seen for this long is picked up
+DUPED_TOKEN_REST_SECONDS = 6.0       # one that stayed isn't tried over and over
 AWAY_FROM_BALLOONS_RANK = 1000       # added to a token's rank, so it comes after every token by the balloons
 BALLOON_WALK_STEP = 4.0              # tiles walked toward the balloons or a bubble before looking for tokens again
 
@@ -165,6 +168,14 @@ def _beyond_leash(metrics, future_x, future_y, distance):
     )
 
 
+def _stood_under(runtime, shift):
+    """The duped token the player was last under, where position corrections put it now. None after a while."""
+    last = runtime.get("stood_under")
+    if not last or time.monotonic() > last["until"]:
+        return None
+    return agc.shift_target_dict(last, shift[0] - last["shift"][0], shift[1] - last["shift"][1])
+
+
 def _find_best_token(runtime, detections):
     metrics = _token_metrics()
     with agc.scan_lock_for(runtime):
@@ -175,6 +186,7 @@ def _find_best_token(runtime, detections):
 
     labels = _token_labels(runtime)
     over_field = balloons.known(runtime) if UNDER_BALLOONS else []
+    stood_under = _stood_under(runtime, base_shift)
     candidates = []
     rejected = []
     def record_rejected(item):
@@ -190,7 +202,11 @@ def _find_best_token(runtime, detections):
             record_rejected({"name": token_name, "reason": "ignored", "confidence": confidence})
             continue
 
-        tx, ty = agc.box_offset(runtime, box)
+        offset = agc.box_offset(runtime, box, token_name)
+        if offset is None:
+            record_rejected({"name": token_name, "reason": "not_placed", "confidence": confidence})
+            continue
+        tx, ty = offset
         distance = math.hypot(tx, ty)
 
         if distance > metrics["max_consider"]:
@@ -200,6 +216,10 @@ def _find_best_token(runtime, detections):
         future_x = current_x + tx
         future_y = current_y + ty
         future_dist = math.hypot(future_x, future_y)
+        if agc.same_token_candidate(
+                stood_under, {"name": token_name, "future_x": future_x, "future_y": future_y}, agc.TARGET_LOCK_SWITCH_DISTANCE):
+            record_rejected({"name": token_name, "reason": "stood_under", "confidence": confidence})
+            continue
         if _beyond_leash(metrics, future_x, future_y, distance):
             record_rejected({"name": token_name, "reason": "hard_leash", "confidence": confidence, "distance": distance, "future_dist": future_dist, "tx": tx, "ty": ty})
             continue
@@ -466,6 +486,39 @@ def _execute_planned_movement(runtime):
     return _execute_movement(runtime, remaining_x, remaining_y)
 
 
+def _stand_under(runtime, target):
+    """Wait under a duped token: it only counts after the player has stood there for a second. Returns whether it waited."""
+    if not agc.hovers(target["name"]):
+        return False
+    now = time.monotonic()
+    stand = target.get("stand")
+    if math.hypot(*agc.distance_left(runtime, target)) > (agc.HOVER_REACH if stand else UNDER_TOKEN_DISTANCE):
+        return False
+    stand = dict(stand or {"until": now + agc.HOVER_SECONDS, "seen": now})
+    labels = _token_labels(runtime)
+    if any(labels.get(class_id) == target["name"] for _box, class_id, _confidence in runtime.get("latest_detections", [])):
+        stand["seen"] = now
+    latest = _latest_target(runtime)
+    if latest and latest["priority_rank"] < target["priority_rank"]:
+        return False
+    if now >= stand["until"] or now - stand["seen"] > DUPED_TOKEN_LOST_SECONDS:
+        with agc.scan_lock_for(runtime):
+            runtime["stood_under"] = {
+                "name": target["name"], "future_x": target["future_x"], "future_y": target["future_y"],
+                "until": now + DUPED_TOKEN_REST_SECONDS, "shift": runtime.get("_anchor_shift", (0.0, 0.0))}
+            runtime["latest_targets"] = [
+                item for item in runtime.get("latest_targets", [])
+                if not agc.same_token_candidate(target, item, agc.TARGET_LOCK_SWITCH_DISTANCE)]
+            runtime.update(locked_target=None, latest_target=None)
+        return False
+    target["stand"] = stand
+    target["last_seen"] = runtime["last_token_time"] = time.time()
+    agc.set_locked_target(runtime, target)
+    ai.log(f"waiting under {target['name']}", min_interval=0.5, key="under_token")
+    time.sleep(0.05)
+    return True
+
+
 def _find_sprinkler_with_retry(runtime):
     """The sprinkler and when its frame was taken, or (None, 0.0)."""
     for attempt in range(SPRINKLER_RESCAN_ATTEMPTS):
@@ -582,6 +635,8 @@ def _gather_cycle(runtime):
         return
 
     target = agc.locked_target(runtime) or agc.latest_target(runtime)
+    if target and _stand_under(runtime, target):
+        return
     if target:
         ai.log(
             f"target={target['name']} confidence={target['confidence']:.2f} score={target['score']:.2f} planned=({target['future_x']:.2f},{target['future_y']:.2f})",

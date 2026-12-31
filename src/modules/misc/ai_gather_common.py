@@ -743,10 +743,23 @@ def capture_box_to_model(runtime, box):
     )
 
 
-def box_offset(runtime, box):
-    """Tiles from the player to the middle of a detection."""
+HOVER_HEIGHT = 3.5          # tiles above the field that duped tokens float
+HOVER_SECONDS = 1.3         # they only count after the player has stood under them for a second
+HOVER_REACH = 0.7           # still under it
+
+
+def hovers(name):
+    """Whether a token floats over the field until the player has stood under it. Smileys only come as duped ones."""
+    return name == "Smiley" or name.startswith("Duped ")
+
+
+def box_offset(runtime, box, name=""):
+    """Tiles from the player to the middle of a detection. None for a duped token that can't be placed, which only happens
+    when its name is given."""
     x1, y1, x2, y2 = box
     x, y = model_point_to_capture(runtime, (x1 + x2) / 2.0, (y1 + y2) / 2.0)
+    if hovers(name):
+        return spot_at_height(x, y, runtime["capture"]["width"], runtime["capture"]["height"], HOVER_HEIGHT)
     return relative_distance(x, y, runtime["homography"])
 
 

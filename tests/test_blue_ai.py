@@ -127,7 +127,7 @@ def pattern(monkeypatch, over, blue=True, tokens=("Blue Boost", "Haste"), bloat=
 
 def choose(ns, runtime, *tokens):
     boxes = {IDS[name]: spot for name, spot in tokens}
-    ns["agc"].box_offset, original = (lambda _runtime, box: box[:2]), ns["agc"].box_offset
+    ns["agc"].box_offset, original = (lambda _runtime, box, _name: box[:2]), ns["agc"].box_offset
     try:
         return ns["_find_best_token"](runtime, [((*spot, *spot), class_id, 0.9) for class_id, spot in boxes.items()])["name"]
     finally:
@@ -430,3 +430,77 @@ def test_the_field_setting_reaches_the_pattern(monkeypatch):
     for saved, keep in (({}, 3), ({"blue_ai_bubble_bloat": 0}, 0)):
         variables = GatherMixin.aiGatherPatternVariables(macro, "bamboo", {"shape": "blue_ai_gather", **saved})
         assert variables["pattern_bubble_bloat"] == keep
+
+
+def token_scan(ns, runtime, *tokens):
+    """One scan that finds these tokens, given as (name, right, forward) from the start."""
+    original = ns["agc"].box_offset
+    ns["agc"].box_offset = lambda _runtime, box, _name: (box[0] - runtime["current_x"], box[1] - runtime["current_y"])
+    try:
+        found = [((x, y, x, y), IDS[name], 0.9) for name, x, y in tokens]
+        runtime["latest_detections"] = found
+        best = ns["_find_best_token"](runtime, found)
+        runtime["latest_target"] = dict(best) if best else None
+    finally:
+        ns["agc"].box_offset = original
+
+
+def seconds_under(ns, runtime, monkeypatch, scan, seconds=4.0):
+    """Runs the gather, with a scan each cycle, and returns how long the player was within reach of a token 4 tiles away."""
+    clock = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    monkeypatch.setattr(time, "sleep", lambda length: clock.__setitem__(0, clock[0] + length))
+    runtime.update(last_token_time=clock[0], last_no_target_sweep_time=clock[0] + 99)
+    under, arrived = 0.0, None
+    while clock[0] < 1000 + seconds:
+        scan(clock[0], arrived)
+        before = clock[0]
+        walk_cycles(ns, runtime, 1)
+        near = math.hypot(runtime["current_x"] - 4, runtime["current_y"]) < agc.HOVER_REACH
+        arrived = arrived or (before if near else None)
+        under += clock[0] - before if near else 0
+        if clock[0] == before:
+            clock[0] += 0.05
+    return under
+
+
+@pytest.mark.parametrize("blue", (True, False))
+def test_mixed_and_blue_ai_wait_under_a_duped_token(monkeypatch, blue):
+    ns, runtime = pattern(monkeypatch, [], blue=blue, tokens=("Smiley", "Haste"), bloat=0)
+
+    def scan(now, arrived):     # it is gone once the player has stood there for a second
+        gone = arrived and now - arrived > 1.0
+        token_scan(ns, runtime, *([] if gone else [("Smiley", 4, 0)]), ("Haste", -4, 0))
+    assert seconds_under(ns, runtime, monkeypatch, scan) >= 1.0
+    assert (runtime["current_x"], runtime["current_y"]) == pytest.approx((-4, 0))      # and then on to the next
+
+
+def test_a_duped_token_that_stays_is_left_after_a_moment(monkeypatch):
+    ns, runtime = pattern(monkeypatch, [], tokens=("Smiley", "Haste"), bloat=0)
+    under = seconds_under(ns, runtime, monkeypatch, lambda *_: token_scan(ns, runtime, ("Smiley", 4, 0), ("Haste", -4, 0)))
+    assert 1.0 <= under < 1.6
+    assert runtime["current_x"] == pytest.approx(-4)
+
+
+def test_a_better_token_comes_before_waiting_under_a_duped_one(monkeypatch):
+    ns, runtime = pattern(monkeypatch, [], tokens=("Haste", "Smiley"), bloat=0)
+
+    def scan(now, arrived):
+        token_scan(ns, runtime, ("Smiley", 4, 0), *([("Haste", -4, 0)] if arrived else []))
+    assert seconds_under(ns, runtime, monkeypatch, scan, seconds=1.0) < 0.3
+
+
+def test_only_duped_tokens_are_placed_by_their_height():
+    width, height = 1920, 1080
+    runtime = {"capture": {"width": width, "height": height}, "homography": agc.compute_homography(width, height)}
+    real, agc_point = agc.model_point_to_capture, (lambda _runtime, x, y: (x, y))
+    agc.model_point_to_capture = agc_point
+    try:
+        x, y, _depth = pixel(4.0, 3.0, agc.HOVER_HEIGHT, width, height)
+        box = (x - 5, y - 5, x + 5, y + 5)
+        assert agc.box_offset(runtime, box, "Smiley") == pytest.approx((4.0, 3.0), abs=0.1)
+        assert agc.box_offset(runtime, box, "Haste") == agc.box_offset(runtime, box)
+        assert math.dist(agc.box_offset(runtime, box), (4.0, 3.0)) > 4
+    finally:
+        agc.model_point_to_capture = real

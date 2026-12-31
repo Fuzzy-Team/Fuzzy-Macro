@@ -33,6 +33,7 @@ from typing import NamedTuple
 import cv2
 import numpy as np
 
+from modules.misc.ai_gather_common import HOVER_HEIGHT, HOVER_REACH, HOVER_SECONDS, hovers  # noqa: F401
 from modules.misc.sense_patterns import TARGET_COLOURS, colour_bounds
 
 TARGET_KINDS = {
@@ -55,10 +56,6 @@ MARK_REACH = {
     "Honey Mark Station": 2.5,
     "Festive Mark Station": 2.5,
 }
-
-HOVER_HEIGHT = 3.5          # tiles above the field that duped tokens float
-HOVER_SECONDS = 1.3         # they only count after the player has stood under them for a second
-HOVER_REACH = 0.7           # still under it
 
 TARGET_RADIUS = 0.75
 REACHED = 0.3
@@ -144,11 +141,6 @@ def make_plan(settings):
         number("star_purple", default.star_far, 0, 3),
         number("star_marks", default.star_marks, 0, 3),
     )
-
-
-def hovers(name):
-    """Whether a token floats over the field until the player has stood under it. Smileys only come as duped ones."""
-    return name == "Smiley" or name.startswith("Duped ")
 
 
 def distance(a, b):
