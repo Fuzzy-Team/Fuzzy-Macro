@@ -47,9 +47,22 @@ AFB_LOOT_LINE = re.compile(
 )
 
 
+# A field boost lasts 15 minutes. The last 2 are for resetting and getting back to the field with Glitter.
+AFB_GLITTER_LATEST = 13 * 60
+
+
 class AFBMixin:
     def saveAFB(self, name, when=None):
         return settingsManager.saveSettingFile(name, time.time() if when is None else when, settingsManager.getUserDataPath("AFB.txt"))
+
+    def AFBRebuffSeconds(self):
+        """Time between boosts. A Re-Buff Every of 0 would roll again straight after every boost, so
+        0 or an empty box counts as 15 minutes, how long a field boost lasts."""
+        try:
+            minutes = float(self.setdat.get("AFB_rebuff") or 0)
+        except (TypeError, ValueError):
+            minutes = 0
+        return (minutes if minutes > 0 else 15) * 60
 
     def resetAFBSessionTimings(self):
         try:
@@ -58,7 +71,7 @@ class AFBMixin:
             data = {}
 
         now = time.time()
-        rebuffCooldown = max(0, float(self.setdat.get("AFB_rebuff", 0) or 0) * 60)
+        rebuffCooldown = self.AFBRebuffSeconds()
 
         # Start the AFB time-limit window fresh on each macro run.
         data["AFB_limit"] = now
@@ -355,7 +368,7 @@ class AFBMixin:
         chunks = [x.strip() for x in re.split(r"[,/|]", raw) if x.strip()]
         return chunks or [raw.strip() or "sunflower"]
 
-    def _extractAFBBoostedFields(self, rawBlueTexts, candidateFields):
+    def _extractAFBBoostedFields(self, rawBlueTexts, candidateFields, allowFallback=True):
         ignore = {
             "strawberry",
             "strawberries",
@@ -431,6 +444,9 @@ class AFBMixin:
                     return found
             return []
 
+        if not allowFallback:
+            return []
+
         # A cut-off or misread "boosted" leaves no boost line. Keep the origin/main
         # fallback, but only on lines that are not quests or loot pickups, and require
         # "Field"/"Forest" for single-word names so "+1 Cactus" cannot match.
@@ -469,7 +485,7 @@ class AFBMixin:
 
     def AFBDiceReady(self):
         """Whether a dice roll can be made now: off cooldown, and its slot not at its Daily Limit."""
-        return (self.hasAFBRespawned("AFB_dice_cd", self.setdat["AFB_rebuff"] * 60)
+        return (self.hasAFBRespawned("AFB_dice_cd", self.AFBRebuffSeconds())
                 and hotbar_limit.available(self.setdat, self._AFBSlot("AFB_slotD", self.setdat.get("AFB_dice"))))
 
     def AFBGlitterUsable(self):
@@ -478,8 +494,10 @@ class AFBMixin:
                     and hotbar_limit.available(self.setdat, self._AFBSlot("AFB_slotG", "glitter")))
 
     def AFBGlitterReady(self, extraSeconds=0):
-        return (self.AFBGlitterUsable()
-                and self.hasAFBRespawned("AFB_glitter_cd", self.setdat["AFB_rebuff"] * 60 + extraSeconds))
+        """Whether to extend the dice boost with Glitter now. Glitter only adds to a boost that is still
+        active, so a longer Re-Buff Every doesn't hold it back past AFB_GLITTER_LATEST."""
+        wait = min(self.AFBRebuffSeconds() + extraSeconds, AFB_GLITTER_LATEST)
+        return bool(self.AFBglitter and self.AFBGlitterUsable() and self.hasAFBRespawned("AFB_glitter_cd", wait))
 
     def canAFBInterruptGather(self):
         """True if AFB(gatherInterrupt=True) would leave the field to boost. Does not start the boost."""
@@ -639,14 +657,27 @@ class AFBMixin:
                                 return failedExit()
                             time.sleep(0.05)
 
-                        for _ in range(8):
-                            bluetexts += ocr.readBlueText(self.robloxWindow) + "\n"
-
-                        if is_stopped():
-                            return failedExit()
-
                         allCandidateFields = list(startLocationDimensions.keys())
-                        detectedBoostedFields = self._extractAFBBoostedFields(bluetexts, allCandidateFields)
+                        detectedBoostedFields = []
+                        isFieldDice = "field" in dice
+                        for _ in range(8):
+                            if is_stopped():
+                                return failedExit()
+                            bluetexts += ocr.readBlueText(self.robloxWindow) + "\n"
+                            if is_stopped():
+                                return failedExit()
+                            explicitFields = self._extractAFBBoostedFields(
+                                bluetexts, allCandidateFields, allowFallback=False
+                            )
+                            if explicitFields and (
+                                any(field in targetFields for field in explicitFields)
+                                or (attempt == 0 and isFieldDice)
+                            ):
+                                detectedBoostedFields = explicitFields
+                                break
+                        if not detectedBoostedFields:
+                            detectedBoostedFields = self._extractAFBBoostedFields(bluetexts, allCandidateFields)
+
                         latestDetectedBoost = detectedBoostedFields[-1] if detectedBoostedFields else None
                         detectedBoostText = latestDetectedBoost if latestDetectedBoost else "None"
                         self.logger.webhook(

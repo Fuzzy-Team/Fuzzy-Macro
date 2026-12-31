@@ -271,6 +271,7 @@ def appLoop(monkeypatch, tmp_path, trackAppProcesses):
                  "DisplayColorProfile", "offerFastCapture", "RichPresenceManager", "adjustImage"):
         monkeypatch.setattr(app, name, MagicMock())
     monkeypatch.setattr(app, "missingPermissions", lambda: [])
+    monkeypatch.setattr(app, "robloxRunsAsAdmin", lambda: False)
     monkeypatch.setattr(app, "gather_entries", lambda *a: [])
     monkeypatch.setattr(app, "getWindowSize", lambda name: (0, 0, 800, 600))
     monkeypatch.setattr(app, "isRobloxPlayerRunningMac", lambda: True)

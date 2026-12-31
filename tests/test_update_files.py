@@ -195,6 +195,10 @@ def test_an_older_windows_launcher_stops_in_the_new_file():
     assert text.index(b'set "FUZZY_LAUNCHER_STARTED=1"') < guard < start
     # Where 1.4.1, main between them, and 1.5.0a go on after main.py closes.
     assert max(1989, 1998, 2211) <= guard
+    # They must land in a comment or at the start of a line. The rest of a cut command would run as one of its own.
+    for offset in (1989, 1998, 2211):
+        line = text.rindex(b"\n", 0, offset) + 1
+        assert offset == line or text.startswith(b":: ", line)
     # Later versions are safe because the last line holds everything this copy still has to do.
     assert re.fullmatch(rb'"%PYTHON_EXE%" main\.py & \(if errorlevel 1 pause\) & exit /b\r\n', text[start:])
 

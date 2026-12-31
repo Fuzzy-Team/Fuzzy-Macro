@@ -1365,6 +1365,36 @@ def test_a_wrong_position_is_still_corrected_when_sprinkler_scans_are_slow(monke
     assert agc.rest_left(runtime, "sprinkler") == 1.0
 
 
+def test_the_scan_after_a_walk_never_shares_the_model_with_the_scanner_thread(monkeypatch):
+    # OpenCV's nets can't be used by two threads at once.
+    running, overlaps, scanned_by = [], [], set()
+
+    class Net:
+        def setInput(self, _image):
+            running.append(1)
+            overlaps.append(len(running) > 1)
+
+        def forward(self):
+            time.sleep(0.01)
+            running.pop()
+
+    runtime = {"ready": True, "bloom_model_kind": "opencv_onnx", "bloom_session": Net()}
+    monkeypatch.setattr(agc, "ensure_capture_thread", lambda *a, **kw: None)
+    monkeypatch.setattr(agc, "wait_for_capture_ready", lambda *a, **kw: True)
+
+    def scan(rt):
+        scanned_by.add(threading.current_thread())
+        agc.run_model(rt, "bloom", None)
+
+    try:
+        for _ in range(30):
+            runtime["latest_scan_time"] = 0.0
+            agc.start_scanners(runtime, scan, 0.0, {}, {}, None)
+    finally:
+        agc.stop_scanner_thread(runtime)
+    assert len(scanned_by) == 2 and not any(overlaps)
+
+
 def test_the_scan_loops_wait_out_the_rest():
     waits = []
     stop = SimpleNamespace(is_set=lambda: bool(waits), wait=waits.append)

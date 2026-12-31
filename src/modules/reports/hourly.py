@@ -9,6 +9,7 @@ import time
 from datetime import datetime
 from modules.logging import terminal
 from modules.misc import settingsManager
+from modules.misc.macro_profile import replaceFile
 from modules.reports import statistics
 from modules.misc.formatting import millify
 from modules.misc.planter_clock import heldSeconds
@@ -593,7 +594,7 @@ class HourlyReport():
                 tmp.write(data)
                 tmp.flush()
                 os.fsync(tmp.fileno())
-            os.replace(tmp.name, path)
+            replaceFile(tmp.name, path)
         except BaseException:
             try:
                 os.unlink(tmp.name)
@@ -614,13 +615,20 @@ class HourlyReport():
         if not os.path.exists(path):
             return
         try:
-            with open(path, "rb") as f:
-                data = pickle.load(f)
-                # The writer replaces the path, so take the time from the file we read.
+            for attempt in range(20):
                 try:
-                    savedAt = os.fstat(f.fileno()).st_mtime
-                except OSError:
-                    savedAt = 0
+                    with open(path, "rb") as f:
+                        data = pickle.load(f)
+                        # The writer replaces the path, so take the time from the file we read.
+                        try:
+                            savedAt = os.fstat(f.fileno()).st_mtime
+                        except OSError:
+                            savedAt = 0
+                    break
+                except PermissionError:
+                    if os.name != "nt" or attempt == 19:
+                        raise
+                    time.sleep(0.01)
             if not isinstance(data, dict):
                 raise ValueError("expected a dictionary")
             self.hourlyReportStats = data["hourlyReportStats"]
@@ -659,11 +667,16 @@ class HourlyReport():
                 else:
                     self.sampleRanges = {60: (0, 60), 600: (0, 600)}
             self.snapshotSavedAt = savedAt
+        except PermissionError as exc:
+            # Exhausted lock retries on Windows mean another process still holds the file, not corruption.
+            terminal.warn(f"Could not load hourly report data: {exc}")
+            self._resetStats()
         except Exception as exc:
             terminal.warn(f"Could not load hourly report data: {exc}")
             corruptPath = f"{path}.corrupt"
             try:
-                # a reader that is not the writer must not move a file the macro may just have replaced
+                # a reader that is not the writer must not move a file the macro may just have replaced;
+                # keep quarantine best-effort with a single replace so a retry cannot move a newly published snapshot
                 if quarantine:
                     os.replace(path, corruptPath)
                     terminal.info(f"Moved corrupt hourly report data to {corruptPath}")
