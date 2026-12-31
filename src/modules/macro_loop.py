@@ -1070,10 +1070,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
     def handleQuest(questGiver, executeQuest=True, keepMenuOpen=False):
         nonlocal questScanScreens, questScanOcrCache, taskCompleted
-        if (questGiver in askedForQuest and macro.onlyBeesmasQuests(questGiver)
-                and macro.questCards.get(questGiver) == {True: None}):
-            questCache[questGiver] = None
-            return [], []  # asked, and the quest log showed no Beesmas quest
+        # Only Beesmas with no card still re-reads the log: a miss must not lock the giver out for the run.
+        # askedForQuest + waiting below skips the visit without skipping later finds.
         reusable = questGiver in questCache and questCache[questGiver] is not None and not taskCompleted
         cached = reusable and not questReadStale(questGiver)
         previous = (questCache.get(questGiver), dict(macro.questCards.get(questGiver, {})),

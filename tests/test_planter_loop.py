@@ -501,6 +501,37 @@ def test_a_finished_beesmas_quest_is_still_handed_in_when_only_those_are_done(mo
     assert events[0] == ("brown bear", True)
 
 
+@pytest.mark.parametrize("mode", ["normal", "quest"])
+def test_a_missed_beesmas_card_is_read_again_when_only_those_are_done(monkeypatch, tmp_path, mode):
+    """A first miss must not lock the giver out: a later completed Beesmas card is still handed in."""
+    events, reads = [], []
+    stillMissing = [True]
+    monkeypatch.setattr(macro_loop, "canClaimTimedBearQuest", lambda *_args: False)
+
+    def findQuest(self, name, **_kwargs):
+        reads.append(1)
+        if stillMissing[0]:
+            self.questCards[name], self.questObservations[name] = {True: None}, None
+            # Cover the first handleQuest's screenshot + live read before the card appears
+            if len(reads) >= 2:
+                stillMissing[0] = False
+            return None
+        self.questCards[name] = {True: []}
+        self.questObservations[name] = make_quest_objectives(
+            name, "brown bear's stockings", ["loot_5_field dice"], ["complete"], [5])
+        return []
+
+    def getNewQuest(self, *args):
+        events.append(args)
+        self.hourlyReport = SimpleNamespace(addHourlyStat=lambda *_a, **_k: None)
+        return []
+
+    _run_brown_bear_row(monkeypatch, tmp_path, "loot_5_field dice", mode, {"task_priority_order": ["quest_brown_bear"]},
+                        findQuest=findQuest, onlyBeesmasQuests=lambda self, _giver: True,
+                        pendingQuestRows=lambda self, name: [], getNewQuest=getNewQuest)
+    assert len(reads) > 2 and events and events[0] == ("brown bear", True)
+
+
 @pytest.mark.parametrize("feed", [True, False])
 def test_quests_only_feed_bees_when_allowed(monkeypatch, tmp_path, feed):
     fed = []
