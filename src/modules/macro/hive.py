@@ -735,12 +735,7 @@ class HiveMixin:
         time.sleep(0.25)
 
     def _captureBesideEPrompt(self):
-        return mssScreenshotNP(
-            self.robloxWindow.mx + (self.robloxWindow.mw // 2 - 200),
-            self.robloxWindow.my + self.robloxWindow.yOffset + 34,
-            400,
-            140,
-        )
+        return mssScreenshotNP(*self._besideEPromptRect())
 
     def _tryCaptureBesideEPrompt(self):
         try:
