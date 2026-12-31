@@ -126,6 +126,20 @@ def test_every_kind_of_screenshot_has_the_size_asked_for(monkeypatch, tmp_path):
     assert cv2.imread(str(path)).shape == (720, 1280, 3)
 
 
+@pytest.mark.parametrize("percent", [100, 125, 150, 175])
+@pytest.mark.parametrize("bounds", [(0, 0, 1920, 1080), (301, 77, 1200, 800)])
+def test_a_screenshot_without_an_area_is_the_whole_screen(monkeypatch, percent, bounds):
+    windows(monkeypatch, percent, bounds)
+    monkeypatch.setattr(screenshot, "mw", 1920)
+    monkeypatch.setattr(screenshot, "mh", 1080)
+    grabbed = show(monkeypatch, np.zeros((1080, 1920, 4), np.uint8))
+    for take in (screenshot.mssScreenshot, screenshot.mssScreenshotPillowRGBA):
+        image = take()
+        x, y, w, h = grabbed[-1]
+        assert 0 <= x < 3 and 0 <= y < 3 and 1917 < x + w <= 1920 and 1077 < y + h <= 1080
+        assert image.size == pytest.approx((1920 * 100 / percent, 1080 * 100 / percent), abs=2)
+
+
 def test_mss_is_used_when_the_fast_capture_has_nothing(monkeypatch):
     windows(monkeypatch, 125)
     monkeypatch.setattr(screenshot.screen_stream, "grab", lambda *area: None)

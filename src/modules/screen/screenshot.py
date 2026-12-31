@@ -105,6 +105,8 @@ def mssScreenshotNP(x,y,w,h, save = False):
 def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None, hide_notifications=False):
     """hide_notifications is for images that get sent, so banners don't go with them."""
     heartbeat()
+    if w is None and h is None and not (x or y) and windows_scale.current() != 1.0:
+        x, y, w, h = windows_scale.wholeScreen(mw, mh)
     default_w, default_h = virtual_display.screen_size() if virtual_display.active() else (mw, mh)
     w = default_w if w is None else w
     h = default_h if h is None else h
@@ -132,7 +134,7 @@ def screenshotRobloxWindow(filename = None):
     if res:
         x, y, w, h = res
     else:
-        x, y, w, h = 0, 0, mw, mh
+        x, y, w, h = 0, 0, None, None
     return mssScreenshot(x, y, w, h, save=bool(filename), filename=filename, hide_notifications=True)
 
 def benchmarkMSS():
@@ -170,6 +172,8 @@ def mssScreenshotPillowRGBA(x=0,y=0,w=None,h=None):
     heartbeat()
     if virtual_display.active() or usePillow:
         return mssScreenshot(x, y, w, h).convert("RGBA")
+    if w is None and h is None and not (x or y) and windows_scale.current() != 1.0:
+        x, y, w, h = windows_scale.wholeScreen(mw, mh)
     w, h = int(mw if w is None else w), int(mh if h is None else h)
     screen = _grabScaled(x, y, w, h)
     if screen is not None:

@@ -1293,7 +1293,8 @@ def runApp(macroTarget):
                     start_details.append(f"Alt Field: {active_alt_field.title() or 'Waiting for Host'}")
                 else:
                     start_details.append("Alt Field: Waiting for Host")
-            getWindowSize("roblox roblox") # looks up the scale again, which can have changed since the last run
+            if sys.platform == "win32":
+                getWindowSize("roblox roblox") # looks up the scale again, which can have changed since the last run
             scale = windows_scale.current()
             start_details.append(f'Display: {screenInfo["display_type"]}, {screenInfo["screen_width"]}x{screenInfo["screen_height"]}'
                                  + (f", {round(scale * 100)}% scale" if scale != 1.0 else ""))

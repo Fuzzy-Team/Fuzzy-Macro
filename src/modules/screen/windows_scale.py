@@ -7,6 +7,7 @@ mouse positions turned back into real ones. The rest of the macro doesn't need t
 A position in this 100% view is measured from the window's top left corner, which stays where it really is.
 On macOS and at 100% every function here gives back what it was given.
 """
+import math
 import sys
 
 _view = None  # (scale, left, top) of the last Roblox window looked at
@@ -54,6 +55,13 @@ def toView(x, y):
     if scale == 1.0:
         return x, y
     return left + (x - left) / scale, top + (y - top) / scale
+
+
+def wholeScreen(width, height):
+    """A display of this real size, from its corner at 0, 0, as x, y, w, h in the 100% view."""
+    left, top = map(math.ceil, toView(0, 0))
+    right, bottom = map(math.floor, toView(width, height))
+    return left, top, right - left, bottom - top
 
 
 def toScreenArea(x, y, w, h):
