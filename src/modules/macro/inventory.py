@@ -79,6 +79,7 @@ def uncheckGridView(window):
 
 
 EXACT_NAME_PAGES = 8  # how much further /finditem looks for an exact name once it has a longer one
+BOX_READS = 3  # looks at a Yes/No box before giving up on its title
 
 
 class InventoryMixin(InventorySearchMixin):
@@ -275,7 +276,8 @@ class InventoryMixin(InventorySearchMixin):
         def foundRow():
             # "treat" is a whole word of "Star Treat", so an item named just that can be further down
             word = r"(?<![a-z0-9])" + re.escape(str(typed).lower().strip()) + r"(?![a-z0-9])"
-            return best[0] == 2.0 or best[0] == 1.0 and not re.search(word, best[1].lower())
+            spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", best[1] or "")  # OCR can lose the space in "Star Treat"
+            return best[0] == 2.0 or best[0] == 1.0 and not re.search(word, spaced.lower())
 
         def findRow():
             readPage()
@@ -570,25 +572,57 @@ class InventoryMixin(InventorySearchMixin):
         self.logger.webhook("", f"Could not find {itemName} in inventory", "dark brown")
         return None
 
-    def _otherItemInBox(self, itemName):
+    def _titleNames(self, title, wanted):
+        """True when a box's title, without its "Use" or "Place", names the wanted item."""
+        if "planter" not in wanted:
+            return self.getStringSimilarity(wanted, title) >= 0.8
+        others = PLANTER_ITEMS - {wanted}
+        # A long title can wrap, which leaves "Planter?" on a line of its own
+        for name in (title, title + "planter"):
+            score = self.getStringSimilarity(wanted, name)
+            if (score >= 0.8 and not _readsAsOtherPlanter(wanted, name)
+                    and all(self.getStringSimilarity(other, name) < score for other in others)):
+                return True
+        return False
+
+    def _otherItemInBox(self, itemName, mustName=False):
         """The item a "Use <item>?" or "Place <planter>?" box names when it isn't itemName, else None. A list still moving
-        under the click opens the box of the row beside the one that was found."""
+        under the click opens the box of the row beside the one that was found.
+        A planter, or any item with mustName, has to be named: "nothing" when no title could be read. Other items may
+        open no box, or one with other words, so those count as theirs."""
         win = self.robloxWindow
-        time.sleep(0.4)
-        capture = mssScreenshot(win.mx+win.mw//2-240, win.my+win.mh//2-140, 480, 148)
-        boxes = list(ocr.ocrRead(capture))
-        # OCR can split the title into "Use" and the name, so read each whole row as well
-        lines = [text for _bbox, (text, _conf) in boxes + self._mergeOCRBoxesByRow(boxes)]
+        wanted = _normalizeItemOCRText(itemName).replace("_", "")
+        if wanted == "planterofplentyplanter":
+            wanted = "planterofplenty"
+        mustName = mustName or "planter" in wanted
         # A space or a capital has to follow "Use", so words like "Useful" aren't read as a title
-        title = r"\s*(?:[Uu][Ss][Ee]|[Pp]lace)(?:\s+(?:an?\s+)?|(?=[A-Z]))([A-Za-z][A-Za-z '-]*?)[\s?]*"
-        found = (re.fullmatch(title, line) for line in lines)
-        names = [_normalizeItemOCRText(match.group(1)) for match in found if match]
-        wanted = _normalizeItemOCRText(itemName)
-        if not names or any(self.getStringSimilarity(wanted, name) >= 0.8 and not _readsAsOtherPlanter(wanted, name)
-                            for name in names):
-            return None
-        # The words alone could be anything in the world behind, so there has to be a box too
-        return names[-1] if self.clickYes(detectOnly=True) else None
+        title = r"\s*(?:[Uu][Ss][Ee]|[Pp][Ll1I][Aa][Cc][Ee])(?:\s+(?:an?\s+)?|(?=[A-Z]))([A-Za-z][A-Za-z0-9 '-]*?)[\s?]*"
+        names = []
+        for _attempt in range(BOX_READS):
+            time.sleep(0.4)
+            if self.checkPauseAndWait():
+                return "nothing"
+            capture = mssScreenshot(win.mx+win.mw//2-240, win.my+win.mh//2-140, 480, 148)
+            boxes = list(ocr.ocrRead(capture))
+            # OCR can split the title into "Use" and the name, so read each whole row as well
+            lines = [text for _bbox, (text, _conf) in boxes + self._mergeOCRBoxesByRow(boxes)]
+            found = (re.fullmatch(title, line) for line in lines)
+            names = [_normalizeItemOCRText(match.group(1)) for match in found if match]
+            if any(self._titleNames(name, wanted) for name in names):
+                return None
+            # The words alone could be anything in the world behind, so there has to be a box too
+            boxOpen = self.clickYes(detectOnly=True)
+            if boxOpen and not names:
+                # "Place" was misread, but a planter's name is clear enough without it
+                names = [name for name in (_normalizeItemOCRText(line.rstrip("? ")) for line in lines)
+                         if any(self.getStringSimilarity(planter, name) >= 0.8 for planter in PLANTER_ITEMS)]
+                if any(self._titleNames(name, wanted) for name in names):
+                    return None
+            if boxOpen and names:
+                return names[-1]
+            if not (mustName or boxOpen or names):
+                return None
+        return (names or ["nothing"])[-1] if mustName else None
 
     def _answerNoToOpenBox(self):
         """Answer No to a Yes/No box that was already up, so a Yes meant for another item can't accept it.
@@ -688,7 +722,7 @@ class InventoryMixin(InventorySearchMixin):
                     if closeInventoryAfter:
                         self.toggleInventory("close")
                     return True
-                self.logger.webhook("", f"The box asked to use {other}, not {itemName}", "orange", "screen")
+                self.logger.webhook("", f"The box named {other}, not {itemName}", "orange", "screen")
                 if not self.clickNo():
                     break  # the box is still up, so clicking again could answer it
 

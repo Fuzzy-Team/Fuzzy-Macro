@@ -177,6 +177,18 @@ class AFBMixin:
                 raise
         return False
 
+    def _answerGlitterBox(self):
+        """Yes to a box still open after the walk, but only when it asks for Glitter."""
+        if not self.clickYes(detectOnly=True):
+            return
+        other = self._otherItemInBox("glitter", mustName=True)
+        if is_stopped():
+            return
+        if other is None:
+            self.clickYes()
+        else:
+            self.clickNo()
+
     def _AFBApplyGlitter(self, targetField, glitterslot):
         self.logger.webhook("", "Rebuffing: Glitter", "pink")
 
@@ -204,12 +216,13 @@ class AFBMixin:
         if glitterslot == 0 and glitterCoords:
             if is_stopped():
                 return False
-            if self.useItemInInventory(x=glitterCoords[0], y=glitterCoords[1], closeInventoryAfter=False) is None:
-                self.toggleInventory("close")
-                # the box couldn't be confirmed: go back to dice, or every gather would be interrupted to try again
-                self.AFBglitter = self.cAFBglitter = False
-                return False
+            used = self.useItemInInventory("glitter", *glitterCoords, closeInventoryAfter=False)
             if is_stopped():
+                return False
+            if not used:
+                self.toggleInventory("close")
+                # the box couldn't be confirmed or closed: go back to dice, or every gather would be interrupted to try again
+                self.AFBglitter = self.cAFBglitter = False
                 return False
             if self.goToField(targetField) is False:
                 if not is_stopped():
@@ -217,7 +230,7 @@ class AFBMixin:
                 return False
             if is_stopped():
                 return False
-            self.clickYes()
+            self._answerGlitterBox()
             if is_stopped():
                 return False
             self.toggleInventory("close")
@@ -257,7 +270,7 @@ class AFBMixin:
                 if not is_stopped():
                     self.reset(convert=not getattr(self, "converting", False))
                 return False
-            self.clickYes()
+            self._answerGlitterBox()
             if is_stopped():
                 return False
         else:
@@ -627,7 +640,7 @@ class AFBMixin:
 
                         if diceslot == 0:
                             if diceCoords:
-                                self.useItemInInventory(x=diceCoords[0], y=diceCoords[1], closeInventoryAfter=False)
+                                self.useItemInInventory(self.setdat['AFB_dice'], *diceCoords, closeInventoryAfter=False)
                                 if is_stopped():
                                     return failedExit()
                         elif not self.pressHotbarSlot(diceslot):

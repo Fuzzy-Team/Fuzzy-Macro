@@ -13,12 +13,14 @@ import modules.controls.mouse as mouse
 import modules.screen.ocr as ocr
 from modules.controls.hotkeys import normalize_key_name, parse_keybind
 from modules.controls.keyboard import keyboard, typing_text
-from modules.controls.sleep import check_run_state
+from modules.controls.sleep import check_run_state, sleep
 from modules.logging import terminal
 from modules.macro.game_data import allPlanters
 from modules.macro.planters import compactText
+from modules.misc import appManager
 from modules.misc.appManager import robloxTakesText
 from modules.misc.imageManipulation import average_hash
+from modules.screen import virtual_display
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 
 # In points from the left and top of the Roblox window, from Windows captures
@@ -36,6 +38,7 @@ TYPED_AREA = (150, 160, 310, 440)  # left, top, right, bottom of the box and its
 JUMP_SECONDS = 0.15      # the list starts to move about 0.1 seconds after a letter
 SETTLE_SECONDS = 1
 NO_MATCH_READS = 3
+FRONT_SECONDS = 10       # how long another app stays in front before Roblox is brought back
 FAILURES_ALLOWED = 2     # searches in a row without a working box, before this server's searches only scroll
 
 # The box needs the game's own spacing. Names that may have a hyphen are searched by the part after it.
@@ -108,8 +111,10 @@ class InventorySearchMixin:
         lines = self._readTypedArea() if lines is None else lines
         if not any("noitemsmatch" in compactText(line) for line in lines):
             return False
-        # The magnifying glass, the cursor and the clear button can read as letters
-        return text is None or any(re.fullmatch("(?:. ?)?" + re.escape(text) + "(?: ?.{1,2})?", line) for line in lines)
+        # The magnifying glass, the cursor and the clear button can read as letters. Without a space only letters shaped
+        # like them count, since a letter typed twice matches nothing either.
+        around = "(?:[qo0] ?|. )?" + re.escape(text or "") + "(?:[xil1]{1,2}| .{1,2})?"
+        return text is None or any(re.fullmatch(around, line) for line in lines)
 
     def _noItemHas(self, text):
         """True when the game finds no item with this text. One frame can miss it, with the message still being
@@ -231,8 +236,27 @@ class InventorySearchMixin:
                 if robloxTakesText():
                     mouse.clickToLeaveText(win.mx + LEAVE_SPOT[0], win.my + LEAVE_SPOT[1])
 
+    def _waitForRobloxInFront(self):
+        """While another app is in front, clicks and scrolls would go to it. False if stopped."""
+        waits = 0
+        while not (virtual_display.active() or appManager.isRobloxPlayerFocused()):
+            if self.checkPauseAndWait():
+                return False
+            if not waits:
+                terminal.info("Inventory search: waiting for Roblox to be in front")
+            waits += 1
+            if waits * 0.5 % FRONT_SECONDS == 0:
+                # The app ends the macro's run when Roblox closes, but nothing ends a /finditem outside it
+                if self._searchFromAnyThread and not appManager.isAppOpen("roblox"):
+                    return False
+                appManager.openApp("Roblox")
+            sleep(0.5)
+        return True
+
     def _reopenInventory(self):
         """The game empties the box when the inventory closes."""
+        if not self._waitForRobloxInFront():
+            return
         self.toggleInventory("close")
         self.toggleInventory("open")
 
@@ -241,6 +265,8 @@ class InventorySearchMixin:
         # Held until the box is seen empty. If it couldn't be left, a key from another thread would land in it.
         with typing_text():
             jumped = self._jumpToItem(itemName)
+            if not self._waitForRobloxInFront():
+                return None
             if not self._searchTextLeft:
                 return None
             self.moveMouseToDefault()

@@ -448,6 +448,7 @@ def runApp(macroTarget):
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=botJoin)
+                keyboardModule.releaseShortcut()  # a /finditem in the bot may have been typing
         except NameError:
             pass
         try:
@@ -1032,6 +1033,7 @@ def runApp(macroTarget):
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
+                keyboardModule.releaseShortcut()  # a /finditem in the bot may have been typing
             discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks, playerListQueue, remoteState, beeCommand), kwargs={"logQueue": logQueue}, daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
             prevDiscordCommandStyle = currentDiscordCommandStyle
@@ -1045,6 +1047,7 @@ def runApp(macroTarget):
             if discordBotProc.is_alive():
                 killProcess(discordBotProc)
                 discordBotProc.join(timeout=1)
+            keyboardModule.releaseShortcut()  # a /finditem in the bot may have been typing
             discordBotProc = None
             prevDiscordBotToken = None
 

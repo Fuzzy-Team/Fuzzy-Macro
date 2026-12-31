@@ -1,3 +1,4 @@
+import ast
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +19,7 @@ def host(monkeypatch):
     monkeypatch.setattr(inventory.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(inventory, "mouse", SimpleNamespace(
         moveTo=lambda *a, **k: None, moveBy=lambda *a, **k: None, click=lambda: None))
-    monkeypatch.setattr(inventory, "mssScreenshot", lambda *args: state.boxes.pop(0))
+    monkeypatch.setattr(inventory, "mssScreenshot", lambda *args: state.boxes.pop(0) if len(state.boxes) > 1 else state.boxes[0])
     # A test queues one line of text, or (text, left, top) pieces for what OCR read separately
     def ocrRead(image):
         if isinstance(image, str):
@@ -126,6 +127,44 @@ def test_words_with_no_box_on_screen_do_not_use_the_item_twice(host):
     assert host.state.searches == 1
 
 
+@pytest.mark.parametrize("box", ["Sticker Planter?", "PLACE STICKER PLANTER?", "Plaoe Sticker Planter?", "", "Pl@#e", "Place Stlcker\u00a7 Planter"])
+def test_a_planter_box_that_does_not_name_the_planter_gets_a_no(host, box):
+    host.state.boxes = [box]
+    assert host.useItemInInventory("ticketplanter", 40, 300) is False
+    assert host.state.answers == ["no", "no"]
+
+
+@pytest.mark.parametrize("item", ["ticketplanter", "glitter"])
+@pytest.mark.parametrize("shown", [1, 2])
+def test_a_wrong_title_seen_before_its_buttons_gets_a_no(host, item, shown):
+    host.state.boxes = ["Place Sticker Planter?"]
+    looks = []
+    host.clickYes = lambda detectOnly=False: looks.append(1) or len(looks) > shown if detectOnly else host.state.answers.append("yes") or True
+    assert host.useItemInInventory(item, 40, 300) is False
+    assert host.state.answers == ["no", "no"]
+
+
+def test_a_title_that_shows_late_still_places_the_planter(host):
+    host.state.boxes = ["", "", "Place Ticket Planter?"]
+    assert host.useItemInInventory("ticketplanter", 40, 300) is True
+    assert host.state.answers == ["yes"]
+
+
+@pytest.mark.parametrize("box, item", [
+    ("PLACE PLASTIC PLANTER?", "plasticplanter"), ("Plastic Planter?", "plasticplanter"), ("Plaoe Plastic Planter?", "plasticplanter"),
+    ("P1ace Plastlc Planter?", "plasticplanter"), ("Place P1astic Planter?", "plasticplanter"), ("Place Red Clay Pianter?", "redclayplanter"),
+    ([("Place Heat-Treated", 100, 50), ("Planter?", 180, 90)], "heattreatedplanter"), ("Place Planter Of Plenty?", "planterofplentyplanter")])
+def test_a_misread_or_wrapped_title_still_places_its_own_planter(host, box, item):
+    host.state.boxes = [box]
+    assert host.useItemInInventory(item, 40, 300) is True
+    assert host.state.answers == ["yes"]
+
+
+@pytest.mark.parametrize("wanted", sorted(inventory.PLANTER_ITEMS))
+def test_every_planter_title_fits_only_its_own_planter(host, wanted):
+    assert [name for name in inventory.PLANTER_ITEMS if host._titleNames(wanted, name)] == [wanted]
+
+
 def test_reads_a_title_split_and_returned_out_of_order(host):
     host.state.boxes = [[("Glue?", 240, 80), ("Use", 160, 81)]] * 2
     assert host.useItemInInventory("glitter") is False
@@ -167,3 +206,19 @@ def test_a_planter_is_only_placed_from_its_own_box(host, asked, wanted, answers)
     host.state.boxes = [asked, asked]
     host.useItemInInventory(wanted, 40, 300)
     assert host.state.answers == answers
+
+
+def test_every_caller_names_the_item():
+    root = Path(__file__).resolve().parent.parent
+    unnamed, calls = [], 0
+    for folder in ("src/modules", "paths", "settings"):
+        for path in (root / folder).rglob("*.py"):
+            source = path.read_text(encoding="utf-8")
+            if "useItemInInventory(" not in source:
+                continue
+            for node in ast.walk(ast.parse(source)):
+                if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "useItemInInventory":
+                    calls += 1
+                    if not node.args and "itemName" not in [keyword.arg for keyword in node.keywords]:
+                        unnamed.append(f"{path.name}:{node.lineno}")
+    assert calls > 5 and unnamed == []

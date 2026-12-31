@@ -302,7 +302,7 @@ def test_afb_counts_glitter_that_was_used_when_no_second_box_shows(monkeypatch, 
     macro.travelToField = lambda *args: True
     macro.goToField = lambda field: True
     macro.toggleInventory = lambda state: None
-    macro.clickYes = lambda: None
+    macro.clickYes = lambda detectOnly=False: None
     macro.saveAFB = saved.append
     macro.reset = lambda **kwargs: None
     macro.afb = False

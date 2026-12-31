@@ -28,12 +28,16 @@ class Game:
         self.text, self.focused, self.selected, self.top = "", False, False, 0
         self.pointer, self.keys, self.scrolls, self.used = (0, 0), [], 0, []
         self.onKey = lambda key: None
+        self.opened, self.onWait, self.elsewhere = [], lambda: None, []
 
     @property
     def box(self):
         return (200, 184 if self.top else 272)
 
     def click(self):
+        if not self.inFront:
+            self.elsewhere.append("click")
+            return
         x, y = self.pointer
         if y < 150:  # the menu buttons
             self.focused = False
@@ -68,6 +72,9 @@ class Game:
         return [name for name in ITEMS if self.text.lower() in name.lower()] if self.text else []
 
     def scroll(self, clicks, *args):
+        if not self.inFront:
+            self.elsewhere.append("scroll")
+            return
         self.scrolls += 1
         self.top = 0 if clicks > 0 else min(len(ITEMS) - 1, self.top + 1)
 
@@ -103,6 +110,9 @@ def game(monkeypatch):
 
     for module in (keyboard_module, inventory_search):
         monkeypatch.setattr(module, "robloxTakesText", inFront)
+    monkeypatch.setattr(inventory_search, "appManager", SimpleNamespace(
+        isRobloxPlayerFocused=lambda: game.inFront, isAppOpen=lambda app: True, openApp=lambda app: game.opened.append(app)))
+    monkeypatch.setattr(inventory_search, "sleep", lambda seconds: game.onWait())
     monkeypatch.setattr(keyboard_module, "pag", SimpleNamespace(keyDown=game.keyDown, keyUp=release))
     monkeypatch.setattr(keyboard_module, "keys", SimpleNamespace(keyDown=shortcutDown, keyUp=release))
     mouse = SimpleNamespace(moveTo=lambda x, y: setattr(game, "pointer", (x, y)), moveBy=lambda *a, **k: None,
@@ -267,6 +277,32 @@ def test_nothing_is_typed_or_clicked_into_another_app(game, letter):
     assert game.pointer == ((0, 0) if letter is None else clicked[-1])
 
 
+@pytest.mark.parametrize("search", ["findItemInInventory", "findItemByName"])
+@pytest.mark.parametrize("letter", ["z", "g", "r"])
+def test_waits_for_roblox_before_recovering_from_another_app(game, search, letter):
+    game.onKey = lambda key: setattr(game, "inFront", False) if key == letter and not game.waits else None
+    game.waits = 0
+
+    def wait():
+        game.waits += 1
+        game.inFront = game.waits > 45
+
+    game.onWait = wait
+    assert getattr(Host(), search)("glitter")
+    assert game.elsewhere == [] and game.opened == ["Roblox"] * 2
+    assert left(game)
+
+
+@pytest.mark.parametrize("search", ["findItemInInventory", "findItemByName"])
+def test_stop_while_another_app_is_in_front_sends_it_nothing(game, search):
+    game.onKey = lambda key: setattr(game, "inFront", False) if key == "g" else None
+    game.onWait = lambda: setattr(game.run, "value", 0)
+    host = Host()
+    host.run = game.run
+    assert getattr(host, search)("glitter") is None
+    assert game.elsewhere == []
+
+
 def test_asks_for_the_front_app_before_every_key(game):
     Host()._jumpToItem("glitter")
     taps = len([event for event in game.events if event[0] == "up" and event[1] not in ("command", "ctrl")])
@@ -377,6 +413,19 @@ def test_no_match_counts_only_with_the_whole_name_in_the_box(monkeypatch, typed,
         assert Host()._gameFindsNothing("blue clay") is ("blue clay" in typed)
     else:
         assert Host()._gameFindsNothing("pesticide") is nothing
+
+
+@pytest.mark.parametrize("line, exact", [
+    ("blue clayy", False), ("bblue clay", False), ("blue clay", True), ("blue clayx", True), ("q blue clay x", True),
+    ("qblue clay", True), ("blue clay ix", True)])
+def test_a_letter_typed_twice_is_not_the_planters_name(line, exact):
+    assert Host()._gameFindsNothing("blue clay", [line, "no items match"]) is exact
+
+
+def test_finditem_looks_past_a_longer_name_read_without_its_space(game, monkeypatch):
+    monkeypatch.setitem(globals(), "ITEMS", ["StarTreat", "Glitter", "Oil", "Glue", "Enzymes", "Treat"])
+    game.hasBox = False
+    assert Host().findItemByName("Treat")[0] == "Treat"
 
 
 @pytest.mark.parametrize("wanted, others", [

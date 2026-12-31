@@ -177,7 +177,8 @@ class Host(afbModule.AFBMixin):
         self.writes = []
         self.resets = []
         self.inventoryToggles = []
-        self.clickedYes = 0
+        self.clickedYes = self.clickedNo = 0
+        self.useResult, self.boxAfterWalk = True, None
         self.logger = types.SimpleNamespace(webhook=self._webhook)
         self.keyboard = keyboardModule.keyboard(28, False, None)
 
@@ -226,13 +227,23 @@ class Host(afbModule.AFBMixin):
         return (400, 300) if self.glitterInInventory else None
 
     def useItemInInventory(self, *args, **kwargs):
-        return True if self.glitterInInventory else False
+        self.used = args
+        return self.useResult if self.glitterInInventory else False
 
     def toggleInventory(self, mode):
         self.inventoryToggles.append(mode)
 
-    def clickYes(self):
+    def _otherItemInBox(self, itemName, mustName=False):
+        assert (itemName, mustName) == ("glitter", True)
+        return self.boxAfterWalk if self.boxAfterWalk != "glitter" else None
+
+    def clickYes(self, detectOnly=False):
+        if detectOnly:
+            return self.boxAfterWalk is not None
         self.clickedYes += 1
+
+    def clickNo(self):
+        self.clickedNo += 1
 
     def reset(self, *args, **kwargs):
         self.resets.append((args, kwargs))
@@ -803,6 +814,25 @@ def test_inventory_glitter_never_checks_the_feed(tmp_path, monkeypatch):
     assert missing.getAFBtiming("AFB_glitter_cd") == missing.seeded["AFB_glitter_cd"]
     assert missing.searched == []
     assert missing.refusalWaits == 0
+
+
+@pytest.mark.parametrize("result", [False, None])
+def test_a_glitter_that_was_not_used_ends_there(tmp_path, monkeypatch, result):
+    host = makeMacro(tmp_path, monkeypatch, slot=0, glitterInInventory=True)
+    host.useResult, host.boxAfterWalk = result, "paper planter"
+    host.goToField = lambda field: pytest.fail("walked on without using Glitter")
+    assert host._AFBApplyGlitter("sunflower", 0) is False
+    assert host.used == ("glitter", 400, 300) and host.clickedYes == 0
+    assert host.AFBglitter is False and host.inventoryToggles[-1] == "close"
+    assert host.getAFBtiming("AFB_glitter_cd") == host.seeded["AFB_glitter_cd"]
+
+
+@pytest.mark.parametrize("box, yes, no", [("glitter", 1, 0), ("paper planter", 0, 1), ("nothing", 0, 1), (None, 0, 0)])
+def test_only_a_glitter_box_gets_a_yes_after_the_walk(tmp_path, monkeypatch, box, yes, no):
+    host = makeMacro(tmp_path, monkeypatch, slot=0, glitterInInventory=True)
+    host.boxAfterWalk = box
+    assert host._AFBApplyGlitter("sunflower", 0) is not False
+    assert (host.clickedYes, host.clickedNo) == (yes, no)
 
 
 def test_the_dice_pass_only_looks_for_a_boost_after_pressing_dice(tmp_path, monkeypatch):
