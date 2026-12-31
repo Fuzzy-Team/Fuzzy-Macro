@@ -152,11 +152,10 @@ def test_a_skip_ends_the_sweep_right(monkeypatch, tmp_path):
         walk()
     assert released == ["a", "d"]
 
+
 def test_return_in_front_of_the_pads_moves_toward_them_before_reversing(monkeypatch, tmp_path):
-    walk, swept, _ = walk_home(monkeypatch, tmp_path, None)
-    owner = walk.__globals__["self"]
-    moves = []
-    owner.keyboard.tileWalk = lambda key, tiles: moves.append((key, tiles))
-    owner.isBesideEImage = lambda name: moves == [("w", 1.7)] and swept[-1:] == ["d"]
+    walk, swept, _ = walk_home(monkeypatch, tmp_path, "d")
+    # the same list as the sweeps, so the order counts
+    walk.__globals__["self"].keyboard.tileWalk = lambda key, tiles: swept.append((key, tiles))
     assert walk(convertAtHive=False)
-    assert swept == ["a", "d"]
+    assert swept == ["a", ("w", 1.7), "d"]

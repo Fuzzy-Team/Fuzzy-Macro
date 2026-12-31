@@ -880,7 +880,8 @@ class HiveMixin:
         time.sleep(0.1)
         if self._hiveAcquisitionControlStatus() == "stopped":
             return 0
-        if not prompt:
+        # Out of time while still on the old pad, as after a pause: its prompt is not the next hive's.
+        if not prompt and (leftPad or time.monotonic() < deadline):
             prompt = self.hivePromptKind()
         if prompt == "claim":
             self.logger.webhook("", f"Hive {slot} detected as available", "light green")

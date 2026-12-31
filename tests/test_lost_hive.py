@@ -131,6 +131,21 @@ def test_a_missing_pad_prompt_does_not_walk_past_the_next_hive(monkeypatch):
     host.keyboard.keyUp.assert_any_call("a", False)
 
 
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_running_out_of_time_on_the_old_pad_does_not_claim_it_as_the_next_hive(monkeypatch, platform):
+    """After a pause the walk can end before the player has left the pad it started on."""
+    monkeypatch.setattr(hive, "sys", SimpleNamespace(platform=platform))
+    host = MagicMock(hiveSlotTiles=9.75)
+    host.anyHivePromptVisible.return_value = True
+    host.hivePromptKind.return_value = "claim"
+    host.keyboard.tileWait.side_effect = lambda tiles, until: any(until() for _ in range(30))
+    ticks = iter(range(100))
+    monkeypatch.setattr(hive.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(hive.time, "sleep", lambda seconds: None)
+    assert hive.HiveMixin.moveToNextHiveSlot(host, 2, "a", {3}) == 0
+    host.tryClaimHiveSlot.assert_not_called()
+
+
 @pytest.mark.parametrize("frames, expected", [
     ([[1, 5], [5], [5]], [5]),
     ([[1, 4, 5], [4, 6], [4, 5, 6]], [4, 5, 6]),

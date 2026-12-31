@@ -88,7 +88,7 @@ def macro():
 def test_a_pulsing_row_does_not_keep_the_list_from_ending(monkeypatch, macro):
     game = Game(monkeypatch)
     assert macro._scrollQuestsToTop()
-    assert game.shots == 17 and game.position == 0
+    assert game.shots == 27 and game.position == 0  # 13 to settle, 1 to check the wheel, 13 to settle again
 
 
 @pytest.mark.parametrize("stale", [3, 6, 11])
@@ -167,7 +167,7 @@ def test_reversed_wheel_still_scans_from_the_top_and_returns_to_a_card(monkeypat
 def test_a_long_list_is_scanned_in_long_scrolls(monkeypatch, macro):
     game = Game(monkeypatch)
     assert len(scan(monkeypatch, macro, game)) < game.end / game.notch / 4
-    assert game.shots < 95  # about 35 of them to be sure that the list is at its top and at its end
+    assert game.shots < 105  # about 45 of them to be sure that the list is at its top and at its end
 
 
 def test_a_scroll_the_game_misses_does_not_end_the_scan(monkeypatch, macro):

@@ -414,7 +414,8 @@ class QuestMixin:
             used = 0
             for _ in range(self.questItemsLeft(objective)):
                 if not self.useItem(name):
-                    self.questItemShort[objective["id"]] = time.time()
+                    if not self.inventorySearchCancelled:
+                        self.questItemShort[objective["id"]] = time.time()
                     break
                 used += 1
             if used and objective["remaining"] is not None and hotbar_slot_for(self.setdat, name):
@@ -466,7 +467,7 @@ class QuestMixin:
                         spot = self._findItemInInventory(QUEST_ITEMS["jellybean"][0])
                         if spot:
                             for _ in range(batch):
-                                if not self.useItemInInventory(x=spot[0], y=spot[1], closeInventoryAfter=False):
+                                if not self.useItemInInventory(QUEST_ITEMS["jellybean"][0], *spot, closeInventoryAfter=False):
                                     break
                         # The search opens the inventory and leaves it open when no beans were found.
                         self.toggleInventory("close")
@@ -948,8 +949,8 @@ class QuestMixin:
             # A run of near-identical rows can look unchanged for one scroll, and the game can stop
             # drawing for a moment, so the list has to stay in place for about a second
             if still == 12:
-                break
-            if still == 2 and probe:
+                if not probe:
+                    break
                 if is_stopped():
                     return False
                 probe = False

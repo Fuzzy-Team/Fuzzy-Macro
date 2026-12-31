@@ -448,6 +448,7 @@ def runApp(macroTarget):
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=botJoin)
+                keyboardModule.releaseShortcut()  # a /finditem in the bot may have been typing
         except NameError:
             pass
         try:
@@ -487,6 +488,7 @@ def runApp(macroTarget):
                     if proc.is_alive():
                         killProcess(proc)
                         proc.join(timeout=0.5 if fast else 2)
+                keyboardModule.releaseShortcut()  # a macro that died on its own may have left it down too
             except BaseException:
                 with macroProcLock:
                     if macroProc is None and proc.is_alive():
@@ -522,6 +524,7 @@ def runApp(macroTarget):
         if macroProc and macroProc.is_alive():
             killProcess(macroProc)
             macroProc.join(timeout=2)
+            keyboardModule.releaseShortcut()
         # Only the bot can add Start again / Dismiss buttons: it reads the marker. By webhook the alert is text, as before.
         logger.webhook("", message, "red", ping_category="ping_critical_errors", extra={"_stopAlert": True})
         diagnostics.stop(reason)
@@ -1030,6 +1033,7 @@ def runApp(macroTarget):
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
+                keyboardModule.releaseShortcut()  # a /finditem in the bot may have been typing
             discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks, playerListQueue, remoteState, beeCommand), kwargs={"logQueue": logQueue}, daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
             prevDiscordCommandStyle = currentDiscordCommandStyle
@@ -1043,6 +1047,7 @@ def runApp(macroTarget):
             if discordBotProc.is_alive():
                 killProcess(discordBotProc)
                 discordBotProc.join(timeout=1)
+            keyboardModule.releaseShortcut()  # a /finditem in the bot may have been typing
             discordBotProc = None
             prevDiscordBotToken = None
 
@@ -1341,6 +1346,7 @@ def runApp(macroTarget):
                 try:
                     if macroProc and macroProc.is_alive():
                         killProcess(macroProc)
+                        keyboardModule.releaseShortcut()
                 except Exception:
                     pass
             finally:
@@ -1373,6 +1379,7 @@ def runApp(macroTarget):
                 macroProc.join(timeout=2)
                 if macroProc.is_alive():
                     continue  # Keep supervising this child before starting a replacement.
+                keyboardModule.releaseShortcut()
             if disconnectDetected:
                 # The supervisor owns mid-session disconnect detection; persist the
                 # count after the macro process stops and before its replacement starts.
@@ -1492,6 +1499,7 @@ def runApp(macroTarget):
                                appLog=("Macro crashed", f"It {'froze' if hangDesc else 'closed unexpectedly'} after {terminal.duration(time.time() - macroProcStartedAt)}. Details are in errors.log (Config tab, Open Log Folder)."))
                 macroProc.join()
                 release_inputs()
+                keyboardModule.releaseShortcut()
                 time.sleep(0.2)
                 elapsedSinceStart = time.time() - macroProcStartedAt if macroProcStartedAt else 0
                 if elapsedSinceStart >= CRASH_STARTUP_WINDOW_SECONDS:
