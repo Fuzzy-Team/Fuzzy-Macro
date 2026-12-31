@@ -1489,13 +1489,17 @@ class GatherMixin:
         def goHome():
             """True once back at the hive."""
             actualReturnType = returnType
-            if not isHiveHubField and fieldSetting.get("low_backpack_reset", False):
-                lowBagPercentage = fieldSetting.get("low_backpack_reset_percentage", 10)
+            if not (is_stopped() or isHiveHubField or endedForFullBag or honeyWreathPending) and returnType != "reset" and fieldSetting.get("low_backpack_reset", False):
+                try:
+                    lowBagPercentage = fieldSetting.get("low_backpack_reset_percentage", 10)
+                    lowBagPercentage = min(100, max(int(lowBagPercentage), 0))
+                except:
+                    lowBagPercentage = 10
                 bag = self.getBackpack()
                 if not bag: 
                     time.sleep(0.3)
                     bag = self.getBackpack()
-                if bag <= lowBagPercentage:
+                if bag and bag < lowBagPercentage:
                     self.logger.webhook("", f"Backpack at {bag}%<={lowBagPercentage}%, resetting instead of {returnType}-ing", "light blue") 
                     actualReturnType = "reset"
             #the conversion rules can send a gather that isn't full enough back to the hive without converting
