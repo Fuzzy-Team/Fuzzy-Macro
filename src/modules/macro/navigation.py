@@ -155,14 +155,14 @@ class NavigationMixin:
         if not self.location.startswith("center "):
             return None
         start = self.location[len("center "):]
-        if start == field:
-            return []
         if (start, field) in self.failedFieldWalks:
             return None
+        if start == field:
+            return []
         if field in FIELD_WALKS.get(start, ()):
             return [f"field_to_field/{start}/{field}"]
         for between in FIELD_WALKS.get(start, ()):
-            if field in FIELD_WALKS.get(between, ()):
+            if field in FIELD_WALKS.get(between, ()) and not {(start, between), (between, field)} & self.failedFieldWalks:
                 return [f"field_to_field/{start}/{between}", f"field_to_field/{between}/{field}"]
         return None
 

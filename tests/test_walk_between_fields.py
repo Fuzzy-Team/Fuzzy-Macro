@@ -77,7 +77,9 @@ def test_only_known_routes_are_used_from_a_fields_center(location, field, routes
     owner.location = location
     assert owner.fieldWalk(field) == routes
     owner.failedFieldWalks = {("pine tree", field)}
-    assert owner.fieldWalk(field) == (routes if routes == [] else None)
+    assert owner.fieldWalk(field) is None
+    owner.failedFieldWalks = {("pine tree", "strawberry")}
+    assert owner.fieldWalk(field) == (None if field == "bamboo" else routes)
 
 
 def gather_body():
@@ -106,6 +108,7 @@ def player(monkeypatch, location, **settings):
     owner.set_task_status = owner.clear_task_status = lambda *args, **kwargs: None
     owner.runPath = events.append
     owner.waitForBees = lambda: None
+    owner.blueTextImageSearch = lambda name: False
     def reset(**kwargs):
         events.append("reset")
         owner.location = "spawn"
@@ -136,6 +139,7 @@ def test_a_gather_with_room_left_ends_at_the_center_for_the_walk(monkeypatch):
     assert (round(owner.keyboard.x, 6), round(owner.keyboard.y, 6), owner.keyboard.turned) == (0, 0, 0)
 
 
+USUAL = {"tcfbkey": "w", "afcfbkey": "s", "tclrkey": "a", "afclrkey": "d"}
 INVERTED = {"tcfbkey": "s", "afcfbkey": "w", "tclrkey": "a", "afclrkey": "d"}
 
 
@@ -151,10 +155,13 @@ INVERTED = {"tcfbkey": "s", "afcfbkey": "w", "tclrkey": "a", "afclrkey": "d"}
     (True, {}, "clover", {}),
     # inverted controls leave the way back to the start unknown
     (True, {}, "rose", {"pattern": "fuzzy_ai_gather", "gatherNameSpace": INVERTED}),
+    (True, {}, "rose", {"pattern": "fuzzy_ai_gather", "gatherNameSpace": USUAL, "ended": (30.0, 0.0)}),
+    (True, {}, "rose", {"died": True}),
 ])
 def test_it_goes_home_when_it_should_not_or_can_not_walk_on(monkeypatch, asked, settings, following, changes):
     owner = player(monkeypatch, "pine tree", **{"walk_between_fields": True, "convert_balloon": "Never", **settings})
-    owner._fuzzy_ai_gather_state = {"sprinkler_session": 1}
+    owner._fuzzy_ai_gather_state = {"sprinkler_session": 1, "gather_end_offset": changes.get("ended", (0.0, 0.0))}
+    owner.blueTextImageSearch = lambda name: changes.get("died", False)
     owner.killReadyQuestMobs = lambda mobs: owner.events.append("fight")
     questions = []
     end_gather(owner, lambda: questions.append(True) or following, **changes)
@@ -198,7 +205,7 @@ def test_a_field_without_a_route_starts_from_the_hive_again(monkeypatch):
     assert owner.events == ["reset", "cannon", "fly", "sprinkler"]
 
 
-def quest_gathers(monkeypatch, *, finishes=False, before_gather=False):
+def quest_gathers(monkeypatch, *, finishes=False, before_gather=False, again=False):
     """Run the real quest gathering for a Pine Tree and a Rose row, asking for the next field after each gather."""
     tree = ast.parse(Path(macro_loop.__file__).read_text(encoding="utf-8"))
     function = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "runQuestGathers")
@@ -211,6 +218,8 @@ def quest_gathers(monkeypatch, *, finishes=False, before_gather=False):
     def do_gather(*args):
         following = args[6]()
         events.append((args[0], following))
+        if again:  # a Reset on the way home gathers once more, and that one ends without asking
+            macro.gatherCalledAt = len(events) + 1
     def read(giver, **kwargs):
         events.append("read")
         if finishes:
@@ -218,7 +227,7 @@ def quest_gathers(monkeypatch, *, finishes=False, before_gather=False):
                 row["status"] = "complete"
         return []
     macro = SimpleNamespace(setdat={"quest_progress_watch": True}, fieldSettings={}, questFieldSettings=dict, questObservations={"bucko bee": rows},
-                            deferredQuestObjectives=set(), questGatherOutcome=None, questMenuOpen=False, gather=do_gather, findQuest=read,
+                            deferredQuestObjectives=set(), questGatherOutcome=None, questMenuOpen=False, gatherCalledAt=0, gather=do_gather, findQuest=read,
                             captureQuestScreenshots=lambda keepOpen=False: [], logger=SimpleNamespace(webhook=lambda *args, **kwargs: None))
     def done():
         return ["bucko bee"] if all(row["status"] == "complete" for row in rows) else []
@@ -227,7 +236,7 @@ def quest_gathers(monkeypatch, *, finishes=False, before_gather=False):
                  "questGivers": lambda: ["bucko bee"], "canVisitQuestGiver": lambda giver: False, "completedQuestGivers": done,
                  "questCache": {}, "freshQuestReads": set(), "runBeforeGather": lambda: None, "handleQuest": None,
                  "rememberQuestTasks": lambda tasks: None, "get_task_list_order": lambda settings: ["blender"],
-                 "waitsForGather": lambda task: before_gather,
+                 "tripBeforeNextGather": lambda: before_gather, "time": SimpleNamespace(time=lambda: len(events)),
                  "runTask": lambda func, args=(), **kwargs: ([], []) if func is None else func(*args)}
     source = "def outer():\n    questScanScreens = questScanOcrCache = taskCompleted = None\n"
     exec(source + textwrap.indent(ast.unparse(function), "    ") + "\n    return runQuestGathers()\n", namespace)
@@ -243,6 +252,10 @@ def test_a_finished_quest_is_handed_in_from_the_hive(monkeypatch):
     assert quest_gathers(monkeypatch, finishes=True) == ["read", ("pine tree", None)]
 
 
+def test_a_gather_repeated_after_a_reset_is_followed_by_another_read(monkeypatch):
+    assert quest_gathers(monkeypatch, again=True) == ["read", ("pine tree", "rose"), "read", "read", ("rose", None), "read"]
+
+
 def test_a_task_that_runs_before_each_gather_starts_from_the_hive(monkeypatch):
     assert quest_gathers(monkeypatch, before_gather=True) == [("pine tree", None), "read", ("rose", None), "read"]
 
@@ -253,20 +266,40 @@ def test_a_task_that_runs_before_each_gather_starts_from_the_hive(monkeypatch):
     ({"quests": {"rose"}}, "spider"),
     ({"due": True}, None),
     ({"due": True, "mode": "field"}, "rose"),
-    ({"first": True}, None),
+    ({"trip": True}, None),
+    ({"trip": True, "mode": "field"}, None),
     ({"firefly": "clover"}, None),
+    ({"finished": {"gather_rose"}}, "spider"),
+    ({"between": "ant_challenge"}, None),
+    ({"between": "badge_clover"}, None),
+    ({"between": "ant_challenge", "held": {"ant_challenge"}}, "rose"),
 ])
 def test_the_gather_list_names_its_next_field(change, expected):
     tree = ast.parse(Path(macro_loop.__file__).read_text(encoding="utf-8"))
     function = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "nextListField")
     setdat = {"macro_mode": change.get("mode", "normal"), "fields": ["pine tree", "clover", "rose", "spider"], "fields_enabled": [True, False, True, True]}
+    if change.get("between"):
+        setdat.update({change["between"]: True, "badge_clover": True})
     namespace = {**vars(macro_loop), "macro": SimpleNamespace(setdat=setdat, fieldSettings={}, fireflyField=lambda field: change.get("firefly")),
                  "is_field_alt": lambda settings: False, "cooldownTaskReady": lambda: change.get("due", False),
                  "ruleBlocked": lambda task: task in change.get("held", ()), "leftToQuests": lambda field: field in change.get("quests", ()),
-                 "waitsForGather": lambda task: change.get("first", False)}
+                 "tripBeforeNextGather": lambda: change.get("trip", False), "taskIsOn": lambda task, *args: bool(setdat.get(task))}
     exec(ast.unparse(function), namespace)
-    order = ["gather_pine_tree", "collect_wreath", "gather_clover", "gather_rose", "gather_spider"]
-    named = namespace["nextListField"]
-    assert named(order, order[0], [("pine tree", {})], 0) == expected
-    assert named(order, order[-1], [("spider", {})], 0) is None
-    assert named(order, order[0], [("pine tree", {}), ("pine tree", {})], 0) == "pine tree"
+    order = ["gather_pine_tree", change.get("between", "collect_wreath"), "gather_clover", "gather_rose", "gather_spider"]
+    named, finished = namespace["nextListField"], change.get("finished", ())
+    assert named(order, order[0], [("pine tree", {})], 0, finished) == expected
+    assert named(order, order[-1], [("spider", {})], 0, finished) is None
+    assert named(order, order[0], [("pine tree", {}), ("pine tree", {})], 0, finished) == (None if change.get("trip") else "pine tree")
+
+
+@pytest.mark.parametrize("due", [None, "viciousAttackAnnounced", "stingerHuntDue", "stumpTapDue", "hasScheduledRejoinArrived", "mondo", "dice", "task"])
+def test_a_trip_that_follows_the_gather_is_noticed(due):
+    tree = ast.parse(Path(macro_loop.__file__).read_text(encoding="utf-8"))
+    function = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "tripBeforeNextGather")
+    macro = SimpleNamespace(setdat={"mondo_buff": True, "Auto_Field_Boost": True}, mondoHopped=False, questTaskWatchers={}, AFBLIMIT=False,
+                            hasMondoRespawned=lambda: due == "mondo", AFBDiceReady=lambda: due == "dice", AFBGlitterReady=lambda: False,
+                            **{name: (lambda name=name: due == name) for name in ("stingerHuntDue", "stumpTapDue", "hasScheduledRejoinArrived")})
+    namespace = {"macro": macro, "modeRuns": lambda task: True, "get_task_list_order": lambda settings: ["blender"],
+                 "waitsForGather": lambda task: due == "task", "viciousAttackAnnounced": lambda: due == "viciousAttackAnnounced"}
+    exec(ast.unparse(function), namespace)
+    assert namespace["tripBeforeNextGather"]() is (due is not None)

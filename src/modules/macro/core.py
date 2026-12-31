@@ -147,6 +147,7 @@ class macro(
         self.lastConvertTime = time.time()
         self.finishedPattern = None #the pattern of the last gather that ended on its own limits
         self.finishedAt = 0 #when it ended
+        self.gatherCalledAt = 0 #when the last gather was asked for, whether or not it finished
         self.patternTries = {} #see pattern_trips.choose
         self.taskHeld = lambda taskId: False #set by the macro loop from the task rules
         self.chainKillHeld = lambda mob: False

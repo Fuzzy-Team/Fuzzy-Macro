@@ -432,7 +432,7 @@ class GatherMixin:
                     and not comparisonSettings.get("plant_sprout") and comparisonSettings.get("return") != "reset"):
                 self.gatherForComparison(field, comparisonSettings, tool)
                 return
-        gatherCalledAt = time.time() #a field alt leaves for main messages that arrive after this
+        gatherCalledAt = self.gatherCalledAt = time.time() #a field alt leaves for main messages that arrive after this
         self.gatherStartTiles = None #set after placement; None means the field-centre offset is unknown
         self.robloxWindow.questMenuVisibleForAI = False
         if not ((questObjective and self.setdat.get("quest_progress_watch", False))
@@ -1380,6 +1380,8 @@ class GatherMixin:
                         runtime.pop("gather_end_offset", None)
                     else:
                         import modules.misc.ai_gather_common as ai_gather_common
+                        if stopAtCenter and not ai_gather_common.can_return_to_sprinkler(runtime):
+                            return False
                         ai_gather_common.return_to_sprinkler(runtime, self.keyboard, *keys, is_stopped=is_stopped)
                     if is_stopped():
                         return False
@@ -1568,6 +1570,8 @@ class GatherMixin:
             if backpack > WALK_ON_MAX_BACKPACK:
                 return False
             following = nextField()
+            if self.blueTextImageSearch("died"):
+                return False
             endedAt = self.location
             self.location = f"center {normalized_field}"
             if (following and not is_stopped() and self.fieldWalk(following.replace("_", " ")) is not None
