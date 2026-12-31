@@ -45,6 +45,8 @@ sprinklerCount = {
 #studs a field dimension covers per millisecond (the dimensions are walk times at 18 studs/s), and studs per tile
 STUDS_PER_MS = 18/1000
 STUDS_PER_TILE = 4
+#Walk Between Fields goes home first when the backpack is fuller than this (%), so there is room left to gather
+WALK_ON_MAX_BACKPACK = 50
 #the sprinkler offset setting is in flowers
 STUDS_PER_FLOWER = 3.908
 
@@ -420,7 +422,9 @@ class GatherMixin:
         if fought and not is_stopped():
             self.reset(convert=False)
 
-    def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None, fromGatherList=False):
+    #nextField() gives the field the next gather is in, or None. With Walk Between Fields on, the player can then stay
+    #at this field's center for the next gather() to walk on from
+    def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None, fromGatherList=False, nextField=None):
         if fromGatherList and self.setdat.get("macro_mode", "normal") != "alt":
             comparisonSettings = {**self.fieldSettings[field.replace('_', ' ')], **settingsOverride}
             tool = settingsManager.loadAllSettings() #read now, so the tool can be switched while the macro runs
@@ -498,6 +502,12 @@ class GatherMixin:
                 patternRunner.mark_failed(error)
                 pattern = patternRunner.active_pattern
 
+        fieldWalk = self.fieldWalk(normalized_field)
+        if fieldWalk is None and self.location.startswith("center "):
+            #something else came up since the last gather stayed in its field
+            if not self.reset(convert=False):
+                return
+
         landedInField = False
         if skipTravel:
             landedInField = True
@@ -515,19 +525,31 @@ class GatherMixin:
                     self.set_task_status(f"travelling_{field}", activity="travelling", field=field)
                 except Exception:
                     pass
-                if not isHiveHubField and not self.travelToField(field, "Gathering", resetIfAway=False):
-                    return
-                self.logger.webhook("",f"Travelling: {field.title()}, Attempt {i+1}", "light blue")
+                walkedFrom = None
                 walkCheck = None
-                if not isHiveHubField and self.walksToField(field):
-                    walkCheck = self.newWalkCheck(f"ramp_to_field/{normalized_field}")
+                if i == 0 and fieldWalk is not None:
+                    walkedFrom = self.location[len("center "):]
+                    self.logger.webhook("", f"Walking on: {walkedFrom.title()} to {field.title()}", "light blue")
+                    if fieldWalk:
+                        walkCheck = self.newWalkCheck(f"field_to_field/{walkedFrom}/{normalized_field}")
+                else:
+                    if not isHiveHubField and not self.travelToField(field, "Gathering", resetIfAway=False):
+                        return
+                    self.logger.webhook("",f"Travelling: {field.title()}, Attempt {i+1}", "light blue")
+                    if not isHiveHubField and self.walksToField(field):
+                        walkCheck = self.newWalkCheck(f"ramp_to_field/{normalized_field}")
                 try:
                     with walkCheck or contextlib.nullcontext():
-                        reached = self.goToField(
-                            field,
-                            startLocation=fieldSetting.get("start_location", "center"),
-                        )
+                        if walkedFrom:
+                            reached = self.walkToNextField(fieldWalk, normalized_field)
+                        else:
+                            reached = self.goToField(
+                                field,
+                                startLocation=fieldSetting.get("start_location", "center"),
+                            )
                 except WalkBlocked as blocked:
+                    if walkedFrom:
+                        self.failedFieldWalks = self.failedFieldWalks | {(walkedFrom, normalized_field)}
                     self.walkBlocked(blocked, field.title())
                     self.reset()
                     continue
@@ -572,6 +594,8 @@ class GatherMixin:
                     break
                 if is_stopped():
                     return
+                if walkedFrom:
+                    self.failedFieldWalks = self.failedFieldWalks | {(walkedFrom, normalized_field)}
                 self.logger.webhook("", "Failed to land in field", "red", "screen", ping_category="ping_critical_errors")
                 self.reset()
         if not landedInField: #failed too many times
@@ -1333,7 +1357,8 @@ class GatherMixin:
                 self.finishedPattern = patternRunner.active_pattern
                 self.finishedAt = time.time()
 
-        def walkToHive(convertAtHive=True, returnToSprinkler=True):
+        def walkToHive(convertAtHive=True, returnToSprinkler=True, stopAtCenter=False):
+            """stopAtCenter ends at the field's center facing north, or returns False when the way there isn't known."""
             if is_stopped():
                 return False
             if returnToSprinkler and pattern in aiPatternLabels:
@@ -1350,6 +1375,8 @@ class GatherMixin:
                         keys != ("w", "s", "a", "d")
                         or (turned and any(x or y for x, y in runtime.get("sprinkler_spots") or []))
                     ):
+                        if stopAtCenter:
+                            return False
                         runtime.pop("gather_end_offset", None)
                     else:
                         import modules.misc.ai_gather_common as ai_gather_common
@@ -1365,6 +1392,11 @@ class GatherMixin:
             elif fieldSetting["turn"] == "right":
                 for _ in range(fieldSetting["turn_times"]):
                     self.keyboard.press(",")
+            if stopAtCenter:
+                if not self.walkTiles(-self.gatherStartTiles[0], -self.gatherStartTiles[1]):
+                    return False
+                self.faceDirection(normalized_field, "north")
+                return not is_stopped()
             self.faceDirection(field, "south")
             #start walk
             self.canDetectNight = False
@@ -1518,12 +1550,37 @@ class GatherMixin:
                 self.hiveRecovered = self.reset(forced_convert_balloon=True)
             return False
 
+        #balloon conversions that convert() decides on its own (every gather, blessing, timer) are never skipped
+        balloonSetting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
+        def balloonNeedsHive():
+            return balloonSetting in ("every_gather", "balloon_blessing") or endedForBalloon or self.isBalloonEveryDue()
+
+        def stayForNextField():
+            """True once the player is ready to walk to the next gather's field instead of going home."""
+            if (nextField is None or not self.setdat.get("walk_between_fields", False) or is_stopped()
+                    or self.gatherStartTiles is None or readyQuestMobs or honeyWreathPending or endedForFullBag
+                    or isHiveHubField or isSproutGather or balloonNeedsHive()):
+                return False
+            # an unreadable backpack reads as 0, so read it twice
+            backpack = self.getBackpack()
+            time.sleep(0.3)
+            backpack = max(backpack, self.getBackpack())
+            if backpack > WALK_ON_MAX_BACKPACK:
+                return False
+            following = nextField()
+            endedAt = self.location
+            self.location = f"center {normalized_field}"
+            if (following and not is_stopped() and self.fieldWalk(following.replace("_", " ")) is not None
+                    and walkToHive(stopAtCenter=True)):
+                self.logger.webhook("", f"Backpack at {backpack}%, going on to {following.title()} without converting", "light blue")
+                return True
+            self.location = endedAt
+            return False
+
         def goHome():
             """True once back at the hive."""
             #the conversion rules can send a gather that isn't full enough back to the hive without converting
-            #balloon conversions that convert() decides on its own (every gather, blessing, timer) are never skipped by the rules
-            balloonSetting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
-            balloonDecides = balloonSetting in ("every_gather", "balloon_blessing") or endedForBalloon or self.isBalloonEveryDue()
+            balloonDecides = balloonNeedsHive()
             if not (is_stopped() or honeyWreathPending or balloonDecides or endedForFullBag or isHiveHubField or isSproutGather):
                 minutesSinceConvert = (time.time() - self.lastConvertTime) / 60
                 due = convert_due(self.setdat, self.getBackpack(), minutesSinceConvert)
@@ -1568,6 +1625,8 @@ class GatherMixin:
             elif returnType == "walk":
                 return walkToHive()
 
+        if stayForNextField():
+            return
         server, conversions = self.serverGeneration, self.conversions
         #walkToHive() is False after its recovery reset or whirligig, even when that got home
         self.hiveRecovered = False

@@ -18,6 +18,16 @@ from modules.screen.color_check import get_sample_colors, percent_pixels_similar
 from modules.screen.screenshot import mssScreenshotNP
 
 FAST_PLANTER_PATHS = False
+#the paths/field_to_field routes that a gather may use to walk on to the next field. Not listed: the routes that missed
+#their field when they were tried in the game
+FIELD_WALKS = {
+    "pine tree": ("pumpkin", "rose", "strawberry"),
+    "rose": ("pine tree",),
+    "spider": ("bamboo", "mushroom", "strawberry"),
+    "strawberry": ("bamboo", "spider"),
+    "bamboo": ("blue flower", "spider"),
+    "blue flower": ("bamboo",),
+}
 
 
 class NavigationMixin:
@@ -39,7 +49,9 @@ class NavigationMixin:
 
     def faceDirection(self, field, dir):
         keys = fieldFaceNorthKeys[field]
-        if dir == "south": #invert the keys
+        if dir == "from north": #back to how the player faces after landing in the field
+            keys = ["." if x == "," else "," for x in keys or []]
+        elif dir == "south": #invert the keys
             if keys is None:
                 keys = ["."]*4
             elif len(keys) == 4:
@@ -114,7 +126,7 @@ class NavigationMixin:
         return True
 
     #after a planter is placed the player stands at its spot and location is "planter <field>".
-    #paths/field_to_field/<from>/<to>.py starts at the center of <from> facing north and ends like cannon_to_field/<to>.py
+    #paths/field_to_field/<from>/<to>.py starts at the center of <from> and ends at the center of <to>, facing north all the way
     #returns None unless fast planter paths are on, the player just placed a planter and a path exists for the pair
     #switched off (and hidden from settings) until the routes land reliably, so a saved setting is ignored
     def directPath(self, field, start=None):
@@ -131,9 +143,38 @@ class NavigationMixin:
     def walkDirectToField(self, field):
         start = self.location[len("planter "):]
         self.runPath(f"planter_to_center/{start}", fileMustExist=False)
-        self.runPath(f"field_to_field/{start}/{field}")
+        self.runPath(f"field_to_field/{start}/{field}") #ends facing north
         self.location = field
-        self.faceDirection(field, "north")
+
+    #(start, field) walks that didn't end in the field, so each is only tried once per run
+    failedFieldWalks = frozenset()
+
+    def fieldWalk(self, field):
+        """The routes that lead to a field from the center of the one the last gather ended in: one, two through the
+        field between them, or none for the same field. None when the player has to go home first."""
+        if not self.location.startswith("center "):
+            return None
+        start = self.location[len("center "):]
+        if start == field:
+            return []
+        if (start, field) in self.failedFieldWalks:
+            return None
+        if field in FIELD_WALKS.get(start, ()):
+            return [f"field_to_field/{start}/{field}"]
+        for between in FIELD_WALKS.get(start, ()):
+            if field in FIELD_WALKS.get(between, ()):
+                return [f"field_to_field/{start}/{between}", f"field_to_field/{between}/{field}"]
+        return None
+
+    def walkToNextField(self, routes, field):
+        """Walk routes from fieldWalk(). Ends like goToField(). False when stopped."""
+        self.location = field
+        for route in routes:
+            self.runPath(route)
+            if is_stopped():
+                return False
+        self.faceDirection(field, "from north")
+        return not is_stopped()
 
     def moveMouseToDefault(self):
         # On macOS, touching the top of the screen can leave Roblox's fullscreen bar stuck open over the

@@ -497,6 +497,35 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if countedRuns[taskId] != countedBefore:
                 recordRuleRun(taskId)
 
+    def nextListField(taskIds, key, entries, entryNumber):
+        """The field the gather list goes to after this entry, or None when it isn't clear."""
+        if is_field_alt(macro.setdat):
+            return None  # the main decides
+        if entryNumber + 1 < len(entries):
+            return entries[entryNumber + 1][0]
+        if macro.setdat.get("macro_mode", "normal") != "field" and cooldownTaskReady():
+            return None
+        if any(waitsForGather(task) for task in taskIds):
+            return None  # it runs before the next gather
+        for other in taskIds[taskIds.index(key) + 1:]:
+            taskId = gather_task_id(other, macro.setdat)
+            if not taskId.startswith("gather_") or ruleBlocked(taskId):
+                continue
+            field = taskId[7:].replace("_", " ")
+            if gather_entries(macro.setdat, macro.fieldSettings, field, queue_key=other, order=taskIds) and not leftToQuests(field):
+                return None if macro.fireflyField(field) else field
+        return None
+
+    def leftToQuests(field):
+        """Whether a quest gathers in this field, in quest order instead of the gather list's."""
+        if macro.setdat.get("macro_mode", "normal") == "field":
+            return False
+        objectives = gatherObjectives()
+        if any(obj["field"] == field for obj in objectives):
+            return True
+        selected = choose_quest_gather(objectives, macro.setdat, macro.questFieldSettings())
+        return bool(selected) and selected["field"] == field
+
     def questGiverSkipped(giver):
         # A finished-with Beesmas quest only holds the giver back while nothing else is wanted from it.
         return giver in skippedQuestGivers or (
@@ -1497,22 +1526,20 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 f"{objective['giver'].title()}: {objective['action'].replace('_', ' ')} in {field.title()} "
                 f"with {selected['settings']['shape']} ({macro.setdat.get('quest_scheduling', 'quest giver priority')})",
                 "light blue", route_category="quests")
-            runTask(macro.gather, args=(field, selected["settings"], objective), resetAfter=False)
-            if run.value == 0:
-                break
-            currentField = field
-            if field not in gathered:
-                gathered.append(field)
-            if macro.questGatherOutcome in ("complete", "skipped", "unreadable"):
-                attempted.add(objective["id"])
-            else:
-                # A time/backpack limit finishes this shared attempt, never its objectives.
-                attempted.update(obj["id"] for obj in selected["objectives"])
             affected = {obj["giver"] for obj in pending
                         if field in allowed_fields(obj, macro.setdat, macro.fieldSettings)}
+            refreshed = False
 
-            def refreshQuestProgress():
-                screens = macro.captureQuestScreenshots(keepOpen=keepMenuOpen)
+            def noteAttempt():
+                if macro.questGatherOutcome in ("complete", "skipped", "unreadable"):
+                    attempted.add(objective["id"])
+                else:
+                    # A time/backpack limit finishes this shared attempt, never its objectives.
+                    attempted.update(obj["id"] for obj in selected["objectives"])
+
+            def refreshQuestProgress(keepOpen=keepMenuOpen):
+                nonlocal refreshed
+                screens = macro.captureQuestScreenshots(keepOpen=keepOpen)
                 ocrCache = {}
                 for giver in affected:
                     previous = macro.questObservations.get(giver) or beforeGather.get(giver, [])
@@ -1527,8 +1554,29 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             macro.logger.webhook("Quest progress unreadable",
                                 f"Could not refresh {giver.title()}. Remaining objectives will retry before gathering.",
                                 "orange", route_category="quests")
+                refreshed = True
 
-            if affected:
+            def nextQuestField():
+                """The field quests gather in next, or None when there is a trip to make first."""
+                if any(waitsForGather(task) for task in get_task_list_order(macro.setdat)):
+                    return None
+                noteAttempt()
+                if affected:
+                    refreshQuestProgress(keepOpen=False)
+                if any(giver not in turnedIn for giver in completedQuestGivers()):
+                    return None
+                following = choose_quest_gather([obj for obj in gatherObjectives() if obj["id"] not in attempted],
+                                                macro.setdat, macro.questFieldSettings(), field)
+                return following and following["field"]
+
+            runTask(macro.gather, args=(field, selected["settings"], objective, None, None, False, nextQuestField), resetAfter=False)
+            if run.value == 0:
+                break
+            currentField = field
+            if field not in gathered:
+                gathered.append(field)
+            noteAttempt()
+            if affected and not refreshed:
                 runTask(refreshQuestProgress, resetAfter=False, allowAFB=False)
             questCache.clear()
             freshQuestReads.clear()
@@ -1944,7 +1992,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             if mainField:
                                 runTask(macro.gather, args=(mainField,), resetAfter=False)
                                 break
-                            runTask(macro.gather, args=(entryField, entrySettings, None, None, None, True), resetAfter=False)
+                            def nextField(entryNumber=entryNumber):
+                                return nextListField(fieldOnlyTasks, taskId, entries, entryNumber)
+                            runTask(macro.gather, args=(entryField, entrySettings, None, None, None, True, nextField), resetAfter=False)
                     executedTasks.add(taskId)
 
             if not executedTasks and not taskCompleted:
@@ -2334,11 +2384,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
                 # When a field is needed for an active quest, let the quest resolver handle it
                 # in quest order instead of the global gather priority queue.
-                questObjectives = gatherObjectives()
-                if any(obj["field"] == fieldName for obj in questObjectives):
-                    return False
-                selectedQuestGather = choose_quest_gather(questObjectives, macro.setdat, macro.questFieldSettings())
-                if selectedQuestGather and selectedQuestGather["field"] == fieldName:
+                if leftToQuests(fieldName):
                     return False
 
                 fireflyField = macro.fireflyField(fieldName) if not is_field_alt(macro.setdat) else None
@@ -2361,7 +2407,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             if mainField:
                                 runTask(macro.gather, args=(mainField,), resetAfter=False)
                                 break
-                            runTask(macro.gather, args=(entryField, entrySettings, None, None, None, True), resetAfter=False)
+                            def nextField(entryNumber=entryNumber):
+                                return nextListField(priorityOrder, taskId, entries, entryNumber)
+                            runTask(macro.gather, args=(entryField, entrySettings, None, None, None, True, nextField), resetAfter=False)
                     executedTasks.add(taskId)
                     return True
                 
