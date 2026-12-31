@@ -21,6 +21,74 @@ from modules.screen.imageSearch import locateImageInScreen, locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 
 
+# Bee Swarm Simulator displays owned inventory items in a fixed internal order.
+# Grouping known items into coarse ordered tiers lets searches start from the closer
+# edge (bottom-up for vials/balloons/waxes/planters/eggs/jellies) and exit early when
+# scrolling past the target's tier, while unknown or newly added items still fall back
+# to a full top-to-bottom scan.
+INVENTORY_ITEM_TIERS = (
+    ("cog", "cogs", "ticket", "tickets", "sprinklerbuilder", "beequipcase"),
+    ("gumdrop", "gumdrops", "coconut", "coconuts", "stinger", "stingers", "snowflake", "snowflakes",
+     "microconverter", "microconverters", "honeysuckle", "honeysuckles", "whirligig", "whirligigs"),
+    ("fielddice", "smoothdice", "loadeddice", "jellybean", "jellybeans"),
+    ("redextract", "blueextract", "glitter", "glue", "oil", "enzyme", "enzymes",
+     "tropicaldrink", "purplepotion", "supersmoothie", "marshmallowbee"),
+    ("magicbean", "festivebean", "cloudvial", "nightbell", "boxofrogs", "antpass",
+     "brokendrive", "7prongedcog", "robopass", "translator", "spiritpetal", "present"),
+    ("treat", "treats", "startreat", "atomictreat", "sunflowerseed", "sunflowerseeds",
+     "strawberry", "strawberries", "pineapple", "pineapples", "blueberry", "blueberries",
+     "bitterberry", "bitterberries", "neonberry", "neonberries", "mooncharm", "mooncharms",
+     "gingerbreadbear", "agedgingerbreadbear"),
+    ("whitedrive", "reddrive", "bluedrive", "glitcheddrive"),
+    ("comfortingvial", "invigoratingvial", "motivatingvial", "refreshingvial", "satisfyingvial",
+     "nectarshowervial"),
+    ("pinkballoon", "redballoon", "whiteballoon", "blackballoon"),
+    ("softwax", "hardwax", "causticwax", "swirledwax", "debugwax", "turpentine"),
+    ("paperplanter", "ticketplanter", "festiveplanter", "stickerplanter", "plasticplanter",
+     "candyplanter", "redclayplanter", "blueclayplanter", "tackyplanter", "pesticideplanter",
+     "heattreatedplanter", "hydroponicplanter", "petalplanter",
+     "planterofplenty", "theplanterofplenty", "planterofplentyplanter"),
+    ("basicegg", "silveregg", "goldegg", "diamondegg", "mythicegg", "staregg",
+     "giftedsilveregg", "giftedgoldegg", "gifteddiamondegg", "giftedmythicegg",
+     "royaljelly", "starjelly"),
+)
+INVENTORY_ITEM_TIER = {
+    name: tier_index
+    for tier_index, names in enumerate(INVENTORY_ITEM_TIERS)
+    for name in names
+}
+BOTTOM_UP_MIN_TIER = 7
+EARLY_EXIT_CHECK_INTERVAL = 4
+
+
+def _normalizeInventoryTitle(text):
+    """Normalize an inventory label or item name into a compact lookup key without stack counts."""
+    cleaned = re.sub(r"\s+(?:[x×]\s*)?[\d,]+\s*$", "", str(text or "").strip(), flags=re.IGNORECASE)
+    key = compactText(cleaned)
+    if key and key[-1].isdigit():
+        no_digits = re.sub(r"\d+$", "", key)
+        if no_digits in INVENTORY_ITEM_TIER:
+            return no_digits
+        if no_digits.endswith("x") and no_digits[:-1] in INVENTORY_ITEM_TIER:
+            return no_digits[:-1]
+        return no_digits
+    return key
+
+
+def inventoryItemTier(itemName):
+    """Return the coarse inventory tier (0 = top .. 11 = bottom) for a known BSS item, or None."""
+    key = _normalizeInventoryTitle(itemName)
+    return INVENTORY_ITEM_TIER.get(key)
+
+
+def inventorySearchDirection(itemName):
+    """Return 'up' (start from bottom) for bottom-half BSS items, else 'down' (start from top)."""
+    tier = inventoryItemTier(itemName)
+    if tier is not None and tier >= BOTTOM_UP_MIN_TIER:
+        return "up"
+    return "down"
+
+
 def _normalizeItemOCRText(text, stripPlanter=False):
     """Compare OCR text and item names like-for-like: no spaces or dashes, lowercase,
     no stack count, and no "planter" suffix when the item name has one."""
@@ -202,21 +270,76 @@ class InventoryMixin:
                 return None
             return result
 
-    def _scrollInventoryToTop(self, stop_event=None):
+    def _scrollInventoryToEdge(self, direction="down", stop_event=None):
+        """Jump to the starting edge of the inventory before scanning ('down' -> top, 'up' -> bottom).
+
+        Returns True when consecutive identical frames confirmed the list reached the edge.
+        """
+        scrollClicks = -100 if direction == "up" else 100
+        maxScrolls = 30 if direction == "up" else 9
         hashes = []
-        for _ in range(9):
+        for _ in range(maxScrolls):
             if self.checkPauseAndWait(stop_event=stop_event):
-                return
-            mouse.scroll(100)
+                return False
+            mouse.scroll(scrollClicks)
             sleep(0.05)
             if self.checkPauseAndWait(stop_event=stop_event):
-                return
+                return False
             screen = cv2.cvtColor(mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+120, 100, 200), cv2.COLOR_BGRA2RGB)
             hashes.append(average_hash(Image.fromarray(screen)))
             #stop once the list hasn't moved over the last 3 scrolls (150ms+), so a frame
-            #that lags behind a scroll can't be mistaken for the top
+            #that lags behind a scroll can't be mistaken for the edge
             if len(hashes) >= 4 and all(h == hashes[-1] for h in hashes[-4:]):
-                break
+                return True
+        return False
+
+    def _scrollInventoryToTop(self, stop_event=None):
+        return self._scrollInventoryToEdge("down", stop_event=stop_event)
+
+    def _scrollInventoryToBottom(self, stop_event=None):
+        return self._scrollInventoryToEdge("up", stop_event=stop_event)
+
+    @classmethod
+    def _pageTiersFromOCRBoxes(cls, ocrBoxes, direction="down"):
+        """Return exact-matched landmark tiers visible on an inventory page.
+
+        When scanning upward, Tier 0 is excluded as an early-exit landmark so truncated
+        labels like 'Ticket' (from 'Ticket Planter') cannot falsely indicate the top of the list.
+        """
+        boxes = list(ocrBoxes)
+        merged = cls._mergeOCRBoxesByRow(boxes)
+        def inMergedRow(bbox):
+            if len(bbox) < 4:
+                return False
+            cy = sum(point[1] for point in bbox) / len(bbox)
+            return any(row[0][0][1] <= cy <= row[0][2][1] for row in merged)
+        rows = [box for box in boxes if not inMergedRow(box[0])] + merged
+        tiers = []
+        for _bbox, (text, _conf) in rows:
+            tier = INVENTORY_ITEM_TIER.get(_normalizeInventoryTitle(text))
+            if tier is not None and (direction != "up" or tier > 0):
+                tiers.append(tier)
+        return tiers
+
+    @classmethod
+    def _isPagePastTargetTier(cls, ocrBoxes, targetTier, direction):
+        """True when every recognized landmark on the page is strictly past targetTier."""
+        if targetTier is None:
+            return False
+        tiers = cls._pageTiersFromOCRBoxes(ocrBoxes, direction=direction)
+        if not tiers:
+            return False
+        if direction == "up":
+            return max(tiers) < targetTier
+        return min(tiers) > targetTier
+
+    @classmethod
+    def _bottomJumpStuckNearTop(cls, ocrBoxes, direction):
+        """True when a bottom-up scan landed in the top half instead of reaching the bottom."""
+        if direction != "up":
+            return False
+        tiers = cls._pageTiersFromOCRBoxes(ocrBoxes, direction="down")
+        return bool(tiers) and max(tiers) < BOTTOM_UP_MIN_TIER
 
     def findItemReport(self, query):
         """findItemByName as (message, screenshot of the row or None)."""
@@ -232,6 +355,8 @@ class InventoryMixin:
         for the closest match to a possibly misspelled name, or None if nothing is close."""
         if self.checkPauseAndWait():
             return None
+        targetTier = inventoryItemTier(query)
+        direction = inventorySearchDirection(query)
         query = compactText(query)
         if not query:
             return None
@@ -240,18 +365,28 @@ class InventoryMixin:
         with self.inventoryInteraction():
             self.toggleInventory("open")
             try:
-                if not self._clickInventoryAndScrollToTop():
+                reachedEdge = self._clickInventoryAndScrollToEdge(direction)
+                if reachedEdge is None:
                     return None
+                if direction == "up" and not reachedEdge:
+                    # Did not confirm the bottom edge; fall back to scanning downward from top.
+                    direction = "down"
+                    if self._scrollInventoryToEdge("down") is False and self.checkPauseAndWait():
+                        return None
+                scrollDelta = 2 if direction == "up" else -2
                 time.sleep(0.3)
                 if self.checkPauseAndWait():
                     return None
                 prevHash = None
                 unchanged = 0
-                for _ in range(180):
+                pastTargetCount = 0
+                confirmedBottom = direction != "up"
+                for step in range(180):
                     if self.checkPauseAndWait():
                         return None
                     page = mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my+90, 310, self.robloxWindow.mh-180)
-                    for bbox, (text, _conf) in ocr.ocrRead(page):
+                    boxes = list(ocr.ocrRead(page))
+                    for bbox, (text, _conf) in boxes:
                         name = compactText(text)
                         if not name:
                             continue
@@ -268,9 +403,26 @@ class InventoryMixin:
                     if unchanged >= 3:
                         break
                     prevHash = hash
+                    # Only advance the early-exit counter on newly scrolled pages so one lagged frame cannot count twice.
+                    if step == 0 or unchanged == 0:
+                        if not confirmedBottom:
+                            if self._bottomJumpStuckNearTop(boxes, direction):
+                                direction = "down"
+                                scrollDelta = -2
+                                pastTargetCount = 0
+                                confirmedBottom = True
+                            elif self._pageTiersFromOCRBoxes(boxes, direction="up"):
+                                confirmedBottom = True
+                        if confirmedBottom and self._isPagePastTargetTier(boxes, targetTier, direction):
+                            pastTargetCount += 1
+                            if pastTargetCount >= 2:
+                                terminal.debug(f"Inventory search for {query} passed tier {targetTier}; stopping early")
+                                break
+                        else:
+                            pastTargetCount = 0
                     if self.checkPauseAndWait():
                         return None
-                    mouse.scroll(-2, True)
+                    mouse.scroll(scrollDelta, True)
                     time.sleep(0.15)
                     if self.checkPauseAndWait():
                         return None
@@ -281,19 +433,32 @@ class InventoryMixin:
             return None
         return best[1], best[2]
 
-    def _clickInventoryAndScrollToTop(self, stop_event=None, scroll_stop_event=None):
-        """With the inventory just opened, focus its list and scroll to the top. False if stopped."""
+    def _clickInventoryAndScrollToEdge(self, direction="down", stop_event=None, scroll_stop_event=None):
+        """With the inventory just opened, focus its list and scroll to the starting edge.
+
+        Returns True if the edge was confirmed, False if scrolling ran out of attempts without
+        confirming the edge, or None if paused/stopped.
+        """
         time.sleep(0.3)
         if self.checkPauseAndWait(stop_event=stop_event):
-            return False
+            return None
         mouse.moveTo(self.robloxWindow.mx+312, self.robloxWindow.my+200)
         mouse.click()
-        self._scrollInventoryToTop(stop_event=scroll_stop_event)
-        return not self.checkPauseAndWait(stop_event=stop_event)
+        reachedEdge = self._scrollInventoryToEdge(direction, stop_event=scroll_stop_event)
+        if self.checkPauseAndWait(stop_event=stop_event):
+            return None
+        return reachedEdge
+
+    def _clickInventoryAndScrollToTop(self, stop_event=None, scroll_stop_event=None):
+        """With the inventory just opened, focus its list and scroll to the top. False if stopped."""
+        return self._clickInventoryAndScrollToEdge("down", stop_event=stop_event, scroll_stop_event=scroll_stop_event) is not None
+
+    def _openInventoryAtEdge(self, direction="down", stop_event=None, scroll_stop_event=None):
+        self.toggleInventory("open")
+        return self._clickInventoryAndScrollToEdge(direction, stop_event=stop_event, scroll_stop_event=scroll_stop_event)
 
     def _openInventoryAtTop(self, stop_event=None, scroll_stop_event=None):
-        self.toggleInventory("open")
-        return self._clickInventoryAndScrollToTop(stop_event, scroll_stop_event)
+        return self._openInventoryAtEdge("down", stop_event=stop_event, scroll_stop_event=scroll_stop_event) is not None
 
     def _findItemInInventory(self, itemName, stop_event=None):
         if self.checkPauseAndWait(stop_event=stop_event):
@@ -306,14 +471,27 @@ class InventoryMixin:
         itemNameLower = itemName.lower()
         stripPlanter = "planter" in itemNameLower
         itemOCRName = _normalizeItemOCRText(itemNameLower, stripPlanter) #the name of the item used to check with the ocr to verify its correct
+        targetTier = inventoryItemTier(itemName)
+        direction = inventorySearchDirection(itemName)
 
-        if not self._openInventoryAtTop(stop_event, scroll_stop_event=stop_event):
+        reachedEdge = self._openInventoryAtEdge(direction, stop_event=stop_event, scroll_stop_event=stop_event)
+        if reachedEdge is None:
             return None
-        #scroll down until the item is found
+        if direction == "up" and not reachedEdge:
+            # Did not confirm the bottom edge; fall back to scanning downward from top so we never
+            # start above a bottom-half target and early-exit away from it.
+            direction = "down"
+            self._scrollInventoryToEdge("down", stop_event=stop_event)
+            if self.checkPauseAndWait(stop_event=stop_event):
+                return None
+        scrollDelta = 2 if direction == "up" else -2
+        #scroll from the closer edge until the item is found
         bestY = None
 
         prevHash = None
         unchanged = 0
+        pastTargetCount = 0
+        confirmedBottom = direction != "up"
         time.sleep(0.3)
         for step in range(180):
             if self.checkPauseAndWait(stop_event=stop_event):
@@ -343,9 +521,33 @@ class InventoryMixin:
                 bestY = max_loc[1]
                 break
 
+            if (targetTier is not None
+                    and step > 0
+                    and unchanged == 0
+                    and (step % EARLY_EXIT_CHECK_INTERVAL == 0 or pastTargetCount > 0)):
+                labelPage = mssScreenshot(self.robloxWindow.mx+90, self.robloxWindow.my+90, 220, listHeight)
+                labelBoxes = ocr.ocrRead(labelPage)
+                if self.checkPauseAndWait(stop_event=stop_event):
+                    return None
+                if not confirmedBottom:
+                    if self._bottomJumpStuckNearTop(labelBoxes, direction):
+                        direction = "down"
+                        scrollDelta = -2
+                        pastTargetCount = 0
+                        confirmedBottom = True
+                    elif self._pageTiersFromOCRBoxes(labelBoxes, direction="up"):
+                        confirmedBottom = True
+                if confirmedBottom and self._isPagePastTargetTier(labelBoxes, targetTier, direction):
+                    pastTargetCount += 1
+                    if pastTargetCount >= 2:
+                        terminal.debug(f"Inventory search for {itemName} passed tier {targetTier}; stopping early")
+                        break
+                else:
+                    pastTargetCount = 0
+
             if self.checkPauseAndWait(stop_event=stop_event):
                 return None
-            mouse.scroll(-2, True)
+            mouse.scroll(scrollDelta, True)
             time.sleep(0.06)
 
         if bestY is None:
@@ -431,12 +633,12 @@ class InventoryMixin:
             merged.append(([(left, top), (right, top), (right, bottom), (left, bottom)], (text, conf)))
         return merged
 
-    def _itemPositionInText(self, itemName, page):
+    def _itemPositionInText(self, itemName, page, ocrBoxes=None):
         '''Click position of the row on this page of the inventory whose label reads as the item, or None'''
         query = compactText(itemName)
         #10+ character names still match with one misread character; shorter ones would collide
         typoThreshold = (len(query) - 1) / len(query) if len(query) >= 10 else None
-        boxes = list(ocr.ocrRead(page))
+        boxes = list(ocr.ocrRead(page) if ocrBoxes is None else ocrBoxes)
         #read split rows whole instead of by part: easyocr can split "Star Treat" into "Star" and "Treat"
         merged = self._mergeOCRBoxesByRow(boxes)
         def inMergedRow(bbox):
@@ -468,16 +670,28 @@ class InventoryMixin:
         in the same form as _findItemInInventory (the click lands on the item's row)."""
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
-        if not self._openInventoryAtTop(stop_event):
+        targetTier = inventoryItemTier(itemName)
+        direction = inventorySearchDirection(itemName)
+        reachedEdge = self._openInventoryAtEdge(direction, stop_event=stop_event, scroll_stop_event=stop_event)
+        if reachedEdge is None:
             return None
+        if direction == "up" and not reachedEdge:
+            direction = "down"
+            self._scrollInventoryToEdge("down", stop_event=stop_event)
+            if self.checkPauseAndWait(stop_event=stop_event):
+                return None
+        scrollDelta = 2 if direction == "up" else -2
         time.sleep(0.3)
         prevHash = None
         unchanged = 0
-        for _ in range(180):
+        pastTargetCount = 0
+        confirmedBottom = direction != "up"
+        for step in range(180):
             if self.checkPauseAndWait(stop_event=stop_event):
                 return None
             page = mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my+90, 310, self.robloxWindow.mh-180)
-            position = self._itemPositionInText(itemName, page)
+            boxes = list(ocr.ocrRead(page))
+            position = self._itemPositionInText(itemName, page, ocrBoxes=boxes)
             if position:
                 return position
             if self.checkPauseAndWait(stop_event=stop_event):
@@ -488,7 +702,23 @@ class InventoryMixin:
             if unchanged >= 3:
                 break
             prevHash = hash
-            mouse.scroll(-2, True)
+            if step == 0 or unchanged == 0:
+                if not confirmedBottom:
+                    if self._bottomJumpStuckNearTop(boxes, direction):
+                        direction = "down"
+                        scrollDelta = -2
+                        pastTargetCount = 0
+                        confirmedBottom = True
+                    elif self._pageTiersFromOCRBoxes(boxes, direction="up"):
+                        confirmedBottom = True
+                if confirmedBottom and self._isPagePastTargetTier(boxes, targetTier, direction):
+                    pastTargetCount += 1
+                    if pastTargetCount >= 2:
+                        terminal.debug(f"Inventory text search for {itemName} passed tier {targetTier}; stopping early")
+                        break
+                else:
+                    pastTargetCount = 0
+            mouse.scroll(scrollDelta, True)
             time.sleep(0.15)
             if self.checkPauseAndWait(stop_event=stop_event):
                 return None
