@@ -224,9 +224,9 @@ class HiveMixin:
                             if liveGatherReport:
                                 liveGatherReport.stop()
                                 liveGatherReport = None
-                            if liveBallonReport:
-                                liveBallonReport.stop()
-                                liveBallonReport = None
+                            if liveBalloonReport:
+                                liveBalloonReport.stop()
+                                liveBalloonReport = None
                             if watchNight:
                                 self.keyboard.press(".")
                             self.converting = False
@@ -249,9 +249,9 @@ class HiveMixin:
                     if liveGatherReport:
                         liveGatherReport.stop()
                         liveGatherReport = None
-                    if liveBallonReport:
-                        liveBallonReport.stop()
-                        liveBallonReport = None
+                    if liveBalloonReport:
+                        liveBalloonReport.stop()
+                        liveBalloonReport = None
                     self.keyboard.press(".")
                     self.converting = False
                     if self.confirmNight():
@@ -302,9 +302,8 @@ class HiveMixin:
                             balloonStartHoney = sorted(startReadings)[(len(startReadings) - 1) // 2] if startReadings else 0
                             self.logger.webhook("", "Converting Balloon", "light blue")
                             if liveGatherReport:
-                                liveBallonReport.show_balloon()
-                            self.convertingBalloon = True
-
+                                liveBalloonReport = self.createliveBalloonReport("conversion_events")
+                                liveBalloonReport.start("converting balloon", "", lambda: time.time() - st, activity="Converting")                            
                 max_convert_time = self.setdat.get("max_convert_time", 5)
                 if time.time()-st > max_convert_time*60:
                     timeout_msg = f"Converting timeout ({max_convert_time}mins max)"
