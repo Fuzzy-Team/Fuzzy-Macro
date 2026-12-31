@@ -23,6 +23,7 @@ from modules.screen import virtual_display
 SECONDS = 30  # how far back a recording goes
 FRAME_SECONDS = 1
 SLOW_FRAME = 0.3  # a capture that takes longer is followed by a longer wait
+LONGEST_WAIT = 5
 SAME_FAILURE_SECONDS = 300  # a failure that keeps repeating must not push the others out
 KEEP = 10
 TILE_WIDTH = 480
@@ -36,6 +37,10 @@ FAILURES = (
     ("cannon not found", "could not find cannon"),
     ("stuck", "stuck for"),
     ("died", "player died"),
+    ("died", "died to"),
+    ("died", "died fighting"),
+    ("place not reached", "could not return to"),
+    ("hive not found", "could not find hive prompts"),
     ("respawn not seen", "unable to detect that player respawned"),
     ("hive not claimed", "failed to claim hive"),
     ("planter not found", "unable to find planter"),
@@ -113,6 +118,7 @@ class FailureRecorder:
 
     def start(self):
         keyboard.watchKeys(self.noteKey)
+        self._try(appManager.robloxInFront)  # its macOS libraries can't be loaded by two threads at once
         threading.Thread(target=self._run, daemon=True, name="failure recorder").start()
         return self
 
@@ -122,7 +128,7 @@ class FailureRecorder:
     def noteMessage(self, title, desc):
         """Called with every message of the macro. Never waits: the pictures are taken and saved on the recorder's thread."""
         now = time.monotonic()
-        message = re.sub(r"\s+", " ", ": ".join(part for part in (str(title or ""), str(desc or "")) if part))
+        message = terminal.redact(re.sub(r"\s+", " ", ": ".join(part for part in (str(title or ""), str(desc or "")) if part)))
         self.messages.append((now, message))
         name = failureName(message)
         if name and now - self._savedAt.get(name, -SAME_FAILURE_SECONDS) >= SAME_FAILURE_SECONDS:
@@ -138,7 +144,7 @@ class FailureRecorder:
             started = time.monotonic()
             self._try(self._takeFrame)
             took = time.monotonic() - started
-            wait = FRAME_SECONDS if took < SLOW_FRAME else took * 10
+            wait = FRAME_SECONDS if took < SLOW_FRAME else min(took * 10, LONGEST_WAIT)
             while self._failures:
                 self._try(self._save, *self._failures.popleft())
 
@@ -163,23 +169,38 @@ class FailureRecorder:
         self.frames.append((time.monotonic(), cv2.cvtColor(small, cv2.COLOR_RGB2BGR)))
 
     def _forget(self, before):
-        for remembered in (self.frames, self.keys, self.messages):
+        for remembered in (self.frames, self.messages):
             while remembered and remembered[0][0] < before:
                 remembered.popleft()
+        # The press of a key that is still down stays, however long ago it was
+        while self.keys and self.keys[0][0] < before:
+            when, key, down = self.keys[0]
+            if down and not any(other == key for _, other, _ in list(self.keys)[1:]):
+                break
+            self.keys.popleft()
 
     def _save(self, end, name, message):
         # The last frame was taken just after the message
         frames, keys, messages = list(self.frames), list(self.keys), list(self.messages)
         os.makedirs(folder(), exist_ok=True)
         path = os.path.join(folder(), f"{time.strftime('%Y-%m-%d_%H-%M-%S')} {name}")
-        with open(path + ".txt", "w", encoding="utf-8") as file:
-            file.write(describe(message, keys, messages, end))
+        self._write(path + ".txt", describe(message, keys, messages, end).encode("utf-8"))
         if frames:
             _, picture = cv2.imencode(".jpg", contactSheet(frames, keys, end), [cv2.IMWRITE_JPEG_QUALITY, 80])
-            with open(path + ".jpg", "wb") as file:  # cv2.imwrite can't write to every folder name on Windows
-                file.write(picture.tobytes())
+            self._write(path + ".jpg", picture.tobytes())
         recordings = sorted({os.path.splitext(file)[0] for file in saved()})
         for file in saved():
             if os.path.splitext(file)[0] in recordings[:-KEEP]:
-                os.remove(file)
-        app_log.tell("Failure Recorder", f"Saved the last {SECONDS} seconds. Config > Updates > Open Log Folder shows it")
+                try:
+                    os.remove(file)
+                except OSError:
+                    pass  # open in another program. The next recording tries again
+        app_log.tell("Failure Recorder", f"Saved the last {SECONDS} seconds{'' if frames else ' without pictures'}. "
+                                         "Config > Updates & Support > Open Log Folder shows it")
+
+    @staticmethod
+    def _write(path, content):
+        """An export or a Stop in between must not leave half a file."""
+        with open(path + ".part", "wb") as file:
+            file.write(content)
+        os.replace(path + ".part", path)

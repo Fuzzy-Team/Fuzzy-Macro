@@ -1,5 +1,7 @@
+import ast
 import os
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import cv2
@@ -10,6 +12,7 @@ from PIL import Image
 import modules.controls.keyboard as keyboard
 import modules.logging.failure_recorder as failure_recorder
 import modules.logging.log as logModule
+import modules.macro.core as core
 from modules.logging.failure_recorder import FailureRecorder
 
 WINDOW = SimpleNamespace(mx=0, my=0, mw=1440, mh=900)
@@ -36,6 +39,8 @@ def save(recorder):
     ("Notice: Could not find cannon (attempt 1/3)", "cannon not found"),
     ("Stuck for 4.1s on the way to Rose, resetting", "stuck"),
     ("Player Died", "died"),
+    ("Died to Coconut Crab", "died"),
+    ("Died fighting the Vicious Bee", "died"),
     ("Failed to reach Blender", "place not reached"),
     ("Gathering: Pine Tree", None),
 ])
@@ -76,7 +81,45 @@ def test_only_the_last_seconds_are_kept(recorder, monkeypatch):
         recorder.noteMessage("", "Gathering")
         recorder._takeFrame()
         now[0] += 1
-    assert all(len(remembered) == 31 for remembered in (recorder.frames, recorder.keys, recorder.messages))
+    assert len(recorder.frames) == len(recorder.messages) == 31
+    assert len(recorder.keys) == 31 and heldAt(recorder, now[0]) == ["w"]
+
+
+def heldAt(recorder, moment):
+    return failure_recorder.heldKeys(list(recorder.keys), moment)
+
+
+def test_a_key_held_for_longer_than_a_recording_is_still_shown(recorder, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(failure_recorder, "time", SimpleNamespace(monotonic=lambda: now[0], strftime=time.strftime))
+    recorder.noteKey("e", True)
+    recorder.noteKey("e", False)
+    recorder.noteKey("w", True)
+    now[0] += 60
+    recorder._takeFrame()
+    assert list(recorder.keys) == [(100.0, "w", True)]
+    recorder.noteKey("w", False)
+    now[0] += 60
+    recorder._takeFrame()
+    assert not recorder.keys
+
+
+def test_links_are_not_saved(recorder):
+    recorder.noteMessage("", "Failed to reach https://discord.com/api/webhooks/123/secret")
+    save(recorder)
+    assert "secret" not in open(failure_recorder.saved()[0], encoding="utf-8").read()
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_setting_decides_whether_the_macro_records(on):
+    source = Path(core.__file__).read_text(encoding="utf-8")
+    start = next(node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.FunctionDef) and node.name == "start")
+    block = next(node for node in start.body if isinstance(node, ast.If) and "failure_recorder" in ast.unparse(node.test))
+    macro = SimpleNamespace(setdat={"failure_recorder": on}, robloxWindow=WINDOW, logger=SimpleNamespace(failureRecorder=None))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(FailureRecorder, "start", lambda self: self)
+        exec(ast.unparse(block), {"self": macro})
+    assert isinstance(macro.logger.failureRecorder, FailureRecorder) is on
 
 
 @pytest.mark.parametrize("change", ["other window", "paused", "slow capture"])
