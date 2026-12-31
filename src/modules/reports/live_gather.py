@@ -20,7 +20,7 @@ class LiveGatherReport:
         (320, 0, 615, 40),
     )
     REFERENCE_CARD_RADIUS = 7
-    REFERENCE_BALLOON_CAPTURE = (0.44, 0.5)
+    REFERENCE_BALLOON_CAPTURE = (0.3, 0.5, 0.1)
 
     def __init__(self, webhook_url, roblox_window, interval=15, time_format=24, route_settings=None, bot_token="", ping_user_id=None, delivery_mode="both", route_category="gathering"):
         if delivery_mode == "discord_bot":
@@ -203,12 +203,12 @@ class LiveBalloonReport(LiveGatherReport):
 
     def _capture_balloon(self):
         rw = self.roblox_window
-        width_fraction, height_fraction = self.REFERENCE_BALLOON_CAPTURE
+        width_fraction, height_fraction, offset_fraction = self.REFERENCE_BALLOON_CAPTURE
         view_h = max(1, rw.mh - rw.yOffset)
         capture_w = max(1, int(round(rw.mw*width_fraction)))
         capture_h = max(1, int(round(view_h*height_fraction)))
         capture_x = int(round(rw.mx + (rw.mw-capture_w) /2))
-        capture_y = int(round(rw.yOffset + rw.my + (view_h - capture_h)/2))
+        capture_y = int(round(rw.yOffset + rw.my - view_h * offset_fraction + (view_h - capture_h)/2))
         return mssScreenshot(capture_x, capture_y, capture_w, capture_h, hide_notifications=True).convert("RGBA")
             
 
