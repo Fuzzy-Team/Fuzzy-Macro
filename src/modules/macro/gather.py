@@ -951,9 +951,6 @@ class GatherMixin:
                     mouse.mouseUp()
                     if isGatherPaused():
                         return
-                    # Keys and clicks would go to the other app. The reset before the next task does the rest.
-                    if self._gatherLostRoblox and not self._robloxInFront():
-                        return
                     if self._gatherShiftLockEnabled:
                         self.disableShiftLock()
                         self._gatherShiftLockEnabled = False
@@ -1017,6 +1014,16 @@ class GatherMixin:
                 if not isHiveHubField:
                     self.useInventoryTimers()
 
+                if self._gatherLostRoblox and not is_stopped():
+                    if self.diedGathering:
+                        break
+                    self._gatherShiftLockEnabled = False  # not known anymore, so it is looked at instead
+                    stopGather()
+                    self.logger.webhook("Gathering: interrupted", "Roblox was not in front", "orange")
+                    self.ensure_shift_lock_off("gathering")
+                    self.reset()
+                    return
+
                 if stopWhen and stopWhen():
                     keepGathering = False
                     self.logger.webhook("Cooldown gathering finished", "A task is ready or settings changed. Returning to the task queue.",
@@ -1036,16 +1043,13 @@ class GatherMixin:
                     stopGather()
                     return
                 try:
+                    if self._gatherLostRoblox:
+                        continue
                     # between patterns nothing is walking, and holding the lock keeps the inventory shut
                     getattr(self, "servePlayerList", lambda: None)()
-                    lostRoblox = self._gatherLostRoblox
-                    held = self.died or lostRoblox or self.holdGatherClick()
+                    held = self.died or self.holdGatherClick()
                 finally:
                     self._inventoryInteractionLock.release()
-                if lostRoblox and not self.diedGathering:
-                    stopGather()
-                    self.logger.webhook("Gathering: Ended", "Roblox was not in front", "orange", route_category="gathering")
-                    return
                 if not held and not clickWarned:
                     clickWarned = True
                     self.logger.webhook("Gathering", "Could not hold the mouse button in the game, so this gather may not collect pollen.",
@@ -1127,6 +1131,8 @@ class GatherMixin:
                 #a death goes before the other reasons to end the gather, and is handled after the loop
                 if self.diedGathering:
                     break
+                if self._gatherLostRoblox:
+                    continue
 
                 if inactiveHoneyEvent.is_set():
                     stopGather()

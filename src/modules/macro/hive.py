@@ -413,8 +413,6 @@ class HiveMixin:
         #a route can reset from inside its walk
         if sleepModule.walkCheck:
             sleepModule.walkCheck.cancel()
-        if getattr(self, "_gatherLostRoblox", False) is True:
-            self.releaseLeftoverShiftLock()
         self.closeQuestMenu()
         self.alreadyConverted = False
         self.keyboard.releaseMovement()

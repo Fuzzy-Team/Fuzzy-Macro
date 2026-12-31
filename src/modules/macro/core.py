@@ -338,8 +338,11 @@ class macro(
             return
         # First, so a Pause during a stalled helper leaves all of this for the next resume.
         self.setRobloxWindowInfo(setYOffset=True, cancelled=is_paused)
-        # A gather stopped during pause must defer its Shift toggle until resume.
-        self.releaseLeftoverShiftLock()
+        with self._gatherInputLock:
+            # A gather stopped during pause must defer its Shift toggle until resume.
+            if not self.isGathering and self._gatherShiftLockEnabled:
+                self.releaseShiftLock()
+                self._gatherShiftLockEnabled = False
 
     def set_task_status(self, status_key=None, *, update_presence=True, **presence):
         """Set the GUI status and, optionally, the Discord presence (activity, task, field, state, details)."""

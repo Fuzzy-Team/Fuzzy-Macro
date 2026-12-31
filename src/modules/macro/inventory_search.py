@@ -86,8 +86,7 @@ class InventorySearchMixin:
     _searchTextLeft = False       # True from typing until the box has been seen empty
     inventorySearchCancelled = False  # True when the last search ended because Roblox wasn't in front, so the item may exist
     _robloxAway = False           # True from seeing another app in front until Roblox is confirmed there again
-    _inventoryBlocked = False     # True while an inventory use that couldn't start, as Roblox wasn't in front, unwinds
-    _gatherLostRoblox = False     # True when that happened during a gather, which ends it
+    _gatherLostRoblox = False     # True when a gather's inventory use found Roblox gone, which ends the gather
     _searchServer = 0
     _searchFromAnyThread = False  # /finditem outside the macro runs in a worker thread, where nothing walks
 
@@ -279,8 +278,8 @@ class InventorySearchMixin:
     def _waitForRobloxInFront(self):
         """While another app is in front, clicks and scrolls would go to it. False if stopped, or if Roblox can't be
         confirmed in front, such as when it has closed. That cancels the search."""
-        self.inventorySearchCancelled = self._inventoryBlocked
-        if self._inventoryBlocked:
+        self.inventorySearchCancelled = self._gatherLostRoblox and self.isGathering
+        if self.inventorySearchCancelled:
             return False
         for halfSeconds in range(1, FRONT_SECONDS * 2 * FRONT_TRIES + 1):
             if self._robloxInFront():

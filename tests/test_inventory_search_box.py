@@ -747,27 +747,24 @@ def test_roblox_leaving_while_shift_lock_is_looked_for_keeps_the_key(game, monke
     assert host._gatherShiftLockEnabled is game.shiftLock is True
 
 
-@pytest.mark.parametrize("when", [None, "z"])
-def test_a_shift_lock_left_on_goes_off_once_roblox_is_in_front(game, monkeypatch, when):
-    host = GatheringHost(game, monkeypatch)
-    leaves(game, when)
-    host.useItemInInventory("glitter")
-    host.isGathering = False
-    host.releaseLeftoverShiftLock()
-    assert game.elsewhere == [] and host._gatherShiftLockEnabled is game.shiftLock is (when is None)
-    game.inFront = True
-    for _ in range(2):
-        host.releaseLeftoverShiftLock()
-        assert host._gatherShiftLockEnabled is game.shiftLock is False
-
-
-def test_a_later_search_that_works_does_not_restart_a_gather_that_is_ending(game, monkeypatch):
+@pytest.mark.parametrize("search", SEARCHES)
+def test_a_gather_that_is_ending_does_not_search_again(game, monkeypatch, search):
     host = GatheringHost(game, monkeypatch)
     leaves(game, None)
     host.useItemInInventory("glitter")
-    game.inFront = True
+    game.inFront, typed = True, len(game.keys)
+    assert not search(host)
+    assert host.inventorySearchCancelled and not host.held and len(game.keys) == typed
+    host.isGathering = False
+    assert host.findItemInInventory("glitter")  # the next task searches as usual
+
+
+def test_no_mouse_press_when_roblox_leaves_during_the_pointer_move(game, monkeypatch):
+    host = GatheringHost(game, monkeypatch)
+    # shift lock is back on by the last move, the one before the press
+    host.moveMouseToDefault = lambda: setattr(game, "inFront", not game.shiftLock)
     assert host.findItemInInventory("glitter")
-    assert not host.held and host._gatherLostRoblox and host._gatherShiftLockEnabled is game.shiftLock is False
+    assert game.elsewhere == [] and not host.held and host._gatherLostRoblox
 
 
 @pytest.mark.parametrize("end", ["stop", "leave"])

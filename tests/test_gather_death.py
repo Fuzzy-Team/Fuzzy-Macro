@@ -1,11 +1,12 @@
 import threading
 import time
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import call
 
 import pytest
 
-from modules.macro import gather, inventory, inventory_search
+from modules.macro import gather, inventory, inventory_search, shift_lock
 from modules.quest_planning import choose_quest_gather
 from test_hotbar import _gatherHost
 
@@ -144,38 +145,89 @@ def test_an_inventory_search_leaves_the_click_up_after_a_death(monkeypatch, died
     assert len(pressed) == presses
 
 
-@pytest.mark.parametrize("back", [False, True])
-def test_a_search_that_lost_roblox_ends_the_gather(monkeypatch, back):
-    host = _gatherHost(monkeypatch, [], shift_lock=True)
-    host.stumpTapDue.return_value = False
+def _losingHost(monkeypatch, when="timers", **options):
+    """A gather whose inventory use finds another app in front: its own, or another thread's while it waits or walks."""
+    host = _gatherHost(monkeypatch, [], **options)
+    host.stumpTapDue.return_value = host.stingerHuntDue.return_value = False
     host.blueTextImageSearch = lambda name: False
-    host._robloxInFront.return_value = back
-    patterns = []
-    monkeypatch.setattr(gather.GatherSession, "run_cycle", lambda self, *args, **kwargs: patterns.append(1) or "e_lol")
+    host.reset.side_effect = lambda **kwargs: setattr(host, "location", "spawn")
+    host.patterns, host._gatherLostRoblox = [], False
 
     def lose():
         host._gatherLostRoblox = True
-        host.moveMouseToDefault.reset_mock()
+
+    def acquire():
+        host._inventoryInteractionLock.acquire()
+        if when == "lock" and host.isGathering is True:
+            lose()
+        return True
+
+    def run_cycle(self, *args, **kwargs):
+        host.patterns.append(1)
+        if when == "pattern":
+            lose()
+        return "e_lol"
+
+    host.acquireInventoryForGather.side_effect = acquire
+    host.useInventoryTimers.side_effect = lose if when == "timers" else None
+    monkeypatch.setattr(gather.GatherSession, "run_cycle", run_cycle)
+    return host
+
+
+@pytest.mark.parametrize("when", ["timers", "lock", "pattern"])
+@pytest.mark.parametrize("due", ["nothing", "cooldown", "field-alt"])
+def test_a_search_that_lost_roblox_interrupts_the_gather(monkeypatch, when, due):
+    host = _losingHost(monkeypatch, when)
+    monkeypatch.setattr(gather, "is_field_alt", lambda settings: due == "field-alt")
+    monkeypatch.setattr(gather, "field_alt_leave_reason", lambda *args: "moved" if host._gatherLostRoblox else None)
+    monkeypatch.setattr(gather.settingsManager, "loadSettings", lambda: host.setdat)
+    gather.GatherMixin.gather(host, "pine tree", {"skip_travel": True},
+                              stopWhen=lambda: due == "cooldown" and host._gatherLostRoblox)
+
+    titles = [call.args[0] for call in host.logger.webhook.call_args_list]
+    assert "Gathering: interrupted" in titles
+    assert not {"Cooldown gathering finished", "Gathering: Ended"} & set(titles)
+    assert len(host.patterns) == host.holdGatherClick.call_count == (when == "pattern")
+    assert host.isGathering is False and host.moveMouseToDefault.called  # the normal cleanup
+    host.reset.assert_called_once_with()
+
+
+def test_the_gather_after_a_lost_one_starts_from_the_hive(monkeypatch):
+    host = _losingHost(monkeypatch)
+    gather.GatherMixin.gather(host, "pine tree", {"skip_travel": True})
+    startedFrom = []
+    host.travelToField.side_effect = lambda *args, **kwargs: startedFrom.append(host.location)
+    gather.GatherMixin.gather(host, "pine tree", {"skip_travel": True})
+    assert startedFrom == ["spawn"]
+
+
+@pytest.mark.parametrize("setting", [True, False])
+@pytest.mark.parametrize("on", [True, False])
+def test_shift_lock_ends_off_after_a_lost_gather(monkeypatch, setting, on):
+    """Whatever the gather had it set to, as it can be toggled by hand meanwhile."""
+    host = _losingHost(monkeypatch, shift_lock=setting)
+    game = {"on": False}
+    monkeypatch.setattr(shift_lock, "mouse", SimpleNamespace(moveTo=lambda *args: None))
+    monkeypatch.setattr(shift_lock, "time", SimpleNamespace(sleep=lambda seconds: None))
+    host.keyboard.press = lambda key, **kwargs: key == "shift" and game.update(on=not game["on"])
+    host._detect_shift_lock_state_with_retries = lambda: {"state": game["on"]}
+    for name in ("ensure_shift_lock_off", "enableShiftLock", "releaseShiftLock", "disableShiftLock"):
+        setattr(host, name, partial(getattr(shift_lock.ShiftLockMixin, name), host))
+
+    def lose():
+        assert game["on"] is setting
+        game["on"] = on
+        host._gatherLostRoblox = True
 
     host.useInventoryTimers.side_effect = lose
     gather.GatherMixin.gather(host, "pine tree", {"skip_travel": True})
-
-    assert not patterns and not host.holdGatherClick.called and not host.reset.called and host.isGathering is False
-    assert host.disableShiftLock.called is host.moveMouseToDefault.called is back
-    assert host._gatherShiftLockEnabled is not back  # left on, for the next reset to turn off
+    assert game["on"] is host._gatherShiftLockEnabled is False
 
 
-def test_a_reset_first_turns_off_the_shift_lock_a_lost_gather_left_on(monkeypatch):
-    from modules.macro import hive
-
-    class Released(Exception):
-        pass
-
-    def release():
-        raise Released
-
-    monkeypatch.setattr(hive, "is_stopped", lambda: False)
-    host = hive.HiveMixin()
-    host.releaseLeftoverShiftLock, host._gatherLostRoblox = release, True
-    with pytest.raises(Released):
-        host.reset()
+def test_a_gather_that_kept_roblox_is_not_interrupted(monkeypatch):
+    host = _losingHost(monkeypatch, when=None)
+    host.isBalloonEveryDue.return_value, host.getBackpack.return_value = False, 0
+    gather.GatherMixin.gather(host, "pine tree", {"skip_travel": True}, stopWhen=lambda: len(host.patterns) == 2)
+    titles = [call.args[0] for call in host.logger.webhook.call_args_list]
+    assert "Cooldown gathering finished" in titles and "Gathering: interrupted" not in titles
+    assert len(host.patterns) == host.holdGatherClick.call_count == 2 and not host.ensure_shift_lock_off.called
