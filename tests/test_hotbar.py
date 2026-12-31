@@ -712,3 +712,15 @@ def test_the_glue_dispenser_uses_the_gumdrops_hotbar_slot(itemHost, pressed, set
     exec(path.read_text(encoding="utf-8"), {"self": host, "sleep": lambda secs: None, "time": inventory.time})
     assert pressed == ([slot] if slot else [])
     assert host.searched == ([] if slot else ["gumdrops"])
+
+
+def test_a_search_without_roblox_in_front_is_not_a_missing_item(clock, pressed):
+    host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True)
+
+    def use(name):
+        host.inventorySearchCancelled = True
+        return False
+
+    host.useItemInInventory = use
+    host.useInventoryTimers()
+    assert host.inventoryRetryAt == {}

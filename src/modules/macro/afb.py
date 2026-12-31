@@ -262,10 +262,11 @@ class AFBMixin:
                 self.AFBglitter = self.cAFBglitter = False  # not confirmed: back to dice, as above
                 return False
             if not results.get("glitter"):
-                self.logger.webhook("", "Glitter: Not found in inventory", "red")
-                # go back to dice, or every gather would be interrupted to look for Glitter again
-                self.AFBglitter = False
-                self.cAFBglitter = False
+                if not self.inventorySearchCancelled:
+                    self.logger.webhook("", "Glitter: Not found in inventory", "red")
+                    # go back to dice, or every gather would be interrupted to look for Glitter again
+                    self.AFBglitter = False
+                    self.cAFBglitter = False
                 # Return to the hive; only convert when not already inside convert().
                 if not is_stopped():
                     self.reset(convert=not getattr(self, "converting", False))
@@ -542,6 +543,7 @@ class AFBMixin:
         # Only true when the inventory dice search ran and left the inventory open.
         # Initialized here because the cleanup below runs even when the dice branch is skipped.
         closeInventoryAfterDice = False
+        diceSearchCancelled = False
         leftField = False
         def failedExit():
             return leftField if gatherInterrupt else None
@@ -631,7 +633,9 @@ class AFBMixin:
                             if is_stopped():
                                 return failedExit()
                             if diceCoords is None:
-                                self.logger.webhook("", f"{str(dice).title()}: Not found in inventory", "red")
+                                diceSearchCancelled = self.inventorySearchCancelled
+                                if not diceSearchCancelled:
+                                    self.logger.webhook("", f"{str(dice).title()}: Not found in inventory", "red")
                                 attempts = 0 # skip the attempts, the failure path below puts the camera back and starts the cooldown
 
                     for attempt in range(attempts):
@@ -749,10 +753,11 @@ class AFBMixin:
                 for _ in range(3):
                     self.keyboard.press("o")
                 self.logger.webhook("", f"Failed to boost {', '.join(targetFields)}", "red")
-                self.saveAFB("AFB_dice_cd")
-                if glitter:
-                    self.saveAFB("AFB_glitter_cd")
-                    self.AFBglitter = False
+                if not diceSearchCancelled:
+                    self.saveAFB("AFB_dice_cd")
+                    if glitter:
+                        self.saveAFB("AFB_glitter_cd")
+                        self.AFBglitter = False
                 if closeInventoryAfterDice:
                     self.toggleInventory("close")
                 return failedExit()

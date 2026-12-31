@@ -126,6 +126,8 @@ class PlanterMixin:
             if res:
                 self.planterCoords = res
                 return
+            if self.inventorySearchCancelled:
+                return
             help_line = guide("troubleshooting/planters") if attempt else ""
             self.logger.webhook("", f"Could not find {name}planter in inventory (attempt {attempt+1}) - retrying{help_line}", "red")
             time.sleep(1)
@@ -276,6 +278,11 @@ class PlanterMixin:
                         self.logger.webhook("", f"{planter.title()} is already in {field.title()}", "orange", "screen")
                         updateHourlyTime()
                         return True
+                    if self.inventorySearchCancelled:
+                        self.logger.webhook("", f"Roblox was not in front, so {planter.title()} could not be placed", "red", "screen", ping_category="ping_critical_errors")
+                        self.lastPlanterPlacementFailure = "search_cancelled"
+                        updateHourlyTime()
+                        return False
                     self.logger.webhook("", f"Couldn't find {planter.title()} in inventory", "red", "screen", ping_category="ping_critical_errors")
                     # Do not auto-disable planter settings here.
                     # A temporary state desync (already placed / stale planter data)

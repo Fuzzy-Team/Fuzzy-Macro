@@ -991,6 +991,7 @@ class GatherMixin:
                         else:
                             self.releaseShiftLock()
                         self._gatherShiftLockEnabled = bool(fieldSetting["shift_lock"])
+                    self._gatherShiftLockOwed = False
                     self.isGathering = True
             finally:
                 self._inventoryInteractionLock.release()
@@ -1034,7 +1035,7 @@ class GatherMixin:
                 try:
                     # between patterns nothing is walking, and holding the lock keeps the inventory shut
                     getattr(self, "servePlayerList", lambda: None)()
-                    held = self.died or self.holdGatherClick()
+                    held = self.died or (self.restoreGatherInput() and self.holdGatherClick())
                 finally:
                     self._inventoryInteractionLock.release()
                 if not held and not clickWarned:

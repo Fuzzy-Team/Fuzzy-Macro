@@ -317,3 +317,24 @@ def test_an_interrupted_inventory_search_keeps_only_a_use_that_was_made(clock, p
     with pytest.raises(InterruptRequested):
         host.useInventoryTimers()
     assert hotbar_limit.available(host.setdat, 1) is left
+
+
+@pytest.mark.parametrize("cancelled, failure", [(True, "search_cancelled"), (False, "missing_inventory")])
+def test_a_planter_is_only_missing_when_the_search_could_look_for_it(monkeypatch, cancelled, failure):
+    host = PlanterMixin.__new__(PlanterMixin)
+    host.setdat = {}
+    host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
+    host.hourlyReport = types.SimpleNamespace(addHourlyStat=lambda *args: None)
+    host.blueTextScreen = lambda: None
+    host.inventorySearchAvailable = lambda: True
+    host.goToPlanter = lambda planter, field, method, *args: method == "place"
+    host.toggleInventory = lambda mode: None
+    host.isBesideEImage = host.isBesideE = lambda *args, **kwargs: False
+    host.inventorySearchCancelled = cancelled
+    searches = []
+    host.findItemInInventory = host._findItemInInventoryByText = lambda *args, **kwargs: searches.append(1)
+    monkeypatch.setattr(planters, "is_stopped", lambda: False)
+    monkeypatch.setattr(planters.time, "sleep", lambda seconds: None)
+    assert host.placePlanter("Paper", "sunflower", False) is False
+    assert host.lastPlanterPlacementFailure == failure
+    assert len(searches) % 2 == 0 or cancelled

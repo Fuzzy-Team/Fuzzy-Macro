@@ -115,14 +115,18 @@ class InventoryMixin(InventorySearchMixin):
             finally:
                 self._inventoryUsing = previousInventoryUsing
                 if wasGathering:
+                    # With another app in front the gather loop does this instead, once Roblox is back
                     with self._inventoryGatherInput() as active:
-                        if active and restoreShiftLock:
+                        restoreShiftLock = restoreShiftLock and active
+                        if restoreShiftLock and not self._robloxIsBack():
+                            self._gatherShiftLockOwed, restoreShiftLock = True, False
+                        if restoreShiftLock:
                             self.enableShiftLock()
                             self._gatherShiftLockEnabled = True
-                    if active and restoreShiftLock:
+                    if restoreShiftLock:
                         time.sleep(0.35)
                     with self._inventoryGatherInput() as active:
-                        if active:
+                        if active and self._robloxIsBack():
                             self.moveMouseToDefault()
                             # a death during the search ends the gather, so the click stays up
                             if not getattr(self, "died", False):
@@ -143,6 +147,22 @@ class InventoryMixin(InventorySearchMixin):
             yield active
         finally:
             self._gatherInputLock.release()
+
+    def restoreGatherInput(self):
+        """Turn on the shift lock an inventory search left off because Roblox wasn't in front. False while it still isn't,
+        when the gather click has to stay up too."""
+        if not self._robloxIsBack():
+            return False
+        if self._gatherShiftLockOwed:
+            self._gatherShiftLockOwed = False
+            with self._inventoryGatherInput() as active:
+                if active:
+                    self.enableShiftLock()
+                    self._gatherShiftLockEnabled = True
+            if active:
+                time.sleep(0.35)
+                self.moveMouseToDefault()
+        return True
 
     def acquireInventoryForGather(self):
         """Acquire inventory access without hiding pause, stop, or skip requests."""
@@ -174,7 +194,7 @@ class InventoryMixin(InventorySearchMixin):
             time.sleep(0.1)
             return True
 
-        if self.checkPauseAndWait():
+        if self.checkPauseAndWait() or not self._robloxIsBack():
             return
         if mode == "open": #already open
             #click the system settings
@@ -234,9 +254,12 @@ class InventoryMixin(InventorySearchMixin):
 
     def findItemReport(self, query):
         """findItemByName as (message, screenshot of the row or None)."""
+        self.inventorySearchCancelled = False
         result = self.findItemByName(query)
         if self.run is not None and is_stopped():
             return "Inventory search stopped", None
+        if self.inventorySearchCancelled:
+            return "Roblox was not in front, so the inventory could not be searched", None
         if result is None:
             return f"Could not find an item matching \"{query}\" in the inventory", None
         return f"Found {result[0]}", result[1]
@@ -283,17 +306,15 @@ class InventoryMixin(InventorySearchMixin):
             readPage()
             return best[1:] if foundRow() else None
 
-        cancelled = False
         with self.inventoryInteraction():
+            if not self._waitForRobloxInFront():
+                return None
             self.toggleInventory("open")
             try:
                 if self.checkPauseAndWait():
                     return None
                 found = self._searchInventoryBox(typed, findRow)
-                if found == CANCELLED:
-                    cancelled = True
-                    return None
-                if found == NO_MATCH:
+                if found in (CANCELLED, NO_MATCH):
                     return None
                 if found:
                     return found
@@ -328,7 +349,7 @@ class InventoryMixin(InventorySearchMixin):
                     if self.checkPauseAndWait():
                         return None
             finally:
-                if not cancelled and not (self.run is not None and is_stopped()):
+                if not (self.run is not None and is_stopped()):
                     self.toggleInventory("close")
         # Planter names are alike ("Ticket Planter" is 0.89 of "Sticker Planter"), so one typed in full only allows a misread letter
         if best[0] < (0.9 if query in PLANTER_ITEMS else 0.7):
@@ -361,6 +382,8 @@ class InventoryMixin(InventorySearchMixin):
         stripPlanter = "planter" in itemNameLower
         itemOCRName = _normalizeItemOCRText(itemNameLower, stripPlanter) #the name of the item used to check with the ocr to verify its correct
 
+        if not self._waitForRobloxInFront():
+            return None
         self.toggleInventory("open")
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
@@ -539,7 +562,7 @@ class InventoryMixin(InventorySearchMixin):
     def _findItemInInventoryByText(self, itemName, stop_event=None):
         """For items with no template image: read the inventory with OCR and return the click position
         in the same form as _findItemInInventory (the click lands on the item's row)."""
-        if self.checkPauseAndWait(stop_event=stop_event):
+        if self.checkPauseAndWait(stop_event=stop_event) or not self._waitForRobloxInFront():
             return None
         self.toggleInventory("open")
         if self.checkPauseAndWait(stop_event=stop_event):
@@ -592,8 +615,10 @@ class InventoryMixin(InventorySearchMixin):
 
     def _boxTexts(self, boxes):
         """Every line OCR read in a box, then the same line joined with the ones below it, since a long title wraps."""
+        boxes = [box for box in boxes if box[1][0]]  # a failed read is one box with no text or position
         merged = self._mergeOCRBoxesByRow(boxes, " ")
-        lines = [(min((point[1] for point in bbox), default=0), text, bbox) for bbox, (text, _conf) in boxes + merged]
+        lines = [(min(point[1] for point in bbox) if len(bbox) >= 4 else 0, text, bbox)
+                 for bbox, (text, _conf) in boxes + merged]
         rows = sorted((line for line in lines if len(line[2]) < 4 or not self._inMergedRow(line[2], merged)),
                       key=lambda line: line[0])
         texts = []
@@ -687,6 +712,7 @@ class InventoryMixin(InventorySearchMixin):
     def useItem(self, itemName):
         """Use an item from the hotbar slot the user set it in, else find it in the inventory.
         A slot press can't be checked, so it counts as used."""
+        self.inventorySearchCancelled = False
         slot = hotbar_slot_for(self.setdat, itemName)
         if not slot:
             return self.useItemInInventory(itemName)
@@ -699,6 +725,7 @@ class InventoryMixin(InventorySearchMixin):
     #click at the specified coordinates to use an item in the inventory
     #if x/y is not provided, find the item in inventory
     def useItemInInventory(self, itemName = None, x = None, y = None, closeInventoryAfter=True):
+        self.inventorySearchCancelled = False
         # A timer can get here while a quest giver is talking, when any box up may be the giver's own
         if getattr(self, "talkingToQuestGiver", False):
             return None

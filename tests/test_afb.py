@@ -37,7 +37,7 @@ def test_missing_glitter_goes_back_to_dice(monkeypatch, converting):
     """Glitter that ran out was reported as used, or kept interrupting every gather.
     When it runs out during convert(), return to the hive so convert() resumes there."""
     monkeypatch.setattr("modules.macro.afb.is_stopped", lambda: False)
-    host = mock.Mock(AFBglitter=True, cAFBglitter=True, converting=converting)
+    host = mock.Mock(AFBglitter=True, cAFBglitter=True, converting=converting, inventorySearchCancelled=False)
     host.findItemInInventory.return_value = None
     host.useItemInInventory.return_value = False
     assert AFBMixin._AFBApplyGlitter(host, "rose", 0) is False
@@ -45,6 +45,29 @@ def test_missing_glitter_goes_back_to_dice(monkeypatch, converting):
     assert host.cAFBglitter is False
     host.saveAFB.assert_not_called()
     host.reset.assert_called_once_with(convert=not converting)
+
+
+def test_glitter_stays_due_after_a_search_without_roblox_in_front(monkeypatch):
+    monkeypatch.setattr("modules.macro.afb.is_stopped", lambda: False)
+    host = mock.Mock(AFBglitter=True, cAFBglitter=True, converting=False, inventorySearchCancelled=True)
+    host.findItemInInventory.return_value = None
+    host.useItemInInventory.return_value = False
+    assert AFBMixin._AFBApplyGlitter(host, "rose", 0) is False
+    assert host.AFBglitter is host.cAFBglitter is True
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_only_missing_dice_start_the_cooldown(monkeypatch, cancelled):
+    monkeypatch.setattr("modules.macro.afb.is_stopped", lambda: False)
+    host = mock.Mock(AFBglitter=False, inventorySearchCancelled=cancelled,
+                     setdat={"AFB_dice": "field dice", "Auto_Field_Boost": True, "AFB_attempts": 1})
+    host._AFBTimeLimitReached.return_value = False
+    host._getAFBTargetFields.return_value = ["rose"]
+    host._AFBSlot.return_value = 0
+    host.AFBGlitterReady.return_value = False
+    host.findItemInInventory.return_value = None
+    AFBMixin._AFBRun(host, False)
+    assert host.saveAFB.called is not cancelled
 
 
 def test_convert_finished_after_a_midway_reset_still_counts_as_converted(monkeypatch):

@@ -669,3 +669,153 @@ def test_a_planter_search_waits_for_the_walk_when_it_can_type(monkeypatch, avail
     with pytest.raises(Placed):
         host.placePlanter("Paper", "sunflower", False)
     assert walkSearch == [not available] and searchedOn == [available]
+
+
+# Another app in front
+
+class GatheringHost(Host):
+    """A gather with shift lock on, and every button and key it sends."""
+    inventoryInteraction = inventory.InventoryMixin.inventoryInteraction
+    died = talkingToQuestGiver = False
+
+    def __init__(self, game, monkeypatch):
+        super().__init__()
+        self.game, self.run, self.isGathering = game, game.run, True
+        self._inventoryInteractionLock, self._gatherInputLock = threading.RLock(), threading.RLock()
+        self._gatherShiftLockEnabled = self.shiftLock = True
+        self.held, self.messages = True, []
+        self.logger = SimpleNamespace(webhook=lambda title, text, *a, **k: self.messages.append(text))
+        monkeypatch.setattr(inventory.mouse, "mouseUp", lambda: setattr(self, "held", False), raising=False)
+        monkeypatch.setattr(inventory.mouse, "mouseDown", self.mouseDown, raising=False)
+
+    def sent(self, what):
+        if not self.game.inFront:
+            self.game.elsewhere.append(what)
+
+    def mouseDown(self):
+        self.sent("button")
+        self.held = True
+
+    def moveMouseToDefault(self):
+        self.sent("move")
+
+    def _detect_shift_lock_state_with_retries(self):
+        return {"state": self.shiftLock}
+
+    def enableShiftLock(self):
+        self.sent("shift")
+        self.shiftLock = True
+
+    def releaseShiftLock(self):
+        self.shiftLock = False
+
+
+def leaves(game, when):
+    """Another app comes to the front before the search, or at a letter of it, and stays there."""
+    if when is None:
+        game.inFront = False
+    game.onKey = lambda key: setattr(game, "inFront", False) if key == when else None
+
+
+SEARCHES = [lambda host: host.findItemInInventory("glitter"), lambda host: host.useItemInInventory("glitter"),
+            lambda host: host.findItemByName("glitter"), lambda host: host.findPlanterInInventory("ticket")]
+
+
+@pytest.mark.parametrize("search", SEARCHES)
+@pytest.mark.parametrize("when", [None, "z", "t"])
+def test_a_cancelled_search_sends_no_click_or_key_even_while_cleaning_up(game, monkeypatch, search, when):
+    host = GatheringHost(game, monkeypatch)
+    leaves(game, when)
+    assert not search(host)
+    host.toggleInventory("close")  # what the callers do next
+    assert host.restoreGatherInput() is False
+    assert game.elsewhere == [] and not host.held
+    assert host.inventorySearchCancelled and not host._inventoryUsing
+    assert host._gatherShiftLockEnabled is host.shiftLock is False
+    assert not any("Could not find" in message for message in host.messages)
+
+
+@pytest.mark.parametrize("search", SEARCHES)
+def test_the_gather_gets_its_shift_lock_back_once_roblox_is_in_front(game, monkeypatch, search):
+    host = GatheringHost(game, monkeypatch)
+    leaves(game, "z")
+    search(host)
+    game.inFront = True
+    assert host.restoreGatherInput() is True
+    assert host._gatherShiftLockEnabled is host.shiftLock is True
+    host.shiftLock = False
+    assert host.restoreGatherInput() is True and not host.shiftLock  # only once
+
+
+def test_a_search_that_works_restores_the_gather_click_and_shift_lock(game, monkeypatch):
+    host = GatheringHost(game, monkeypatch)
+    assert host.findItemInInventory("glitter")
+    assert host.held and host.shiftLock and host._gatherShiftLockEnabled and not host.inventorySearchCancelled
+
+
+def test_a_skip_while_waiting_for_roblox_sends_the_other_app_nothing(game, monkeypatch):
+    host = GatheringHost(game, monkeypatch)
+    leaves(game, "z")
+
+    def skip(stop_event=None):
+        if not game.inFront:
+            raise sleep_module.InterruptRequested("skip")
+        return False
+
+    host.checkPauseAndWait = skip
+    with pytest.raises(sleep_module.InterruptRequested):
+        host.useItemInInventory("glitter")
+    assert game.elsewhere == [] and not host.held
+
+
+def test_finditem_does_not_open_the_inventory_in_another_app(game):
+    host = Host()
+    leaves(game, None)
+    message, image = host.findItemReport("glitter")
+    assert game.elsewhere == [] and image is None and "not in front" in message
+
+
+def test_a_cancelled_quest_item_is_not_marked_as_missing(game, monkeypatch):
+    from modules.macro.quests import QUEST_ITEMS, QuestMixin
+
+    host = GatheringHost(game, monkeypatch)
+    item, (_name, _setting, when) = next(iter(QUEST_ITEMS.items()))
+    objective = {"id": "row", "objective": item, "remaining": 1, "giver": "black bear"}
+    host.questItemShort, host.questItemUses = {}, {}
+    host.pendingQuestObjectives = lambda kind: [objective]
+    host.questItemsLeft = lambda objective: 1
+    monkeypatch.setattr("modules.macro.quests.quest_item", lambda objective: item)
+    leaves(game, None)
+    QuestMixin.useQuestItems(host, when)
+    assert host.questItemShort == {} and game.elsewhere == []
+    game.inFront = True
+    host.useItem = lambda name: False
+    host.inventorySearchCancelled = False
+    QuestMixin.useQuestItems(host, when)
+    assert "row" in host.questItemShort
+
+
+# Text read in pieces
+
+@pytest.mark.parametrize("lines, nothing", [
+    (["pesticide", "no items", "match"], True), (["pesticide", "no", "items", "match"], True), (["pesti cide", "no items match"], False),
+    (["pesticide", "no items", "pesticide planter"], False), (["pesticide", "pesticide planter", "match"], False),
+    (["pesticide", "no items", "matches"], False), (["pesticide", "no items", "candy planter", "match"], False)])
+def test_a_message_read_in_parts_still_counts(lines, nothing):
+    assert Host()._gameFindsNothing("pesticide", lines) is nothing
+
+
+def test_a_name_read_in_parts_still_counts():
+    assert Host()._gameFindsNothing("blue clay", ["q blue", "clay x", "no items match"]) is True
+
+
+def test_parts_are_joined_left_to_right_whatever_order_they_were_read_in(monkeypatch):
+    def box(text, left, top):
+        return [(left, top), (left + 40, top), (left + 40, top + 16), (left, top + 16)], (text, 1)
+
+    monkeypatch.setattr(inventory_search, "mssScreenshot", lambda *region: None)
+    monkeypatch.setattr(inventory_search.ocr, "ocrRead",
+                        lambda image: [box("match", 60, 38), box("pesticide", 5, 10), box("No items", 5, 40)])
+    assert Host()._readTypedArea() == ["pesticide", "no items", "match"]
+    monkeypatch.setattr(inventory_search.ocr, "ocrRead", lambda image: [[[""], ["", 0]]])
+    assert Host()._readTypedArea() == []

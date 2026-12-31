@@ -64,11 +64,29 @@ def searchText(itemName):
     return _SEARCH_NAMES.get(compactText(itemName), str(itemName).lower().strip())
 
 
+def _inReadingOrder(boxes):
+    """The text OCR read, row by row and left to right. Without positions, the order it came in."""
+    boxes = [(bbox, text) for bbox, (text, _conf) in boxes if text]
+    if any(len(bbox or ()) < 4 for bbox, _text in boxes):
+        return [text for _bbox, text in boxes]
+    rows = []
+    for middle, left, height, text in sorted(
+            (sum(point[1] for point in bbox) / len(bbox), min(point[0] for point in bbox),
+             max(point[1] for point in bbox) - min(point[1] for point in bbox), text) for bbox, text in boxes):
+        if not rows or middle - rows[-1][0] > height / 2:
+            rows.append((middle, []))
+        rows[-1][1].append((left, text))
+    return [text for _middle, row in rows for _left, text in sorted(row)]
+
+
 class InventorySearchMixin:
     _searchAvailable = True
     _searchFailures = 0
     _noItemReads = ()             # what the box showed when it was checked for "No items match"
     _searchTextLeft = False       # True from typing until the box has been seen empty
+    inventorySearchCancelled = False  # True when the last search ended because Roblox wasn't in front, so the item may exist
+    _robloxAway = False           # True from seeing another app in front until Roblox is confirmed there again
+    _gatherShiftLockOwed = False  # a gather's shift lock that couldn't be turned back on while Roblox was away
     _searchServer = 0
     _searchFromAnyThread = False  # /finditem outside the macro runs in a worker thread, where nothing walks
 
@@ -101,23 +119,26 @@ class InventorySearchMixin:
         return ocr.ocrRead(mssScreenshot(win.mx, win.my + HEADER_TOP, HEADER_WIDTH, HEADER_HEIGHT))
 
     def _readTypedArea(self):
-        """The lines of the box and the first one of its drop-down, in lower case."""
+        """The lines of the box and the first one of its drop-down, in lower case and reading order."""
         win = self.robloxWindow
         left, top, right, _bottom = TYPED_AREA
         # Without the row beside it, which can keep the message from being read
         image = mssScreenshot(win.mx + left, win.my + top, right - left, MESSAGE_BOTTOM - top)
         # The spaces stay, since a name typed without one matches nothing either
-        return [re.sub(r"[^a-z0-9]+", " ", line.lower()).strip() for _bbox, (line, _conf) in ocr.ocrRead(image)]
+        return [re.sub(r"[^a-z0-9]+", " ", line.lower()).strip() for line in _inReadingOrder(ocr.ocrRead(image))]
 
     def _gameFindsNothing(self, text=None, lines=None):
         """True when the game says "No items match" below the box and, given a text, the box holds exactly that."""
         lines = self._readTypedArea() if lines is None else lines
-        if not any("noitemsmatch" in compactText(line) for line in lines):
+        # One line can be read in two or three parts. Joined parts have to be the message and nothing else.
+        joined = [" ".join(lines[start:start + parts]) for parts in (2, 3) for start in range(len(lines) - parts + 1)]
+        if not (any("noitemsmatch" in compactText(line) for line in lines)
+                or any(compactText(line) == "noitemsmatch" for line in joined)):
             return False
         # The magnifying glass, the cursor and the clear button can read as letters. Without a space only letters shaped
         # like them count, since a letter typed twice matches nothing either.
         around = "(?:[qo0] ?|. )?" + re.escape(text or "") + "(?: ?[il1]{0,2} ?x?| .{1,2})"
-        return text is None or any(re.fullmatch(around, line) for line in lines)
+        return text is None or any(re.fullmatch(around, line) for line in lines + joined)
 
     def _noItemHas(self, text):
         """True when the game finds no item with this text. One frame can miss it, with the message still being
@@ -242,20 +263,33 @@ class InventorySearchMixin:
                 keyboard.tapKeys([SELECT_ALL, "backspace"] if tookText else ["backspace"] * len(PROBE), KEY_INTERVAL, cleanup=True)
                 if robloxTakesText():
                     mouse.clickToLeaveText(win.mx + LEAVE_SPOT[0], win.my + LEAVE_SPOT[1])
+                else:
+                    self._robloxAway = True
+
+    def _robloxIsBack(self):
+        """False while a search has seen another app in front and Roblox isn't confirmed there again. Nothing may be
+        clicked, pressed or held until then."""
+        if self._robloxAway:
+            self._robloxAway = not (virtual_display.active() or robloxTakesText())
+        return not self._robloxAway
 
     def _waitForRobloxInFront(self):
         """While another app is in front, clicks and scrolls would go to it. False if stopped, or if Roblox can't be
-        confirmed in front, such as when it has closed."""
+        confirmed in front, such as when it has closed. That cancels the search."""
+        self._robloxAway = True
+        self.inventorySearchCancelled = False
         for halfSeconds in range(1, FRONT_SECONDS * 2 * FRONT_TRIES + 1):
-            if virtual_display.active() or robloxTakesText():
+            if self._robloxIsBack():
                 return True
             if self.checkPauseAndWait():
+                self.inventorySearchCancelled = True
                 return False
             if halfSeconds == 1:
                 terminal.info("Inventory search: waiting for Roblox to be in front")
             if halfSeconds % (FRONT_SECONDS * 2) == 0:
                 appManager.openApp("Roblox")
             sleep(0.5)
+        self.inventorySearchCancelled = True
         terminal.warn("Inventory search: Roblox did not come to the front, giving up")
         return False
 

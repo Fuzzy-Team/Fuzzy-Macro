@@ -389,7 +389,8 @@ class QuestMixin:
             used = 0
             for _ in range(self.questItemsLeft(objective)):
                 if not self.useItem(name):
-                    self.questItemShort[objective["id"]] = time.time()
+                    if not self.inventorySearchCancelled:
+                        self.questItemShort[objective["id"]] = time.time()
                     break
                 used += 1
             if used and objective["remaining"] is not None and hotbar_slot_for(self.setdat, name):

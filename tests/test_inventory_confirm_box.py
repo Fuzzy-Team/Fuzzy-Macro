@@ -245,3 +245,24 @@ def test_every_caller_names_the_item():
                     if not node.args and "itemName" not in [keyword.arg for keyword in node.keywords]:
                         unnamed.append(f"{path.name}:{node.lineno}")
     assert calls > 5 and unnamed == []
+
+
+FAILED_READ = [[[""], ["", 0]]]  # what ocrRead returns when the text reader fails
+
+
+@pytest.mark.parametrize("item, title, answer", [
+    ("glitter", "Use Glitter?", "yes"), ("ticketplanter", "Place Ticket Planter?", "yes"), ("glitter", "Use Glue?", "no")])
+def test_a_failed_read_is_tried_again(host, monkeypatch, item, title, answer):
+    reads = []
+    monkeypatch.setattr(inventory.ocr, "ocrRead", lambda image: reads.append(1) or (
+        FAILED_READ if len(reads) % 2 else [([], (title, 1))]))
+    host.state.boxes = [""]
+    host.useItemInInventory(item)
+    assert set(host.state.answers) == {answer}
+
+
+def test_a_planter_box_that_never_reads_is_answered_no(host, monkeypatch):
+    monkeypatch.setattr(inventory.ocr, "ocrRead", lambda image: FAILED_READ)
+    host.state.boxes = [""]
+    assert host.useItemInInventory("ticketplanter") is False
+    assert set(host.state.answers) == {"no"}

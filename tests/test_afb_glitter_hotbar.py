@@ -144,6 +144,7 @@ class RefusalFeed:
 
 class Host(afbModule.AFBMixin):
     """The real AFB mixin over stand-ins for the screen, the keyboard, travel and the inventory."""
+    inventorySearchCancelled = False
 
     def __init__(self, clock, feed, slot, glitterInInventory=False, pauseOnLog=None, pauseHold=0.0,
                  pressDelay=0.0):
