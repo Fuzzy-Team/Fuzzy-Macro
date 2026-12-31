@@ -44,6 +44,8 @@ FAILURES = (
     ("respawn not seen", "unable to detect that player respawned"),
     ("hive not claimed", "failed to claim hive"),
     ("planter not found", "unable to find planter"),
+    ("planter not placed", "couldn't find"),
+    ("planter not confirmed", "couldn't confirm"),
     ("place not reached", "failed to reach"),
     ("place not reached", "could not reach"),
 )

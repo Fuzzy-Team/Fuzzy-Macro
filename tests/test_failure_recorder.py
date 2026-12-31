@@ -39,6 +39,8 @@ def save(recorder):
     ("Notice: Could not find cannon (attempt 1/3)", "cannon not found"),
     ("Stuck for 4.1s on the way to Rose, resetting", "stuck"),
     ("Player Died", "died"),
+    ("Couldn't find Heat-Treated in inventory, retrying", "planter not placed"),
+    ("Couldn't confirm Heat-Treated was placed", "planter not confirmed"),
     ("Died to Coconut Crab", "died"),
     ("Died fighting the Vicious Bee", "died"),
     ("Failed to reach Blender", "place not reached"),
