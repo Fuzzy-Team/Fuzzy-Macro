@@ -10,6 +10,7 @@ from hypothesis import example, given, strategies as st
 from pynput import keyboard
 
 from modules.controls import hotkeys
+from modules.controls.sleep import summarize_hang
 from modules.macro import core
 from modules.macro.core import _normalizeMovespeed
 
@@ -81,6 +82,36 @@ def test_a_cooldown_read_in_game_ends_when_the_game_says(remaining):
 ])
 def test_listener_keys_match_the_saved_keybind(key, name):
     assert hotkeys.listener_key_name(key) == name
+
+
+@pytest.mark.parametrize("key, name", [
+    (keyboard.KeyCode(vk=0x47, char=None), "G"),  # Ctrl+Alt+G gives no character
+    (keyboard.KeyCode(vk=0x47, char="\u043f"), "G"),  # a Cyrillic layout
+    (keyboard.KeyCode(vk=0x61, char="1"), "Numpad1"),
+    (keyboard.KeyCode(vk=0x61, char=None), "Numpad1"),  # with Ctrl held
+])
+def test_windows_keys_are_read_by_their_key_code(monkeypatch, key, name):
+    monkeypatch.setattr(hotkeys.sys, "platform", "win32")
+    monkeypatch.setattr(hotkeys, "NUMPAD_DIGITS", {0x61: "Numpad1"})
+    assert hotkeys.listener_key_name(key) == name
+
+
+@pytest.mark.parametrize("listener, page", [
+    ("Key.alt_gr", "Alt"), ("Key.pause", "Pause"), ("Key.scroll_lock", "ScrollLock"),
+    ("Key.num_lock", "NumLock"), ("Key.print_screen", "PrintScreen"), ("Key.menu", "ContextMenu"),
+])
+def test_named_keys_match_what_the_settings_page_saves(listener, page):
+    """The listener uses its own names, so a keybind with one of these keys never fired."""
+    assert hotkeys.normalize_key_name(listener) == page
+    assert hotkeys.parse_keybind(page) == (page,)
+
+
+@pytest.mark.parametrize("folder", ["/Users/someone/fuzzy/", "C:\\Users\\someone\\fuzzy\\"])
+def test_a_hang_report_leaves_out_the_folder(folder):
+    trace = f'Timeout (0:05:00)!\nThread 0x0001 (most recent call first):\n  File "{folder}core.py", line 5 in run\n'
+    summary = summarize_hang(trace)
+    assert 'File "core.py", line 5 in run' in summary
+    assert "someone" not in summary
 
 
 def test_control_characters_are_letters_only_on_windows(monkeypatch):
