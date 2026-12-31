@@ -211,6 +211,7 @@ def test_a_planter_comes_from_the_inventory_when_its_slot_was_just_used_up(monke
     host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
     host.hourlyReport = types.SimpleNamespace(addHourlyStat=lambda *args: None)
     host.blueTextScreen = lambda: None
+    host.inventorySearchAvailable = lambda: False
     host.goToPlanter = lambda *args: hotbar_limit.take(host.setdat, 1)  # someone else takes it on the way
 
     def find(name, stop_event=None):

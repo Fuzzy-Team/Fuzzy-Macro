@@ -14,6 +14,7 @@ import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.logging import terminal
 from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time, set_run_state, sleep
+from modules.macro.inventory_search import NO_MATCH, PLANTER_ITEMS, InventorySearchMixin
 from modules.macro.planters import compactText
 from modules.misc import hotbar_limit
 from modules.misc.settings_defaults import hotbar_slot_for
@@ -68,7 +69,7 @@ def uncheckGridView(window):
     return True
 
 
-class InventoryMixin:
+class InventoryMixin(InventorySearchMixin):
     @contextmanager
     def inventoryInteraction(self):
         """Release the gather click and shift lock while the inventory is in use."""
@@ -228,18 +229,45 @@ class InventoryMixin:
         return f"Found {result[0]}", result[1]
 
     def findItemByName(self, query):
-        """Read every row of the inventory with OCR and return (row text, screenshot of the row)
+        """Search the inventory, or read every row of it with OCR, and return (row text, screenshot of the row)
         for the closest match to a possibly misspelled name, or None if nothing is close."""
         if self.checkPauseAndWait():
             return None
-        query = compactText(query)
+        typed, query = query, compactText(query)
         if not query:
             return None
         multi = self.robloxWindow.multi
         best = (0, None, None)
+
+        def readPage():
+            nonlocal best
+            page = self._withoutTypedText(
+                mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my+90, 310, self.robloxWindow.mh-180), 0, 90)
+            for bbox, (text, _conf) in ocr.ocrRead(page):
+                name = compactText(text)
+                if not name:
+                    continue
+                score = 1.0 if query in name else self.getStringSimilarity(query, name)
+                if score > best[0]:
+                    top = int(min(point[1] for point in bbox))
+                    row = page.crop((0, max(0, top-30*multi), page.width, min(page.height, top+70*multi)))
+                    best = (score, text.strip(), row)
+            return page
+
+        def findRow():
+            readPage()
+            return best[1:] if best[0] == 1.0 else None
+
         with self.inventoryInteraction():
             self.toggleInventory("open")
             try:
+                if self.checkPauseAndWait():
+                    return None
+                found = self._searchInventoryBox(typed, findRow)
+                if found == NO_MATCH:
+                    return None
+                if found:
+                    return found
                 if not self._clickInventoryAndScrollToTop():
                     return None
                 time.sleep(0.3)
@@ -250,16 +278,7 @@ class InventoryMixin:
                 for _ in range(180):
                     if self.checkPauseAndWait():
                         return None
-                    page = mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my+90, 310, self.robloxWindow.mh-180)
-                    for bbox, (text, _conf) in ocr.ocrRead(page):
-                        name = compactText(text)
-                        if not name:
-                            continue
-                        score = 1.0 if query in name else self.getStringSimilarity(query, name)
-                        if score > best[0]:
-                            top = int(min(point[1] for point in bbox))
-                            row = page.crop((0, max(0, top-30*multi), page.width, min(page.height, top+70*multi)))
-                            best = (score, text.strip(), row)
+                    page = readPage()
                     if best[0] == 1.0:
                         break
                     #stop after the list hasn't moved for 3 pages in a row
@@ -277,7 +296,8 @@ class InventoryMixin:
             finally:
                 if not (self.run is not None and is_stopped()):
                     self.toggleInventory("close")
-        if best[0] < 0.7:
+        # Planter names are alike ("Ticket Planter" is 0.89 of "Sticker Planter"), so one typed in full only allows a misread letter
+        if best[0] < (0.9 if query in PLANTER_ITEMS else 0.7):
             return None
         return best[1], best[2]
 
@@ -289,11 +309,11 @@ class InventoryMixin:
         mouse.moveTo(self.robloxWindow.mx+312, self.robloxWindow.my+200)
         mouse.click()
         self._scrollInventoryToTop(stop_event=scroll_stop_event)
+        if self.checkPauseAndWait(stop_event=stop_event):
+            return False
+        # The inventory reopens where it was scrolled to, which hides the Grid View box from the check on opening
+        uncheckGridView(self.robloxWindow)
         return not self.checkPauseAndWait(stop_event=stop_event)
-
-    def _openInventoryAtTop(self, stop_event=None, scroll_stop_event=None):
-        self.toggleInventory("open")
-        return self._clickInventoryAndScrollToTop(stop_event, scroll_stop_event)
 
     def _findItemInInventory(self, itemName, stop_event=None):
         if self.checkPauseAndWait(stop_event=stop_event):
@@ -307,7 +327,16 @@ class InventoryMixin:
         stripPlanter = "planter" in itemNameLower
         itemOCRName = _normalizeItemOCRText(itemNameLower, stripPlanter) #the name of the item used to check with the ocr to verify its correct
 
-        if not self._openInventoryAtTop(stop_event, scroll_stop_event=stop_event):
+        self.toggleInventory("open")
+        if self.checkPauseAndWait(stop_event=stop_event):
+            return None
+        position = self._searchInventoryBox(itemName, lambda: self._visibleItemPosition(itemName, itemImg))
+        if position == NO_MATCH:
+            self.logger.webhook("", f"Could not find {itemName} in inventory", "orange")
+            return None
+        if position:
+            return position
+        if not self._clickInventoryAndScrollToTop(stop_event, scroll_stop_event=stop_event):
             return None
         #scroll down until the item is found
         bestY = None
@@ -356,7 +385,8 @@ class InventoryMixin:
 
     def _rowNamesItem(self, matchY, itemOCRName, stripPlanter):
         '''Read the label beside a template match to check it is the item'''
-        itemScreenshot = mssScreenshot(self.robloxWindow.mx+90, self.robloxWindow.my+(matchY//self.robloxWindow.multi)+60, 220, 60)
+        top = matchY//self.robloxWindow.multi+60
+        itemScreenshot = self._withoutTypedText(mssScreenshot(self.robloxWindow.mx+90, self.robloxWindow.my+top, 220, 60), 90, top)
         itemOCRText = _normalizeItemOCRText(
             ''.join([x[1][0] for x in ocr.ocrRead(itemScreenshot)]), stripPlanter)
         if itemOCRName in itemOCRText or self.getStringSimilarity(itemOCRName, itemOCRText) > 0.7:
@@ -377,16 +407,20 @@ class InventoryMixin:
                 itemImg = self.adjustImage("./images/inventory", itemName)
             except FileNotFoundError:
                 itemImg = None
-            if itemImg is not None:
-                listCapture = mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+90, 100, self.robloxWindow.mh-180)
-                listBGR = cv2.cvtColor(listCapture, cv2.COLOR_BGRA2BGR)
-                max_val, max_loc = locateImageInScreen(itemImg, listBGR) or (0, None)
-                stripPlanter = "planter" in itemName.lower()
-                if max_val > 0.7 and self._rowNamesItem(
-                        max_loc[1], _normalizeItemOCRText(itemName.lower(), stripPlanter), stripPlanter):
-                    return self._positionAtMatch(max_loc[1])
-            page = mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my+90, 310, self.robloxWindow.mh-180)
-            return self._itemPositionInText(itemName, page)
+            return self._visibleItemPosition(itemName, itemImg)
+
+    def _visibleItemPosition(self, itemName, itemImg):
+        if itemImg is not None:
+            listCapture = mssScreenshotNP(self.robloxWindow.mx, self.robloxWindow.my+90, 100, self.robloxWindow.mh-180)
+            listBGR = cv2.cvtColor(listCapture, cv2.COLOR_BGRA2BGR)
+            max_val, max_loc = locateImageInScreen(itemImg, listBGR) or (0, None)
+            stripPlanter = "planter" in itemName.lower()
+            if max_val > 0.7 and self._rowNamesItem(
+                    max_loc[1], _normalizeItemOCRText(itemName.lower(), stripPlanter), stripPlanter):
+                return self._positionAtMatch(max_loc[1])
+        page = self._withoutTypedText(
+            mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my+90, 310, self.robloxWindow.mh-180), 0, 90)
+        return self._itemPositionInText(itemName, page)
 
     @staticmethod
     def _mergeOCRBoxesByRow(ocrBoxes):
@@ -468,7 +502,16 @@ class InventoryMixin:
         in the same form as _findItemInInventory (the click lands on the item's row)."""
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
-        if not self._openInventoryAtTop(stop_event):
+        self.toggleInventory("open")
+        if self.checkPauseAndWait(stop_event=stop_event):
+            return None
+        position = self._searchInventoryBox(itemName, lambda: self._visibleItemPosition(itemName, None))
+        if position == NO_MATCH:
+            self.logger.webhook("", f"Could not find {itemName} in inventory", "orange")
+            return None
+        if position:
+            return position
+        if not self._clickInventoryAndScrollToTop(stop_event):
             return None
         time.sleep(0.3)
         prevHash = None
@@ -476,7 +519,8 @@ class InventoryMixin:
         for _ in range(180):
             if self.checkPauseAndWait(stop_event=stop_event):
                 return None
-            page = mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my+90, 310, self.robloxWindow.mh-180)
+            page = self._withoutTypedText(
+                mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my+90, 310, self.robloxWindow.mh-180), 0, 90)
             position = self._itemPositionInText(itemName, page)
             if position:
                 return position
@@ -630,6 +674,7 @@ def findItemWithoutMacro(query, discordMessageQueue=None, allowed=lambda: True):
         host = macro(SimpleNamespace(value=""), queue.Queue(), SimpleNamespace(value=0), discordMessageQueue=discordMessageQueue)
         set_run_state(_WhileAllowed(allowed))
         host.checkPauseAndWait = lambda stop_event=None: is_stopped()
+        host._searchFromAnyThread = True
         interrupted = "The search ended because the macro or a tool started, stopped or resumed. The inventory may still be open. Search for the item again."
         if appManager.isAppOpen("roblox"):
             appManager.openApp("Roblox")

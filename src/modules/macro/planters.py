@@ -226,7 +226,9 @@ class PlanterMixin:
                     thread.join(timeout=1.0)
 
             try:
-                if not self.goToPlanter(planter, field, "place", None if hotbarSlot else startInventorySearch):
+                # Typing in the Search box needs the player to stand still, so only a scrolling search starts during the walk
+                scrollDuringWalk = not hotbarSlot and not self.inventorySearchAvailable()
+                if not self.goToPlanter(planter, field, "place", startInventorySearch if scrollDuringWalk else None):
                     updateHourlyTime()
                     return False
                 if is_stopped():
@@ -239,8 +241,9 @@ class PlanterMixin:
                             and not hotbar_limit.available(self.setdat, hotbarSlot)):
                         # The slot's last use went elsewhere on the way here
                         hotbarSlot = 0
-                        startInventorySearch()
                 if not hotbarSlot:
+                    if findPlanterInventoryThread is None:
+                        self.findPlanterInInventory(name, stopInventorySearch)
                     #wait for thread to finish; a legitimate scan may take >5 s
                     joinInventorySearch()
                     if is_stopped():
