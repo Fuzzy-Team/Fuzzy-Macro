@@ -268,7 +268,10 @@ class PlanterMixin:
                     self.toggleInventory("close")
                 # If not found: retry only if we haven't exhausted attempts.
                 if attempt < max_attempts - 1:
-                    self.logger.webhook("", f"Couldn't find {planter.title()} in inventory, retrying", "red", "screen", ping_category="ping_critical_errors")
+                    if self.inventorySearchCancelled:
+                        self.logger.webhook("", f"Roblox was not in front while looking for {planter.title()}, retrying", "red", "screen")
+                    else:
+                        self.logger.webhook("", f"Couldn't find {planter.title()} in inventory, retrying", "red", "screen", ping_category="ping_critical_errors")
                     updateHourlyTime()
                     time.sleep(cooldown_seconds)
                     continue

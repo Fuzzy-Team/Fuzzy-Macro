@@ -488,7 +488,7 @@ def runApp(macroTarget):
                     if proc.is_alive():
                         killProcess(proc)
                         proc.join(timeout=0.5 if fast else 2)
-                    keyboardModule.releaseShortcut()
+                keyboardModule.releaseShortcut()  # a macro that died on its own may have left it down too
             except BaseException:
                 with macroProcLock:
                     if macroProc is None and proc.is_alive():
@@ -1499,6 +1499,7 @@ def runApp(macroTarget):
                                appLog=("Macro crashed", f"It {'froze' if hangDesc else 'closed unexpectedly'} after {terminal.duration(time.time() - macroProcStartedAt)}. Details are in errors.log (Config tab, Open Log Folder)."))
                 macroProc.join()
                 release_inputs()
+                keyboardModule.releaseShortcut()
                 time.sleep(0.2)
                 elapsedSinceStart = time.time() - macroProcStartedAt if macroProcStartedAt else 0
                 if elapsedSinceStart >= CRASH_STARTUP_WINDOW_SECONDS:

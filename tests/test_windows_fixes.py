@@ -411,6 +411,13 @@ def test_on_exit_releases_inputs_before_diagnostics_and_stop_app_restores_live_c
         stop_fn(keepReport=True, fast=True)
     assert get_proc() is stub_proc
 
+    # A macro that died on its own may have left the shortcut key down
+    released = []
+    stop_scope["keyboardModule"] = types.SimpleNamespace(releaseShortcut=lambda: released.append(True))
+    dead_proc = types.SimpleNamespace(is_alive=lambda: False)
+    stop_scope["make_stop"](dead_proc, threading.Lock())[0](keepReport=True, fast=True)
+    assert released == [True]
+
     # 3. Windows console close callback sets run.value = 0 and releases inputs before shutDown()
     close_events = []
     quit_list = []
@@ -438,6 +445,14 @@ def test_text_is_typed_only_while_roblox_is_in_front(monkeypatch, gone, front, o
     monkeypatch.setattr(appManager, "user32", SimpleNamespace(
         GetForegroundWindow=lambda: front, GetAncestor=lambda hwnd, _flag: hwnd * 10), raising=False)
     assert appManager.robloxTakesText() is expected
+
+
+def test_text_is_not_typed_when_another_thread_drops_the_window(monkeypatch):
+    from modules.misc import appManager
+    monkeypatch.setattr(appManager, "IS_WINDOWS", True)
+    monkeypatch.setattr(appManager, "robloxWindowGone", lambda: False)
+    monkeypatch.setattr(appManager, "_inputWindow", None)
+    assert appManager.robloxTakesText() is False
 
 
 def test_text_is_not_typed_when_macos_cannot_say_what_is_in_front(monkeypatch):

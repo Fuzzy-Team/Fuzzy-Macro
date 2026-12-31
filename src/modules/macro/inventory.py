@@ -118,6 +118,11 @@ class InventoryMixin(InventorySearchMixin):
                         self.logger.webhook("", "Shift Lock detected during inventory access, turning it off", "dark brown")
                         time.sleep(0.35)
                 yield
+                # Another app in front for a moment is not a reason to end the gather: give Roblox the search's
+                # wait to come back. A cancelled search has had it, and after Stop or a death the gather ends anyway.
+                if (wasGathering and self._robloxAway and not self.inventorySearchCancelled
+                        and not getattr(self, "died", False) and not is_stopped()):
+                    self._waitForRobloxInFront()
             finally:
                 if wasGathering and (self._robloxAway or self.inventorySearchCancelled):
                     self._gatherLostRoblox = True

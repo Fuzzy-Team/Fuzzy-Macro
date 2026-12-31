@@ -2,7 +2,7 @@ import threading
 import time
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import call
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -143,6 +143,29 @@ def test_an_inventory_search_leaves_the_click_up_after_a_death(monkeypatch, died
     with host.inventoryInteraction():
         host.died = died
     assert len(pressed) == presses
+
+
+def test_a_gather_waits_for_roblox_when_a_search_ends_with_another_app_in_front(monkeypatch):
+    inFront, pressed, shiftLock = [True], [], []
+    monkeypatch.setattr(inventory, "mouse", SimpleNamespace(mouseUp=lambda: None, mouseDown=lambda: pressed.append(1)))
+    monkeypatch.setattr(inventory_search, "robloxTakesText", lambda: inFront.pop(0) if len(inFront) > 1 else inFront[0])
+    monkeypatch.setattr(inventory_search, "sleep", lambda seconds: None)
+    host = inventory.InventoryMixin()
+    host._inventoryInteractionLock, host._gatherInputLock = threading.RLock(), threading.RLock()
+    host.isGathering, host.run, host.died = True, None, False
+    host.logger = MagicMock()
+    host.checkPauseAndWait = lambda: False
+    host._detect_shift_lock_state_with_retries = lambda: {"state": True}
+    host.releaseShiftLock = lambda: shiftLock.append(False)
+    host.enableShiftLock = lambda: shiftLock.append(True)
+    host.moveMouseToDefault = lambda: None
+
+    with host.inventoryInteraction():
+        host._robloxAway = True
+        inFront[:] = [False, True]
+
+    assert not host._gatherLostRoblox
+    assert shiftLock == [False, True] and pressed == [1]
 
 
 def _losingHost(monkeypatch, when="timers", **options):

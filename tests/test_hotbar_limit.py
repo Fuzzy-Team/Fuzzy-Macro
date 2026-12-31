@@ -323,7 +323,8 @@ def test_an_interrupted_inventory_search_keeps_only_a_use_that_was_made(clock, p
 def test_a_planter_is_only_missing_when_the_search_could_look_for_it(monkeypatch, cancelled, failure):
     host = PlanterMixin.__new__(PlanterMixin)
     host.setdat = {}
-    host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
+    messages = []
+    host.logger = types.SimpleNamespace(webhook=lambda title, desc, *args, **kwargs: messages.append((desc, kwargs.get("ping_category"))))
     host.hourlyReport = types.SimpleNamespace(addHourlyStat=lambda *args: None)
     host.blueTextScreen = lambda: None
     host.inventorySearchAvailable = lambda: True
@@ -338,3 +339,8 @@ def test_a_planter_is_only_missing_when_the_search_could_look_for_it(monkeypatch
     assert host.placePlanter("Paper", "sunflower", False) is False
     assert host.lastPlanterPlacementFailure == failure
     assert len(searches) % 2 == 0 or cancelled
+    retries = [(desc, ping) for desc, ping in messages if desc.endswith(("in inventory, retrying", "Paper, retrying"))]
+    assert retries
+    for desc, ping in retries:
+        assert ("Roblox was not in front" in desc) is cancelled
+        assert (ping is None) is cancelled
