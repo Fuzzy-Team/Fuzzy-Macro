@@ -394,6 +394,7 @@ def _gatherHost(monkeypatch, events, shift_lock=False):
     host._sproutGatherBeanLimit.return_value = 1
     host._sproutFinalLootSeconds.return_value = 0
     host.liveGatherReportEnabled.return_value = False
+    host.fieldWalk.return_value = None
     host.waitForPatternSync.return_value = True
     host.checkPauseAndWait.return_value = False
     host.collectCooldowns = {}

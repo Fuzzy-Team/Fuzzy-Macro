@@ -285,7 +285,7 @@ def test_a_skipped_quest_field_leaves_quest_mode_idle(monkeypatch, tmp_path, coo
         self.questObservations[giver] = [row]
         return [row["action"]]
 
-    def gather(self, field, settingsOverride, questObjective, stopWhen=None):
+    def gather(self, field, settingsOverride, questObjective, stopWhen=None, *args):
         self._loadedProfile = profile
         if stopWhen is None:
             return  # the quest gather itself, once the field is allowed again
