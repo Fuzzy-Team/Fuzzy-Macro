@@ -487,6 +487,7 @@ def runApp(macroTarget):
                     if proc.is_alive():
                         killProcess(proc)
                         proc.join(timeout=0.5 if fast else 2)
+                    keyboardModule.releaseShortcut()
             except BaseException:
                 with macroProcLock:
                     if macroProc is None and proc.is_alive():
@@ -522,6 +523,7 @@ def runApp(macroTarget):
         if macroProc and macroProc.is_alive():
             killProcess(macroProc)
             macroProc.join(timeout=2)
+            keyboardModule.releaseShortcut()
         # Only the bot can add Start again / Dismiss buttons: it reads the marker. By webhook the alert is text, as before.
         logger.webhook("", message, "red", ping_category="ping_critical_errors", extra={"_stopAlert": True})
         diagnostics.stop(reason)
@@ -1341,6 +1343,7 @@ def runApp(macroTarget):
                 try:
                     if macroProc and macroProc.is_alive():
                         killProcess(macroProc)
+                        keyboardModule.releaseShortcut()
                 except Exception:
                     pass
             finally:
@@ -1373,6 +1376,7 @@ def runApp(macroTarget):
                 macroProc.join(timeout=2)
                 if macroProc.is_alive():
                     continue  # Keep supervising this child before starting a replacement.
+                keyboardModule.releaseShortcut()
             if disconnectDetected:
                 # The supervisor owns mid-session disconnect detection; persist the
                 # count after the macro process stops and before its replacement starts.

@@ -591,6 +591,15 @@ def robloxInFrontWin():
         return True
     return False if hasRobloxWindow() else None
 
+def robloxTakesText():
+    """Whether typed text is sure to reach Roblox and no other app. False when that can't be told."""
+    if not IS_WINDOWS:
+        return isRobloxPlayerFocusedMac(assumeOnFailure=False)
+    if robloxWindowGone():
+        return False
+    # The window it just saw is cheap to compare, and Roblox can have another one
+    return user32.GetForegroundWindow() == user32.GetAncestor(_inputWindow[0], 2) or isAppFocusedWin()
+
 def openAppWin(app="Roblox"):
     windows = _robloxWindows()
     if not windows:

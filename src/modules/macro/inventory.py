@@ -45,6 +45,15 @@ def _normalizeItemOCRText(text, stripPlanter=False):
     return text
 
 
+def _readsAsOtherPlanter(query, title):
+    """True when the label could just as well be another planter with one letter misread: "Ticker Planter" is one
+    letter from both Ticket Planter and Sticker Planter."""
+    if query not in PLANTER_ITEMS or title == query:
+        return False
+    return any(SequenceMatcher(None, other, title).ratio() >= (len(other) - 1) / len(other)
+               for other in PLANTER_ITEMS if other != query)
+
+
 def uncheckGridView(window):
     """The newer inventory and badge menus have a Grid View box. Grid view drops the item names and
     badge titles the macro reads, so click it off when it is ticked. The older menus have no ticked
@@ -67,6 +76,9 @@ def uncheckGridView(window):
     mouse.click()
     time.sleep(0.3)
     return True
+
+
+EXACT_NAME_PAGES = 8  # how much further /finditem looks for an exact name once it has a longer one
 
 
 class InventoryMixin(InventorySearchMixin):
@@ -245,18 +257,26 @@ class InventoryMixin(InventorySearchMixin):
                 mssScreenshot(self.robloxWindow.mx, self.robloxWindow.my+90, 310, self.robloxWindow.mh-180), 0, 90)
             for bbox, (text, _conf) in ocr.ocrRead(page):
                 name = compactText(text)
-                if not name:
+                if not name or _readsAsOtherPlanter(query, name):
                     continue
-                score = 1.0 if query in name else self.getStringSimilarity(query, name)
+                if name in (query, query + "s"):
+                    score = 2.0
+                else:
+                    score = 1.0 if query in name else self.getStringSimilarity(query, name)
                 if score > best[0]:
                     top = int(min(point[1] for point in bbox))
                     row = page.crop((0, max(0, top-30*multi), page.width, min(page.height, top+70*multi)))
                     best = (score, text.strip(), row)
             return page
 
+        def foundRow():
+            # "treat" is a whole word of "Star Treat", so an item named just that can be further down
+            word = r"(?<![a-z0-9])" + re.escape(str(typed).lower().strip()) + r"(?![a-z0-9])"
+            return best[0] == 2.0 or best[0] == 1.0 and not re.search(word, best[1].lower())
+
         def findRow():
             readPage()
-            return best[1:] if best[0] == 1.0 else None
+            return best[1:] if foundRow() else None
 
         with self.inventoryInteraction():
             self.toggleInventory("open")
@@ -268,18 +288,23 @@ class InventoryMixin(InventorySearchMixin):
                     return None
                 if found:
                     return found
-                if not self._clickInventoryAndScrollToTop():
+                if best[0] >= 1.0:
+                    # The box jumps to the first item with the name in it, so an exact one can only be below
+                    mouse.moveTo(self.robloxWindow.mx+312, self.robloxWindow.my+200)
+                elif not self._clickInventoryAndScrollToTop():
                     return None
                 time.sleep(0.3)
                 if self.checkPauseAndWait():
                     return None
                 prevHash = None
                 unchanged = 0
+                pagesSincePartial = 0
                 for _ in range(180):
                     if self.checkPauseAndWait():
                         return None
                     page = readPage()
-                    if best[0] == 1.0:
+                    pagesSincePartial += best[0] >= 1.0
+                    if foundRow() or pagesSincePartial > EXACT_NAME_PAGES:
                         break
                     #stop after the list hasn't moved for 3 pages in a row
                     hash = average_hash(page)
@@ -487,7 +512,7 @@ class InventoryMixin(InventorySearchMixin):
             matches = query in rowText if typoThreshold is not None else title in (query, query + "s")
             if not matches and typoThreshold is not None:
                 matches = self.getStringSimilarity(query, title) >= typoThreshold
-            if not matches:
+            if not matches or _readsAsOtherPlanter(query, title):
                 continue
             rowCenter = sum(point[1] for point in bbox) / len(bbox) / self.robloxWindow.multi
             position = (40, int(90 + rowCenter - 15))

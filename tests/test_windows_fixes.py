@@ -5,6 +5,10 @@ from pathlib import Path
 import subprocess
 import sys
 import types
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -421,3 +425,23 @@ def test_on_exit_releases_inputs_before_diagnostics_and_stop_app_restores_live_c
     close_scope["onConsoleClose"](2)
     assert quit_list == [2]
     assert close_events == [("release_inputs", 0), ("shutDown", 0)]
+
+
+@pytest.mark.parametrize("gone, front, other, expected", [
+    (False, 70, False, True), (False, 99, False, False), (False, 99, True, True), (True, 70, True, False), (False, None, False, False)])
+def test_text_is_typed_only_while_roblox_is_in_front(monkeypatch, gone, front, other, expected):
+    from modules.misc import appManager
+    monkeypatch.setattr(appManager, "IS_WINDOWS", True)
+    monkeypatch.setattr(appManager, "robloxWindowGone", lambda: gone)
+    monkeypatch.setattr(appManager, "_inputWindow", None if gone else (7, 1))
+    monkeypatch.setattr(appManager, "isAppFocusedWin", lambda: other)
+    monkeypatch.setattr(appManager, "user32", SimpleNamespace(
+        GetForegroundWindow=lambda: front, GetAncestor=lambda hwnd, _flag: hwnd * 10), raising=False)
+    assert appManager.robloxTakesText() is expected
+
+
+def test_text_is_not_typed_when_macos_cannot_say_what_is_in_front(monkeypatch):
+    from modules.misc import appManager
+    monkeypatch.setattr(appManager, "IS_WINDOWS", False)
+    monkeypatch.setattr(appManager.subprocess, "run", MagicMock(side_effect=OSError))
+    assert appManager.robloxTakesText() is False

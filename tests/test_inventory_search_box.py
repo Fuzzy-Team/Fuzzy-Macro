@@ -22,7 +22,9 @@ class Game:
     def __init__(self):
         self.hasBox, self.takesText = True, True
         self.clears, self.reopenClears, self.dropped = True, True, ""
-        self.shortcuts = []
+        self.shortcuts, self.events = [], []
+        self.inFront, self.missedClick, self.readable = True, False, True
+        self.asked = 0
         self.text, self.focused, self.selected, self.top = "", False, False, 0
         self.pointer, self.keys, self.scrolls, self.used = (0, 0), [], 0, []
         self.onKey = lambda key: None
@@ -38,12 +40,13 @@ class Game:
             if x == 30 and self.reopenClears:
                 self.text = ""
             return
-        self.focused = self.hasBox and 154 <= x <= 262 and abs(y - self.box[1]) < 10
+        self.focused = not self.missedClick and self.hasBox and 154 <= x <= 262 and abs(y - self.box[1]) < 10
         if not self.focused and x < 306 and y > (200 if self.top else 290):
             self.used.append(self.pointer)
 
     def keyDown(self, key, _pause=True):
         self.keys.append(key)
+        self.events.append(("down", key))
         if key == "enter":
             self.used.append(key)
         if self.focused and self.takesText:
@@ -90,12 +93,17 @@ def game(monkeypatch):
         game.shortcuts.append(key)
         game.keyDown(key)
 
-    release = lambda key, _pause=True: None
+    def release(key, _pause=True):
+        game.events.append(("up", key))
+
+    def inFront():
+        game.asked += 1
+        return game.inFront
+
+    for module in (keyboard_module, inventory_search):
+        monkeypatch.setattr(module, "robloxTakesText", inFront)
     monkeypatch.setattr(keyboard_module, "pag", SimpleNamespace(keyDown=game.keyDown, keyUp=release))
     monkeypatch.setattr(keyboard_module, "keys", SimpleNamespace(keyDown=shortcutDown, keyUp=release))
-    if hasattr(keyboard_module, "robloxWindowGone"):
-        monkeypatch.setattr(keyboard_module, "robloxWindowGone", lambda: False)
-
     mouse = SimpleNamespace(moveTo=lambda x, y: setattr(game, "pointer", (x, y)), moveBy=lambda *a, **k: None,
                             click=game.click, scroll=game.scroll)
     monkeypatch.setattr(inventory, "mouse", mouse)
@@ -112,6 +120,8 @@ def game(monkeypatch):
         return image
 
     def ocrRead(image):
+        if not game.readable:
+            return []
         x, y, w, h = image.info["region"]
         return [([(left - x, line - y - 8), (right - x, line - y - 8), (right - x, line - y + 8), (left - x, line - y + 8)], (text, 1))
                 for text, left, right, line in game.lines()
@@ -193,15 +203,119 @@ def test_scrolls_when_it_cannot_type(game, setup):
     assert game.scrolls and left(game)
 
 
-def test_types_only_one_letter_when_typing_does_not_take(game):
-    game.takesText = False
+def unreadable(game, host):
+    game.missedClick = True
+    game.onKey = lambda key: setattr(game, "readable", False)
+
+
+@pytest.mark.parametrize("setup", [
+    lambda game, host: setattr(game, "missedClick", True), lambda game, host: setattr(game, "takesText", False), unreadable])
+def test_a_missed_click_sends_no_key_that_moves_the_player(game, setup):
+    host = Host()
+    setup(game, host)
+    assert host._jumpToItem("smooth dice") is False
+    assert set(game.keys) == {"z", "backspace"} and not game.focused
+
+
+def test_every_key_goes_up_before_the_next_and_the_shortcut_in_reverse(game):
+    Host()._jumpToItem("blueclayplanter")
+    control = inventory_search.SELECT_ALL[0]
+    tap = lambda key: [("down", key), ("up", key)]
+    clear = [("down", control), ("down", "a"), ("up", "a"), ("up", control)] + tap("backspace")
+    typed = [event for char in "blue clay" for event in tap("space" if char == " " else char)]
+    assert game.events == tap("z") * 4 + clear + typed + clear
+
+
+def test_a_key_that_fails_to_release_does_not_hold_the_others(monkeypatch):
+    released = []
+
+    def keyUp(key, _pause=True):
+        released.append(key)
+        if key == "a":
+            raise OSError
+
+    monkeypatch.setattr(sleep_module, "_run_state", None)
+    monkeypatch.setattr(keyboard_module, "robloxTakesText", lambda: True)
+    monkeypatch.setattr(keyboard_module, "keys", SimpleNamespace(keyDown=lambda key, _pause=True: None, keyUp=keyUp))
+    with pytest.raises(OSError):
+        keyboard_module.keyboard.tapKeys([("ctrl", "a")], 0)
+    assert released == ["a", "ctrl"]
+
+
+@pytest.mark.parametrize("letter", [None, "z", "g", "r"])
+def test_nothing_is_typed_or_clicked_into_another_app(game, letter):
+    host = Host()
+    if letter is None:
+        game.inFront = False
+    clicked = []
+
+    def switch(key):
+        if key == letter:
+            game.inFront = False
+            clicked.append(game.pointer)
+            game.keys.append("switched")
+
+    game.onKey = switch
+    host._jumpToItem("glitter")
+    assert game.keys[-1:] == ([] if letter is None else ["switched"])
+    # nothing moved the pointer away for the click that leaves the box
+    assert game.pointer == ((0, 0) if letter is None else clicked[-1])
+
+
+def test_asks_for_the_front_app_before_every_key(game):
     Host()._jumpToItem("glitter")
-    assert [key for key in game.keys if key not in ("command", "ctrl", "a", "backspace")] == ["g"]
+    taps = len([event for event in game.events if event[0] == "up" and event[1] not in ("command", "ctrl")])
+    assert game.asked >= taps - 2  # a shortcut is one tap
 
 
 def test_clears_the_box_with_the_input_the_game_listens_to(game):
     Host()._jumpToItem("glitter")
-    assert game.shortcuts[1:] == ["a", "backspace"]
+    assert [key for key in game.shortcuts if key not in ("command", "ctrl")] == ["a", "backspace"] * 2
+
+
+@pytest.mark.parametrize("settings, allowed", [
+    ({"alarms": [{"id": "1", "keybind": "G"}]}, False), ({"alarms": [{"id": "1", "keybind": "K"}]}, True),
+    ({"alarms": [{"id": "1", "keybind": ""}, None]}, True), ({"alarms": None}, True), ({"pause_keybind": "Z"}, False),
+    ({"pause_keybind": "+".join(inventory_search.SELECT_ALL)}, False), ({"stop_keybind": "F3"}, True)])
+def test_hotkeys_and_alarm_keys_that_typing_would_press(settings, allowed):
+    host = Host()
+    host.setdat = settings
+    assert host._canTypeInInventory("glitter") is allowed
+
+
+@pytest.mark.parametrize("row", ["Ticker Planter", "Sticket Planter"])
+def test_a_label_that_fits_two_planters_is_neither(game, monkeypatch, row):
+    monkeypatch.setitem(globals(), "ITEMS", ["Glitter", row])
+    game.hasBox = False
+    host = Host()
+    for wanted in ("ticketplanter", "stickerplanter"):
+        assert host._findItemInInventoryByText(wanted) is None
+        assert host.findVisibleItemInInventory(wanted) is None
+        assert host.findItemByName(wanted[:-7] + " planter") is None
+
+
+def test_a_misread_letter_still_finds_a_planter_that_fits_no_other(game, monkeypatch):
+    monkeypatch.setitem(globals(), "ITEMS", ["Glitter", "Plastlc Planter"])
+    game.hasBox = False
+    assert Host()._findItemInInventoryByText("plasticplanter") == rowOf(game, "Plastlc Planter")
+
+
+@pytest.mark.parametrize("hasBox", [True, False])
+@pytest.mark.parametrize("query, row", [
+    ("Treat", "Treat"), ("treat", "Treat"), ("plast", "Plastic Planter"), ("Star Treat", "Star Treat"), ("clay planter", "Blue Clay Planter")])
+def test_finditem_prefers_the_exact_name(game, monkeypatch, hasBox, query, row):
+    monkeypatch.setitem(globals(), "ITEMS", ["Ticket", "Star Treat", "Glitter", "Oil", "Glue", "Enzymes", "Treat",
+                                              "Paper Planter", "Plastic Planter", "Blue Clay Planter", "Coconut"])
+    game.hasBox = hasBox
+    assert Host().findItemByName(query)[0] == row
+
+
+def test_unticks_grid_view_once_the_list_is_at_the_top(game, monkeypatch):
+    tops = []
+    game.hasBox, game.top = False, 5
+    monkeypatch.setattr(inventory, "uncheckGridView", lambda window: tops.append(game.top))
+    assert Host()._findItemInInventoryByText("glitter") == rowOf(game, "Glitter")
+    assert tops[-1] == 0
 
 
 @pytest.mark.parametrize("reopenClears", [True, False])
@@ -248,12 +362,16 @@ def test_the_box_shows_every_letter_typed_for_a_planter():
 
 
 @pytest.mark.parametrize("typed, nothing", [
-    ("Q, pesticide x", True), ("pesticide]", True), ("sticide", False), ("ide", False), ("pestcide", False),
+    ("Q, blue clay x", None), ("Q, blueclay x", None), ("Q, pesticide x", True), ("pesticide]", True), ("sticide", False), ("ide", False), ("pestcide", False),
     ("pesticide planter", False), ("Q Search", False)])
 def test_no_match_counts_only_with_the_whole_name_in_the_box(monkeypatch, typed, nothing):
     monkeypatch.setattr(inventory_search, "mssScreenshot", lambda *region: None)
     monkeypatch.setattr(inventory_search.ocr, "ocrRead", lambda image: [(None, (typed, 1)), (None, ("No items match", 1))])
-    assert Host()._gameFindsNothing("pesticide") is nothing
+    if nothing is None:
+        # without its space the game finds nothing either, even for a planter the player has
+        assert Host()._gameFindsNothing("blue clay") is ("blue clay" in typed)
+    else:
+        assert Host()._gameFindsNothing("pesticide") is nothing
 
 
 @pytest.mark.parametrize("wanted, others", [
@@ -337,6 +455,35 @@ def test_other_threads_wait_with_their_keys_while_text_is_typed(game):
         assert thread.is_alive()
     thread.join(2)
     assert not thread.is_alive()
+
+
+def test_a_key_waiting_for_the_text_is_not_sent_after_stop(game):
+    keyboard, sent = keyboard_module.keyboard(28, False, None), []
+    game.onKey = sent.append
+    waiting = [lambda: keyboard_module.keyboard.pagPress("3", lambda: True), lambda: keyboard.press("3"),
+               lambda: keyboard_module.keyboard.keyDown("w"), lambda: keyboard.slowPress("e")]
+    results = []
+    with keyboard_module.typing_text():
+        threads = [threading.Thread(target=lambda press=press: results.append(press()), daemon=True) for press in waiting]
+        for thread in threads:
+            thread.start()
+        game.run.value = 0
+        for thread in threads:
+            thread.join(2)
+    assert sent == [] and keyboard_module._held == []
+    assert sorted(results, key=str) == [False, False, None, None]
+
+
+def test_a_cleanup_key_still_goes_after_stop_once_the_text_is_done(game):
+    keyboard = keyboard_module.keyboard(28, False, None)
+    with keyboard_module.typing_text():
+        thread = threading.Thread(target=lambda: keyboard.press("shift", cleanup=True), daemon=True)
+        thread.start()
+        game.run.value = 0
+        thread.join(0.05)
+        assert game.keys == []
+    thread.join(2)
+    assert game.keys == ["shift"]
 
 
 def test_a_rejoin_looks_for_the_box_again(game):
