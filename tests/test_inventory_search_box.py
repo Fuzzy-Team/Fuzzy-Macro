@@ -759,6 +759,28 @@ def test_a_gather_that_is_ending_does_not_search_again(game, monkeypatch, search
     assert host.findItemInInventory("glitter")  # the next task searches as usual
 
 
+@pytest.mark.parametrize("search", SEARCHES + [
+    lambda host: host.useItemInInventory("glitter", 10, 200), lambda host: host.findVisibleItemInInventory("glitter")])
+@pytest.mark.parametrize("end", ["gives up", "stop"])
+def test_a_first_wait_that_fails_is_the_only_one(game, monkeypatch, search, end):
+    host = GatheringHost(game, monkeypatch)
+    host._visibleItemPosition = lambda *args: None
+    leaves(game, None)
+    waits, limit = [], inventory_search.FRONT_SECONDS * 2 * inventory_search.FRONT_TRIES
+
+    def wait():
+        waits.append(1)
+        if end == "stop":
+            game.run.value = 0
+        game.inFront = len(waits) > limit  # back during what would be a second wait
+
+    game.onWait = wait
+    assert not search(host)
+    assert len(waits) == (1 if end == "stop" else limit)
+    assert game.keys == game.elsewhere == [] and game.pointer == (0, 0) and not host.held
+    assert host._gatherLostRoblox and game.shiftLock
+
+
 def test_no_mouse_press_when_roblox_leaves_during_the_pointer_move(game, monkeypatch):
     host = GatheringHost(game, monkeypatch)
     # shift lock is back on by the last move, the one before the press

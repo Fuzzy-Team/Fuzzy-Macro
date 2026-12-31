@@ -95,7 +95,9 @@ class InventoryMixin(InventorySearchMixin):
             previousInventoryUsing = getattr(self, "_inventoryUsing", False)
             self._inventoryUsing = True
             try:
-                if wasGathering and self._waitForRobloxInFront():
+                if wasGathering and not self._waitForRobloxInFront():
+                    self._gatherLostRoblox = True  # so the search doesn't wait again, with shift lock still on
+                elif wasGathering:
                     # Detection can sleep. Recheck gathering before changing Shift.
                     try:
                         detection = self._detect_shift_lock_state_with_retries()
