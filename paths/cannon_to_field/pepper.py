@@ -12,13 +12,16 @@ self.keyboard.keyUp("w")
 self.keyboard.slowPress("space")
 sleep(0.5)
 self.keyboard.walk("d",2.5)
-self.keyboard.walk("w",0.6)
-for _ in range(3):
-    self.keyboard.keyDown("w")
-    self.keyboard.slowPress('space')
-    sleep(0.2)
-    self.keyboard.keyUp("w")
-    
+# Press into the corner by the brown block, then jump right past it. Large avatars get stuck jumping forward here
+self.keyboard.multiWalk(["w", "d"], 1)
+try:
+    self.keyboard.keyDown("d", False)
+    self.keyboard.keyDown("space", False)
+    sleep(1.2)
+finally:
+    self.keyboard.keyUp("space", False)
+    self.keyboard.keyUp("d", False)
+sleep(0.5)
 self.keyboard.walk('w',2)
 self.keyboard.keyDown("w")
 self.keyboard.slowPress('space')
