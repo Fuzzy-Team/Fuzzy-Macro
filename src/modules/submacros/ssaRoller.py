@@ -531,31 +531,37 @@ class SsaRollerRunner:
                 if limit_b and spent + cost > limit_b:
                     self._finish("stopped", "Honey limit reached.")
                     return
+                prompt_clicked = False
                 if double or self._prompt_visible():
                     self._open_prompt()
                     self._wait(max(0, ROLL_INTERVAL - (time.time() - last_click)))
                     if not self._click_roll(double):
                         continue  # the prompt closed under us; open it again
+                    last_click = time.time()
+                    prompt_clicked = True
                 else:
                     # A single roll needs no prompt: E rolls at once. A "guarantee 2 passives?"
                     # question can still come up first, and No declines it.
                     self._wait(max(0, ROLL_INTERVAL - (time.time() - last_click)))
                     keys.press("e")
+                    last_click = time.time()
                     self._wait(SETTLE_AFTER_ROLL)
                     if self._prompt_visible():
                         self._click_roll(False)
-                last_click = time.time()
+                        last_click = time.time()
+                        prompt_clicked = True
                 self._update_status(
                     rolls=self.get_status()["rolls"] + 1,
                     honey_spent_b=spent + cost,
                     message="Rolled. Reading the result.",
                 )
-                end = time.time() + OPEN_PROMPT_TIMEOUT
-                while self._prompt_visible():
-                    if time.time() >= end:
-                        raise RuntimeError("The roll click wasn't accepted. Stopped without clicking again.")
-                    self._wait(0.05)
-                self._wait(SETTLE_AFTER_ROLL)
+                if prompt_clicked:
+                    end = time.time() + OPEN_PROMPT_TIMEOUT
+                    while self._prompt_visible():
+                        if time.time() >= end:
+                            raise RuntimeError("The roll click wasn't accepted. Stopped without clicking again.")
+                        self._wait(0.05)
+                    self._wait(SETTLE_AFTER_ROLL)
                 found = self._await_roll(config, previous)
         except Exception as exc:
             message = str(exc)

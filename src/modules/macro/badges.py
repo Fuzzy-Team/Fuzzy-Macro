@@ -134,7 +134,8 @@ class BadgeMixin:
         def matchTitle(screen):
             best = None
             titleYs = []
-            for text, yPos in _titleCandidates(_readBadgeText(screen, multi)):
+            rawBoxes = _readBadgeText(screen, multi)
+            for text, yPos in _titleCandidates(rawBoxes):
                 line = self.convertCyrillic(text.lower().strip())
                 # "Badge Bonus: Honey At Hive" is the row's description, not the Honey badge.
                 if not line or "bonus" in line:
@@ -156,14 +157,27 @@ class BadgeMixin:
                 return None
             # The next badge title starts the next row; keep it out of this row's OCR and green-bar scan.
             nextTitleY = min((y for y in titleYs if y > best[1] + int(30 * multi)), default=None)
-            return best + (nextTitleY,)
+            return best + (nextTitleY, rawBoxes)
 
-        def readSection(screen, titleY, nextTitleY=None, titleText=None):
+        def readSection(screen, titleY, nextTitleY=None, titleText=None, rawBoxes=None):
             bottom = titleY + int(160 * multi)
             if nextTitleY is not None:
                 bottom = min(bottom, nextTitleY)
-            section = screen.crop((0, titleY, screen.width, min(screen.height, bottom)))
-            boxes = [(bbox, self.convertCyrillic(t.lower().strip())) for bbox, (t, _c) in _readBadgeText(section, multi)]
+            sectionBottom = min(screen.height, bottom)
+            section = screen.crop((0, titleY, screen.width, sectionBottom))
+            if rawBoxes is None:
+                sectionBoxes = _readBadgeText(section, multi)
+            else:
+                sectionBoxes = []
+                for bbox, line in rawBoxes:
+                    if len(bbox) < 4:
+                        continue
+                    ys = [point[1] for point in bbox]
+                    centerY = (min(ys) + max(ys)) / 2
+                    if titleY <= centerY < sectionBottom:
+                        adjusted = [[point[0], point[1] - titleY] for point in bbox]
+                        sectionBoxes.append((adjusted, line))
+            boxes = [(bbox, self.convertCyrillic(t.lower().strip())) for bbox, (t, _c) in sectionBoxes]
             text = " ".join(line for _, line in boxes)
             status, tier = self._parseBadgeStatus(text, titleText)
             # Click the Collect or Complete! text to claim. The bar is green, and so can be the badge's icon and tier,
@@ -182,7 +196,7 @@ class BadgeMixin:
             return status, tier, clickX, clickY
 
         def readResult(screen, match):
-            status, tier, clickX, clickY = readSection(screen, match[1], match[2], match[0])
+            status, tier, clickX, clickY = readSection(screen, match[1], match[2], match[0], match[3])
             if logDetection:
                 imgPath = "latest-badge.png"
                 screen.crop((0, max(0, match[1] - 10), screen.width, min(screen.height, match[1] + int(180 * multi)))).convert("RGB").save(imgPath)
