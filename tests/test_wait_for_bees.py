@@ -1,4 +1,4 @@
-"""After an in-game death, wait at the hive for resting bees to wake up before fighting again."""
+"""After an in-game death, combat tasks wait 10s at the hive after reset finishes for bees to recover."""
 from types import SimpleNamespace
 
 import pytest
@@ -51,35 +51,60 @@ def _patch_clock(monkeypatch, stopped=False):
     return clock
 
 
-def test_wait_for_bees_waits_full_rest_after_death_even_with_50_bees(monkeypatch):
+def test_combat_wait_after_death_waits_10s_after_reset_finishes(monkeypatch):
     clock = _patch_clock(monkeypatch)
     host = DummyMacro(bees=50)
 
     host.notePlayerDied()
-    clock.now += 8.0  # time spent respawning/resetting
-    host.waitForBees()
+    clock.now += 8.0  # time spent inside reset()
+    host.lastResetTime = clock.now  # reset() just finished at the hive
+    host.waitForBees(afterDeath=True)
 
-    assert clock.sleeps == [pytest.approx(22.0)]
+    assert clock.sleeps == [pytest.approx(10.0)]
     assert host.beesRestingAfterDeath is False
 
 
-def test_wait_for_bees_after_death_ignores_already_converted_and_skips_when_rest_elapsed(monkeypatch):
+def test_gather_default_wait_skips_post_death_delay(monkeypatch):
+    clock = _patch_clock(monkeypatch)
+    host = DummyMacro(bees=50)
+
+    host.notePlayerDied()
+    clock.now += 8.0
+    host.lastResetTime = clock.now
+    # Normal gather() calls waitForBees() with default afterDeath=False: uses normal 4s wait, not 10s.
+    host.waitForBees()
+
+    assert clock.sleeps == [pytest.approx(4.0)]
+    assert host.beesRestingAfterDeath is True
+
+
+def test_combat_wait_after_death_subtracts_post_reset_elapsed_and_respects_smaller_hive(monkeypatch):
     clock = _patch_clock(monkeypatch)
     host = DummyMacro(bees=50)
 
     host.notePlayerDied()
     host.alreadyConverted = True
-    clock.now += 10.0
-    host.waitForBees()
-    assert clock.sleeps == [pytest.approx(20.0)]
+    clock.now += 8.0
+    host.lastResetTime = clock.now
+    clock.now += 4.0  # 4s spent converting after reset finished
+    host.waitForBees(afterDeath=True)
+    assert clock.sleeps == [pytest.approx(6.0)]
     assert host.beesRestingAfterDeath is False
 
-    # If the full 30s already passed (for example during a long convert), wait 0s.
+    # If 10s+ already passed after reset (e.g. long balloon convert), wait 0s.
     host.notePlayerDied()
-    clock.now += 35.0
-    host.waitForBees()
-    assert clock.sleeps == [pytest.approx(20.0)]
+    host.lastResetTime = clock.now
+    clock.now += 15.0
+    host.waitForBees(afterDeath=True)
+    assert clock.sleeps == [pytest.approx(6.0)]
     assert host.beesRestingAfterDeath is False
+
+    # Smaller hive (35 bees, normal wait 20s) never waits less than its normal 20s wait.
+    small = DummyMacro(bees=35)
+    small.notePlayerDied()
+    small.lastResetTime = clock.now
+    small.waitForBees(afterDeath=True)
+    assert clock.sleeps[-1] == pytest.approx(20.0)
 
 
 def test_wait_for_bees_keeps_death_flag_if_stopped_mid_wait(monkeypatch):
@@ -96,9 +121,10 @@ def test_wait_for_bees_keeps_death_flag_if_stopped_mid_wait(monkeypatch):
 
     host = DummyMacro(bees=50)
     host.notePlayerDied()
-    host.waitForBees()
+    host.lastResetTime = clock.now
+    host.waitForBees(afterDeath=True)
 
-    assert clock.sleeps == [pytest.approx(30.0)]
+    assert clock.sleeps == [pytest.approx(10.0)]
     assert host.beesRestingAfterDeath is True
 
 
@@ -122,7 +148,7 @@ def test_wait_for_bees_normal_non_death_wait_respects_bee_count_and_elapsed_rese
     assert clock.sleeps == [expected, pytest.approx(expected - 2.0)]
 
 
-def test_kill_mob_death_waits_for_bees_before_next_hunt(monkeypatch):
+def test_kill_mob_death_waits_10s_after_reset_before_next_hunt(monkeypatch):
     clock = FakeClock()
     monkeypatch.setattr(gather, "time", clock)
     monkeypatch.setattr(mobs, "time", clock)
@@ -151,23 +177,22 @@ def test_kill_mob_death_waits_for_bees_before_next_hunt(monkeypatch):
     host.killMob("spider", "spider")
     assert host.beesRestingAfterDeath is True
 
-    # Simulate runTask calling reset(convert=False): Esc+R+Enter restarts bee rest, then 8s respawn.
-    host.lastBeeRestTime = clock.now
+    # Simulate runTask calling reset(convert=False): 8s respawn, then lastResetTime stamped.
     clock.now += 8.0
     host.lastResetTime = clock.now
     host.location = "spawn"
 
-    # Second hunt waits at hive for the remaining ~22s before travelling.
+    # Second hunt waits 10s at hive after reset finished before travelling.
     outcomes.pop(0)
     before_second_hunt = clock.now
     host.killMob("spider", "spider")
 
     assert host.beesRestingAfterDeath is False
     assert events[-1][0] == "travel"
-    assert events[-1][1] - before_second_hunt == pytest.approx(22.0)
+    assert events[-1][1] - before_second_hunt == pytest.approx(10.0)
 
 
-def test_boss_retry_after_death_waits_for_bees_before_second_trip(monkeypatch):
+def test_boss_retry_after_death_waits_10s_after_reset_before_second_trip(monkeypatch):
     clock = FakeClock()
     monkeypatch.setattr(gather, "time", clock)
     monkeypatch.setattr(mobs, "time", clock)
@@ -188,9 +213,9 @@ def test_boss_retry_after_death_waits_for_bees_before_second_trip(monkeypatch):
     host.keepOldCheck = lambda: None
 
     def fake_reset(convert=True, **kwargs):
-        host.lastBeeRestTime = clock.now
         clock.now += 8.0
         host.lastResetTime = clock.now
+        host.location = "spawn"
         return True
 
     host.reset = fake_reset
@@ -206,8 +231,8 @@ def test_boss_retry_after_death_waits_for_bees_before_second_trip(monkeypatch):
     host.tunnelBear()
 
     assert len(trips) == 2
-    # Between death/reset and the second trip, 8s reset + 22s waitForBees = 30s elapsed.
-    assert trips[1] - trips[0] >= 30.0
+    # 8s reset + 10s post-reset hive wait = 18s+ before second trip.
+    assert trips[1] - trips[0] >= 18.0
     assert host.beesRestingAfterDeath is False
 
 
@@ -227,7 +252,6 @@ def test_kill_mob_away_from_spawn_resets_before_waiting_for_bees(monkeypatch):
 
     def fake_reset(convert=True, **kwargs):
         order.append(("reset", host.location))
-        host.lastBeeRestTime = clock.now
         clock.now += 8.0
         host.lastResetTime = clock.now
         host.location = "spawn"
@@ -253,11 +277,11 @@ def test_kill_mob_away_from_spawn_resets_before_waiting_for_bees(monkeypatch):
     assert order[0] == ("reset", "strawberry")
     assert order[1][0] == "travel"
     assert order[1][1] == "spawn"
-    assert order[1][2] - start == pytest.approx(30.0)
+    assert order[1][2] - start == pytest.approx(18.0)  # 8s reset + 10s hive wait
     assert host.beesRestingAfterDeath is False
 
 
-def test_mondo_retry_and_ant_challenge_wait_for_bees_after_death(monkeypatch):
+def test_mondo_retry_and_ant_challenge_wait_10s_after_death(monkeypatch):
     import modules.macro.collectibles as collectibles
 
     clock = FakeClock()
@@ -287,7 +311,6 @@ def test_mondo_retry_and_ant_challenge_wait_for_bees_after_death(monkeypatch):
     host.mondoFight = lambda *a, **kw: outcomes.pop(0)
 
     def fake_reset(convert=True, **kwargs):
-        host.lastBeeRestTime = clock.now
         clock.now += 8.0
         host.lastResetTime = clock.now
         host.location = "spawn"
@@ -296,24 +319,24 @@ def test_mondo_retry_and_ant_challenge_wait_for_bees_after_death(monkeypatch):
     host.reset = fake_reset
     host.collectMondoBuff()
     assert len(trips) == 2
-    assert trips[1] - trips[0] >= 30.0
+    assert trips[1] - trips[0] >= 18.0
     assert host.beesRestingAfterDeath is False
 
-    # Ant Challenge after a prior death also waits before travelling.
+    # Ant Challenge after a prior death + reset waits 10s minus elapsed time since reset.
     monkeypatch.setattr(collectibles, "time", clock)
     host.notePlayerDied()
-    clock.now += 5.0
+    clock.now += 8.0
+    host.lastResetTime = clock.now
+    clock.now += 3.0
     ant_trips = []
     host.travelViaCannon = lambda ctx: (ant_trips.append(clock.now), False)[1]
     before_ant = clock.now
     assert host.antChallenge() is False
-    assert ant_trips[0] - before_ant == pytest.approx(25.0)
+    assert ant_trips[0] - before_ant == pytest.approx(7.0)
     assert host.beesRestingAfterDeath is False
 
 
 def test_vicious_death_records_bee_rest_and_small_remainder_logs_1s(monkeypatch):
-    import modules.macro.vicious as vicious
-
     clock = FakeClock()
     logged = []
     monkeypatch.setattr(gather, "time", clock)
@@ -328,8 +351,9 @@ def test_vicious_death_records_bee_rest_and_small_remainder_logs_1s(monkeypatch)
     assert host.beesRestingAfterDeath is True
 
     # A tiny positive remaining wait (0.2s) logs 1s rather than 0s.
-    clock.now += 29.8
-    host.waitForBees()
+    host.lastResetTime = clock.now
+    clock.now += 9.8
+    host.waitForBees(afterDeath=True)
     assert any("Waiting 1s" in msg for msg in logged)
     assert host.beesRestingAfterDeath is False
 
@@ -347,27 +371,15 @@ def test_unrelated_reset_after_rest_elapsed_clears_stale_death_flag(monkeypatch)
     host.notePlayerDied()
     clock.now += 45.0  # long after the 30s rest finished (e.g. a non-combat task ran)
 
-    # Execute the exact hive.py reset snippet that updates beesRestingAfterDeath / lastBeeRestTime.
+    # Execute the exact hive.py reset snippet that clears stale beesRestingAfterDeath.
     source = Path(hive.__file__).read_text(encoding="utf-8")
     tree = ast.parse(source)
     reset_fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "reset")
-    stmts = []
-    for node in ast.walk(reset_fn):
-        if isinstance(node, ast.If) and "beesRestingAfterDeath" in ast.unparse(node.test):
-            stmts.append(node)
-        elif (isinstance(node, ast.Assign)
-              and len(node.targets) == 1
-              and isinstance(node.targets[0], ast.Attribute)
-              and node.targets[0].attr == "lastBeeRestTime"):
-            stmts.append(node)
-    assert len(stmts) >= 2
+    stmt = next(n for n in ast.walk(reset_fn) if isinstance(n, ast.If) and "beesRestingAfterDeath" in ast.unparse(n.test))
     ns = {"self": host, "time": clock}
-    exec(compile(ast.Module(body=stmts[:2], type_ignores=[]), str(hive.__file__), "exec"), ns)
+    exec(compile(ast.Module(body=[stmt], type_ignores=[]), str(hive.__file__), "exec"), ns)
 
     assert host.beesRestingAfterDeath is False
-    assert host.lastBeeRestTime == clock.now
-    host.waitForBees()
-    # Normal non-death wait for 50 bees (4s), not a stale 30s wait.
+    host.waitForBees(afterDeath=True)
+    # Normal non-death wait for 50 bees (4s), not a stale 10s post-death wait.
     assert clock.sleeps == [4]
-
-

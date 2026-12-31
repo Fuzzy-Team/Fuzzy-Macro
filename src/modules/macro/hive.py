@@ -505,11 +505,9 @@ class HiveMixin:
             # clear the flag so a non-death reset isn't treated as a fresh post-death wait.
             if getattr(self, "beesRestingAfterDeath", False) is True:
                 prev_rest = getattr(self, "lastBeeRestTime", 0) or 0
-                rest_secs = getattr(self, "BEE_DEATH_REST_SECS", 30)
-                if prev_rest > 0 and time.time() - prev_rest >= rest_secs:
+                stale_secs = getattr(self, "BEE_DEATH_STALE_SECS", 30)
+                if prev_rest > 0 and time.time() - prev_rest >= stale_secs:
                     self.beesRestingAfterDeath = False
-            # Resetting kills the character and restarts the bees' 30s rest timer in the hive.
-            self.lastBeeRestTime = time.time()
             self.moveMouseToDefault()
             
             emptyHealth = self.adjustImage("./images/menu", "emptyhealth_new")

@@ -238,23 +238,39 @@ class GatherMixin:
         self.moveMouseToDefault()
         return mouse.mouseDown() is not False or is_stopped()
 
-    BEE_DEATH_REST_SECS = 30
+    BEE_DEATH_REST_SECS = 10
+    BEE_DEATH_STALE_SECS = 30
     beesRestingAfterDeath = False
     lastBeeRestTime = 0
 
     def notePlayerDied(self):
-        """Record an in-game death so the next departure waits for bees to finish resting."""
+        """Record an in-game death so the next combat departure waits for bees to recover."""
         self.beesRestingAfterDeath = True
         self.lastBeeRestTime = time.time()
 
-    def waitForBees(self):
-        if getattr(self, "beesRestingAfterDeath", False) is True:
-            # In BSS, dying or resetting sends all bees back to the hive to sleep for 30 seconds.
-            rest_started = getattr(self, "lastBeeRestTime", 0) or getattr(self, "lastResetTime", 0) or 0
-            if rest_started > 0:
-                remaining = self.BEE_DEATH_REST_SECS - max(0.0, time.time() - rest_started)
+    def _normalBeeWait(self):
+        bees = self.setdat.get("bees", 50)
+        if bees > 45:
+            return 4
+        if bees > 40:
+            return 8
+        if bees > 35:
+            return 13
+        return 20
+
+    def waitForBees(self, afterDeath=False):
+        if afterDeath and getattr(self, "beesRestingAfterDeath", False) is True:
+            # After a death, combat departures wait up to BEE_DEATH_REST_SECS (10s) at the hive
+            # once reset() finishes (or the normal hive-size wait if larger for smaller hives),
+            # minus any time already elapsed since reset() completed.
+            target = max(self.BEE_DEATH_REST_SECS, self._normalBeeWait())
+            death_at = getattr(self, "lastBeeRestTime", 0) or 0
+            reset_at = getattr(self, "lastResetTime", 0) or 0
+            wait_from = reset_at if reset_at >= death_at and reset_at > 0 else death_at
+            if wait_from > 0:
+                remaining = target - max(0.0, time.time() - wait_from)
             else:
-                remaining = self.BEE_DEATH_REST_SECS
+                remaining = target
             if remaining > 0:
                 terminal.info(f"Waiting {max(1, int(round(remaining)))}s at hive for bees to wake up after death")
                 time.sleep(remaining)
@@ -263,15 +279,7 @@ class GatherMixin:
             return
         if getattr(self, "alreadyConverted", False):
             return
-        bees = self.setdat.get("bees", 50)
-        if bees > 45:
-            wait = 4
-        elif bees > 40:
-            wait = 8
-        elif bees > 35:
-            wait = 13
-        else:
-            wait = 20
+        wait = self._normalBeeWait()
         rest_started = getattr(self, "lastResetTime", 0) or 0
         if rest_started > 0:
             wait = max(0.0, wait - max(0.0, time.time() - rest_started))
@@ -279,7 +287,7 @@ class GatherMixin:
             time.sleep(wait)
 
     def waitForBeesAtHive(self, onlyAfterDeath=False):
-        """Ensure the player is at the hive before waiting for bees, so travel does not reset and re-sleep them."""
+        """Ensure the player is at the hive before waiting for bees for a combat departure."""
         if onlyAfterDeath and getattr(self, "beesRestingAfterDeath", False) is not True:
             return True
         if getattr(self, "location", "spawn") != "spawn" and hasattr(self, "reset"):
@@ -287,7 +295,7 @@ class GatherMixin:
                 return False
             if is_stopped():
                 return False
-        self.waitForBees()
+        self.waitForBees(afterDeath=True)
         return not is_stopped()
 
     def convertSecsToMinsAndSecs(self, n):
