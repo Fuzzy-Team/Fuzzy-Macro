@@ -135,7 +135,7 @@ def _wordBoxes(textmap, linkmap):
         label_roi = labels[y:y + h, x:x + w]
         text_roi = textmap[y:y + h, x:x + w]
         component = label_roi == k
-        if not np.any(component) or np.max(text_roi[component]) < TEXT_THRESHOLD:
+        if np.max(text_roi[component]) < TEXT_THRESHOLD:
             continue
         niter = int(math.sqrt(size * min(w, h) / (w * h)) * 2)
         sx, ex = max(0, x - niter), min(mapW, x + w + niter + 1)
@@ -279,10 +279,8 @@ def _raiseContrast(crop):
 
 def _recognize(crop, inputWidth, raiseContrast=False):
     """Read one line. Returns (text, confidence)."""
-    image = Image.fromarray(crop, "L")
+    image = Image.fromarray(_raiseContrast(crop) if raiseContrast else crop, "L")
     w, h = image.size
-    if raiseContrast:
-        image = Image.fromarray(_raiseContrast(crop), "L")
     width = min(math.ceil(LINE_HEIGHT * w / float(h)), inputWidth)
     pixels = np.asarray(image.resize((width, LINE_HEIGHT), Image.BICUBIC), dtype=np.float32) / 255
     pixels = (pixels - 0.5) / 0.5

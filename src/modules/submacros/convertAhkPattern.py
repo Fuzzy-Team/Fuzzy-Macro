@@ -534,15 +534,16 @@ def ahkPatternToPython(ahk):
             if condition and not condition.startswith("𑑛"):
                 out[i] = indent + f"while {convertCondition(condition)}:" + comment
         #one line if/else statements
-        elif convertTernary(code.partition("𑑛")[2] if "𑑛" in code else code) is not None:
-            lhs, separator, _ = code.partition("𑑛")
-            replacement = convertTernary(code.partition("𑑛")[2] if "𑑛" in code else code)
-            if separator:
-                replacement = f"{lhs}{separator} {replacement}"
-            out[i] = indent + replacement + comment
-        #function definition
-        elif re.search(r"\(.*\).*\{", line) and not re.search(r"𑑛.*\(.*\).*\{", line):
-            out[i] = "def " + out[i].replace("{", ":")
+        else:
+            lhs, separator, rhs = code.partition("𑑛")
+            replacement = convertTernary(rhs if separator else code)
+            if replacement is not None:
+                if separator:
+                    replacement = f"{lhs}{separator} {replacement}"
+                out[i] = indent + replacement + comment
+            #function definition
+            elif re.search(r"\(.*\).*\{", line) and not re.search(r"𑑛.*\(.*\).*\{", line):
+                out[i] = "def " + out[i].replace("{", ":")
             
         
     out.insert(0, "#Ahk code converted by Fuzzy Macro\n\n")

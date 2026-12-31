@@ -181,7 +181,7 @@ regularMobQuantitiesInFields = {
         "werewolf": 1
     },
 }
-regularMobTypesInFields = {k: [x[0] for x in v] for k, v in {k:list(v.items()) for k,v in regularMobQuantitiesInFields.items()}.items()}
+regularMobTypesInFields = {k: list(v) for k, v in regularMobQuantitiesInFields.items()}
 
 mobRespawnTimes = {
     "ladybug": 5*60, #5mins
