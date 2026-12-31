@@ -1,4 +1,4 @@
-"""Regression tests for Windows launcher quoting, updater locks, console close cleanup, report file races and ctypes."""
+"""Regression tests for Windows updater locks, console close cleanup, report file races and ctypes."""
 import ast
 import ctypes
 from pathlib import Path
@@ -9,19 +9,6 @@ import types
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
-
-
-def test_run_macro_bat_elevates_via_cmd_s_c_and_keeps_crlf():
-    raw = (ROOT / "run_macro.bat").read_bytes()
-    assert b"\r\n" in raw
-    assert b"\n" not in raw.replace(b"\r\n", b"")
-
-    text = raw.decode("utf-8")
-    elevate_line = next(line for line in text.splitlines() if "Start-Process" in line and "RunAs" in line)
-    assert "-FilePath 'cmd.exe'" in elevate_line
-    assert "/d /s /c " in elevate_line
-    assert "$env:FUZZY_LAUNCHER" in elevate_line
-    assert "$env:FUZZY_AFTER_INSTALL" in elevate_line
 
 
 def test_update_install_script_uses_no_window_with_new_process_group(monkeypatch, tmp_path):

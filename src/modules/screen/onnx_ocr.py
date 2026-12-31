@@ -23,8 +23,8 @@ CANVAS_SIZE = 2560
 TEXT_THRESHOLD = 0.7
 LINK_THRESHOLD = 0.4
 LOW_TEXT = 0.4
-# Grouping detected words into lines
-SLOPE_THS = 0.1
+# Grouping detected words into lines (allow slight tilt from descenders like y/p/g)
+SLOPE_THS = 0.35
 YCENTER_THS = 0.5
 HEIGHT_THS = 0.5
 WIDTH_THS = 0.5

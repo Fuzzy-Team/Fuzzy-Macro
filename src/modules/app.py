@@ -20,7 +20,7 @@ from modules.logging import app_log, terminal, terminal_log
 from modules.misc import messageBox, roblox_settings
 from modules.misc.docs import docsUrl, guide
 from modules.misc.ColorProfile import DisplayColorProfile
-from modules.misc.appManager import getWindowSize, isRobloxPlayerRunningMac, missingPermissions
+from modules.misc.appManager import getWindowSize, isRobloxPlayerRunningMac, missingPermissions, robloxRunsAsAdmin
 from modules.misc.imageManipulation import adjustImage
 from modules.reports import session_end
 from modules.screen.imageSearch import locateImageOnScreen
@@ -1153,6 +1153,13 @@ def runApp(macroTarget):
                 # so a /start from Discord could not finish and /stop was not acted on while it was up.
                 logger.webhook("Missing Permission", text, "red", route_category="system")
                 reportStopped(f"Missing Permission: {text}")
+                continue
+            if robloxRunsAsAdmin():
+                text = ("Roblox is running as administrator, so Windows ignores the macro's clicks and keys.\n\n"
+                        "Close Roblox and start the macro again. If you always run Roblox as administrator, "
+                        "right-click run_macro.bat and choose Run as administrator.")
+                logger.webhook("Roblox Runs As Administrator", text, "red", route_category="system")
+                reportStopped(f"Roblox Runs As Administrator: {text}")
                 continue
             try:
                 # only macOS has the virtual display; a profile from a Mac must not block Start elsewhere

@@ -474,6 +474,14 @@ if IS_WINDOWS:
     import pydirectinput
     from ctypes import wintypes
     user32 = ctypes.windll.user32
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi32.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
 
     HWND = wintypes.HWND
     user32.EnumWindows.argtypes = [ctypes.WINFUNCTYPE(wintypes.BOOL, HWND, wintypes.LPARAM), wintypes.LPARAM]
@@ -654,6 +662,30 @@ def enterRobloxFullscreenWin():
 
 def missingPermissionsWin():
     return []
+
+def robloxRunsAsAdmin():
+    """True when Windows ignores the macro's clicks and keys because only Roblox runs as administrator."""
+    if not IS_WINDOWS or ctypes.windll.shell32.IsUserAnAdmin():
+        return False
+    # A copy left in the tray only matters when no Roblox window is open.
+    pids = {_windowPid(hwnd) for hwnd in _robloxWindows()} or _robloxPids()
+    return any(_isElevated(pid) for pid in pids)
+
+def _isElevated(pid):
+    process = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process:
+        return False
+    token = wintypes.HANDLE()
+    try:
+        if not advapi32.OpenProcessToken(process, 0x8, ctypes.byref(token)):  # TOKEN_QUERY
+            return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED
+        elevated, size = wintypes.DWORD(), wintypes.DWORD()
+        read = advapi32.GetTokenInformation(token, 20, ctypes.byref(elevated), ctypes.sizeof(elevated), ctypes.byref(size))  # TokenElevation
+        return bool(read and elevated.value)
+    finally:
+        if token:
+            kernel32.CloseHandle(token)
+        kernel32.CloseHandle(process)
 
 if IS_WINDOWS:
     openApp = openAppWin
