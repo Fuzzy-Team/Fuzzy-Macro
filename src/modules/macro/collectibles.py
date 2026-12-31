@@ -840,14 +840,27 @@ class CollectiblesMixin:
             elif objective in fieldBoosterData:
                 claimedAt = time.time()
                 sleep(3)
-                bluetexts = ""
-                #get the blue texts 4 times to avoid missing the field
-                for _ in range(4):
-                    bluetexts += ocr.readBlueText(self.robloxWindow).lower() + "\n"
                 # Reuse AFB parsing logic to robustly detect boosted field names, but only let it
                 # match fields this booster can boost so another field name in the feed can't win.
                 candidateFields = fieldBoosterCandidateFields.get(objective, list(startLocationDimensions.keys()))
-                detectedBoostedFields = self._extractAFBBoostedFields(bluetexts, candidateFields)
+                bluetexts = ""
+                detectedBoostedFields = []
+                #get the blue texts up to 4 times to avoid missing the field, stopping once an explicit boost line matches
+                for _ in range(4):
+                    if is_stopped():
+                        updateHourlyTime()
+                        return
+                    bluetexts += ocr.readBlueText(self.robloxWindow).lower() + "\n"
+                    if is_stopped():
+                        updateHourlyTime()
+                        return
+                    detectedBoostedFields = self._extractAFBBoostedFields(
+                        bluetexts, candidateFields, allowFallback=False
+                    )
+                    if detectedBoostedFields:
+                        break
+                if not detectedBoostedFields:
+                    detectedBoostedFields = self._extractAFBBoostedFields(bluetexts, candidateFields)
                 boostedField = detectedBoostedFields[-1] if detectedBoostedFields else ""
                 returnVal = boostedField
                 self.logger.webhook("", f"Collected: {displayName}, Boosted Field: {boostedField.title()}", "bright green", "screen")

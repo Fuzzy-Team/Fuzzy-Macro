@@ -368,7 +368,7 @@ class AFBMixin:
         chunks = [x.strip() for x in re.split(r"[,/|]", raw) if x.strip()]
         return chunks or [raw.strip() or "sunflower"]
 
-    def _extractAFBBoostedFields(self, rawBlueTexts, candidateFields):
+    def _extractAFBBoostedFields(self, rawBlueTexts, candidateFields, allowFallback=True):
         ignore = {
             "strawberry",
             "strawberries",
@@ -442,6 +442,9 @@ class AFBMixin:
                 found = findFields(self._normalizeAFBText(line), knownCandidates)
                 if found:
                     return found
+            return []
+
+        if not allowFallback:
             return []
 
         # A cut-off or misread "boosted" leaves no boost line. Keep the origin/main
@@ -654,14 +657,27 @@ class AFBMixin:
                                 return failedExit()
                             time.sleep(0.05)
 
-                        for _ in range(8):
-                            bluetexts += ocr.readBlueText(self.robloxWindow) + "\n"
-
-                        if is_stopped():
-                            return failedExit()
-
                         allCandidateFields = list(startLocationDimensions.keys())
-                        detectedBoostedFields = self._extractAFBBoostedFields(bluetexts, allCandidateFields)
+                        detectedBoostedFields = []
+                        isFieldDice = "field" in dice
+                        for _ in range(8):
+                            if is_stopped():
+                                return failedExit()
+                            bluetexts += ocr.readBlueText(self.robloxWindow) + "\n"
+                            if is_stopped():
+                                return failedExit()
+                            explicitFields = self._extractAFBBoostedFields(
+                                bluetexts, allCandidateFields, allowFallback=False
+                            )
+                            if explicitFields and (
+                                any(field in targetFields for field in explicitFields)
+                                or (attempt == 0 and isFieldDice)
+                            ):
+                                detectedBoostedFields = explicitFields
+                                break
+                        if not detectedBoostedFields:
+                            detectedBoostedFields = self._extractAFBBoostedFields(bluetexts, allCandidateFields)
+
                         latestDetectedBoost = detectedBoostedFields[-1] if detectedBoostedFields else None
                         detectedBoostText = latestDetectedBoost if latestDetectedBoost else "None"
                         self.logger.webhook(
