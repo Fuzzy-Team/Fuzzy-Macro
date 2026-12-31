@@ -464,7 +464,8 @@ def test_quest_mode_visits_mondo_for_micro_converters(monkeypatch, tmp_path, loo
 
 
 @pytest.mark.parametrize("mode", ["normal", "quest"])
-def test_a_giver_without_a_beesmas_quest_is_asked_once_when_only_those_are_done(monkeypatch, tmp_path, mode):
+def test_a_giver_without_a_beesmas_quest_is_not_visited_when_only_those_are_done(monkeypatch, tmp_path, mode):
+    """Talking with no Beesmas card accepts a normal quest, so Only Beesmas leaves the giver alone."""
     events = []
     monkeypatch.setattr(macro_loop, "canClaimTimedBearQuest", lambda *_args: False)  # its normal quest is on cooldown
 
@@ -475,7 +476,29 @@ def test_a_giver_without_a_beesmas_quest_is_asked_once_when_only_those_are_done(
     _run_brown_bear_row(monkeypatch, tmp_path, "loot_5_field dice", mode, {"task_priority_order": ["quest_brown_bear"]},
                         findQuest=findQuest, onlyBeesmasQuests=lambda self, _giver: True,
                         getNewQuest=lambda self, *args: events.append(args))
-    assert events[-1] == ("brown bear", False) and events.count("read") == len(events) - 1
+    assert "read" in events and not any(isinstance(event, tuple) for event in events)
+
+
+@pytest.mark.parametrize("mode", ["normal", "quest"])
+def test_a_finished_beesmas_quest_is_still_handed_in_when_only_those_are_done(monkeypatch, tmp_path, mode):
+    events = []
+    monkeypatch.setattr(macro_loop, "canClaimTimedBearQuest", lambda *_args: False)
+
+    def findQuest(self, name, **_kwargs):
+        self.questCards[name] = {True: []}
+        self.questObservations[name] = make_quest_objectives(
+            name, "brown bear's stockings", ["loot_5_field dice"], ["complete"], [5])
+        return []
+
+    def getNewQuest(self, *args):
+        events.append(args)
+        self.hourlyReport = SimpleNamespace(addHourlyStat=lambda *_a, **_k: None)
+        return []
+
+    _run_brown_bear_row(monkeypatch, tmp_path, "loot_5_field dice", mode, {"task_priority_order": ["quest_brown_bear"]},
+                        findQuest=findQuest, onlyBeesmasQuests=lambda self, _giver: True,
+                        pendingQuestRows=lambda self, name: [], getNewQuest=getNewQuest)
+    assert events[0] == ("brown bear", True)
 
 
 @pytest.mark.parametrize("feed", [True, False])
