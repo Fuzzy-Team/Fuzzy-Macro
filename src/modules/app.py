@@ -101,7 +101,7 @@ def offerFastCapture():
 
 _exitHandlers = []
 _shutdownLock = RLock()
-_WIN_CLOSE_EVENTS = frozenset((2, 5, 6))  # CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT
+_WIN_CLOSE_EVENTS = frozenset((2,))  # CTRL_CLOSE_EVENT
 _consoleCtrlHandler = None
 _consoleCtrlKernel32 = None
 
@@ -118,7 +118,7 @@ def _removeWindowsCloseHandler():
 
 
 def _installWindowsCloseHandler(onClose):
-    """Run onClose when the Windows console closes or the user logs off so held keys are released."""
+    """Run onClose when the Windows console closes so held keys are released."""
     global _consoleCtrlHandler, _consoleCtrlKernel32
     if sys.platform != "win32":
         return False
@@ -375,6 +375,9 @@ def runApp(macroTarget):
 
     def onExit():
         fromMain = current_thread() is main_thread()
+        # Release held inputs before any blocking shutdown step (such as waiting on diagnostics),
+        # so a Windows console close during shutdown never leaves keys stuck past the 5s deadline.
+        release_inputs()
         if fromMain:
             for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
                 if sig is not None:
@@ -394,11 +397,9 @@ def runApp(macroTarget):
             # the shared-state process can be gone when the whole process group was signalled;
             # stopApp below still has to stop the macro and release held keys
             pass
-        if not fromMain:
-            # Windows gives CTRL_CLOSE_EVENT ~5s before hard-killing the process; release inputs
-            # and stop the macro first, skip gevent/Eel UI calls off the main thread, and leave
-            # the out-of-process sessionWatch helper to deliver the final report without duplicates.
-            release_inputs()
+        # Off the main thread (Windows CTRL_CLOSE_EVENT gives ~5s before hard-killing the process):
+        # stop the macro fast, skip gevent/Eel UI calls, and leave the out-of-process sessionWatch
+        # helper to deliver the final report without duplicates.
         try:
             stopApp(fast=not fromMain)
         except Exception as e:
@@ -470,21 +471,27 @@ def runApp(macroTarget):
             proc = macroProc
             macroProc = None
         if proc:
-            diagnostics.stop("macro stopped")
-        if proc and proc.is_alive():
-            # Give the macro process a chance to observe run.value == 0 and run
-            # gather cleanup hooks, including AI gather video finalization.
-            stop_wait_deadline = time.time() + (0.4 if fast else 1)
-            while proc.is_alive() and time.time() < stop_wait_deadline:
-                release_inputs()
-                release_inputs()
-                proc.join(timeout=0.05)
-        if proc and proc.is_alive():
-            proc.terminate()
-            proc.join(timeout=0.75 if fast else 2)
-            if proc.is_alive():
-                killProcess(proc)
-                proc.join(timeout=0.5 if fast else 2)
+            try:
+                diagnostics.stop("macro stopped")
+                if proc.is_alive():
+                    # Give the macro process a chance to observe run.value == 0 and run
+                    # gather cleanup hooks, including AI gather video finalization.
+                    stop_wait_deadline = time.time() + (0.4 if fast else 1)
+                    while proc.is_alive() and time.time() < stop_wait_deadline:
+                        release_inputs()
+                        release_inputs()
+                        proc.join(timeout=0.05)
+                if proc.is_alive():
+                    proc.terminate()
+                    proc.join(timeout=0.75 if fast else 2)
+                    if proc.is_alive():
+                        killProcess(proc)
+                        proc.join(timeout=0.5 if fast else 2)
+            except BaseException:
+                with macroProcLock:
+                    if macroProc is None and proc.is_alive():
+                        macroProc = proc  # leave the child reachable for Stop recovery
+                raise
         # a normal Stop leaves a requested report link up so the session report can still be opened
         if keepReport:
             stream.stopVideo()
@@ -589,7 +596,21 @@ def runApp(macroTarget):
         # so Ctrl+C only marks the quit and the main loop exits through SystemExit.
         signal.signal(signal.SIGINT, lambda signum, frame: quitRequested.append(signum))
         # Closing the console window sends CTRL_CLOSE_EVENT without running Python signal handlers.
-        _installWindowsCloseHandler(lambda ctrlType: (quitRequested.append(ctrlType), shutDown()))
+        def onConsoleClose(ctrlType):
+            quitRequested.append(ctrlType)
+            # Stop the macro and release held inputs immediately before blocking on _shutdownLock,
+            # in case main-thread shutdown is waiting on diagnostics near the 5s close deadline.
+            try:
+                run.value = 0
+            except Exception:
+                pass
+            try:
+                release_inputs()
+            except Exception:
+                pass
+            shutDown()
+
+        _installWindowsCloseHandler(onConsoleClose)
 
     gui.run = run
     settingsManager.setAppRunState(run)

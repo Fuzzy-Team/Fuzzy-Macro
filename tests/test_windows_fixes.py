@@ -146,11 +146,12 @@ def test_app_installs_and_unregisters_windows_console_close_handler(monkeypatch)
 
     assert first_cb(0) is False
     assert first_cb(1) is False
+    assert first_cb(5) is False
+    assert first_cb(6) is False
     assert events == []
 
-    for code in (2, 5, 6):
-        assert first_cb(code) is True
-    assert events == [2, 5, 6]
+    assert first_cb(2) is True
+    assert events == [2]
 
     # Re-installing unregisters the previous callback first
     assert app._installWindowsCloseHandler(lambda ctrl: None) is True
@@ -242,3 +243,181 @@ def test_mini_window_declares_argtypes_and_restype_for_all_user32_calls():
     assert called
     assert called <= argtypes_set, f"Missing argtypes: {sorted(called - argtypes_set)}"
     assert called <= restype_set, f"Missing restype: {sorted(called - restype_set)}"
+
+
+def test_update_copy_reports_failed_rollback_and_preserves_backup(monkeypatch, tmp_path):
+    import pytest
+    from modules.misc import update
+
+    src = tmp_path / "new.pyd"
+    dst = tmp_path / "ext.pyd"
+    src.write_bytes(b"v2")
+    dst.write_bytes(b"v1")
+
+    real_replace = update.os.replace
+    errors = []
+
+    def always_fail_copy(s, d, *args, **kwargs):
+        raise PermissionError("copy failed")
+
+    def fail_restore(src_path, dst_path):
+        if src_path.endswith(".old"):
+            raise PermissionError("destination locked")
+        return real_replace(src_path, dst_path)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(update.shutil, "copy2", always_fail_copy)
+    monkeypatch.setattr(update.os, "replace", fail_restore)
+    monkeypatch.setattr(update.terminal, "error", lambda msg, source=None: errors.append((msg, source)))
+
+    with pytest.raises(PermissionError, match="copy failed") as exc_info:
+        update._copy_update_file(str(src), str(dst))
+
+    backup = tmp_path / "ext.pyd.old"
+    assert backup.read_bytes() == b"v1"
+    assert len(errors) == 1
+    assert str(backup) in errors[0][0]
+    assert "destination locked" in errors[0][0]
+    assert getattr(exc_info.value, "rollback_recovery", None) == errors[0][0]
+
+    # _apply_downloaded_update surfaces the recovery guidance in the user-facing dialog.
+    shown = []
+    extract_tmp = tmp_path / "extract_tmp"
+    extract_tmp.mkdir()
+    monkeypatch.setattr(update, "_apply_update_files", lambda *a, **kw: (_ for _ in ()).throw(exc_info.value))
+    monkeypatch.setattr(update, "msgBox", lambda title, text: shown.append((title, text)))
+    assert update._apply_downloaded_update(str(tmp_path), str(extract_tmp), str(extract_tmp), None) is False
+    assert len(shown) == 1
+    assert shown[0][0] == "Update failed"
+    assert str(backup) in shown[0][1]
+    assert backup.read_bytes() == b"v1"
+
+
+def test_hourly_quarantine_uses_single_os_replace_not_retry_helper(monkeypatch, tmp_path):
+    from modules.reports import hourly
+
+    corrupt_file = tmp_path / "hourly_report_stats.pkl"
+    corrupt_file.write_bytes(b"not-a-valid-pickle")
+
+    replace_file_calls = []
+    os_replace_calls = []
+    real_os_replace = hourly.os.replace
+
+    def fail_replace_file(src, dst):
+        replace_file_calls.append((src, dst))
+        raise AssertionError("quarantine must not use replaceFile retries")
+
+    def track_os_replace(src, dst):
+        os_replace_calls.append((src, dst))
+        return real_os_replace(src, dst)
+
+    monkeypatch.setattr(hourly, "replaceFile", fail_replace_file)
+    monkeypatch.setattr(hourly.os, "replace", track_os_replace)
+    monkeypatch.setattr(hourly.settingsManager, "getUserDataPath", lambda name: str(tmp_path / name))
+
+    report = hourly.HourlyReport()
+    report.loadHourlyReportData(quarantine=True)
+
+    assert replace_file_calls == []
+    assert len(os_replace_calls) == 1
+    assert os_replace_calls[0][1].endswith("hourly_report_stats.pkl.corrupt")
+    assert (tmp_path / "hourly_report_stats.pkl.corrupt").exists()
+
+
+def test_on_exit_releases_inputs_before_diagnostics_and_stop_app_restores_live_child():
+    import queue
+    import signal
+    import threading
+    import time
+    import pytest
+
+    source = (SRC / "modules" / "app.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    funcs = {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+
+    # 1. onExit calls release_inputs() before diagnostics.stop("app closed", wait=True)
+    events = []
+    scope = dict(
+        signal=types.SimpleNamespace(SIGTERM=signal.SIGTERM, SIG_IGN=signal.SIG_IGN, signal=lambda *a: None),
+        time=time,
+        current_thread=threading.current_thread,
+        main_thread=threading.main_thread,
+        _removeWindowsCloseHandler=lambda: None,
+        release_inputs=lambda: events.append("release_inputs"),
+        run=types.SimpleNamespace(value=2),
+        diagnostics=types.SimpleNamespace(stop=lambda *a, **kw: events.append("diagnostics")),
+        stopStandbyKeepAwake=lambda: None,
+        stopApp=lambda fast=False: events.append("stopApp"),
+        displaySession=types.SimpleNamespace(close=lambda: None),
+        gui=types.SimpleNamespace(closeWindow=lambda: None),
+        settingsManager=types.SimpleNamespace(saveSettingFile=lambda *a: None, getUserDataPath=lambda n: n),
+        richPresenceManager=None,
+        terminal=types.SimpleNamespace(warn=lambda *a: None),
+        sessionWatch=types.SimpleNamespace(active=False, reportQueued=False, end=lambda: None),
+        setdat={},
+        queue=queue,
+        logger=types.SimpleNamespace(discordMessageQueue=None),
+        session_end=types.SimpleNamespace(sendSessionReport=lambda *a, **kw: None, sendBotMessages=lambda *a: True),
+        discordBotProc=None,
+        finishDiscordMessages=lambda: True,
+        botCanSend=lambda: False,
+    )
+    exec(compile(ast.Module(body=[funcs["onExit"]], type_ignores=[]), str(SRC / "modules" / "app.py"), "exec"), scope)
+    scope["onExit"]()
+    assert events.index("release_inputs") < events.index("diagnostics") < events.index("stopApp")
+
+    # 2. stopApp restores macroProc under macroProcLock if terminate() raises while proc is alive
+    clock = {"now": 100.0}
+
+    class StubProc:
+        def is_alive(self):
+            return True
+
+        def join(self, timeout=None):
+            clock["now"] += timeout or 0.1
+            return None
+
+        def terminate(self):
+            raise OSError("terminate failed")
+
+    stub_proc = StubProc()
+    wrapper_code = (
+        "def make_stop(proc, lock):\n"
+        "    macroProc = proc\n"
+        "    macroProcLock = lock\n"
+        "    startCancelled = False\n"
+        "    def get_proc():\n"
+        "        return macroProc\n"
+        "    return stopApp, get_proc\n"
+    )
+    wrapper = ast.parse(wrapper_code)
+    wrapper.body[0].body.insert(3, funcs["stopApp"])
+    stop_scope = dict(
+        time=types.SimpleNamespace(time=lambda: clock["now"]),
+        gui=types.SimpleNamespace(cancelHopRequests=lambda: None),
+        release_inputs=lambda: None,
+        diagnostics=types.SimpleNamespace(stop=lambda *a, **kw: None),
+        killProcess=lambda p: None,
+        stream=types.SimpleNamespace(stopVideo=lambda: None, stop=lambda: None),
+        resetStreamPin=lambda: None,
+    )
+    exec(compile(wrapper, str(SRC / "modules" / "app.py"), "exec"), stop_scope)
+    stop_fn, get_proc = stop_scope["make_stop"](stub_proc, threading.Lock())
+    with pytest.raises(OSError, match="terminate failed"):
+        stop_fn(keepReport=True, fast=True)
+    assert get_proc() is stub_proc
+
+    # 3. Windows console close callback sets run.value = 0 and releases inputs before shutDown()
+    close_events = []
+    quit_list = []
+    run_state = types.SimpleNamespace(value=2)
+    close_scope = dict(
+        quitRequested=quit_list,
+        run=run_state,
+        release_inputs=lambda: close_events.append(("release_inputs", run_state.value)),
+        shutDown=lambda: close_events.append(("shutDown", run_state.value)),
+    )
+    exec(compile(ast.Module(body=[funcs["onConsoleClose"]], type_ignores=[]), str(SRC / "modules" / "app.py"), "exec"), close_scope)
+    close_scope["onConsoleClose"](2)
+    assert quit_list == [2]
+    assert close_events == [("release_inputs", 0), ("shutDown", 0)]

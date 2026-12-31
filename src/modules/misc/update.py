@@ -745,11 +745,17 @@ def _copy_update_file(src_file, dest_file):
         os.replace(dest_file, old_file)
         try:
             shutil.copy2(src_file, dest_file)
-        except BaseException:
+        except BaseException as copy_err:
             try:
                 os.replace(old_file, dest_file)
-            except OSError:
-                pass
+            except OSError as restore_err:
+                recovery = (
+                    f"Could not restore {dest_file} after a failed update copy ({restore_err}). "
+                    f"The original file is preserved at {old_file}; close the macro and rename it "
+                    f"back to {dest_file} to recover."
+                )
+                terminal.error(recovery, "updater")
+                copy_err.rollback_recovery = recovery
             raise
 
 
@@ -1000,9 +1006,13 @@ def _apply_downloaded_update(destination, extracted, temp_dir, progress_callback
             _apply_update_files(
                 extracted, destination, _UPDATE_PROTECTED_FOLDERS, _UPDATE_PROTECTED_FILES, progress_callback
             )
-        except Exception:
+        except Exception as err:
             _report_update_progress(progress_callback, 100, "Update failed: could not apply files")
-            msgBox("Update failed", "Error while applying update files.")
+            recovery = getattr(err, "rollback_recovery", None)
+            if recovery:
+                msgBox("Update failed", f"Error while applying update files.\n\n{recovery}")
+            else:
+                msgBox("Update failed", "Error while applying update files.")
             return False
 
         try:

@@ -675,9 +675,10 @@ class HourlyReport():
             terminal.warn(f"Could not load hourly report data: {exc}")
             corruptPath = f"{path}.corrupt"
             try:
-                # a reader that is not the writer must not move a file the macro may just have replaced
+                # a reader that is not the writer must not move a file the macro may just have replaced;
+                # keep quarantine best-effort with a single replace so a retry cannot move a newly published snapshot
                 if quarantine:
-                    replaceFile(path, corruptPath)
+                    os.replace(path, corruptPath)
                     terminal.info(f"Moved corrupt hourly report data to {corruptPath}")
             except OSError as moveError:
                 terminal.warn(f"Could not quarantine hourly report data: {moveError}")
