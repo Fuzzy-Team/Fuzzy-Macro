@@ -20,6 +20,7 @@ class LiveGatherReport:
         (320, 0, 615, 40),
     )
     REFERENCE_CARD_RADIUS = 7
+    REFERENCE_BALLOON_CAPTURE = (0.44, 0.5)
 
     def __init__(self, webhook_url, roblox_window, interval=15, time_format=24, route_settings=None, bot_token="", ping_user_id=None, delivery_mode="both", route_category="gathering"):
         if delivery_mode == "discord_bot":
@@ -193,6 +194,27 @@ class LiveGatherReport:
             return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
         return f"{minutes:02d}:{seconds:02d}"
 
+class LiveBalloonReport(LiveGatherReport):
+    """An auto-update Discord attachment showing the hive balloon"""
+    
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.image_filename = "live_balloon_report.png"
+
+    def _capture_balloon(self):
+            rw = self.roblox_window
+            width_fraction, height_fraction = self.REFERENCE_BALLOON_CAPTURE
+            capture_w = int(round(rw.mw*width_fraction))
+            capture_h = int(round(rw.my*height_fraction))
+            capture_x = int(round(rw.mx + (rw.mw-capture_w) /2))
+            capture_y = int(round(rw.yOffset + rw.my + rw.my + (rw.mh - capture_h)/2))
+            return mssScreenshot(capture_x, capture_y, capture_w, capture_h, hide_notifications=True).convert("RGBA")
+            
+
+    def _capture_honey_pollen(self):
+        out = io.BytesIO()
+        self._capture_balloon().save(out, format="PNG")
+        return out.getvalue()
 
 class LiveQuestProgressReport(LiveGatherReport):
     """An auto-updating Discord attachment showing the visible quest panel."""
