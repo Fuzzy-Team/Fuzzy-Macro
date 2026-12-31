@@ -420,6 +420,8 @@ class EventDetectionMixin:
         candidates = seedPoints.reshape(-1, 2)[:, ::-1]
         for dy in range(iconH):
             for dx in range(iconW):
+                if dy == 0 and dx == 0:
+                    continue
                 if not len(candidates):
                     return False
                 ys, xs = candidates[:, 0] + dy, candidates[:, 1] + dx
