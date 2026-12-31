@@ -23,7 +23,7 @@ class FakeClock:
 
 class DummyMacro(MacroCore):
     def __init__(self, bees=50):
-        self.setdat = {"bees": bees}
+        self.setdat = {"bees": bees, "wait_for_bees_after_death": True}
         self.alreadyConverted = False
         self.beesRestingAfterDeath = False
         self.lastBeeRestTime = 0
@@ -61,6 +61,41 @@ def test_combat_wait_after_death_waits_10s_after_reset_finishes(monkeypatch):
     host.waitForBees(afterDeath=True)
 
     assert clock.sleeps == [pytest.approx(10.0)]
+    assert host.beesRestingAfterDeath is False
+
+
+def test_setting_off_keeps_the_normal_wait_after_a_death(monkeypatch):
+    from modules.misc.settings_defaults import DEFAULT_GENERAL_SETTINGS
+
+    assert DEFAULT_GENERAL_SETTINGS["wait_for_bees_after_death"] is False
+
+    for setting in ({"wait_for_bees_after_death": False}, {}):  # {}: a profile from before the setting
+        clock = _patch_clock(monkeypatch)
+        host = DummyMacro(bees=50)
+        del host.setdat["wait_for_bees_after_death"]
+        host.setdat.update(setting)
+
+        host.notePlayerDied()
+        assert host.beesRestingAfterDeath is False
+        host.lastResetTime = clock.now
+        # Boss, Mondo and Ant Challenge trips only wait after a recorded death, so they leave at once.
+        assert host.waitForBeesAtHive(onlyAfterDeath=True) is True
+        assert clock.sleeps == []
+        # A bug run still waits its normal 4s.
+        assert host.waitForBeesAtHive() is True
+        assert clock.sleeps == [pytest.approx(4.0)]
+
+
+def test_turning_the_setting_off_cancels_a_pending_post_death_wait(monkeypatch):
+    clock = _patch_clock(monkeypatch)
+    host = DummyMacro(bees=50)
+    host.notePlayerDied()
+    host.lastResetTime = clock.now
+
+    host.setdat["wait_for_bees_after_death"] = False
+    assert host.waitForBeesAtHive(onlyAfterDeath=True) is True
+
+    assert clock.sleeps == []
     assert host.beesRestingAfterDeath is False
 
 

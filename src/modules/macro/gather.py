@@ -244,7 +244,11 @@ class GatherMixin:
     lastBeeRestTime = 0
 
     def notePlayerDied(self):
-        """Record an in-game death so the next combat departure waits for bees to recover."""
+        """Record an in-game death so the next combat departure waits for bees to recover.
+
+        Does nothing while Wait for Bees After Dying is off: departures then keep their normal wait."""
+        if not self.setdat.get("wait_for_bees_after_death", False):
+            return
         self.beesRestingAfterDeath = True
         self.lastBeeRestTime = time.time()
 
@@ -288,6 +292,8 @@ class GatherMixin:
 
     def waitForBeesAtHive(self, onlyAfterDeath=False):
         """Ensure the player is at the hive before waiting for bees for a combat departure."""
+        if not self.setdat.get("wait_for_bees_after_death", False):
+            self.beesRestingAfterDeath = False # turned off since the death was recorded
         if onlyAfterDeath and getattr(self, "beesRestingAfterDeath", False) is not True:
             return True
         if getattr(self, "location", "spawn") != "spawn" and hasattr(self, "reset"):
