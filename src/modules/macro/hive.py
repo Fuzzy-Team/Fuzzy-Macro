@@ -130,7 +130,7 @@ class HiveMixin:
         # Pressing E adds honey, so a check that failed can't be repeated after it
         self.startHoneyUnchecked = False
         for _ in range(3):  #must always be an odd number
-            self.keyboard.press("e")
+            self.keyboard.press("e", 0.08)
             time.sleep(1)
             if self.isBesideE(["stop", "making"], ["make"], log=True): 
                 break
@@ -209,7 +209,7 @@ class HiveMixin:
                 if doneConverting:
                     break
                 if "make" in text and not "stop" in text:
-                    self.keyboard.press("e")
+                    self.keyboard.press("e", 0.08)
                     time.sleep(2)
 
                 if self.setdat.get("inactive_honey_reset", False) and time.time() - st > 60:
@@ -265,12 +265,9 @@ class HiveMixin:
                         backpackEmptySince = None
                         balloonStartHoney = 0
                     else:
-                        if not convertBalloon:
-                            convertedBackpack = True
-                            break
                         # getBackpack reads 0 for the last <5% and for colour gaps. Wait for
                         # that tail and the last bee flights to roll into the honey counter,
-                        # and for the hive prompt to confirm that a balloon is actually running.
+                        # and for the hive prompt to confirm that conversion is actually running.
                         # No honey is sampled during the wait: an OCR spike in any one of those
                         # reads would raise every later end read below it. The start is taken
                         # once, when the balloon is confirmed.
@@ -281,6 +278,8 @@ class HiveMixin:
                             backpackEmptySince = time.time()
                         if backpackEmptySince is not None and time.time() - backpackEmptySince >= 5.0 and ("stop" in text or "making" in text):
                             convertedBackpack = True
+                            if not convertBalloon:
+                                break
                             # Honey only rises while converting, so keep the middle of the reads
                             # at or above the balance from before the conversion: lower reads lost
                             # a digit, and the middle drops a lone extra-digit spike. A start of
