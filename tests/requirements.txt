@@ -3,6 +3,6 @@ pytest-xdist
 hypothesis
 psutil
 requests
-numpy<3
-opencv-python-headless<5.2
+numpy<2
+opencv-python-headless<4.11
 pillow

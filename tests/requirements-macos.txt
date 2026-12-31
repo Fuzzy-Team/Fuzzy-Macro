@@ -11,12 +11,12 @@ gevent
 eel
 pynput
 discord.py
-aiohttp==3.14.5
-mss==10.2.0
+aiohttp==3.10.5
+mss==9.0.1
 ocrmac
 pyobjc-framework-CoreML
 pyobjc-framework-ScreenCaptureKit
-pyobjc-framework-ColorSync<14.0
+pyobjc-framework-ColorSync<12.0
 pyobjc-framework-ApplicationServices
 pyobjc-framework-Quartz
 pyobjc-framework-WebKit
