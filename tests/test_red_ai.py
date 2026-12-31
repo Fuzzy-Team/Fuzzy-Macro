@@ -1378,3 +1378,55 @@ def test_a_sprinkler_too_far_off_to_find_is_not_missing(pattern):
             runtime["red_sprinkler"].missing_since -= 1.5
         pattern.run()
     assert runtime["red_brain"].search is None
+
+
+@pytest.mark.parametrize("name", ["Smiley", "Duped Focus"])
+@pytest.mark.parametrize("spot", [(0.0, 0.0), (4.0, 3.0), (-5.0, -2.0)])
+def test_a_duped_token_is_placed_under_where_it_floats(pattern, name, spot):
+    runtime = pattern.runtime
+    width, height = 1364, 732
+    runtime["capture"] = {"width": width, "height": height}
+    # what the camera shows of a point that high above the spot
+    focal, pitch = 0.714 * height, math.radians(33.57)
+    ahead, drop = spot[1] + 12.55, 9.30 - red_ai.HOVER_HEIGHT
+    depth = ahead * math.cos(pitch) + drop * math.sin(pitch)
+    x = width / 2 + focal * spot[0] / depth
+    y = height / 2 + focal * (drop * math.cos(pitch) - ahead * math.sin(pitch)) / depth
+    box = agc.capture_box_to_model(runtime, (x - 10, y - 10, x + 10, y + 10))
+    assert pattern.variables["_ground_offset"](runtime, name, box) == pytest.approx(spot, abs=0.1)
+    # read as a token by the ground, it is somewhere else entirely
+    assert math.dist(pattern.variables["_ground_offset"](runtime, "Focus", box), spot) > 4
+
+
+def test_a_duped_token_is_stood_under_until_it_counts():
+    b, token = brain(), ("Smiley", 2, 0)
+    b.observe([token], 0)
+    goal = b.choose((0, 0), 0)
+    assert goal == Goal("token", "Smiley", 2, 0)
+    b.arrived(goal, 0)
+    for step in range(1, 13):
+        b.observe([token], step * 0.1)
+        assert b.choose((2, 0), step * 0.1) is None
+    # one that is still there after that isn't tried over and over
+    b.observe([token], 1.4)
+    b.choose((2, 0), 1.4)
+    b.observe([token], 1.5)
+    after = b.choose((2, 0), 1.5)
+    assert after is None or after.kind != "token"
+
+
+def test_a_target_comes_before_standing_under_a_duped_token():
+    b = brain(precision=False)
+    b.observe([("Smiley", 2, 0)], 0)
+    b.arrived(b.choose((0, 0), 0), 0)
+    b.observe([("Smiley", 2, 0), (NEAR, 4, 2)], 0.1)
+    assert b.choose((2, 0), 0.1).kind == "target"
+
+
+def test_the_player_leaves_once_a_duped_token_is_gone():
+    b = brain()
+    b.observe([("Smiley", 2, 0), ("Token Link", 4, 0)], 0)
+    b.arrived(Goal("token", "Smiley", 2, 0), 0)
+    assert b.choose((2, 0), 0.1) is None
+    b.observe([("Token Link", 4, 0)], 1.1)
+    assert b.choose((2, 0), 1.1) == Goal("token", "Token Link", 4, 0)

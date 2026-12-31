@@ -105,13 +105,15 @@ def _position(runtime):
 
 
 def _ground_offset(runtime, name, box):
-    """Tiles from the player to a detection. relative_distance reads a point 15 px above the ground, where
-    tokens float. Targets lie on the ground and a mark's sign stands on it."""
+    """Tiles from the player to a detection, or None for one that can't be placed. relative_distance reads a point 15 px above
+    the ground, where tokens float. Targets lie on the ground, a mark's sign stands on it and duped tokens hang high over it."""
     x1, y1, x2, y2 = box
     x, y = (x1 + x2) / 2.0, (y1 + y2) / 2.0
     if name in red_ai.MARK_REACH:
         y = y2
     x, y = agc.model_point_to_capture(runtime, x, y)
+    if red_ai.hovers(name):
+        return agc.spot_at_height(x, y, runtime["capture"]["width"], runtime["capture"]["height"], red_ai.HOVER_HEIGHT)
     if name in red_ai.MARK_REACH or name in red_ai.TARGET_KINDS:
         y -= 15
     return agc.relative_distance(x, y, runtime["homography"])
@@ -149,8 +151,9 @@ def _scan_once(runtime):
     rings = [(agc.capture_box_to_model(runtime, box), class_id, 1.0)
              for class_id, box in red_ai.find_target_rings(frame, _target_area(runtime, frame), runtime["homography"])]
     detections = red_ai.merge_rings(detections, rings, labels)
-    offsets = [(labels[class_id], *_ground_offset(runtime, labels[class_id], box))
-               for box, class_id, _confidence in detections if class_id in labels]
+    placed = [(labels[class_id], _ground_offset(runtime, labels[class_id], box))
+              for box, class_id, _confidence in detections if class_id in labels]
+    offsets = [(name, *spot) for name, spot in placed if spot]
     delay = runtime["red_delay"]
     history = runtime["red_path"]
     path = tuple(history)
