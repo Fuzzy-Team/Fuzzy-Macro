@@ -441,6 +441,33 @@ class ScreenMixin:
             return locateImageOnScreen(target, *self._blueTextRegion(), threshold)
         return locateImageInScreen(target, screen, threshold)
 
+    def gummyBeeWantsGumdrops(self):
+        """Whether the mint "The Gummy Bee wants Gumdrops" bar is showing, which the game does while the character touches Gummy Bee."""
+        image = np.asarray(mssScreenshotNP(*(int(x) for x in self._blueTextRegion()))).astype(np.int16)
+        blue, green, red = image[..., 0], image[..., 1], image[..., 2]
+        mint = (green >= 200) & (red <= 140) & (blue >= 110) & (blue <= 210) & (green - blue >= 50)
+        # The bar is nearly as wide as the region. The rows above and below its text have no gaps.
+        rows = np.flatnonzero(mint.mean(axis=1) >= 0.75)
+        height = image.shape[0]
+        if len(rows) < 3 or rows[-1] - rows[0] > height // 6:
+            return False # nothing there, or something bigger than a message
+        bar = image[rows[0]:rows[-1] + 1, :, :3]
+        return bool((bar.max(axis=2) < 80).mean() > 0.03) # black text
+
+    def touchingGummyBee(self, timeout=0.8):
+        """Wait for the Gummy Bee message, which can take a moment while the character is still landing."""
+        end = time.monotonic() + timeout
+        while not is_stopped():
+            if self.gummyBeeWantsGumdrops():
+                return True
+            if time.monotonic() >= end:
+                break
+            time.sleep(0.05)
+        if is_stopped():
+            return False
+        text = self.readBlueText() # in case this screen shows the bar in another colour
+        return "gummy" in text and "gumdrop" in text
+
     #returns the coordinates of the keep old text
     def keepOldCheck(self):
         noImg = self.adjustImage("./images/menu", "keep") #yes/no popup

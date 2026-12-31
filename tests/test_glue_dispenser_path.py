@@ -2,7 +2,10 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+
+import modules.macro.screen as screen
 
 PATH = Path(__file__).resolve().parents[1] / "paths" / "collect" / "glue_dispenser.py"
 
@@ -18,12 +21,14 @@ CANNON_PREFIX = [
 ]
 
 
-def _make_host(settings=None, inventory_coords=None, fail_on_lair_walk=False):
+def _make_host(settings=None, inventory_coords=None, fail_on_lair_walk=False, touching=(True,)):
+    """touching is whether the character is on Gummy Bee after each walk towards it."""
     events = []
     night_during_lair = []
+    touching = iter(touching)
 
-    def walk(key, duration, *args, **kwargs):
-        events.append(("walk", key, duration))
+    def walk(key, duration, *args, until=None, **kwargs):
+        events.append(("walk", key, duration) + (("until",) if until is host.gummyBeeWantsGumdrops else ()))
         if key == "w" and duration == 2.5:
             night_during_lair.append(host.canDetectNight)
             if fail_on_lair_walk:
@@ -41,6 +46,9 @@ def _make_host(settings=None, inventory_coords=None, fail_on_lair_walk=False):
         pressHotbarSlot=lambda slot: events.append(("pressHotbarSlot", slot)),
         findItemInInventory=lambda name: (events.append(("findItem", name)), inventory_coords)[1],
         useItemInInventory=lambda name, x, y: events.append(("useItem", name, x, y)),
+        gummyBeeWantsGumdrops=lambda: False,
+        touchingGummyBee=lambda: next(touching),
+        logger=SimpleNamespace(webhook=lambda title, text, *args: events.append(("webhook", text))),
     )
     return host, events, night_during_lair
 
@@ -55,17 +63,17 @@ def _exec_path(host, events):
     )
 
 
-def test_glue_dispenser_centers_on_gummy_bee_without_north_drift():
+def test_glue_dispenser_stops_on_gummy_bee():
     host, events, night_during_lair = _make_host({"glue_dispenser_use_gumdrop_slot": True})
     _exec_path(host, events)
 
     assert events[:len(CANNON_PREFIX)] == CANNON_PREFIX
     assert events[len(CANNON_PREFIX):] == [
         ("walk", "w", 2.45),
-        ("walk", "a", 1.5),
+        ("walk", "a", 1.5, "until"),
         ("sleep", 0.3),
         ("pressHotbarSlot", 2),
-        ("sleep", 3.5),
+        ("sleep", 2),
         ("walk", "w", 2.5),
         ("sleep", 0.5),
     ]
@@ -81,10 +89,10 @@ def test_glue_dispenser_inventory_fallback_and_missing_gumdrops():
     assert events[len(CANNON_PREFIX):] == [
         ("walk", "w", 2.45),
         ("findItem", "gumdrops"),
-        ("walk", "a", 1.5),
+        ("walk", "a", 1.5, "until"),
         ("sleep", 0.3),
         ("useItem", "gumdrops", 120, 340),
-        ("sleep", 3.5),
+        ("sleep", 2),
         ("walk", "w", 2.5),
         ("sleep", 0.5),
     ]
@@ -111,3 +119,71 @@ def test_glue_dispenser_restores_night_detection_if_interrupted():
     assert ("pressHotbarSlot", 4) in events
     assert night_during_lair == [False]
     assert host.canDetectNight is True
+
+
+SEARCH = [("walk", "a", 1.5, "until"), ("walk", "w", 0.5, "until"), ("walk", "a", 0.5, "until"), ("walk", "s", 1.5, "until")]
+
+
+@pytest.mark.parametrize("walks", [2, 3, 4])
+def test_glue_dispenser_looks_for_gummy_bee_before_using_gumdrops(walks):
+    host, events, _ = _make_host({"hotbar4_item": "gumdrops"}, touching=[False] * (walks - 1) + [True])
+    _exec_path(host, events)
+
+    approach = events[len(CANNON_PREFIX) + 1:]
+    assert approach[:walks] == SEARCH[:walks]
+    assert approach[walks:walks + 2] == [("sleep", 0.3), ("pressHotbarSlot", 4)]
+
+
+@pytest.mark.parametrize("settings", [{"hotbar4_item": "gumdrops"}, {}])
+def test_glue_dispenser_keeps_gumdrops_when_gummy_bee_is_missed(settings):
+    host, events, night_during_lair = _make_host(settings, inventory_coords=(120, 340), touching=[False] * 4)
+    _exec_path(host, events)
+
+    assert events[-5:-1] == SEARCH
+    assert events[-1] == ("webhook", "Missed Gummy Bee, keeping the Gumdrops")
+    assert night_during_lair == []
+
+
+MINT = (162, 254, 30)
+BLUE = (165, 85, 35)
+
+
+def _screen(monkeypatch, image, text="", stopped=False):
+    macro = screen.ScreenMixin()
+    macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, mh=1080)
+    macro.readBlueText = lambda: text
+    monkeypatch.setattr(screen, "mssScreenshotNP", lambda x, y, w, h: image)
+    monkeypatch.setattr(screen, "is_stopped", lambda: stopped)
+    return macro
+
+
+def _feed(color=None, top=395, bottom=415, background=(150, 131, 94)):
+    image = np.full((432, 480, 4), 255, np.uint8)
+    image[:, :, :3] = background
+    if color:
+        image[top:bottom, 35:460, :3] = color
+        image[top + 4:top + 14, 120:360:3, :3] = 10 # text
+    return image
+
+
+@pytest.mark.parametrize("image, seen", [
+    (_feed(MINT), True),
+    (_feed(BLUE), False),
+    (_feed(), False),
+    (_feed(MINT, top=100, bottom=430), False), # something mint filling the corner
+    (_feed(background=MINT), False),
+    (_feed((228, 255, 92)), False), # the cyan ornaments beside Gummy Bee
+])
+def test_gummy_bee_message_is_found_by_its_mint_bar(monkeypatch, image, seen):
+    assert _screen(monkeypatch, image).gummyBeeWantsGumdrops() is seen
+
+
+@pytest.mark.parametrize("image, text, stopped, touching", [
+    (_feed(MINT), "", False, True),
+    (_feed(), "the gummy bee wants 1 gumdrops", False, True),
+    (_feed(), "+1 gumdrops (from sprout)", False, False),
+    (_feed(), "only goo hotshots can hear gummy bee...", False, False),
+    (_feed(MINT), "the gummy bee wants gumdrops", True, False),
+])
+def test_touching_gummy_bee(monkeypatch, image, text, stopped, touching):
+    assert _screen(monkeypatch, image, text, stopped).touchingGummyBee(timeout=0) is touching
