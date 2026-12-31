@@ -24,7 +24,8 @@ from modules.screen import virtual_display
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 
 # In points from the left and top of the Roblox window, from Windows captures
-HEADER_TOP, HEADER_WIDTH, HEADER_HEIGHT = 90, 310, 210  # holds the box both above an unscrolled list and pinned to the top
+# The box, both above an unscrolled list and pinned to the top. The Grid View box to its left can keep "Search" from being read.
+HEADER_LEFT, HEADER_TOP, HEADER_WIDTH, HEADER_HEIGHT = 150, 90, 160, 210
 CLICK_LEFT_OF_END = 15   # from the right end of the word "Search" to a spot inside the box
 # A click here leaves the box. It is on the scroll bar's strip, beside the rows wherever the list is. The header isn't
 # safe: rows scrolled under it still take the click.
@@ -34,6 +35,7 @@ SELECT_ALL = ("command", "a") if sys.platform == "darwin" else ("ctrl", "a")
 KEY_INTERVAL = 0.03
 PROBE = "zzzz"           # no item has this, and Z does nothing in the game, so it can be typed without the focus
 MESSAGE_BOTTOM = 330     # the first line of the drop-down ends above this in both positions
+PINNED_MESSAGE_BOTTOM = 235  # the same with the box pinned to the top, above the half-covered row that can garble it
 TYPED_AREA = (150, 160, 310, 440)  # left, top, right, bottom of the box and its drop-down, in both positions
 JUMP_SECONDS = 0.15      # the list starts to move about 0.1 seconds after a letter
 SETTLE_SECONDS = 1
@@ -116,14 +118,14 @@ class InventorySearchMixin:
 
     def _readInventoryHeader(self):
         win = self.robloxWindow
-        return ocr.ocrRead(mssScreenshot(win.mx, win.my + HEADER_TOP, HEADER_WIDTH, HEADER_HEIGHT))
+        return ocr.ocrRead(mssScreenshot(win.mx + HEADER_LEFT, win.my + HEADER_TOP, HEADER_WIDTH, HEADER_HEIGHT))
 
-    def _readTypedArea(self):
+    def _readTypedArea(self, bottom=MESSAGE_BOTTOM):
         """The lines of the box and the first one of its drop-down, in lower case and reading order."""
         win = self.robloxWindow
         left, top, right, _bottom = TYPED_AREA
         # Without the row beside it, which can keep the message from being read
-        image = mssScreenshot(win.mx + left, win.my + top, right - left, MESSAGE_BOTTOM - top)
+        image = mssScreenshot(win.mx + left, win.my + top, right - left, bottom - top)
         # The spaces stay, since a name typed without one matches nothing either
         return [re.sub(r"[^a-z0-9]+", " ", line.lower()).strip() for line in _inReadingOrder(ocr.ocrRead(image))]
 
@@ -149,7 +151,7 @@ class InventorySearchMixin:
                 raw_time.sleep(JUMP_SECONDS)
             if any(check_run_state()):
                 return False
-            lines = self._readTypedArea()
+            lines = self._readTypedArea(PINNED_MESSAGE_BOTTOM if attempt == 1 else MESSAGE_BOTTOM)
             self._noItemReads.append(lines)
             if self._gameFindsNothing(text, lines):
                 return True
@@ -159,11 +161,11 @@ class InventorySearchMixin:
 
     def _boxTookText(self):
         """The game's answer to PROBE is the proof that the box has the focus. Anything unreadable is not."""
-        for _attempt in range(2):
+        for bottom in (MESSAGE_BOTTOM, PINNED_MESSAGE_BOTTOM, MESSAGE_BOTTOM):
             raw_time.sleep(JUMP_SECONDS)
             if any(check_run_state()):
                 return False
-            if self._gameFindsNothing():
+            if self._gameFindsNothing(lines=self._readTypedArea(bottom)):
                 return True
         return False
 
@@ -197,7 +199,7 @@ class InventorySearchMixin:
             if len(bbox) == 4 and re.fullmatch(r"(?:.?gridview)?.?search", compactText(text)):
                 right = max(point[0] for point in bbox) / win.multi
                 middle = sum(point[1] for point in bbox) / len(bbox) / win.multi
-                return int(right - CLICK_LEFT_OF_END), int(middle + HEADER_TOP)
+                return int(HEADER_LEFT + right - CLICK_LEFT_OF_END), int(middle + HEADER_TOP)
         return None
 
     def _waitForInventoryToSettle(self):

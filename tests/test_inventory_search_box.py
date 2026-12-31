@@ -577,9 +577,32 @@ def test_an_error_while_typing_empties_and_leaves_the_box(game):
 @pytest.mark.parametrize("capture, spot", [("top", 272), ("scrolled", 185), ("typed", None)])
 def test_finds_the_box_in_real_captures(monkeypatch, capture, spot):
     image = Image.open(TESTS / f"inventory-search-{capture}.png").convert("RGB")
-    monkeypatch.setattr(inventory_search, "mssScreenshot", lambda x, y, w, h: image.crop((0, 0, w, h)))
+    monkeypatch.setattr(inventory_search, "mssScreenshot", lambda x, y, w, h: image.crop((x, y - 90, x + w, y - 90 + h)))
     found = Host()._findEmptySearchBox()
     assert found is None if spot is None else 165 < found[0] < 260 and abs(found[1] - spot) <= 3
+
+
+def test_grid_view_beside_the_box_does_not_hide_it(game, monkeypatch):
+    read = inventory.ocr.ocrRead
+
+    def ocrRead(image):  # as on a Mac, where "Search" goes missing with Grid View in the picture
+        found = read(image)
+        texts = [text for _bbox, (text, _conf) in found]
+        return [line for line in found if not ("Grid View" in texts and "Search" in line[1][0])]
+
+    monkeypatch.setattr(inventory.ocr, "ocrRead", ocrRead)
+    x, y = Host()._findEmptySearchBox()
+    assert 165 < x < 260 and y == 272
+
+
+@pytest.mark.parametrize("ask", [lambda host: host._noItemHas("pesticide"), lambda host: host._boxTookText()])
+def test_no_match_is_read_without_the_half_covered_row_below_it(game, monkeypatch, ask):
+    def ocrRead(image):  # as on a Mac with the box pinned to the top
+        _x, y, _w, h = image.info["region"]
+        return [(None, ("pesticide", 1)), (None, ("notty s match" if y + h > 240 else "No items match", 1))]
+
+    monkeypatch.setattr(inventory_search.ocr, "ocrRead", ocrRead)
+    assert ask(Host()) is True
 
 
 def test_finds_the_planter_in_a_real_capture_after_the_box_is_left(monkeypatch):
