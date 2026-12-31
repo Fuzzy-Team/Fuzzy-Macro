@@ -1527,17 +1527,20 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if updateGUI is not None:
             updateGUI.value = 1
 
-    async def _save_toggles(changes: Dict) -> bool:
-        """Save all changed settings in one write, off the event loop."""
+    async def _save_toggles(changes) -> bool:
+        """Save all changed settings in one write, off the event loop. changes can be a function, as in apply_changes."""
         if not changes:
             return True
+        # /swapprofile can run before the save does, and the changes are for the profile they were made from
+        profile = settingsManager.getCurrentProfile()
         try:
-            await asyncio.get_running_loop().run_in_executor(None, settingsManager.saveDictProfileSettings, changes)
-            clear_settings_cache()
+            await asyncio.get_running_loop().run_in_executor(None, settingsManager.saveDictProfileSettings, changes, profile)
             _refresh_app()
             return True
         except Exception:
             return False
+        finally:
+            clear_settings_cache()  # after a refused save too, or a panel keeps showing the old profile
 
     def _is_category_item_on(category_key: str, key: str, settings: Dict) -> bool:
         # utility lists task ids, the other categories list setting keys
@@ -3234,10 +3237,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             return
         if key.startswith("slot:"):
             index = int(key[5:])
-            switches = list(settings.get("fields_enabled", []))
-            switches += [False] * (index + 1 - len(switches))
-            switches[index] = enabled
-            changes = {"fields_enabled": switches}
+
+            def changes(current):
+                switches = list(current.get("fields_enabled", []))
+                switches += [False] * (index + 1 - len(switches))
+                switches[index] = enabled
+                return {"fields_enabled": switches}
         else:
             setting, value = _task_toggle_change(key, enabled, settings)
             changes = {setting: value}

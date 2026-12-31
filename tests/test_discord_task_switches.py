@@ -1,5 +1,6 @@
 """/enabletask and /disabletask, and the age of a ?materials request on discord.py 1.x."""
 import asyncio
+import threading
 import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -105,10 +106,56 @@ def test_an_unclear_or_unknown_name_changes_nothing(discord_app, typed, expected
 def test_a_failed_save_is_reported(discord_app, monkeypatch):  # noqa: F811
     save(ladybug=False)
 
-    def fail(settings):
+    def fail(*_args):
         raise OSError("disk full")
     monkeypatch.setattr(settingsManager, "saveDictProfileSettings", fail)
     assert "❌ Could not turn on Kill: Ladybug" in reply(discord_app, "enabletask", "ladybug")
+
+
+def test_two_gather_switches_at_once_are_both_kept(discord_app, monkeypatch):  # noqa: F811
+    save(fields=["rose", "clover"], fields_enabled=[False, False])
+    write, queued = settingsManager.saveDictProfileSettings, threading.Barrier(2, timeout=10)
+
+    def write_once_both_are_queued(*args):
+        queued.wait()
+        write(*args)
+    monkeypatch.setattr(settingsManager, "saveDictProfileSettings", write_once_both_are_queued)
+
+    async def both(interaction):
+        switch = discord_app.tree.get_command("enabletask").callback
+        await asyncio.gather(switch(interaction, "slot:0"), switch(interaction, "slot:1"))
+    assert discord_app.interact(both).send_message.await_count == 2
+    assert saved("fields_enabled")[:2] == [True, True]
+
+
+@pytest.mark.parametrize("task, setting", [("ladybug", "ladybug"), ("slot:0", "fields_enabled")])
+def test_a_profile_change_before_the_save_leaves_the_new_profile_alone(discord_app, monkeypatch, task, setting):  # noqa: F811
+    save(fields=["rose"], fields_enabled=[False], ladybug=False)
+    settingsManager.initializeMacroProfile("other")
+    write = settingsManager.saveDictProfileSettings
+
+    def swap_first(*args):
+        monkeypatch.setattr(settingsManager, "profileName", "other")
+        before.append(saved(setting))
+        write(*args)
+    before = []
+    monkeypatch.setattr(settingsManager, "saveDictProfileSettings", swap_first)
+    assert "❌ Could not turn on" in reply(discord_app, "enabletask", task)
+    assert [saved(setting)] == before
+
+
+def test_a_panel_shows_the_new_profile_after_a_refused_change(discord_app, monkeypatch):  # noqa: F811
+    """It kept showing the old profile's switches, so the next click saved them to the new one."""
+    save(polar_bear_quest=False, black_bear_quest=False)
+    settingsManager.initializeMacroProfile("other")
+    settingsManager._getMacroProfileStore().apply_changes("other", "profile", {"black_bear_quest": True})
+    home = discord_app.command("settings").send_message.await_args.kwargs["view"]
+    quests = discord_app.choose(home, "Choose a settings category", "quests")
+    # the app switched the profile, and the bot reads the new name with the settings
+    monkeypatch.setattr(settingsManager, "loadCurrentProfile", lambda: setattr(settingsManager, "profileName", "other"))
+    quests = discord_app.choose(quests, "Select enabled quests", "polar_bear_quest")
+    select = next(item for item in quests.children if getattr(item, "placeholder", None) == "Select enabled quests")
+    assert {option.value for option in select.options if option.default} == {"black_bear_quest"}
 
 
 def test_suggestions_are_the_tasks_that_can_change(discord_app):  # noqa: F811
