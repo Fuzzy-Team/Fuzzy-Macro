@@ -55,6 +55,8 @@ MIN_SPRINKLER_GAP = 9
 #a death this soon after arriving means something was waiting there, and how long quests then avoid the field
 QUICK_DEATH_SECONDS = 60
 DEADLY_FIELD_SECONDS = 30*60
+#how long an infinite gather can have a full bag and make no honey before it resets
+FULL_BAG_STUCK_SECONDS = 120
 
 #where to place each sprinkler so every one covers its own part of the field
 #the field is split into equal zones, one per sprinkler: 2 and 3 sprinklers are strips along the longer side, 4 is a square
@@ -864,18 +866,25 @@ class GatherMixin:
         def inactiveHoneyTimerThread():
             #stop once no honey has been made for the Inactive Honey Timeout (seconds) with room left in the bag
             inactive = HeldCondition(self.setdat.get("inactive_honey_timeout", 30))
+            #a full bag doesn't end an infinite gather, so one that makes no honey is most likely off the field. It gets
+            #longer, because the pollen can be waiting for the next instant conversion
+            stuckFull = HeldCondition(max(inactive.seconds, FULL_BAG_STUCK_SECONDS) if inactive.seconds > 0 else 0)
             while inactiveHoneyTimerActive:
                 try:
                     if self.isInactiveHoneyResetPaused():
                         inactive.update(False, time.time())
+                        stuckFull.update(False, time.time())
                         time.sleep(1)
                         continue
-                    stalled = self.getBackpack() < fieldSetting["backpack"] and not self.isActiveHoney()
-                    if inactive.update(stalled, time.time()):
+                    hasRoom = self.getBackpack() < fieldSetting["backpack"]
+                    stalled = (hasRoom or (infiniteGather and not altMode)) and not self.isActiveHoney()
+                    isInactive = inactive.update(stalled and hasRoom, time.time())
+                    if stuckFull.update(stalled, time.time()) or isInactive:
                         inactiveHoneyEvent.set()
                         return
                 except Exception:
                     inactive.update(False, time.time())
+                    stuckFull.update(False, time.time())
                 time.sleep(1)
 
         def deathWatchThread():

@@ -1035,7 +1035,7 @@ class RedBrain:
         dangers = self.obstacles(now)
         mark = self._mark(position, now)
         inside = mark and distance((mark["x"], mark["y"]), position) <= MARK_REACH[mark["name"]]
-        best, best_cost = None, math.inf
+        best, best_cost = None, (True, math.inf)
         for token in self.tokens:
             spot = token["x"], token["y"]
             # a mark can lie past the leash, and the tokens in it are close by while the player stands there
@@ -1048,19 +1048,23 @@ class RedBrain:
                 continue    # going there would pull the triangle off the mark
             rank = self.token_order.get(token["name"], len(self.token_order))
             away = distance(spot, position)
+            spare = False
             if mode == "star":
                 # leaving the marks or the flames costs more than any token is worth
                 centre, reach = ((mark["x"], mark["y"]), MARK_REACH[mark["name"]]) if inside else ((0.0, 0.0), STAR_REACH)
                 if distance(spot, centre) > reach:
                     continue
             elif rank >= len(self.token_order) / 2 and away > NEAR_TOKEN:
-                continue
+                # not worth passing up a mark or a better token for, but better than standing still
+                if mark or rank >= len(self.token_order):
+                    continue
+                spare = True
             cost = away + 0.1 * rank
             if current and current.kind == "token" and current.name == token["name"] \
                     and distance(spot, (current.x, current.y)) < SAME_TOKEN:
                 cost -= 0.75
-            if cost < best_cost:
-                best, best_cost = token, cost
+            if (spare, cost) < best_cost:
+                best, best_cost = token, (spare, cost)
         return Goal("token", best["name"], best["x"], best["y"]) if best else None
 
     def _mark(self, position, now):
