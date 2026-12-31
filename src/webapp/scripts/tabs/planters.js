@@ -387,12 +387,7 @@ function updatePlanterCards(){
         "rules": changed ? `${changed} slot${changed === 1 ? "" : "s"} changed` : "Same for all slots",
         "forecast": planterReadAgo === undefined ? "No reading yet" : `Read ${planterReadAgo}`,
     }
-    for (const [id, state] of Object.entries(states)){
-        const card = document.getElementById(`planters-${id}`)
-        card.querySelector("small").textContent = state
-        card.title = `${card.querySelector(".tab-name").textContent} (${state})`
-        card.setAttribute("aria-label", card.title)
-    }
+    for (const [id, state] of Object.entries(states)) describeCard(`planters-${id}`, state)
 }
 
 /*
