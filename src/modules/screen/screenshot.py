@@ -66,11 +66,17 @@ def _grabMss(x, y, w, h):
     return sct_img
 
 
-def _grabScaled(x, y, w, h):
-    """BGRA array of this area, shrunk to how it looks at a Windows display scale of 100%. None when it isn't scaled."""
-    if windows_scale.current() == 1.0:
+def _grabScaled(x, y, w, h, wholeScreen=False):
+    """BGRA array of this area, shrunk to how it looks at a Windows display scale of 100%. None when it isn't scaled.
+    wholeScreen takes the display at 0, 0 instead of an area."""
+    scale = windows_scale.current()
+    if scale == 1.0:
         return None
-    area = windows_scale.toScreenArea(x, y, w, h)
+    if wholeScreen:
+        area = 0, 0, mw, mh
+        w, h = mw / scale, mh / scale
+    else:
+        area = windows_scale.toScreenArea(x, y, w, h)
     screen = screen_stream.grab(*area)
     if screen is None:
         screen = np.asarray(_grabMss(*area))
@@ -105,8 +111,7 @@ def mssScreenshotNP(x,y,w,h, save = False):
 def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None, hide_notifications=False):
     """hide_notifications is for images that get sent, so banners don't go with them."""
     heartbeat()
-    if w is None and h is None and not (x or y) and windows_scale.current() != 1.0:
-        x, y, w, h = windows_scale.wholeScreen(mw, mh)
+    wholeScreen = w is None and h is None and not (x or y)
     default_w, default_h = virtual_display.screen_size() if virtual_display.active() else (mw, mh)
     w = default_w if w is None else w
     h = default_h if h is None else h
@@ -116,7 +121,7 @@ def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None, hide_notif
         if save: img.save(filename if filename else f"screen-{time.time()}.png")
         return img
 
-    screen = _grabScaled(x, y, w, h)
+    screen = _grabScaled(x, y, w, h, wholeScreen)
     if screen is None and not virtual_display.active():
         grab = screen_stream.grab_without_notifications if hide_notifications else screen_stream.grab
         screen = grab(x, y, w, h)
@@ -172,10 +177,9 @@ def mssScreenshotPillowRGBA(x=0,y=0,w=None,h=None):
     heartbeat()
     if virtual_display.active() or usePillow:
         return mssScreenshot(x, y, w, h).convert("RGBA")
-    if w is None and h is None and not (x or y) and windows_scale.current() != 1.0:
-        x, y, w, h = windows_scale.wholeScreen(mw, mh)
+    wholeScreen = w is None and h is None and not (x or y)
     w, h = int(mw if w is None else w), int(mh if h is None else h)
-    screen = _grabScaled(x, y, w, h)
+    screen = _grabScaled(x, y, w, h, wholeScreen)
     if screen is not None:
         return Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGRA2RGB)).convert("RGBA")
     screen = screen_stream.grab(x, y, w, h)

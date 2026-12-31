@@ -135,9 +135,8 @@ def test_a_screenshot_without_an_area_is_the_whole_screen(monkeypatch, percent, 
     grabbed = show(monkeypatch, np.zeros((1080, 1920, 4), np.uint8))
     for take in (screenshot.mssScreenshot, screenshot.mssScreenshotPillowRGBA):
         image = take()
-        x, y, w, h = grabbed[-1]
-        assert 0 <= x < 3 and 0 <= y < 3 and 1917 < x + w <= 1920 and 1077 < y + h <= 1080
-        assert image.size == pytest.approx((1920 * 100 / percent, 1080 * 100 / percent), abs=2)
+        assert grabbed[-1] == (0, 0, 1920, 1080)
+        assert image.size == (int(1920 * 100 / percent), int(1080 * 100 / percent))
 
 
 def test_mss_is_used_when_the_fast_capture_has_nothing(monkeypatch):
