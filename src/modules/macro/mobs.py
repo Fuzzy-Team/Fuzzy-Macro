@@ -338,22 +338,27 @@ class MobMixin:
             if not match:
                 break
             y = match[1][1]
-            line = slice(max(0, y - height // 2), y + height * 3 // 2)
+            top = max(0, y - height // 2)
+            line = slice(top, y + height * 3 // 2)
+            middle = y - top + height / 2
             try:
                 # only this line is read, so other messages in the feed don't decide it
                 read = ocr.ocrRead(Image.fromarray(screen[line].copy()), bgr=True)
                 text = self.convertCyrillic("".join(item[1][0] for item in read).lower()).lower()  # it can add a capital B
+                # the edges can hold part of the next message, so a gift is judged by the matched one alone
+                row = "".join(item[1][0] for item in read
+                              if min(p[1] for p in item[0]) <= middle <= max(p[1] for p in item[0])).lower()
             except InterruptRequested:
                 raise
             except Exception:
                 return False
             text = "".join(filter(str.isalpha, text))
             named = [name for name in mobRespawnTimes if name in text]
-            gift = "from" in text and "defeat" not in text
+            gift = "from" in row and "defeat" not in row
             # bosses aren't in mobRespawnTimes, so look for the name itself
             if mob in text or not (named or gift):
                 return False
-            screen[line] = 0  # look for the next message
+            screen[y:y + height] = 0  # look for the next message
         return True
 
     #background thread function to determine if player has defeated the mob

@@ -40,7 +40,8 @@ def test_defeated_counts_only_when_it_can_be_the_target(monkeypatch, messages, s
         assert line and img.height < LINE_HEIGHT  # one message's line only
         if messages[line - 1] is None:
             raise RuntimeError("no engine")
-        return [[None, (messages[line - 1], 1.0)]]
+        top, bottom = img.height // 4, img.height * 3 // 4  # the message sits in the middle of the crop
+        return [[[[0, top], [500, top], [500, bottom], [0, bottom]], (messages[line - 1], 1.0)]]
 
     monkeypatch.setattr(mobs.ocr, "ocrRead", read)
     clock = [0.0]
@@ -52,3 +53,33 @@ def test_defeated_counts_only_when_it_can_be_the_target(monkeypatch, messages, s
     host.mobRunStatus = "attacking"
     host.mobRunAttackingBackground("werewolf")
     assert host.mobRunStatus == status
+
+
+@pytest.mark.parametrize("gap", [18, 22, 26])
+@pytest.mark.parametrize("gift_first", [True, False])
+def test_a_gift_line_does_not_hide_a_misread_defeat_beside_it(monkeypatch, gift_first, gap):
+    host = type("Host", (mobs.MobMixin, screen.ScreenMixin), {})()
+    host.robloxWindow = type("Window", (), {"display_type": "built-in"})()
+    template = host.adjustImage("./images/blue", "defeated")[:, :, :3]
+    height, width = template.shape[:2]
+    messages = ["+4 Pineapples (from Festive Gift)", "Deleafed Monclo Chick!"]
+    if not gift_first:
+        messages.reverse()
+    frame = np.zeros((200, 600, 3), np.uint8)
+    for i in range(2):
+        top = 60 + i * gap
+        frame[top:top + height, 100:100 + width] = template
+        frame[top:top + height, 590] = i + 1  # tells the fake reader which message each row belongs to
+
+    def read(img, bgr):
+        rows = np.asarray(img)[:, 590].max(axis=1)
+        found = []
+        for i, message in enumerate(messages):
+            ys = np.flatnonzero(rows == i + 1)
+            if len(ys):
+                top, bottom = int(ys[0]), int(ys[-1])
+                found.append([[[0, top], [500, top], [500, bottom], [0, bottom]], (message, 1.0)])
+        return found
+
+    monkeypatch.setattr(mobs.ocr, "ocrRead", read)
+    assert not host.defeatNamesOtherMob("mondo", frame)
