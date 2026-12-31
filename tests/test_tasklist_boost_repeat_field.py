@@ -199,6 +199,7 @@ def test_prefix_and_slash_tasklist_show_the_same_tasks(monkeypatch):
         "task_list": ["gather_rose", "gather_clover"],
         "fields": ["rose", "clover", "rose"],
         "fields_enabled": [False, True, True],
+        "discord_permission_observation_ids": "1",
     }
 
     slash = _reply(monkeypatch, settings)

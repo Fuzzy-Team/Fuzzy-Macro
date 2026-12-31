@@ -923,21 +923,38 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     async def _send_permission_denied(interaction, category_key):
         label = DISCORD_COMMAND_PERMISSION_CATEGORIES.get(category_key, {}).get("label", category_key)
-        message = f"❌ You do not have permission to use this command. Required category: **{label}**."
+        message = (f"❌ You do not have permission to use this command. Required category: **{label}**.\n"
+                   f"To allow it, add the ID `{interaction.user.id}` to that box in the macro's Config tab, under Bot Command Permissions.")
         if interaction.response.is_done():
             await interaction.followup.send(message, ephemeral=True)
         else:
             await interaction.response.send_message(message, ephemeral=True)
+
+    bot_owner_ids = set()
+
+    async def load_bot_owners():
+        """Whoever made the bot in Discord's developer portal, or the members of the team that did."""
+        if bot_owner_ids:
+            return
+        try:
+            info = await bot.application_info()
+            people = info.team.members if info.team else [info.owner]
+            bot_owner_ids.update(str(person.id) for person in people)
+        except Exception:
+            terminal.exception("Could not look up the Discord bot's owner; only listed users can use its commands")
 
     def _user_can_use_permission_category(interaction, category_key):
         category = DISCORD_COMMAND_PERMISSION_CATEGORIES.get(category_key)
         if not category:
             return False
 
+        if str(interaction.user.id) in bot_owner_ids:
+            return True
         settings = get_cached_settings()
         allowed_ids = _parse_allowed_discord_ids(settings.get(category["setting"], ""))
         if not allowed_ids:
-            return True
+            # /help and /ping are harmless; everything else is for the owner until others are listed.
+            return category_key == "public_info"
         return str(interaction.user.id) in allowed_ids
 
     def requires_discord_permission(category_key):
@@ -963,6 +980,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     @bot.event
     async def on_ready():
+        await load_bot_owners()
         terminal.info("Discord bot is ready")
         app_log.tell("Discord bot", "Connected.", "bright green", every=3600)
         if not prefixMode:
@@ -3699,7 +3717,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 from modules.logging.log import delivery_uses_bot_commands
                 target = settingsManager.loadMacroProfile(profile)["settings"]
                 allowed_ids = _parse_allowed_discord_ids(target.get(DISCORD_COMMAND_PERMISSION_CATEGORIES["profile_access"]["setting"], ""))
-                if allowed_ids and str(interaction.user.id) not in allowed_ids:
+                if str(interaction.user.id) not in allowed_ids | bot_owner_ids:
                     await interaction.response.send_message(f"❌ {profile} doesn't let you swap profiles, so you couldn't switch back.", ephemeral=True)
                     return
                 if not (delivery_uses_bot_commands(target) and str(target.get("discord_bot_token") or "").strip()):
@@ -4740,7 +4758,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         ]
         embed.add_field(
             name="**Permission Categories**",
-            value="\n".join(permission_lines) + "\nLeave a category blank to allow everyone, or add Discord user IDs to restrict it.",
+            value="\n".join(permission_lines) + "\nThe bot's owner can use every command. Add Discord user IDs to allow other people. Anyone can use Public Info while it is blank.",
             inline=False,
         )
 

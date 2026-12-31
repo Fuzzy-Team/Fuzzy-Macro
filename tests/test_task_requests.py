@@ -14,7 +14,8 @@ from modules.discord_bot import discordBot
 from modules.macro.game_data import mergedCollectData
 from modules.misc import settingsManager, task_requests
 
-SETTINGS = {"gifted_vicious": False, "stick_bug_amulet": 0, "icicles_beequip": 0}
+SETTINGS = {"gifted_vicious": False, "stick_bug_amulet": 0, "icicles_beequip": 0,
+            "discord_permission_task_interrupt_ids": "1"}
 
 
 @pytest.fixture(params=["slash", "prefix"])
