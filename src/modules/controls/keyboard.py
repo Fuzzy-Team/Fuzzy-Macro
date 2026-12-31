@@ -281,11 +281,12 @@ class keyboard:
 
     def _readSpeed(self):
         while time.monotonic() < self._speedWanted and not is_stopped():
+            time.sleep(SPEED_POLL_SECONDS)
+            if time.monotonic() >= self._speedWanted or is_stopped():
+                break
             if is_paused():
-                time.sleep(0.1)
                 continue
             self._speed = self.hasteCompensation.getHaste()
-            time.sleep(SPEED_POLL_SECONDS)
 
     def _walkDistance(self, distance, until=None, on_progress=None):
         """Keep the held keys down until distance (studs) is covered. Every 10 ms it takes the
@@ -505,6 +506,12 @@ class keyboard:
                 st += elapsed
                 prevTime += elapsed
                 continue
+            now = time.perf_counter()
+            remainingMax = st + maxTime - now
+            remainingDist = (target_distance - traveledDistance) / prevSpeed - (now - prevTime) if prevSpeed > 0 else WALK_TICK
+            sleepTime = min(WALK_TICK, remainingMax, remainingDist)
+            if sleepTime > 0:
+                time.sleep(sleepTime)
             currentTime = time.perf_counter()
             speed = self.getMoveSpeed()
 
