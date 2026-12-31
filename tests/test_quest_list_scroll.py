@@ -88,7 +88,7 @@ def macro():
 def test_a_pulsing_row_does_not_keep_the_list_from_ending(monkeypatch, macro):
     game = Game(monkeypatch)
     assert macro._scrollQuestsToTop()
-    assert game.shots == 13
+    assert game.shots == 17 and game.position == 0
 
 
 @pytest.mark.parametrize("stale", [3, 6, 11])
@@ -150,6 +150,18 @@ def test_every_title_and_row_is_whole_on_a_screen(monkeypatch, macro, view, notc
         assert game.position == macro.questMenuStep and not game.pending
         assert abs(game.position - target) <= game.notch / 2
         assert game.shots - shots <= 60
+
+
+@pytest.mark.parametrize("start", [0, 1250, 3300])
+@pytest.mark.parametrize("lag", [0, 20, 50])
+def test_reversed_wheel_still_scans_from_the_top_and_returns_to_a_card(monkeypatch, macro, start, lag):
+    game = Game(monkeypatch, lag=lag)
+    game.position = start
+    monkeypatch.setattr(quests.mouse, "scroll", lambda clicks, pause=False: game.scroll(-clicks))
+    scan(monkeypatch, macro, game, keepOpen=True)
+    assert macro.questScrollUp == -1
+    macro.scrollQuestListTo(400)
+    assert game.position == macro.questMenuStep == 400
 
 
 def test_a_long_list_is_scanned_in_long_scrolls(monkeypatch, macro):

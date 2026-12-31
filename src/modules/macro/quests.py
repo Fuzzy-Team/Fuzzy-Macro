@@ -177,6 +177,25 @@ def listText(screen):
     return cv2.resize(dark, (60, dark.shape[0]), interpolation=cv2.INTER_AREA)
 
 
+def questWheelSign(before, after):
+    """Infer wheel direction from the text that stayed visible after one negative notch."""
+    height = min(len(before), len(after))
+    if height < 40:
+        return None
+    # Compare both directions over at least half the list. Repeating rows can
+    # match either way, so leave the direction undecided on an ambiguous frame.
+    def error(first, second):
+        return min(cv2.mean(cv2.absdiff(first[offset:height], second[:height - offset]))[0]
+                   for offset in range(height // 2 + 1))
+
+    down, up = error(before, after), error(after, before)
+    if down < 0.5 * up:
+        return 1
+    if up < 0.5 * down:
+        return -1
+    return None
+
+
 def listShift(before, after):
     """How many pixels the list went down between two listText results. Swap them for a list that went up:
     cards that look alike can match the wrong way round, so the direction has to be known."""
@@ -274,6 +293,7 @@ def matchQuestTitle(giver, text):
 
 
 class QuestMixin:
+    questScrollUp = None  # wheel sign that moves toward the first card
     questNotch = None  # pixels one scroll notch moves the quest list, once a scroll has been measured
     questMostNotches = 1  # the most to scroll at once, doubled by every scroll of that many
 
@@ -814,7 +834,7 @@ class QuestMixin:
                 if wait_while_paused():
                     return screen, 0
                 # One event per notch: an app can scale a single event of several notches differently
-                mouse.scroll(-direction, left == 1)
+                mouse.scroll(-direction * (self.questScrollUp or 1), left == 1)
             scrolled += turns
             # The list glides to its place, and a screenshot can still show it from before the scroll.
             # It rests once two in a row match. If it moved less than it should have, it is at its end
@@ -904,11 +924,12 @@ class QuestMixin:
 
     def _scrollQuestsToTop(self):
         """Scroll until the quest list stops moving. Returns False if a stop was requested first."""
+        probe = self.questScrollUp is None
         last, still = None, 0
         for _ in range(200):
             if is_stopped():
                 return False
-            mouse.scroll(100)
+            mouse.scroll(100 * (self.questScrollUp or 1))
             sleep(0.08)
             text = listText(screenshotQuest(self.robloxWindow))
             still = still + 1 if last is not None and not listShift(text, last) else 0
@@ -917,6 +938,23 @@ class QuestMixin:
             # drawing for a moment, so the list has to stay in place for about a second
             if still == 12:
                 break
+            if still == 2 and probe:
+                if is_stopped():
+                    return False
+                probe = False
+                # A wheel reverser can put us at the bottom. Check one notch away from
+                # this end before assigning pixel positions to any of the cards.
+                mouse.scroll(-1, True)
+                for _ in range(8):
+                    if is_stopped():
+                        return False
+                    sleep(0.04)
+                    after = listText(screenshotQuest(self.robloxWindow))
+                    self.questScrollUp = questWheelSign(text, after)
+                    if self.questScrollUp is not None:
+                        break
+                # Return to the top even if the probe moved too little to measure.
+                last, still = None, 0
         return True
 
     def captureQuestWatchScreen(self):
@@ -1520,7 +1558,7 @@ class QuestMixin:
                 if not rowsCutOff() or is_stopped():
                     break
                 if manageQuestUi:
-                    mouse.scroll(-1, True)
+                    mouse.scroll(-(self.questScrollUp or 1), True)
                     time.sleep(0.06)
                     scrolledScreen = screenshotQuest(self.robloxWindow)
                 else:
