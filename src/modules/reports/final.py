@@ -2,7 +2,7 @@ import time
 import copy
 import statistics
 from modules.logging import terminal
-from modules.reports.hourly import HourlyReport, enabledFieldPatterns, loadReportPlanterData, saveReportCanvas, sideBuffDetectors
+from modules.reports.hourly import HourlyReport, loadReportPlanterData, saveReportCanvas, sideBuffDetectors
 from modules.reports.drawer import HourlyReportDrawer
 from modules.reports.buffs import (BuffDetector, DEFAULT_HOURLY_BUFFS, DEFAULT_UPTIME_BUFFS,
                                    normalizeHourlyBuffSelection, normalizeUptimeBuffSelection)
@@ -20,7 +20,7 @@ SHORT_SPENT_HONEY_READS = 15
 class FinalReportDrawer(HourlyReportDrawer):
     """Drawer for final session reports, inherits from HourlyReportDrawer"""
 
-    def drawFinalReport(self, hourlyReportStats, sessionStats, honeyPerSec, sessionHoney, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData, uptimeBuffsValues, buffGatherIntervals, configuredUptimeBuffs=None, configuredHourlyBuffs=None, enabled_fields=None, field_patterns=None):
+    def drawFinalReport(self, hourlyReportStats, sessionStats, honeyPerSec, sessionHoney, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData, uptimeBuffsValues, buffGatherIntervals, configuredUptimeBuffs=None, configuredHourlyBuffs=None):
         """Draw comprehensive final report with session statistics and trends"""
         sessionTime = sessionStats.get("total_session_time", 0)
 
@@ -151,13 +151,10 @@ class FinalReport:
 
         # Replace placeholder leading zeroes so the first real reading does not look like session gain.
         if baseline > 0:
-            seenPositive = False
             for i, value in enumerate(numericValues):
                 if value > 0:
-                    seenPositive = True
                     break
-                if not seenPositive:
-                    numericValues[i] = baseline
+                numericValues[i] = baseline
 
         positiveDeltas = []
         prevValue = numericValues[0]
@@ -174,7 +171,7 @@ class FinalReport:
             trimmedCount = max(1, int(len(sortedDeltas) * 0.9))
             trimmedDeltas = sortedDeltas[:trimmedCount]
             medianDelta = statistics.median(trimmedDeltas)
-            mad = statistics.median([abs(delta - medianDelta) for delta in trimmedDeltas]) if trimmedDeltas else 0
+            mad = statistics.median([abs(delta - medianDelta) for delta in trimmedDeltas])
             p95Trimmed = trimmedDeltas[min(len(trimmedDeltas) - 1, int((len(trimmedDeltas) - 1) * 0.95))]
             deltaCap = max(1.0, medianDelta * 8.0, medianDelta + mad * 10.0, p95Trimmed * 1.5)
 
@@ -300,39 +297,16 @@ class FinalReport:
             self.hourlyReport.loadHourlyReportData()
         except Exception as e:
             terminal.warn(f"Error loading hourly report data: {e}")
-            # Try to create a minimal report if data load fails
+            # Fall back to empty stats so a minimal report can still be built.
             try:
-                self.hourlyReport.hourlyReportStats = {
-                    "honey_per_min": [0],
-                    "backpack_per_min": [0],
-                    "bugs": 0,
-                    "quests_completed": 0,
-                    "vicious_bees": 0,
-                    "bosses": 0,
-                    "disconnects": 0,
-                    "gathering_time": 0,
-                    "converting_time": 0,
-                    "bug_run_time": 0,
-                    "misc_time": 0,
-                    "start_time": 0,
-                    "start_honey": 0
-                }
-                self.hourlyReport.sessionReportStats = {
-                    "honey_per_min": [0],
-                    "backpack_per_min": [0],
-                    "bugs": 0,
-                    "quests_completed": 0,
-                    "vicious_bees": 0,
-                    "bosses": 0,
-                    "disconnects": 0,
-                    "gathering_time": 0,
-                    "converting_time": 0,
-                    "bug_run_time": 0,
-                    "misc_time": 0,
-                }
-                self.hourlyReport.uptimeBuffsValues = {}
-                self.hourlyReport.buffGatherIntervals = [0]
-            except:
+                if hasattr(self.hourlyReport, "_resetStats"):
+                    self.hourlyReport._resetStats()
+                else:
+                    self.hourlyReport.hourlyReportStats = {**HourlyReport._defaultSessionReportStats(self.hourlyReport), "start_time": 0, "start_honey": 0}
+                    self.hourlyReport.sessionReportStats = HourlyReport._defaultSessionReportStats(self.hourlyReport)
+                    self.hourlyReport.uptimeBuffsValues = {}
+                    self.hourlyReport.buffGatherIntervals = [0]
+            except Exception:
                 return None
 
         sessionReportStats = getattr(self.hourlyReport, "sessionReportStats", {})
@@ -420,12 +394,8 @@ class FinalReport:
         
         avgHoneyPerHour = max(0, (sessionHoney / (sessionTime / 3600)) if sessionTime > 0 else 0)
         
-        # Calculate peak honey rate (filter out zeros for more accurate peak)
-        validHoneyPerSec = [x for x in honeyPerSec if x > 0]
-        peakHoneyRate = max(validHoneyPerSec) if validHoneyPerSec else 0
-        
         # Use session-wide stats for final report cards and charts.
-        hourlyReportStats = copy.deepcopy(sourceStats)
+        hourlyReportStats = sourceStats
         # sessionReportStats carries no start_time; the saved start is in the hourly stats
         if not hourlyReportStats.get("start_time"):
             hourlyReportStats["start_time"] = self.hourlyReport.hourlyReportStats.get("start_time", 0)
@@ -435,7 +405,6 @@ class FinalReport:
             "total_session_time": sessionTime,
             "total_honey": sessionHoney,
             "avg_honey_per_hour": avgHoneyPerHour,
-            "peak_honey_rate": peakHoneyRate,
             "total_bugs": sourceStats.get("bugs", 0),
             "total_quests": sourceStats.get("quests_completed", 0),
             "total_vicious_bees": sourceStats.get("vicious_bees", 0),
@@ -455,9 +424,7 @@ class FinalReport:
             self.hourlyReport.sessionBuffGatherIntervals = list(getattr(self.hourlyReport, "buffGatherIntervals", []))
 
         if not self.hourlyReport.sessionUptimeBuffsValues:
-            self.hourlyReport.sessionUptimeBuffsValues = {k:[0]*600 for k in self.hourlyReport.uptimeBuffsColors.keys()}
-            self.hourlyReport.sessionUptimeBuffsValues["bear"] = [0]*600
-            self.hourlyReport.sessionUptimeBuffsValues["white_boost"] = [0]*600
+            self.hourlyReport.sessionUptimeBuffsValues = HourlyReport._defaultHourlyUptimeBuffs(self.hourlyReport)
         
         if not self.hourlyReport.sessionBuffGatherIntervals:
             self.hourlyReport.sessionBuffGatherIntervals = [0] * max(
@@ -469,8 +436,6 @@ class FinalReport:
         gui_theme = setdat.get("gui_theme", "Brown") if isinstance(setdat, dict) else "Brown"
         theme  = resolveReportTheme(gui_theme, setdat)
         send_embed_text = setdat.get("hourly_report_embed_text", True) if isinstance(setdat, dict) else True
-
-        enabled_fields, field_patterns = enabledFieldPatterns(setdat)
 
         drawer = FinalReportDrawer(
             setdat.get("hourly_report_time_format", 24) if isinstance(setdat, dict) else 24, theme=theme,
@@ -486,8 +451,6 @@ class FinalReport:
                 self.hourlyReport.sessionUptimeBuffsValues, self.hourlyReport.sessionBuffGatherIntervals,
                 configuredUptimeBuffs=uptime_buffs,
                 configuredHourlyBuffs=hourly_buffs,
-                enabled_fields=enabled_fields,
-                field_patterns=field_patterns,
             )
             try:
                 saveReportCanvas(canvas, "finalReport.png")
@@ -500,7 +463,7 @@ class FinalReport:
                 self.lastEmbedFields = self.hourlyReport.generateEmbedFields(
                     hourlyReportStats, sessionTime, sessionHoney,
                     sessionHoney,  # honeyThisHour = total for session report
-                    onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData,
+                    onlyValidHourlyHoney, nectarQuantity, planterData,
                     reportType="session")
             else:
                 self.lastEmbedFields = None
