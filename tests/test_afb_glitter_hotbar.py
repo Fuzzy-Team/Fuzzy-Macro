@@ -1176,6 +1176,9 @@ def test_a_request_that_ends_the_wait_does_not_stop_the_hive_reset(tmp_path, mon
             if case.startswith("second"):
                 slot.value = INTERRUPT_RESET if case == "second" else request
 
+        def clickOK(self):
+            pass
+
         def clickNo(self):
             pass
 
