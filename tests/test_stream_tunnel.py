@@ -266,9 +266,11 @@ def _fake_capture(monkeypatch, stream, grab):
     calls = []
     fake = types.SimpleNamespace(start=calls.append, stop=lambda: calls.append("stop"), grab=grab)
     display = types.SimpleNamespace(active=lambda: False, DisplayError=RuntimeError)
+    from modules.screen import mss_session as real_mss_session
     sct = types.SimpleNamespace(monitors=[{}, dict(left=0, top=0, width=200, height=100)])
     monkeypatch.setitem(sys.modules, "modules.screen.mss_session",
-                        types.SimpleNamespace(new_mss=lambda **_: contextlib.nullcontext(sct)))
+                        types.SimpleNamespace(new_mss=lambda **_: contextlib.nullcontext(sct),
+                                              primary_monitor=real_mss_session.primary_monitor))
     for name, module in (("screen_stream", fake), ("virtual_display", display)):
         monkeypatch.setattr(screen_pkg, name, module, raising=False)
         monkeypatch.setitem(sys.modules, "modules.screen." + name, module)

@@ -40,7 +40,7 @@ def _make_host(settings=None, inventory_coords=None, fail_on_lair_walk=False):
         ),
         pressHotbarSlot=lambda slot: events.append(("pressHotbarSlot", slot)),
         findItemInInventory=lambda name: (events.append(("findItem", name)), inventory_coords)[1],
-        useItemInInventory=lambda x, y: events.append(("useItem", x, y)),
+        useItemInInventory=lambda name, x, y: events.append(("useItem", name, x, y)),
     )
     return host, events, night_during_lair
 
@@ -65,7 +65,7 @@ def test_glue_dispenser_centers_on_gummy_bee_without_north_drift():
         ("walk", "a", 1.5),
         ("sleep", 0.3),
         ("pressHotbarSlot", 2),
-        ("sleep", 2),
+        ("sleep", 3.5),
         ("walk", "w", 2.5),
         ("sleep", 0.5),
     ]
@@ -83,8 +83,8 @@ def test_glue_dispenser_inventory_fallback_and_missing_gumdrops():
         ("findItem", "gumdrops"),
         ("walk", "a", 1.5),
         ("sleep", 0.3),
-        ("useItem", 120, 340),
-        ("sleep", 2),
+        ("useItem", "gumdrops", 120, 340),
+        ("sleep", 3.5),
         ("walk", "w", 2.5),
         ("sleep", 0.5),
     ]

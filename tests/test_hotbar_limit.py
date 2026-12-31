@@ -211,12 +211,13 @@ def test_a_planter_comes_from_the_inventory_when_its_slot_was_just_used_up(monke
     host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
     host.hourlyReport = types.SimpleNamespace(addHourlyStat=lambda *args: None)
     host.blueTextScreen = lambda: None
+    host.inventorySearchAvailable = lambda: False
     host.goToPlanter = lambda *args: hotbar_limit.take(host.setdat, 1)  # someone else takes it on the way
 
     def find(name, stop_event=None):
         host.planterCoords = (3, 4)
 
-    def use(x, y):
+    def use(name, x, y):
         raise Placed((x, y))
 
     host.findPlanterInInventory = find
@@ -316,3 +317,30 @@ def test_an_interrupted_inventory_search_keeps_only_a_use_that_was_made(clock, p
     with pytest.raises(InterruptRequested):
         host.useInventoryTimers()
     assert hotbar_limit.available(host.setdat, 1) is left
+
+
+@pytest.mark.parametrize("cancelled, failure", [(True, "search_cancelled"), (False, "missing_inventory")])
+def test_a_planter_is_only_missing_when_the_search_could_look_for_it(monkeypatch, cancelled, failure):
+    host = PlanterMixin.__new__(PlanterMixin)
+    host.setdat = {}
+    messages = []
+    host.logger = types.SimpleNamespace(webhook=lambda title, desc, *args, **kwargs: messages.append((desc, kwargs.get("ping_category"))))
+    host.hourlyReport = types.SimpleNamespace(addHourlyStat=lambda *args: None)
+    host.blueTextScreen = lambda: None
+    host.inventorySearchAvailable = lambda: True
+    host.goToPlanter = lambda planter, field, method, *args: method == "place"
+    host.toggleInventory = lambda mode: None
+    host.isBesideEImage = host.isBesideE = lambda *args, **kwargs: False
+    host.inventorySearchCancelled = cancelled
+    searches = []
+    host.findItemInInventory = host._findItemInInventoryByText = lambda *args, **kwargs: searches.append(1)
+    monkeypatch.setattr(planters, "is_stopped", lambda: False)
+    monkeypatch.setattr(planters.time, "sleep", lambda seconds: None)
+    assert host.placePlanter("Paper", "sunflower", False) is False
+    assert host.lastPlanterPlacementFailure == failure
+    assert len(searches) % 2 == 0 or cancelled
+    retries = [(desc, ping) for desc, ping in messages if desc.endswith(("in inventory, retrying", "Paper, retrying"))]
+    assert retries
+    for desc, ping in retries:
+        assert ("Roblox was not in front" in desc) is cancelled
+        assert (ping is None) is cancelled

@@ -733,6 +733,8 @@ class macro(
                     return
                 if paused_seconds() != pausedBefore:
                     continue  # a pause cut the search short; the item was not missing
+                if self.inventorySearchCancelled:
+                    return  # Roblox wasn't in front, so nothing is known about the item
                 self.inventoryRetryAt[item] = raw_time.monotonic() + INVENTORY_RETRY_SECS
                 continue
             if usesSproutBean:

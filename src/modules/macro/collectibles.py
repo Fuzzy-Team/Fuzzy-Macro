@@ -103,12 +103,7 @@ class CollectiblesMixin:
 
         def readSelectedShrineItem(nameX, nameY, nameW, nameH):
             itemTextImg = mssScreenshot(nameX, nameY, nameW, nameH)
-            textParts = []
-            for _bbox, (text, _conf) in ocr.ocrRead(itemTextImg):
-                try:
-                    textParts.append(text)
-                except Exception:
-                    continue
+            textParts = [text for _bbox, (text, _conf) in ocr.ocrRead(itemTextImg)]
             return normalizeShrineItemName(" ".join(textParts))
 
         def clickWindShrineDialogsUntilGone():
@@ -1170,8 +1165,8 @@ class CollectiblesMixin:
         mouse.moveTo(self.robloxWindow.mx+(self.robloxWindow.mw/2-60), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48))+140)
         #check if max
         if not questCraft and self.setdat[f"blender_quantity_max_{itemNo}"]:
-            def quantityScreenshot(save = False):
-                return average_hash(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-60-140), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)+140-20), 110, 20*2, save))
+            def quantityScreenshot():
+                return average_hash(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-60-140), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)+140-20), 110, 20*2))
             quantity1Img = quantityScreenshot()
             while True:
                 if is_stopped():

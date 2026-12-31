@@ -383,10 +383,10 @@ def build_capture(viewport, capture_backend="auto"):
 
     backend = (capture_backend or "auto").lower()
     if backend in ("auto", "mss") and mss is not None:
-        from modules.screen.mss_session import new_mss
+        from modules.screen.mss_session import new_mss, primary_monitor
         session = new_mss()
         if width_px <= 0 or height_px <= 0:
-            monitor = session.monitors[1]
+            monitor = primary_monitor(session.monitors)
             left = int(monitor["left"])
             top = int(monitor["top"])
             width_px = int(monitor["width"])

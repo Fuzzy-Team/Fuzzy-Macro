@@ -159,24 +159,21 @@ class BadgeMixin:
             nextTitleY = min((y for y in titleYs if y > best[1] + int(30 * multi)), default=None)
             return best + (nextTitleY, rawBoxes)
 
-        def readSection(screen, titleY, nextTitleY=None, titleText=None, rawBoxes=None):
+        def readSection(screen, titleY, nextTitleY, titleText, rawBoxes):
             bottom = titleY + int(160 * multi)
             if nextTitleY is not None:
                 bottom = min(bottom, nextTitleY)
             sectionBottom = min(screen.height, bottom)
             section = screen.crop((0, titleY, screen.width, sectionBottom))
-            if rawBoxes is None:
-                sectionBoxes = _readBadgeText(section, multi)
-            else:
-                sectionBoxes = []
-                for bbox, line in rawBoxes:
-                    if len(bbox) < 4:
-                        continue
-                    ys = [point[1] for point in bbox]
-                    centerY = (min(ys) + max(ys)) / 2
-                    if titleY <= centerY < sectionBottom:
-                        adjusted = [[point[0], point[1] - titleY] for point in bbox]
-                        sectionBoxes.append((adjusted, line))
+            sectionBoxes = []
+            for bbox, line in rawBoxes:
+                if len(bbox) < 4:
+                    continue
+                ys = [point[1] for point in bbox]
+                centerY = (min(ys) + max(ys)) / 2
+                if titleY <= centerY < sectionBottom:
+                    adjusted = [[point[0], point[1] - titleY] for point in bbox]
+                    sectionBoxes.append((adjusted, line))
             boxes = [(bbox, self.convertCyrillic(t.lower().strip())) for bbox, (t, _c) in sectionBoxes]
             text = " ".join(line for _, line in boxes)
             status, tier = self._parseBadgeStatus(text, titleText)

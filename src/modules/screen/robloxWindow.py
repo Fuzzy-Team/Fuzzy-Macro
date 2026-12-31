@@ -49,6 +49,21 @@ def titleBarHeightMac():
         return int(round(2 * (button.y - window.y) + size.height))
     return 0
 
+def _windowsUiScale():
+    """Windows monitor scale factor for the Roblox window (1.0 on macOS or 100% DPI)."""
+    if sys.platform != "win32":
+        return 1.0
+    try:
+        from modules.misc.appManager import mainRobloxWindowWin
+        from modules.misc.roblox_settings import windows_display_scale
+        scale = windows_display_scale(mainRobloxWindowWin())
+    except Exception:
+        return 1.0
+    if not scale or scale <= 0:
+        return 1.0
+    return scale / 100.0
+
+
 class RobloxWindowBounds:
     '''
     Class to handle roblox window info and bss y offset
@@ -66,6 +81,7 @@ class RobloxWindowBounds:
         self.display_type, self.ww, self.wh, self.ysm, self.xsm, self.ylm, self.xlm = itemgetter("display_type", "screen_width","screen_height", "y_multiplier", "x_multiplier", "y_length_multiplier", "x_length_multiplier")(screenInfo)
         self.isRetina = self.display_type == "retina"
         self.multi = 2 if self.isRetina else 1 #used for pixel calculation compatibility between retina and non-retina displays
+        self.uiScale = 1.0 if virtual_display.active() else _windowsUiScale()
 
     def setRobloxWindowBounds(self, setYOffset = True, cancelled = None):
         if virtual_display.active():
@@ -76,8 +92,10 @@ class RobloxWindowBounds:
                 return
             self.mx, self.my = 0, 0
             self.mw, self.mh = virtual_display.size()
+            self.uiScale = 1.0
             return
         # A windowed Roblox includes its title bar in the window bounds. Fullscreen removes it.
         if setYOffset:
             enterRobloxFullscreen()
         self.mx, self.my, self.mw, self.mh = getWindowSize("roblox roblox")
+        self.uiScale = _windowsUiScale()

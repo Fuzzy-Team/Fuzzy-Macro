@@ -26,10 +26,11 @@ if slot or itemCoords is not None:
     if slot:
         self.pressHotbarSlot(slot)
     else:
-        self.useItemInInventory(x=itemCoords[0], y=itemCoords[1])
+        self.useItemInInventory("gumdrops", itemCoords[0], itemCoords[1])
     self.canDetectNight = False #dont let night be detected inside gummy bear's lair
     try:
-        time.sleep(2)
+        # 2 seconds may be too short on Windows, and walking before the teleport steps off Gummy Bee
+        time.sleep(3.5)
         self.keyboard.walk("w", 2.5)
         time.sleep(0.5)
     finally:
