@@ -27,10 +27,10 @@ def approach(prompt_after=None, stop_after=None):
         def tileWalk(self, key, tiles):
             walks.append((key, tiles))
 
-        def keyDown(self, key):
+        def keyDown(self, *args):
             pass
 
-        keyUp = slowPress = keyDown
+        keyUp = press = tileWait = keyDown
 
     class Macro:
         keyboard = Keyboard()

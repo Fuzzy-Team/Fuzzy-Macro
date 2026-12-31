@@ -7,9 +7,7 @@ def run(self):
         sleep((10 + self.setdat["vicious_key_delay_ms"]) / 1000)
     self.viciousJump()
     sleep(0.3)
-    self.keyboard.keyDown('a', False)
-    sleep(0.3)
-    self.keyboard.keyUp('a', False)
+    self.viciousWalk('a', 2.1)
     sleep(0.3)
     for _ in range(1):
         self.keyboard.press('.')

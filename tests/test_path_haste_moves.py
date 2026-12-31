@@ -1,0 +1,146 @@
+"""Haste must not carry the player further on a path step where the distance matters."""
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+
+import pytest
+
+# imported before the platform is faked
+import modules.controls.sleep  # noqa: F401
+from modules.screen import virtual_display  # noqa: F401
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# the path, and its key holds that have to cover the same distance at every speed (all of them, or the last few)
+PATHS = [
+    ("collect/wealth_clock", slice(-1, None)),
+    ("collect/mega_memory_match", slice(-3, None)),  # the hold before these runs into a wall
+    ("collect/samovar", slice(0, 5)),
+    ("collect/claim/stockings", slice(None)),
+    ("field_to_hive/pine tree", slice(7, 8)),
+    ("field_to_hive/pineapple", slice(None)),
+    ("field_to_hive/stump", slice(None)),
+    ("quests/riley bee", slice(-1, None)),
+    ("quests/bucko bee", slice(-1, None)),
+    ("quests/panda bear", slice(None)),
+    ("vic/kill_vic/spider", slice(None)),
+    ("vic/travel/spider_to_cactus", slice(None)),
+    ("vic/travel/cactus_to_rose", slice(None)),
+    ("vic/travel/pepper_to_mountain_top", slice(None)),
+]
+
+# key, studs run before Space, studs covered in all. This is how far these hops went without Haste before they handled it.
+HOPS = [
+    ("quests/riley bee", [("w", 5.9, 22.8)]),
+    ("quests/bucko bee", [("a", 5.9, 22.8)]),
+    ("quests/panda bear", [("d", 3.1, 20)] * 2),
+    ("collect/samovar", [("w", 3.1, 18.1)] * 3),
+    ("field_to_hive/pineapple", [("s", 5.9, 18.6)]),
+    ("field_to_hive/stump", [("d", 5.9, 18.6), ("s", 5.9, 18.6)]),
+]
+
+
+class Player:
+    """What a path uses of the macro, with the real keyboard on a clock that only moves when it sleeps."""
+
+    def __init__(self, monkeypatch, moveSpeed, haste):
+        self.now, self.events, self.speed = 0, [], moveSpeed * haste
+        self.setdat = {"movespeed": moveSpeed, "hive_number": 3, "vicious_key_delay_ms": 20, "vicious_camera_sensitivity": 1}
+        backend = ModuleType("pyautogui")
+        backend.PAUSE = 0.1
+        backend.keyDown = lambda key, _pause=True: self.send(key, True, _pause)
+        backend.keyUp = lambda key, _pause=True: self.send(key, False, _pause)
+        monkeypatch.setitem(sys.modules, "pyautogui", backend)
+        monkeypatch.setitem(sys.modules, "modules.misc.appManager",
+                            SimpleNamespace(robloxWindowGone=lambda: False, robloxTakesText=lambda: True, useSessionEventTap=lambda: None))
+        monkeypatch.setattr(sys, "platform", "darwin")
+        spec = importlib.util.spec_from_file_location("keyboard_under_test", ROOT / "src/modules/controls/keyboard.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.clock = SimpleNamespace(sleep=self.sleep, time=lambda: self.now, perf_counter=lambda: self.now, monotonic=lambda: self.now)
+        monkeypatch.setattr(module, "time", self.clock)
+        monkeypatch.setattr(module, "check_run_state", lambda: (False, False))
+        monkeypatch.setattr(module, "is_stopped", lambda: False)
+        monkeypatch.setattr(module, "begin_walk_step", lambda *args, **kwargs: None)
+        monkeypatch.setattr(module, "raise_if_walk_blocked", lambda: None)
+        monkeypatch.setattr(module, "virtual_display", SimpleNamespace(input_allowed=lambda *args: True, stalled=lambda: False))
+        self.keyboard = module.keyboard(moveSpeed, True, SimpleNamespace(getHaste=lambda: self.speed))
+        monkeypatch.setattr(self.keyboard, "currentSpeed", lambda: self.speed, raising=False)
+
+    def sleep(self, seconds):
+        if seconds > 0:
+            self.now += seconds + 0.001  # a real sleep always ends a little late
+
+    def send(self, key, down, pause):
+        self.events.append((key, down, self.now))
+        self.sleep(0.11 if pause else 0.01)
+
+    def runPath(self, *args):
+        pass
+
+    goToField = enableShiftLock = disableShiftLock = viciousRotateCamera = runPath
+
+    def isBesideE(self, *args):
+        return False
+
+    checkIfVicSummoned = isBesideE
+
+    def viciousRecoverCannon(self):
+        return True
+
+    def viciousWalk(self, keys, tiles):
+        for key in keys:
+            self.keyboard.keyDown(key, False)
+        self.keyboard.tileWait(tiles)
+        for key in keys:
+            self.keyboard.keyUp(key, False)
+
+    def viciousJump(self):
+        self.keyboard.press("space", 0.05)
+
+    viciousActivateGlider = viciousJump
+
+    def holds(self, name):
+        """The movement keys a path holds down, with the studs each hold covers on the ground."""
+        exec((ROOT / "paths" / (name + ".py")).read_text(encoding="utf-8"), {
+            "self": self, "time": self.clock, "sleep": self.sleep, "ws": self.setdat["movespeed"], "is_stopped": lambda: False})
+        held, holds = {}, []
+        for key, down, at in self.events:
+            if key in "wasd" and down:
+                held.setdefault(key, at)
+            elif key in held:
+                holds.append((key, (at - held.pop(key)) * self.speed))
+        assert not held
+        return holds
+
+
+@pytest.mark.parametrize("moveSpeed, haste", [(28, 2), (28, 4), (40, 1), (40, 2)])
+@pytest.mark.parametrize("name, steps", PATHS, ids=[name for name, _ in PATHS])
+def test_a_faster_player_walks_as_far(monkeypatch, name, steps, moveSpeed, haste):
+    normal = Player(monkeypatch, 28, 1).holds(name)[steps]
+    fast = Player(monkeypatch, moveSpeed, haste).holds(name)[steps]
+
+    assert normal and [key for key, _ in fast] == [key for key, _ in normal]
+    # sending a key, and the 0.05 seconds Space is held in a hop, takes a faster player a little further
+    assert [studs for _, studs in fast] == pytest.approx([studs for _, studs in normal], abs=9 if name in dict(HOPS) else 3)
+
+
+@pytest.mark.parametrize("name, hops", HOPS, ids=[name for name, _ in HOPS])
+def test_hops_leave_the_ground_where_they_always_have(monkeypatch, name, hops):
+    """A hop that starts later or goes further can miss the ledge, or what is on it, even without Haste."""
+    player = Player(monkeypatch, 28, 1)
+    player.holds(name)
+    held, space, done = {}, None, []
+    for key, down, at in player.events:
+        if key == "space" and down:
+            space = at
+        elif key in "wasd" and down:
+            held[key], space = at, None
+        elif key in held:
+            start = held.pop(key)
+            if space:
+                done.append((key, (space - start) * 28, (at - start) * 28))
+    done = done[-len(hops):]  # the walks before these jump over something too
+    assert [key for key, _, _ in done] == [key for key, _, _ in hops]
+    assert [studs for hop in done for studs in hop[1:]] == pytest.approx([studs for hop in hops for studs in hop[1:]], abs=1)

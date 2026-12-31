@@ -12,11 +12,12 @@ time.sleep(0.6)
 self.keyboard.slowPress("space")
 time.sleep(0.5)
 self.keyboard.walk("w",1.8)
-self.keyboard.keyDown("w")
-sleep(0.1)
-self.keyboard.slowPress("space")
-sleep(0.3)
-self.keyboard.keyUp("w")
+#Jump up to Riley Bee. Set distances, so Haste doesn't carry the player past him
+self.keyboard.keyDown("w", False)
+self.keyboard.tileWait(1.5)
+self.keyboard.press("space", 0.05)
+self.keyboard.tileWait(3.7)
+self.keyboard.keyUp("w", False)
 
 
 
