@@ -17,7 +17,7 @@ _resume_callback = None
 walkCheck = None
 # Interrupt requests are only delivered while a task is running. The task runner
 # arms them for its duration on every thread, so helper threads a task spawns
-# (AFB's glitter/field pair, mob watchers) still abort with InterruptRequested and
+# (such as mob watchers) still abort with InterruptRequested and
 # hand it back to the caller. Rejoining, startup and menu scanning stay disarmed,
 # so an action requested there waits for the next task instead of raising inside a
 # sleep that would kill the macro process.

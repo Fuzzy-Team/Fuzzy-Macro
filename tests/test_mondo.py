@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from modules.controls.sleep import InterruptRequested
 from modules.macro import core, mobs
 
 
@@ -47,3 +48,31 @@ def test_mondo_is_left_alone_after_three_more_deaths(monkeypatch, fights, trips,
     assert host.hasMondoRespawned() is not done
     now[0] += 20 * 60 + 1
     assert host.hasMondoRespawned()
+
+
+def test_a_skip_while_collecting_mondo_tokens_turns_shift_lock_off(monkeypatch):
+    """Nothing after it turned Shift Lock off, so the camera and the next walks were wrong."""
+    held = [False]
+
+    def sleep(seconds):
+        if seconds == 3:
+            raise InterruptRequested("skip")
+    monkeypatch.setattr(mobs, "is_stopped", lambda: False)
+    monkeypatch.setattr(mobs, "sleep", lambda seconds: None)
+    monkeypatch.setattr(mobs, "time", SimpleNamespace(sleep=sleep, perf_counter=lambda: 0))
+
+    class Host(mobs.MobMixin):
+        setdat = {"mondo_buff_damage": False, "mondo_buff_loot": False, "mondo_buff_wait": 5, "mondo_collect_token": True,
+                  "mondo_buff_hop": False, "mondo_prep_time": 0}
+        logger = MagicMock()
+        keyboard = MagicMock()
+        travelViaCannon = MagicMock(return_value=True)
+        enableShiftLock = lambda self: held.__setitem__(0, True)
+        releaseShiftLock = disableShiftLock = lambda self: held.__setitem__(0, False)
+
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: True
+
+    with pytest.raises(InterruptRequested):
+        Host().collectMondoBuff()
+    assert held == [False]

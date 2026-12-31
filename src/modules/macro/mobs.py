@@ -227,12 +227,18 @@ class MobMixin:
                 # if collecting tokens produced by bees
                 if self.setdat["mondo_collect_token"]:
                     self.enableShiftLock()
-                    while time.perf_counter() < end_time and not is_stopped():
-                        self.keyboard.walk("a", 0.45)
-                        for slowmove in range(9):
-                            self.keyboard.walk("d", 0.048, False) #move JUST EVER SO SLIGHTLY, maybe bumps in to wall less
-                            time.sleep(0.035) 
-                        time.sleep(3) #longer since we are not detecting anything
+                    try:
+                        while time.perf_counter() < end_time and not is_stopped():
+                            self.keyboard.walk("a", 0.45)
+                            for slowmove in range(9):
+                                self.keyboard.walk("d", 0.048, False) #move JUST EVER SO SLIGHTLY, maybe bumps in to wall less
+                                time.sleep(0.035) 
+                            time.sleep(3) #longer since we are not detecting anything
+                    except BaseException:
+                        # a Skip or Reset ends the wait here, as in the fight above
+                        with contextlib.suppress(Exception):
+                            self.releaseShiftLock()
+                        raise
                     self.disableShiftLock()
                 else:
                     time.sleep(mondo_buff_wait * 60)
