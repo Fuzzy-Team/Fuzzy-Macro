@@ -86,6 +86,19 @@ def test_setting_off_keeps_the_normal_wait_after_a_death(monkeypatch):
         assert clock.sleeps == [pytest.approx(4.0)]
 
 
+def test_turning_the_setting_off_cancels_a_pending_post_death_wait(monkeypatch):
+    clock = _patch_clock(monkeypatch)
+    host = DummyMacro(bees=50)
+    host.notePlayerDied()
+    host.lastResetTime = clock.now
+
+    host.setdat["wait_for_bees_after_death"] = False
+    assert host.waitForBeesAtHive(onlyAfterDeath=True) is True
+
+    assert clock.sleeps == []
+    assert host.beesRestingAfterDeath is False
+
+
 def test_gather_default_wait_skips_post_death_delay(monkeypatch):
     clock = _patch_clock(monkeypatch)
     host = DummyMacro(bees=50)
