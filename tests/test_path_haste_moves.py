@@ -41,6 +41,11 @@ HOPS = [
 ]
 
 
+# These hops start against the ledge, so the player only moves once above it. The slowest jump that gets onto a ledge
+# needs this many seconds, and Haste doesn't change that.
+RISE = 0.25
+
+
 class Player:
     """What a path uses of the macro, with the real keyboard on a clock that only moves when it sleeps."""
 
@@ -102,17 +107,33 @@ class Player:
     viciousActivateGlider = viciousJump
 
     def holds(self, name):
-        """The movement keys a path holds down, with the studs each hold covers on the ground."""
+        """The movement keys a path holds down, with the studs each hold covers, without the climb in a hop."""
         exec((ROOT / "paths" / (name + ".py")).read_text(encoding="utf-8"), {
             "self": self, "time": self.clock, "sleep": self.sleep, "ws": self.setdat["movespeed"], "is_stopped": lambda: False})
         held, holds = {}, []
         for key, down, at in self.events:
             if key in "wasd" and down:
                 held.setdefault(key, at)
+            elif key == "space" and down:
+                held = {name: start + RISE for name, start in held.items()}
             elif key in held:
                 holds.append((key, (at - held.pop(key)) * self.speed))
         assert not held
         return holds
+
+    def hops(self):
+        """The movement keys held over a jump: key, seconds before Space, seconds after it."""
+        held, space, hops = {}, None, []
+        for key, down, at in self.events:
+            if key == "space" and down:
+                space = at
+            elif key in "wasd" and down:
+                held[key], space = at, None
+            elif key in held:
+                start = held.pop(key)
+                if space:
+                    hops.append((key, space - start, at - space))
+        return hops
 
 
 @pytest.mark.parametrize("moveSpeed, haste", [(28, 2), (28, 4), (40, 1), (40, 2)])
@@ -122,8 +143,8 @@ def test_a_faster_player_walks_as_far(monkeypatch, name, steps, moveSpeed, haste
     fast = Player(monkeypatch, moveSpeed, haste).holds(name)[steps]
 
     assert normal and [key for key, _ in fast] == [key for key, _ in normal]
-    # sending a key, and the 0.05 seconds Space is held in a hop, takes a faster player a little further
-    assert [studs for _, studs in fast] == pytest.approx([studs for _, studs in normal], abs=9 if name in dict(HOPS) else 3)
+    # sending a key takes a faster player a little further
+    assert [studs for _, studs in fast] == pytest.approx([studs for _, studs in normal], abs=4 if name in dict(HOPS) else 3)
 
 
 @pytest.mark.parametrize("name, hops", HOPS, ids=[name for name, _ in HOPS])
@@ -131,16 +152,22 @@ def test_hops_leave_the_ground_where_they_always_have(monkeypatch, name, hops):
     """A hop that starts later or goes further can miss the ledge, or what is on it, even without Haste."""
     player = Player(monkeypatch, 28, 1)
     player.holds(name)
-    held, space, done = {}, None, []
-    for key, down, at in player.events:
-        if key == "space" and down:
-            space = at
-        elif key in "wasd" and down:
-            held[key], space = at, None
-        elif key in held:
-            start = held.pop(key)
-            if space:
-                done.append((key, (space - start) * 28, (at - start) * 28))
-    done = done[-len(hops):]  # the walks before these jump over something too
+    done = [(key, before * 28, (before + after) * 28) for key, before, after in player.hops()[-len(hops):]]
     assert [key for key, _, _ in done] == [key for key, _, _ in hops]
     assert [studs for hop in done for studs in hop[1:]] == pytest.approx([studs for hop in hops for studs in hop[1:]], abs=1)
+
+
+@pytest.mark.parametrize("rise", [0.1, 0.2, RISE])
+@pytest.mark.parametrize("moveSpeed, haste", [(28, 2), (28, 4), (40, 1), (40, 2)])
+@pytest.mark.parametrize("name, hops", HOPS, ids=[name for name, _ in HOPS])
+def test_a_faster_player_still_gets_onto_the_ledge(monkeypatch, name, hops, moveSpeed, haste, rise):
+    """The key has to stay down until the player is above the ledge, and then carry them about as far onto it."""
+    def onto(player):
+        player.holds(name)
+        return [(after - rise) * player.speed for _, _, after in player.hops()[-len(hops):]]
+
+    normal, fast = onto(Player(monkeypatch, 28, 1)), onto(Player(monkeypatch, moveSpeed, haste))
+    assert min(normal) > 4
+    for usual, studs in zip(normal, fast):
+        # a jump that clears the ledge sooner lets a faster player go further, but never less far
+        assert usual - 1 < studs < usual + 4 + (RISE - rise) * (moveSpeed * haste - 28)

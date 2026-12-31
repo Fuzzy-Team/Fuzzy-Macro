@@ -14,5 +14,6 @@ self.keyboard.walk("a",1)
 self.keyboard.keyDown("a", False)
 self.keyboard.tileWait(1.5)
 self.keyboard.press("space", 0.05)
-self.keyboard.tileWait(3.7)
+sleep(0.18) #rise past the ledge first, Haste doesn't make a jump faster
+self.keyboard.tileWait(2.3)
 self.keyboard.keyUp("a", False)
