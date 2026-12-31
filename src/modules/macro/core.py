@@ -227,6 +227,8 @@ class macro(
         self.converting = False
         self.convertingBalloon = False #the bag is empty and the bees are on the balloon
         self.alreadyConverted = False
+        self.beesRestingAfterDeath = False
+        self.lastBeeRestTime = 0
         self.cannonFromHive = False
         self._inactiveHoneyResetResumeBlockUntil = 0.0
 

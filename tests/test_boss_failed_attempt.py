@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 
 import modules.macro.core as core
+import modules.macro.gather as gather
 import modules.macro.mobs as mobs
 import modules.macro_loop as macro_loop
 import modules.misc.settingsManager as settingsManager
@@ -162,8 +163,10 @@ def fight(monkeypatch, tmp_path):
     clock.settle = lambda: instance.bossStatus is not None or instance.died or not instance.screen.pending or instance.otherMobDefeated
     monkeypatch.setattr(mobs, "time", clock)
     monkeypatch.setattr(core, "time", clock)
+    monkeypatch.setattr(gather, "time", clock)
     monkeypatch.setattr(mobs, "sleep", clock.sleep)
     monkeypatch.setattr(mobs, "is_stopped", lambda: instance.stopped)
+    monkeypatch.setattr(gather, "is_stopped", lambda: instance.stopped)
     monkeypatch.setattr(mobs, "is_paused", lambda: False)
 
     def mouseDown():

@@ -238,18 +238,57 @@ class GatherMixin:
         self.moveMouseToDefault()
         return mouse.mouseDown() is not False or is_stopped()
 
+    BEE_DEATH_REST_SECS = 30
+    beesRestingAfterDeath = False
+    lastBeeRestTime = 0
+
+    def notePlayerDied(self):
+        """Record an in-game death so the next departure waits for bees to finish resting."""
+        self.beesRestingAfterDeath = True
+        self.lastBeeRestTime = time.time()
+
     def waitForBees(self):
-        if self.alreadyConverted:
+        if getattr(self, "beesRestingAfterDeath", False) is True:
+            # In BSS, dying or resetting sends all bees back to the hive to sleep for 30 seconds.
+            rest_started = getattr(self, "lastBeeRestTime", 0) or getattr(self, "lastResetTime", 0) or 0
+            if rest_started > 0:
+                remaining = self.BEE_DEATH_REST_SECS - max(0.0, time.time() - rest_started)
+            else:
+                remaining = self.BEE_DEATH_REST_SECS
+            if remaining > 0:
+                terminal.info(f"Waiting {max(1, int(round(remaining)))}s at hive for bees to wake up after death")
+                time.sleep(remaining)
+            if not is_stopped():
+                self.beesRestingAfterDeath = False
             return
-        bees = self.setdat["bees"]
+        if getattr(self, "alreadyConverted", False):
+            return
+        bees = self.setdat.get("bees", 50)
         if bees > 45:
-            time.sleep(4)
+            wait = 4
         elif bees > 40:
-            time.sleep(8)
+            wait = 8
         elif bees > 35:
-            time.sleep(13)
+            wait = 13
         else:
-            time.sleep(20)
+            wait = 20
+        rest_started = getattr(self, "lastResetTime", 0) or 0
+        if rest_started > 0:
+            wait = max(0.0, wait - max(0.0, time.time() - rest_started))
+        if wait > 0:
+            time.sleep(wait)
+
+    def waitForBeesAtHive(self, onlyAfterDeath=False):
+        """Ensure the player is at the hive before waiting for bees, so travel does not reset and re-sleep them."""
+        if onlyAfterDeath and getattr(self, "beesRestingAfterDeath", False) is not True:
+            return True
+        if getattr(self, "location", "spawn") != "spawn" and hasattr(self, "reset"):
+            if not self.reset(convert=False):
+                return False
+            if is_stopped():
+                return False
+        self.waitForBees()
+        return not is_stopped()
 
     def convertSecsToMinsAndSecs(self, n):
         m = n // 60
@@ -1237,6 +1276,7 @@ class GatherMixin:
         if self.diedGathering:
             stopGather()
             if not is_stopped():
+                self.notePlayerDied()
                 self.logger.webhook("","Player died", "red","screen", ping_category="ping_character_deaths")
                 time.sleep(0.4)
                 self.reset()

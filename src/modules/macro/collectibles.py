@@ -378,6 +378,9 @@ class CollectiblesMixin:
 
     def antChallenge(self):
         self.logger.webhook("","Travelling: Ant Challenge","light blue")
+        if getattr(self, "beesRestingAfterDeath", False) is True and hasattr(self, "waitForBeesAtHive"):
+            if not self.waitForBeesAtHive(onlyAfterDeath=True):
+                return False
         if not self.travelViaCannon("Ant Challenge"):
             return False
         self.runPath("boss/ant_challenge")
@@ -467,6 +470,8 @@ class CollectiblesMixin:
                         return True
                     if self.blueTextImageSearch("died", 0.8):
                         mouse.mouseUp()
+                        if hasattr(self, "notePlayerDied"):
+                            self.notePlayerDied()
                         self.logger.webhook("","Player died during Ant Challenge; resetting", "red", "screen", ping_category="ping_character_deaths")
                         self.reset(convert=False)
                         return False
