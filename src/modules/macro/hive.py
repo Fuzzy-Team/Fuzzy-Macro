@@ -312,6 +312,12 @@ class HiveMixin:
 
                     behavior = self.setdat.get("convert_timeout_behavior", "move on").lower()
                     if behavior == "rejoin":
+                        if liveGatherReport:
+                            liveGatherReport.stop()
+                            liveGatherReport = None
+                        if liveBalloonReport:
+                            liveBalloonReport.stop()
+                            liveBalloonReport = None
                         rejoined = False
                         try:
                             rejoined = self.rejoin(rejoinMsg=timeout_msg)
