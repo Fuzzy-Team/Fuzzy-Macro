@@ -305,15 +305,46 @@ def test_retired_output_ignores_late_callbacks(monkeypatch):
     sck = pytest.importorskip("ScreenCaptureKit")
     pytest.importorskip("CoreMedia")
     monkeypatch.setattr(screen_stream, "_problem", None)
-    output = screen_stream._output_class().alloc().init()
+
+    active = screen_stream._output_class().alloc().init()
+    retired = screen_stream._output_class().alloc().init()
     event = screen_stream.threading.Event()
-    output.owner = types.SimpleNamespace(failed=False, latest=None, firstFrame=event)
-    output.firstFrame = event
-    output.retired = True
-    output.stream_didStopWithError_(None, "late teardown error")
-    output.stream_didOutputSampleBuffer_ofType_(None, None, sck.SCStreamOutputTypeScreen)
-    assert output.owner.failed is False
-    assert output.owner.latest is None
+    owner = types.SimpleNamespace(_stateLock=screen_stream.threading.Lock(), output=active, firstFrame=event)
+
+    sentinel = object()
+    active.owner = owner
+    active.latest = sentinel
+    active.failed = False
+    active.firstFrame = event
+    active.retired = False
+
+    retired.owner = owner
+    retired.latest = None
+    retired.failed = False
+    retired.firstFrame = event
+    retired.retired = True
+
+    # Retired output from attempt 1 cannot mark attempt 2 failed, clear latest, set firstFrame, or overwrite _problem.
+    retired.stream_didStopWithError_(None, "late teardown error")
+    retired.stream_didOutputSampleBuffer_ofType_(None, None, sck.SCStreamOutputTypeScreen)
+    assert retired.failed is False
+    assert active.failed is False
+    assert active.latest is sentinel
     assert not event.is_set()
     assert screen_stream._problem is None
+
+    # Even if retired flag were False, a superseded output (owner.output is active) cannot mutate active or _problem.
+    retired.retired = False
+    retired.stream_didStopWithError_(None, "superseded error")
+    retired.stream_didOutputSampleBuffer_ofType_(None, None, sck.SCStreamOutputTypeScreen)
+    assert retired.failed is False
+    assert active.failed is False
+    assert active.latest is sentinel
+    assert not event.is_set()
+    assert screen_stream._problem is None
+
+    # The active output itself DOES record failure on itself and updates _problem.
+    active.stream_didStopWithError_(None, "active stream error")
+    assert active.failed is True
+    assert screen_stream._problem == "active stream error"
 

@@ -360,25 +360,34 @@ def _output_class():
                     if status is not None and int(status) != ScreenCaptureKit.SCFrameStatusComplete:
                         if int(status) != ScreenCaptureKit.SCFrameStatusIdle:
                             if not getattr(self, "retired", False) and getattr(self.owner, "output", self) is self:
-                                self.owner.latest = None
+                                self.latest = None
                         return
                 buffer = CoreMedia.CMSampleBufferGetImageBuffer(sample)
                 if buffer is not None:
                     if getattr(self, "retired", False) or getattr(self.owner, "output", self) is not self:
                         return
-                    self.owner.latest = buffer
+                    self.latest = buffer
                     event = getattr(self, "firstFrame", None) or self.owner.firstFrame
                     event.set()
 
             def stream_didStopWithError_(self, stream, error):
-                if getattr(self, "retired", False) or getattr(self.owner, "output", self) is not self:
-                    return
                 global _problem
+                owner = getattr(self, "owner", None)
+                lock = getattr(owner, "_stateLock", None)
+                if lock is not None:
+                    with lock:
+                        if getattr(self, "retired", False) or getattr(owner, "output", self) is not self:
+                            return
+                        self.failed = True
+                        _problem = str(error)
+                else:
+                    if getattr(self, "retired", False) or getattr(owner, "output", self) is not self:
+                        return
+                    self.failed = True
+                    if owner is not None:
+                        owner.failed = True
+                    _problem = str(error)
                 terminal.warn(f"Stream stopped, using mss: {error}", "screen")
-                if getattr(self, "retired", False) or getattr(self.owner, "output", self) is not self:
-                    return
-                _problem = str(error)
-                self.owner.failed = True
 
         _outputClass = FuzzyScreenStreamOutput
     return _outputClass
@@ -403,6 +412,8 @@ class _Stream:
         self.left, self.top = left, top
         self.scale = _pixelScale(left, top)
         self.width, self.height = width * self.scale, height * self.scale
+        self._stateLock = threading.Lock()
+        self.output = None
 
         config = ScreenCaptureKit.SCStreamConfiguration.alloc().init()
         config.setWidth_(self.width)
@@ -428,24 +439,48 @@ class _Stream:
             if _montereyFallbackApp not in _hiddenApps:
                 _hiddenApps.append(_montereyFallbackApp)
 
+    @property
+    def latest(self):
+        output = self.output
+        return None if output is None else getattr(output, "latest", None)
+
+    @latest.setter
+    def latest(self, value):
+        output = self.output
+        if output is not None:
+            output.latest = value
+
+    @property
+    def failed(self):
+        output = self.output
+        return False if output is None else bool(getattr(output, "failed", False))
+
+    @failed.setter
+    def failed(self, value):
+        output = self.output
+        if output is not None:
+            output.failed = bool(value)
+
     def _startStream(self, display, config, excluded):
         import ScreenCaptureKit
-        self.latest = None
-        self.failed = False
         firstFrame = threading.Event()
         self.firstFrame = firstFrame
         contentFilter = ScreenCaptureKit.SCContentFilter.alloc().initWithDisplay_excludingApplications_exceptingWindows_(
             display, excluded, [])
         output = _output_class().alloc().init()
         output.owner = self
+        output.latest = None
+        output.failed = False
         output.firstFrame = firstFrame
         output.retired = False
-        self.output = output
+        with self._stateLock:
+            self.output = output
         self.stream = ScreenCaptureKit.SCStream.alloc().initWithFilter_configuration_delegate_(contentFilter, config, output)
         added, error = self.stream.addStreamOutput_type_sampleHandlerQueue_error_(
             output, ScreenCaptureKit.SCStreamOutputTypeScreen, None, None)
         if not added:
-            output.retired = True
+            with self._stateLock:
+                output.retired = True
             raise RuntimeError(error)
         try:
             error, = _wait(self.stream.startCaptureWithCompletionHandler_)
@@ -454,8 +489,9 @@ class _Stream:
             if not firstFrame.wait(2):
                 raise TimeoutError("no frame arrived")
         except BaseException:
-            # Detach before stopping so late teardown callbacks can't poison a retry stream.
-            output.retired = True
+            # Detach under _stateLock before stopping so late teardown callbacks can't poison a retry stream.
+            with self._stateLock:
+                output.retired = True
             # A stream that may have started must not keep delivering frames once nothing holds it.
             self.stream.stopCaptureWithCompletionHandler_(None)
             raise
