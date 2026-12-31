@@ -327,8 +327,9 @@ class MobMixin:
         settingsManager.saveDict(settingsManager.getUserDataPath("timings.txt"), timings)
 
     def defeatNamesOtherMob(self, mob, screen):
-        """Whether every Defeated message in this frame names a bug other than this one, such as a rhino beetle
-        beaten on the way to a werewolf. A message that names no bug may be this one's, so it counts."""
+        """Whether no Defeated message in this frame can be this bug's: each one names another bug, such as a
+        rhino beetle beaten on the way to a werewolf, or is a gift line that only looks like one, such as
+        "+4 Pineapples (from Festive Gift)". Any other message that names no bug may be this one's, so it counts."""
         template = self.adjustImage("./images/blue", "defeated")
         height = template.shape[0]
         screen = screen.copy()
@@ -337,20 +338,35 @@ class MobMixin:
             if not match:
                 break
             y = match[1][1]
-            line = slice(max(0, y - height // 2), y + height * 3 // 2)
+            top = max(0, y - height // 2)
+            line = slice(top, y + height * 3 // 2)
+            blank = line
+            gift = False
             try:
                 # only this line is read, so other messages in the feed don't decide it
                 read = ocr.ocrRead(Image.fromarray(screen[line].copy()), bgr=True)
                 text = self.convertCyrillic("".join(item[1][0] for item in read).lower()).lower()  # it can add a capital B
+                if "from" in text:
+                    # the edges can hold part of the next message, so a gift is judged by the matched one alone:
+                    # the text whose top is nearest the match, which can be half or twice the picture's size
+                    rows = [(min(p[1] for p in item[0]), max(p[1] for p in item[0]), item[1][0]) for item in read]
+                    start, end, _text = min(rows, key=lambda row: abs(row[0] - (y - top)))
+                    message = "".join(row[2] for row in rows if row[0] < (start + end) / 2 < row[1]).lower()
+                    # farther away, it's another message and the matched one couldn't be read
+                    near = abs(start - (y - top)) <= height / 4
+                    gift = near and "from" in message and "defeat" not in message
+                    if gift:
+                        blank = slice(y, top + int(end) + 1)
             except InterruptRequested:
                 raise
             except Exception:
                 return False
             text = "".join(filter(str.isalpha, text))
             named = [name for name in mobRespawnTimes if name in text]
-            if mob in text or not named:  # bosses aren't in mobRespawnTimes, so look for the name itself
+            # bosses aren't in mobRespawnTimes, so look for the name itself
+            if mob in text or not (named or gift):
                 return False
-            screen[line] = 0  # look for the next message
+            screen[blank] = 0  # look for the next message
         return True
 
     #background thread function to determine if player has defeated the mob
