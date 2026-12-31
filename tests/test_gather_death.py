@@ -141,3 +141,31 @@ def test_an_inventory_search_leaves_the_click_up_after_a_death(monkeypatch, died
     with host.inventoryInteraction():
         host.died = died
     assert len(pressed) == presses
+
+
+@pytest.mark.parametrize("infinite, active, mode, reset", [
+    (True, False, "normal", True),      # off the field with a full bag, which stood still for three hours
+    (True, True, "normal", False),
+    (False, False, "normal", False),    # its backpack limit ends this one
+    (True, False, "alt", False),
+], ids=["stuck", "making-honey", "limited", "alt"])
+def test_an_infinite_gather_with_a_full_bag_and_no_honey_resets(monkeypatch, infinite, active, mode, reset):
+    host = _gatherHost(monkeypatch, [])
+    host.stumpTapDue.return_value = host.stingerHuntDue.return_value = host.blueTextImageSearch.return_value = False
+    host.isInactiveHoneyResetPaused.return_value = False
+    host.setdat.update(inactive_honey_reset=True, inactive_honey_timeout=0.5, macro_mode=mode)
+    host.getBackpack.return_value = 100
+    host.isActiveHoney.return_value = active
+    monkeypatch.setattr(gather, "FULL_BAG_STUCK_SECONDS", 0.5)
+    cycles = []
+
+    def run_cycle(*args, **kwargs):
+        time.sleep(2.5)
+        cycles.append(1)
+        return "e_lol"
+
+    monkeypatch.setattr(gather.GatherSession, "run_cycle", run_cycle)
+    gather.GatherMixin.gather(host, "pine tree", {"skip_travel": True, "infinite_gather": infinite}, stopWhen=lambda: bool(cycles))
+
+    ended = ("Gathering: interrupted", "Inactive Honey Reset (Beta)", "orange", "screen")
+    assert (ended in [call.args for call in host.logger.webhook.call_args_list]) is reset
