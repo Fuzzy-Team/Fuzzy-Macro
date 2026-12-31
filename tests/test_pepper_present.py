@@ -46,8 +46,7 @@ def test_only_beesmas_adds_a_hop_over_the_present():
 def test_the_gap_is_jumped_sideways_with_shift_lock():
     route = steps(False)
     on, off = route.index(("shift lock", True)), route.index(("shift lock", False))
-    jump = route.index(("keyDown", "space", False))
-    assert on < jump < off and ("keyDown", "d", False) in route[on:jump]
-    assert route[on:jump].count(("press", ",")) == 2
+    assert route[on - 2:on] == [("slowPress", ",")] * 2
+    assert route[on + 1:on + 3] == [("keyDown", "d"), ("keyDown", "space")]
     # The rest of the route needs the camera back where it was.
-    assert route[off + 1:off + 3] == [("press", ".")] * 2
+    assert route[on:off].count(("slowPress", ".")) == 2
