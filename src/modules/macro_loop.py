@@ -829,7 +829,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.cAFBglitter = False
                 macro.cAFBDice = True
                 macro.failed = False
-                rebuffCooldown = max(0, float(macro.setdat.get("AFB_rebuff", 0) or 0) * 60)
+                rebuffCooldown = macro.AFBRebuffSeconds()
                 settingsManager.saveSettingFile("AFB_dice_cd", time.time() - rebuffCooldown, settingsManager.getUserDataPath("AFB.txt"))
                 settingsManager.saveSettingFile("AFB_glitter_cd", time.time(), settingsManager.getUserDataPath("AFB.txt"))
                 macro.AFB(gatherInterrupt=False)

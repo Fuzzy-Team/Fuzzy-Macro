@@ -119,3 +119,16 @@ def test_sprinkler_spread_moves_into_every_field():
     fields["rose"]["spread_sprinklers"] = True
     assert _store()._migrate_sprinkler_spread(profile, general, fields) == (False, False)
     assert fields["rose"]["spread_sprinklers"] is True
+
+
+@pytest.mark.parametrize("saved, after", [(0, 15), ("", 15), (10, 10), (0.5, 0.5)])
+def test_a_rebuff_time_of_zero_becomes_fifteen_minutes(tmp_path, saved, after):
+    """Re-Buff Every defaulted to 0, so Auto Field Boost rolled the dice again straight after every boost."""
+    store = MacroProfileStore(str(tmp_path), settingsManager.getDefaultProfileSettings(),
+                              settingsManager.getDefaultGeneralSettings(), settingsManager.loadDefaultFields(),
+                              field_normalizer=settingsManager.normalizeFieldSettings)
+    assert store.initialize("old")["settings"]["AFB_rebuff"] == 15  # a new profile
+    store.apply_change("old", "profile", "AFB_rebuff", saved)
+    (tmp_path / "old" / store.MIGRATION_FILE).write_text(str(store.MIGRATIONS.index("_migrate_afb_rebuff")))
+    store.initialize("old")
+    assert store.load("old")["settings"]["AFB_rebuff"] == after

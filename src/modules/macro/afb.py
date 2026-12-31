@@ -51,6 +51,15 @@ class AFBMixin:
     def saveAFB(self, name, when=None):
         return settingsManager.saveSettingFile(name, time.time() if when is None else when, settingsManager.getUserDataPath("AFB.txt"))
 
+    def AFBRebuffSeconds(self):
+        """Time between boosts. A Re-Buff Every of 0 would roll again straight after every boost, so
+        0 or an empty box counts as 15 minutes, how long a field boost lasts."""
+        try:
+            minutes = float(self.setdat.get("AFB_rebuff") or 0)
+        except (TypeError, ValueError):
+            minutes = 0
+        return (minutes if minutes > 0 else 15) * 60
+
     def resetAFBSessionTimings(self):
         try:
             data = settingsManager.readSettingsFile(settingsManager.getUserDataPath("AFB.txt"))
@@ -58,7 +67,7 @@ class AFBMixin:
             data = {}
 
         now = time.time()
-        rebuffCooldown = max(0, float(self.setdat.get("AFB_rebuff", 0) or 0) * 60)
+        rebuffCooldown = self.AFBRebuffSeconds()
 
         # Start the AFB time-limit window fresh on each macro run.
         data["AFB_limit"] = now
@@ -469,7 +478,7 @@ class AFBMixin:
 
     def AFBDiceReady(self):
         """Whether a dice roll can be made now: off cooldown, and its slot not at its Daily Limit."""
-        return (self.hasAFBRespawned("AFB_dice_cd", self.setdat["AFB_rebuff"] * 60)
+        return (self.hasAFBRespawned("AFB_dice_cd", self.AFBRebuffSeconds())
                 and hotbar_limit.available(self.setdat, self._AFBSlot("AFB_slotD", self.setdat.get("AFB_dice"))))
 
     def AFBGlitterUsable(self):
@@ -479,7 +488,7 @@ class AFBMixin:
 
     def AFBGlitterReady(self, extraSeconds=0):
         return (self.AFBGlitterUsable()
-                and self.hasAFBRespawned("AFB_glitter_cd", self.setdat["AFB_rebuff"] * 60 + extraSeconds))
+                and self.hasAFBRespawned("AFB_glitter_cd", self.AFBRebuffSeconds() + extraSeconds))
 
     def canAFBInterruptGather(self):
         """True if AFB(gatherInterrupt=True) would leave the field to boost. Does not start the boost."""

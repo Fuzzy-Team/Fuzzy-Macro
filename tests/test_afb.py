@@ -123,3 +123,16 @@ def test_a_dice_timeout_waits_for_the_rebuff_time(monkeypatch, glitter, saved):
     host.AFB()
     assert "Auto Field Boost: Timeout" in [call.args[1] for call in host.logger.webhook.call_args_list]
     assert set(host.timings) == saved
+
+
+@pytest.mark.parametrize("rebuff, minutes", [(0, 15), ("", 15), (None, 15), (10, 10), (0.5, 0.5)])
+def test_dice_wait_out_the_boost_when_the_rebuff_time_is_zero(rebuff, minutes):
+    """At 0 the dice were always ready, so the macro rolled at the hive and hardly gathered."""
+    class Host(AFBMixin):
+        setdat = {"AFB_rebuff": rebuff, "AFB_dice": "field dice", "AFB_slotD": 1}
+        hasAFBRespawned = lambda self, name, cooldown: since >= cooldown
+
+    since = minutes * 60 - 1
+    assert not Host().AFBDiceReady()
+    since += 1
+    assert Host().AFBDiceReady()
