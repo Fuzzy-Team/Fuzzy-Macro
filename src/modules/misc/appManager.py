@@ -644,6 +644,21 @@ def _focusWindowWin(hwnd):
         user32.keybd_event(0x12, 0, 0x0001 | 0x0002, 0) #KEYEVENTF_KEYUP
     return user32.GetForegroundWindow() == hwnd
 
+def robloxTakesText():
+    """Whether typed text is sure to reach Roblox and no other app. False when that can't be told."""
+    if not IS_WINDOWS:
+        return isRobloxPlayerFocusedMac(assumeOnFailure=False)
+    if robloxWindowGone():
+        return False
+    window = _inputWindow #read once: another thread can clear it
+    if not window:
+        return False
+    foreground = user32.GetForegroundWindow()
+    if not foreground: #a window that just closed has no ancestor either, and the two would match
+        return False
+    # The window it just saw is cheap to compare, and Roblox can have another one
+    return foreground == user32.GetAncestor(window[0], 2) or isAppFocusedWin()
+
 def openAppWin(app="Roblox"):
     windows = _robloxWindows()
     if not windows:

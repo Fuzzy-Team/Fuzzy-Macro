@@ -126,6 +126,8 @@ class PlanterMixin:
             if res:
                 self.planterCoords = res
                 return
+            if self.inventorySearchCancelled:
+                return
             help_line = guide("troubleshooting/planters") if attempt else ""
             self.logger.webhook("", f"Could not find {name}planter in inventory (attempt {attempt+1}) - retrying{help_line}", "red")
             time.sleep(1)
@@ -226,7 +228,9 @@ class PlanterMixin:
                     thread.join(timeout=1.0)
 
             try:
-                if not self.goToPlanter(planter, field, "place", None if hotbarSlot else startInventorySearch):
+                # Typing in the Search box needs the player to stand still, so only a scrolling search starts during the walk
+                scrollDuringWalk = not hotbarSlot and not self.inventorySearchAvailable()
+                if not self.goToPlanter(planter, field, "place", startInventorySearch if scrollDuringWalk else None):
                     updateHourlyTime()
                     return False
                 if is_stopped():
@@ -239,8 +243,9 @@ class PlanterMixin:
                             and not hotbar_limit.available(self.setdat, hotbarSlot)):
                         # The slot's last use went elsewhere on the way here
                         hotbarSlot = 0
-                        startInventorySearch()
                 if not hotbarSlot:
+                    if findPlanterInventoryThread is None:
+                        self.findPlanterInInventory(name, stopInventorySearch)
                     #wait for thread to finish; a legitimate scan may take >5 s
                     joinInventorySearch()
                     if is_stopped():
@@ -263,7 +268,10 @@ class PlanterMixin:
                     self.toggleInventory("close")
                 # If not found: retry only if we haven't exhausted attempts.
                 if attempt < max_attempts - 1:
-                    self.logger.webhook("", f"Couldn't find {planter.title()} in inventory, retrying", "red", "screen", ping_category="ping_critical_errors")
+                    if self.inventorySearchCancelled:
+                        self.logger.webhook("", f"Roblox was not in front while looking for {planter.title()}, retrying", "red", "screen")
+                    else:
+                        self.logger.webhook("", f"Couldn't find {planter.title()} in inventory, retrying", "red", "screen", ping_category="ping_critical_errors")
                     updateHourlyTime()
                     time.sleep(cooldown_seconds)
                     continue
@@ -273,6 +281,11 @@ class PlanterMixin:
                         self.logger.webhook("", f"{planter.title()} is already in {field.title()}", "orange", "screen")
                         updateHourlyTime()
                         return True
+                    if self.inventorySearchCancelled:
+                        self.logger.webhook("", f"Roblox was not in front, so {planter.title()} could not be placed", "red", "screen", ping_category="ping_critical_errors")
+                        self.lastPlanterPlacementFailure = "search_cancelled"
+                        updateHourlyTime()
+                        return False
                     self.logger.webhook("", f"Couldn't find {planter.title()} in inventory", "red", "screen", ping_category="ping_critical_errors")
                     # Do not auto-disable planter settings here.
                     # A temporary state desync (already placed / stale planter data)
@@ -285,7 +298,7 @@ class PlanterMixin:
                 if is_stopped():
                     updateHourlyTime()
                     return False
-                self.useItemInInventory(x=self.planterCoords[0], y=self.planterCoords[1])
+                self.useItemInInventory(f"{name}planter", self.planterCoords[0], self.planterCoords[1])
 
             #wait up to 6s for proof: the "-1 <planter>" message, or the new growth bar seen twice
             deadline = time.time() + 6
