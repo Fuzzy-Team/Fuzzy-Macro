@@ -1511,7 +1511,7 @@ class GatherMixin:
                     due = convert_due(self.setdat, self.getBackpack(), minutesSinceConvert)
                 if not due:
                     self.logger.webhook("", "Conversion not due yet, returning without converting", "light blue")
-                    if returnType == "walk":
+                    if actualReturnType == "walk":
                         #walking keeps the pollen for the next conversion; if the hive isn't found it resets itself
                         if walkToHive(convertAtHive=False):
                             self.location = "spawn"
