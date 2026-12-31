@@ -62,6 +62,9 @@ TOKEN_BOX_PIXELS = 40  # size of a token's detection box on screen
 SPRINKLER_BOX_PIXELS = 70
 CONFIDENCE = 0.9  # what the pretend models report for everything they see
 CYCLE_SECONDS = 0.02  # time the gather loop spends between pattern cycles
+STAR_RADIUS = 0.95  # tiles from the middle of its green disk that a falling star is caught
+STAR_FALL_SECONDS = 2.8  # from the disk showing to the star landing
+PLAYER_PIXELS = (100, 80)  # how much of the screen the character hides
 EDGE_MARGIN = 0.1  # tiles from the field's edge that count as being at it
 
 
@@ -75,6 +78,13 @@ class SimulationError(Exception):
 class Token:
     def __init__(self, name, x, y, born, expires):
         self.name, self.x, self.y, self.born, self.expires = name, x, y, born, expires
+
+
+class Star:
+    """A Star Shower star. Its disk shows from born until it lands."""
+
+    def __init__(self, x, y, born):
+        self.x, self.y, self.born, self.lands = x, y, born, born + STAR_FALL_SECONDS
 
 
 def spawn_tokens(seed, seconds, half_right, half_up, mix, rate, lifetime):
@@ -389,8 +399,9 @@ class Screen:
     """Turns the world into frames and detections. A frame carries only its number, in the pixel that ends up first
     in the image each model is given; the pretend model looks the number up to see where the player was."""
 
-    def __init__(self, agc, labels, world, clock, seed, miss, noise, sprinkler_label):
+    def __init__(self, agc, labels, world, clock, seed, miss, noise, sprinkler_label, stars=()):
         self.agc, self.world, self.clock = agc, world, clock
+        self.stars = stars
         self.miss, self.noise = miss, noise
         self.rng = random.Random(f"detector {seed}")
         self.sprinkler_class = next(
@@ -409,11 +420,31 @@ class Screen:
         frame = self.buffers[self.count % len(self.buffers)]
         stamp = self.agc.np.frombuffer(self.count.to_bytes(4, "little"), dtype=self.agc.np.uint8)
         left, top = self.crop[:2]
+        shown = self.clock.now - self.agc.FRAME_POSE_LAG_S
+        self.frames[self.count] = self.world.position_at(shown)
+        if self.stars:
+            self._draw_stars(frame, shown)
         frame[:4, :4] = stamp
         frame[top:top + 4, left:left + 4] = stamp
-        self.frames[self.count] = self.world.position_at(self.clock.now - self.agc.FRAME_POSE_LAG_S)
         self.frames.pop(self.count - len(self.buffers), None)
         return frame
+
+    def _draw_stars(self, frame, shown):
+        np = self.agc.np
+        frame[:] = 0
+        player_x, player_y = self.frames[self.count]
+        turn = np.linspace(0, 2 * np.pi, 40, endpoint=False)
+        for star in self.stars:
+            if not star.born <= shown < star.lands:
+                continue
+            right = star.x - player_x + STAR_RADIUS * np.cos(turn)
+            up = star.y - player_y + STAR_RADIUS * np.sin(turn)
+            x, y, w = self.inverse.dot(np.array([right, -up, np.ones_like(turn)]))
+            if (w * self.front > 0).all():
+                self.agc.cv2.fillPoly(frame, [np.stack([x / w, y / w], axis=1).round().astype(np.int32)], (60, 255, 70, 255))
+        x, y, w = self.inverse.dot(np.array([0, 0, 1]))
+        x, y, (width, height) = int(x / w), int(y / w), PLAYER_PIXELS
+        frame[y - height * 3 // 4:y + height // 4, x - width // 2:x + width // 2] = 0
 
     def _player_in(self, image):
         return self.frames[int.from_bytes(image[0, 0].tobytes(), "little")]
@@ -550,11 +581,12 @@ def token_values(field):
 
 
 def simulate(seed, seconds=300.0, field="pine tree", movespeed=MOVESPEED, overrides=None, mix=None,
-             spawn_rate=SPAWN_PER_SECOND, lifetime=TOKEN_LIFETIME, miss=0.0, noise=0.0, tokens=None):
-    """Gather for the given virtual seconds and return the results. tokens replaces the random ones."""
+             spawn_rate=SPAWN_PER_SECOND, lifetime=TOKEN_LIFETIME, miss=0.0, noise=0.0, tokens=None, stars=()):
+    """Gather for the given virtual seconds and return the results. tokens replaces the random ones.
+    stars are Star Shower stars to drop, which adds the number caught to the results."""
     # Anything the macro prints must not end up in --json output.
     with contextlib.redirect_stdout(sys.stderr):
-        return _simulate(seed, seconds, field, movespeed, overrides, mix, spawn_rate, lifetime, miss, noise, tokens)
+        return _simulate(seed, seconds, field, movespeed, overrides, mix, spawn_rate, lifetime, miss, noise, tokens, stars)
 
 
 def check_numbers(seconds, movespeed, spawn_rate, miss, noise, mix=None, lifetime=TOKEN_LIFETIME):
@@ -574,7 +606,7 @@ def check_numbers(seconds, movespeed, spawn_rate, miss, noise, mix=None, lifetim
             raise SimulationError("token weights must be zero or more, with at least one above zero")
 
 
-def _simulate(seed, seconds, field, movespeed, overrides, mix, spawn_rate, lifetime, miss, noise, tokens):
+def _simulate(seed, seconds, field, movespeed, overrides, mix, spawn_rate, lifetime, miss, noise, tokens, stars):
     check_numbers(seconds, movespeed, spawn_rate, miss, noise, mix, lifetime)
     game = _load()
     agc = game.agc
@@ -614,7 +646,8 @@ def _simulate(seed, seconds, field, movespeed, overrides, mix, spawn_rate, lifet
                 raise SimulationError(f"Unknown pattern variable '{name}'. Choose from: {', '.join(allowed)}")
             variables[f"pattern_{name}"] = value
 
-        screen = Screen(agc, token_labels(), world, clock, seed, miss, noise, variables["pattern_target_sprinkler_label"])
+        screen = Screen(agc, token_labels(), world, clock, seed, miss, noise, variables["pattern_target_sprinkler_label"],
+                        stars)
         models = {
             "token_detection_standard.mlmodelc": Model(agc.np, screen.token_rows),
             "sprinkler_detection_standard.mlmodelc": Model(agc.np, screen.sprinkler_rows),
@@ -660,7 +693,12 @@ def _simulate(seed, seconds, field, movespeed, overrides, mix, spawn_rate, lifet
             keyboard.releaseMovement()
             session.finish(namespace)
 
-    return _results(world, seconds, token_values(field))
+    results = _results(world, seconds, token_values(field))
+    if stars:
+        at_landing = [world.position_at(star.lands) for star in stars]
+        results["stars_caught"] = sum(
+            math.hypot(star.x - x, star.y - y) <= STAR_RADIUS for star, (x, y) in zip(stars, at_landing))
+    return results
 
 
 def _results(world, seconds, values):

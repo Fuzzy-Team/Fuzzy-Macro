@@ -2136,8 +2136,9 @@ def leash_metrics(width, size, field_drift_compensation, field_dimensions, hard_
     }
 
 
-def walk_tracked(runtime, keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
-    """Record progress toward (tx, ty). Return True only for a completed, nonempty move."""
+def walk_tracked(runtime, keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey, until=None):
+    """Record progress toward (tx, ty). Return True only for a completed, nonempty move.
+    until() is checked while walking and ends the move early when it returns True."""
     if is_stopped():
         return False
     history = runtime.get("_walk_history") if runtime.get("pose_tracking_enabled") else None
@@ -2157,6 +2158,7 @@ def walk_tracked(runtime, keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey
 
     fraction = moved_x = moved_y = 0.0
     completed = False
+    wait_options = {} if until is None else {"until": until}
     runtime["movement_active"] = True
     try:
         for segment_type, keys, distance in movement_segments(tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey):
@@ -2169,9 +2171,9 @@ def walk_tracked(runtime, keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey
                 history.begin_segment(seg_dx, seg_dy)
             try:
                 if segment_type == "diagonal":
-                    finished = tile_multi_walk(keyboard, keys, distance, report_completion=True, on_progress=on_progress)
+                    finished = tile_multi_walk(keyboard, keys, distance, report_completion=True, on_progress=on_progress, **wait_options)
                 else:
-                    finished = tile_walk(keyboard, keys[0], distance, report_completion=True, on_progress=on_progress)
+                    finished = tile_walk(keyboard, keys[0], distance, report_completion=True, on_progress=on_progress, **wait_options)
             except BaseException:
                 if history is not None:
                     history.cancel_walk()

@@ -22,6 +22,7 @@ import threading
 import time
 
 from modules.misc import ai_gather_common as agc
+from modules.misc import star_shower
 
 cv2 = agc.cv2
 np = agc.np
@@ -52,6 +53,10 @@ ANCHOR_REFRESH_INTERVAL = 0.75
 ANCHOR_MAX_PASSIVE_DISTANCE = 8.0
 LEASH_HARD_MARGIN = 2.5
 LEASH_NEAR_TOKEN_ALLOWANCE = 2.25
+TILES_PER_FLOWER = 3.908 / 4
+STAR_EDGE_MARGIN = 0.5  # tiles to stay away from the field's edge while catching stars
+STAR_RETURN_DISTANCE = 1.0
+PLAYER_HIDES = 2.0  # tiles around the player where the character can hide a disk
 
 PREFERRED_TOKENS = {}
 IGNORED_TOKENS = set()
@@ -123,6 +128,9 @@ LABELS_TOKENS = {
     RECORD_VIDEO,
     RECORD_VIDEO_FPS,
 )
+CATCH_STARS = agc.coerce_bool(globals().get("pattern_catch_star_shower"), False)
+FIELD_SIZE = globals().get("pattern_field_size")
+FIELD_CENTER = globals().get("pattern_field_center")
 LIVE_OVERLAY = agc.coerce_bool(globals().get("pattern_live_overlay"), False)
 CONFIDENCE_THRESHOLD = agc.coerce_float(globals().get("pattern_confidence_threshold"), CONFIDENCE_THRESHOLD)
 IDLE_RETURN_INTERVAL = agc.coerce_float(globals().get("pattern_idle_return_interval"), IDLE_RETURN_INTERVAL)
@@ -187,7 +195,10 @@ def _anchor_kwargs():
 
 
 def onGatherEnd():
-    agc.shutdown_runtime(_runtime_state(), _debug_log)
+    runtime = _runtime_state()
+    runtime.pop("star_shower", None)
+    runtime.pop("star_return", None)
+    agc.shutdown_runtime(runtime, _debug_log)
 
 
 def _preprocess_token_frame(cropped, runtime):
@@ -269,13 +280,34 @@ def _discard_stale_scan(runtime, stop_event):
     return [], None
 
 
+def _look_for_stars(runtime, stars, frame):
+    homography = runtime["homography"]
+    disks = star_shower.find_disks(frame, homography)
+    frame_time = runtime.get("token_frame_time") or time.monotonic()
+    with agc.scan_lock_for(runtime):
+        x, y = agc.pose_at(runtime, frame_time)
+        shift_x, shift_y = runtime.get("_anchor_shift", (0.0, 0.0))
+    height, width = frame.shape[:2]
+    x, y = x - shift_x, y - shift_y
+
+    def in_view(at_x, at_y):
+        # The player hides a disk they stand on.
+        right, forward = at_x - x, at_y - y
+        return math.hypot(right, forward) > PLAYER_HIDES and star_shower.on_screen(right, forward, homography, width, height)
+
+    stars.see([(x + right, y + forward) for right, forward in disks], frame_time, in_view)
+
+
 def _scan_tokens_once(runtime):
     stop_event = runtime.get("scanner_stop_event")
+    stars = runtime.get("star_shower")
     detection_start = time.time()
     screenshot_start = time.time()
     full_frame = agc.next_scan_frame(runtime, CONTINUOUS_SCAN_INTERVAL)
     if full_frame is None:
         return _discard_stale_scan(runtime, stop_event)
+    if stars is not None:
+        _look_for_stars(runtime, stars, full_frame)
     token_frame = agc.crop_rect(full_frame, runtime["token_crop"])
     screenshot_elapsed = time.time() - screenshot_start
     preprocess_start = time.time()
@@ -457,16 +489,84 @@ def _find_best_token(runtime, detections):
     return ranked_candidates[0]
 
 
-def _execute_movement(tx, ty, update_token_time=True):
+def _execute_movement(tx, ty, update_token_time=True, until=None):
     magnitude = math.hypot(tx, ty)
     if magnitude <= 0.001:
         return False
 
     runtime = _runtime_state()
-    moved = agc.walk_tracked(runtime, self.keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey)
+    if until is None and CATCH_STARS:
+        until = lambda: _next_star(runtime) is not None  # noqa: E731
+    moved = agc.walk_tracked(runtime, self.keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey, until=until)
     if moved and update_token_time:
         runtime["last_token_time"] = time.time()
     return moved
+
+
+def _star_spot(x, y):
+    """Where to stand for a star landing at (x, y), or None when that is outside the field."""
+    at_x, at_y = x, y
+    in_field = bool(FIELD_SIZE and FIELD_CENTER)
+    if in_field:
+        reach_y, reach_x = (max(0.0, side * TILES_PER_FLOWER / 2 - STAR_EDGE_MARGIN) for side in FIELD_SIZE)
+        at_x = min(max(x, FIELD_CENTER[0] - reach_x), FIELD_CENTER[0] + reach_x)
+        at_y = min(max(y, FIELD_CENTER[1] - reach_y), FIELD_CENTER[1] + reach_y)
+        if math.hypot(at_x - x, at_y - y) > star_shower.STAND_WITHIN:
+            return None
+    # Without a known field or a corrected position, stay as close to the start as tokens have to be.
+    if not (in_field and FIELD_DRIFT_COMPENSATION) and math.hypot(at_x, at_y) > _token_metrics()["hard_leash"]:
+        return None
+    return at_x, at_y
+
+
+def _next_star(runtime):
+    """The spot to stand on now to catch falling stars, as (right, up) tiles from the player, or None."""
+    stars = runtime.get("star_shower")
+    if stars is None:
+        return None
+    with agc.scan_lock_for(runtime):
+        x, y = agc.pose_at(runtime, math.inf)  # where a walk that is still going has got to
+        shift_x, shift_y = runtime.get("_anchor_shift", (0.0, 0.0))
+
+    def allowed(disk):
+        spot = _star_spot(disk[0] + shift_x, disk[1] + shift_y)
+        return spot and (spot[0] - shift_x, spot[1] - shift_y)
+
+    tiles_per_second = self.keyboard.currentSpeed() / 4
+    spot = stars.next_spot(x - shift_x, y - shift_y, tiles_per_second, time.monotonic(), allowed)
+    return spot and (spot[0] + shift_x - x, spot[1] + shift_y - y)
+
+
+def _catch_stars(runtime):
+    """Go to where the next star lands and wait there. Once they have all landed, go back to where gathering stopped.
+    Returns False when there is nothing to do."""
+    stars = runtime.get("star_shower")
+    if stars is None:
+        return False
+    version = stars.version
+    star = _next_star(runtime)
+    with agc.scan_lock_for(runtime):
+        shift_x, shift_y = runtime.get("_anchor_shift", (0.0, 0.0))
+        here = runtime["current_x"] - shift_x, runtime["current_y"] - shift_y
+    if star is None:
+        start = runtime.pop("star_return", None)
+        if start is None:
+            return False
+        back_x, back_y = start[0] - here[0], start[1] - here[1]
+        if math.hypot(back_x, back_y) > STAR_RETURN_DISTANCE and not _execute_movement(back_x, back_y):
+            runtime["star_return"] = start  # another star came
+        else:
+            agc.terminal.info("No more falling stars, gathering again", "ai")
+        return True
+
+    if "star_return" not in runtime:
+        runtime["star_return"] = here
+        agc.terminal.info("Star Shower: catching the falling stars", "ai")
+    if math.hypot(*star) <= star_shower.STAND_WITHIN:
+        time.sleep(0.03)
+    else:
+        _execute_movement(*star, until=lambda: stars.version != version)
+    return True
 
 
 def _execute_movement_to_target(tx, ty):
@@ -915,16 +1015,21 @@ else:
         runtime["field_dimensions"] = FIELD_DIMENSIONS if FIELD_DRIFT_COMPENSATION else None
         runtime["field_center"] = globals().get("pattern_field_center") if FIELD_DRIFT_COMPENSATION else None
         agc.enable_pose_tracking(runtime)
+        if CATCH_STARS:
+            runtime.setdefault("star_shower", star_shower.StarShower())
         agc.start_scanners(
             runtime, _scan_tokens_once, CONTINUOUS_SCAN_INTERVAL, _sprinkler_kwargs(), _anchor_kwargs(), _debug_log
         )
         agc.refresh_sprinkler_anchor(runtime, **_anchor_kwargs())
 
-        if _should_recalibrate(runtime):
+        catching = _catch_stars(runtime)
+        if not catching and _should_recalibrate(runtime):
             _recalibrate(runtime)
 
         target = agc.locked_target(runtime) or agc.latest_target(runtime)
-        if target:
+        if catching:
+            pass
+        elif target:
             _debug_log(
                 f"target={target['name']} confidence={target['confidence']:.2f} score={target['score']:.2f} planned=({target['future_x']:.2f},{target['future_y']:.2f})",
                 min_interval=0.25,

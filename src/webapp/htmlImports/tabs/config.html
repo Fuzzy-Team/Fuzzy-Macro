@@ -217,6 +217,10 @@
         },
       ]);
 
+      buildStandardContainer(configDisplay, "AI Gathering", "", [
+        settingSwitch("catch_star_shower", "Catch Star Shower Stars (Beta)", "When Star Shower goes off during Fuzzy AI Gather, go to each green circle, wait for the star to land, then carry on gathering. It tries to stay inside the field, and skips stars it can't reach in time. Applies from the next gather", saveGeneralTriggerFunction),
+      ]);
+
       buildStandardContainer(configDisplay, "AI Models", "", [
         settingSwitch("use_sprinkler_model_for_drift_compensation", "Find Sprinklers With AI", "Field Drift Compensation uses AI to find your sprinkler instead of its color. If the model can't run, the macro goes back to color", saveGeneralTriggerFunction),
         settingDropdown("blooms_ai_model", "BloomsAI Model", "Finds blooms and petals. Standard is the most accurate, Light and Mini are faster", [

@@ -520,6 +520,7 @@ class MobMixin:
             "setPatternYaw": lambda targetYaw: None,
             "pattern_ai_warmup_only": True,
             **self.aiGatherPatternVariables(field, fieldSetting),
+            "pattern_catch_star_shower": False,  # the loot comes first
             "pattern_sprinkler_spots": [(0.0, 0.0)],  # no sprinkler is placed in a bug run
             **field_pattern_variables(fieldSetting),
             **vars(patternEnvironment),
@@ -862,6 +863,7 @@ class MobMixin:
                 "setPatternYaw": lambda targetYaw: None,
                 "pattern_ai_warmup_only": True,
                 **self.aiGatherPatternVariables("stump", fieldSetting, sproutIdleSquare=True),
+                "pattern_catch_star_shower": False,  # stay with the fight
                 **field_pattern_variables(fieldSetting),
                 **vars(patternEnvironment),
             }
