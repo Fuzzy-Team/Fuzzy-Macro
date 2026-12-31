@@ -441,6 +441,44 @@ class ScreenMixin:
             return locateImageOnScreen(target, *self._blueTextRegion(), threshold)
         return locateImageInScreen(target, screen, threshold)
 
+    def gummyBeeWantsGumdrops(self):
+        """Whether the mint "The Gummy Bee wants Gumdrops" bar is showing, which the game shows when the character touches Gummy Bee.
+        It stays for about 4 seconds, so it doesn't prove the character is still there."""
+        image = np.asarray(mssScreenshotNP(*(int(x) for x in self._blueTextRegion()))).astype(np.int16)
+        blue, green, red = image[..., 0], image[..., 1], image[..., 2]
+        mint = (green >= 200) & (red <= 140) & (blue >= 110) & (blue <= 210) & (green - blue >= 50)
+        # The game draws the bar about 340 pixels wide whatever the window size, or twice that on a Retina screen.
+        # Only the few rows above its text have no gaps, so find its sides from those.
+        height, width = mint.shape
+        line = min(int(250 * self.robloxWindow.multi), width * 3 // 4)
+        solid = cv2.erode(mint.astype(np.uint8), np.ones((1, line), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        columns = np.flatnonzero(solid.any(axis=0))
+        if not len(columns):
+            return False
+        sides = slice(max(0, columns[0] - line // 2), columns[-1] + line // 2)
+        rows = np.flatnonzero(mint[:, sides].mean(axis=1) >= 0.5)
+        for block in np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1):
+            if len(block) < 3 or len(block) > height // 6:
+                continue # a stray line, or something bigger than a message
+            bar = image[block[0]:block[-1] + 1, sides, :3]
+            if (bar.max(axis=2) < 80).mean() > 0.03: # black text
+                return True
+        return False
+
+    def touchingGummyBee(self, timeout=0.8):
+        """Wait for the Gummy Bee message, which can take a moment while the character is still landing."""
+        end = time.monotonic() + timeout
+        while not is_stopped():
+            if self.gummyBeeWantsGumdrops():
+                return True
+            if time.monotonic() >= end:
+                break
+            time.sleep(0.05)
+        if is_stopped():
+            return False
+        text = self.readBlueText() # in case this screen shows the bar in another colour
+        return "gummy" in text and "wants" in text and "gumdrop" in text
+
     #returns the coordinates of the keep old text
     def keepOldCheck(self):
         noImg = self.adjustImage("./images/menu", "keep") #yes/no popup

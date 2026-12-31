@@ -705,9 +705,10 @@ def test_a_quest_backs_off_when_its_hotbar_slot_did_nothing(itemHost, monkeypatc
 ])
 def test_the_glue_dispenser_uses_the_gumdrops_hotbar_slot(itemHost, pressed, settings, slot):
     host = itemHost(**settings)
-    host.keyboard = types.SimpleNamespace(press=pressed.append, **{name: lambda *args: None for name in
+    host.keyboard = types.SimpleNamespace(press=pressed.append, **{name: lambda *args, **kwargs: None for name in
                                           ("slowPress", "keyDown", "keyUp", "walk")})
     host.findItemInInventory = lambda name: host.searched.append(name)
+    host.gummyBeeWantsGumdrops = host.touchingGummyBee = lambda: True
     path = Path(__file__).parents[1] / "paths/collect/glue_dispenser.py"
     exec(path.read_text(encoding="utf-8"), {"self": host, "sleep": lambda secs: None, "time": inventory.time})
     assert pressed == ([slot] if slot else [])
