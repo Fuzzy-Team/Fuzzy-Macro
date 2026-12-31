@@ -86,7 +86,8 @@ class InventorySearchMixin:
     _searchTextLeft = False       # True from typing until the box has been seen empty
     inventorySearchCancelled = False  # True when the last search ended because Roblox wasn't in front, so the item may exist
     _robloxAway = False           # True from seeing another app in front until Roblox is confirmed there again
-    _gatherShiftLockOwed = False  # a gather's shift lock that couldn't be turned back on while Roblox was away
+    _inventoryBlocked = False     # True while an inventory use that couldn't start, as Roblox wasn't in front, unwinds
+    _gatherLostRoblox = False     # True when that happened during a gather, which ends it
     _searchServer = 0
     _searchFromAnyThread = False  # /finditem outside the macro runs in a worker thread, where nothing walks
 
@@ -266,20 +267,23 @@ class InventorySearchMixin:
                 else:
                     self._robloxAway = True
 
+    def _robloxInFront(self):
+        self._robloxAway = not (virtual_display.active() or robloxTakesText())
+        return not self._robloxAway
+
     def _robloxIsBack(self):
         """False while a search has seen another app in front and Roblox isn't confirmed there again. Nothing may be
         clicked, pressed or held until then."""
-        if self._robloxAway:
-            self._robloxAway = not (virtual_display.active() or robloxTakesText())
-        return not self._robloxAway
+        return not self._robloxAway or self._robloxInFront()
 
     def _waitForRobloxInFront(self):
         """While another app is in front, clicks and scrolls would go to it. False if stopped, or if Roblox can't be
         confirmed in front, such as when it has closed. That cancels the search."""
-        self._robloxAway = True
-        self.inventorySearchCancelled = False
+        self.inventorySearchCancelled = self._inventoryBlocked
+        if self._inventoryBlocked:
+            return False
         for halfSeconds in range(1, FRONT_SECONDS * 2 * FRONT_TRIES + 1):
-            if self._robloxIsBack():
+            if self._robloxInFront():
                 return True
             if self.checkPauseAndWait():
                 self.inventorySearchCancelled = True

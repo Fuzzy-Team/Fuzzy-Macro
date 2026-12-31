@@ -749,9 +749,10 @@ class AFBMixin:
                 if is_stopped():
                     return failedExit()
                 self.failed = True
-                self.keyboard.press("pagedown")
-                for _ in range(3):
-                    self.keyboard.press("o")
+                if not diceSearchCancelled or self._robloxInFront():
+                    self.keyboard.press("pagedown")
+                    for _ in range(3):
+                        self.keyboard.press("o")
                 self.logger.webhook("", f"Failed to boost {', '.join(targetFields)}", "red")
                 if not diceSearchCancelled:
                     self.saveAFB("AFB_dice_cd")

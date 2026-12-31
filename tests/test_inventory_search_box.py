@@ -9,8 +9,9 @@ from PIL import Image
 
 from modules.controls import keyboard as keyboard_module
 from modules.controls import sleep as sleep_module
-from modules.macro import inventory, inventory_search
+from modules.macro import inventory, inventory_search, shift_lock
 from modules.macro.planters import PlanterMixin
+from modules.macro.shift_lock import ShiftLockMixin
 
 ITEMS = ["Ticket", "Star Treat", "Glitter", "Paper Planter", "Ticket Planter", "Blue Clay Planter", "Heat-Treated Planter", "Treat"]
 TESTS = Path(__file__).parent
@@ -673,8 +674,9 @@ def test_a_planter_search_waits_for_the_walk_when_it_can_type(monkeypatch, avail
 
 # Another app in front
 
-class GatheringHost(Host):
-    """A gather with shift lock on, and every button and key it sends."""
+class GatheringHost(ShiftLockMixin, Host):
+    """A gather with shift lock on. Shift toggles it in the game, and only when Roblox is in front. The camera shows it
+    even behind another app."""
     inventoryInteraction = inventory.InventoryMixin.inventoryInteraction
     died = talkingToQuestGiver = False
 
@@ -682,15 +684,22 @@ class GatheringHost(Host):
         super().__init__()
         self.game, self.run, self.isGathering = game, game.run, True
         self._inventoryInteractionLock, self._gatherInputLock = threading.RLock(), threading.RLock()
-        self._gatherShiftLockEnabled = self.shiftLock = True
-        self.held, self.messages = True, []
+        self._gatherShiftLockEnabled = game.shiftLock = True
+        self.held, self.messages, self.onDetect = True, [], lambda: None
+        self.keyboard = SimpleNamespace(press=self.press)
         self.logger = SimpleNamespace(webhook=lambda title, text, *a, **k: self.messages.append(text))
+        monkeypatch.setattr(shift_lock, "mouse", SimpleNamespace(moveTo=lambda *a: self.sent("move")))
         monkeypatch.setattr(inventory.mouse, "mouseUp", lambda: setattr(self, "held", False), raising=False)
         monkeypatch.setattr(inventory.mouse, "mouseDown", self.mouseDown, raising=False)
 
     def sent(self, what):
         if not self.game.inFront:
             self.game.elsewhere.append(what)
+
+    def press(self, key, cleanup=False):
+        self.sent(key)
+        if key == "shift" and self.game.inFront:
+            self.game.shiftLock = not self.game.shiftLock
 
     def mouseDown(self):
         self.sent("button")
@@ -700,14 +709,9 @@ class GatheringHost(Host):
         self.sent("move")
 
     def _detect_shift_lock_state_with_retries(self):
-        return {"state": self.shiftLock}
-
-    def enableShiftLock(self):
-        self.sent("shift")
-        self.shiftLock = True
-
-    def releaseShiftLock(self):
-        self.shiftLock = False
+        state = self.game.shiftLock
+        self.onDetect()
+        return {"state": state}
 
 
 def leaves(game, when):
@@ -728,29 +732,62 @@ def test_a_cancelled_search_sends_no_click_or_key_even_while_cleaning_up(game, m
     leaves(game, when)
     assert not search(host)
     host.toggleInventory("close")  # what the callers do next
-    assert host.restoreGatherInput() is False
     assert game.elsewhere == [] and not host.held
     assert host.inventorySearchCancelled and not host._inventoryUsing
-    assert host._gatherShiftLockEnabled is host.shiftLock is False
+    assert host._gatherLostRoblox and host._gatherShiftLockEnabled is game.shiftLock is (when is None)
     assert not any("Could not find" in message for message in host.messages)
 
 
 @pytest.mark.parametrize("search", SEARCHES)
-def test_the_gather_gets_its_shift_lock_back_once_roblox_is_in_front(game, monkeypatch, search):
+def test_roblox_leaving_while_shift_lock_is_looked_for_keeps_the_key(game, monkeypatch, search):
     host = GatheringHost(game, monkeypatch)
-    leaves(game, "z")
-    search(host)
+    host.onDetect = lambda: setattr(game, "inFront", False)
+    assert not search(host)
+    assert game.elsewhere == [] and not host.held and host._gatherLostRoblox
+    assert host._gatherShiftLockEnabled is game.shiftLock is True
+
+
+@pytest.mark.parametrize("when", [None, "z"])
+def test_a_shift_lock_left_on_goes_off_once_roblox_is_in_front(game, monkeypatch, when):
+    host = GatheringHost(game, monkeypatch)
+    leaves(game, when)
+    host.useItemInInventory("glitter")
+    host.isGathering = False
+    host.releaseLeftoverShiftLock()
+    assert game.elsewhere == [] and host._gatherShiftLockEnabled is game.shiftLock is (when is None)
     game.inFront = True
-    assert host.restoreGatherInput() is True
-    assert host._gatherShiftLockEnabled is host.shiftLock is True
-    host.shiftLock = False
-    assert host.restoreGatherInput() is True and not host.shiftLock  # only once
+    for _ in range(2):
+        host.releaseLeftoverShiftLock()
+        assert host._gatherShiftLockEnabled is game.shiftLock is False
+
+
+def test_a_later_search_that_works_does_not_restart_a_gather_that_is_ending(game, monkeypatch):
+    host = GatheringHost(game, monkeypatch)
+    leaves(game, None)
+    host.useItemInInventory("glitter")
+    game.inFront = True
+    assert host.findItemInInventory("glitter")
+    assert not host.held and host._gatherLostRoblox and host._gatherShiftLockEnabled is game.shiftLock is False
+
+
+@pytest.mark.parametrize("end", ["stop", "leave"])
+def test_nothing_is_pressed_after_a_stop_or_another_app_during_the_restore(game, monkeypatch, end):
+    host = GatheringHost(game, monkeypatch)
+    enable = host.enableShiftLock
+
+    def enableThen():
+        enable()
+        game.run.value, game.inFront = (0, True) if end == "stop" else (game.run.value, False)
+
+    host.enableShiftLock = enableThen
+    host.findItemInInventory("glitter")
+    assert game.elsewhere == [] and not host.held and host._gatherShiftLockEnabled is game.shiftLock is True
 
 
 def test_a_search_that_works_restores_the_gather_click_and_shift_lock(game, monkeypatch):
     host = GatheringHost(game, monkeypatch)
     assert host.findItemInInventory("glitter")
-    assert host.held and host.shiftLock and host._gatherShiftLockEnabled and not host.inventorySearchCancelled
+    assert host.held and game.shiftLock and host._gatherShiftLockEnabled and not host._gatherLostRoblox
 
 
 def test_a_skip_while_waiting_for_roblox_sends_the_other_app_nothing(game, monkeypatch):

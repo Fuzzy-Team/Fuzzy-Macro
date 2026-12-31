@@ -66,8 +66,10 @@ def test_only_missing_dice_start_the_cooldown(monkeypatch, cancelled):
     host._AFBSlot.return_value = 0
     host.AFBGlitterReady.return_value = False
     host.findItemInInventory.return_value = None
+    host._robloxInFront.return_value = False
     AFBMixin._AFBRun(host, False)
     assert host.saveAFB.called is not cancelled
+    assert (mock.call("pagedown") in host.keyboard.press.call_args_list) is not cancelled
 
 
 def test_convert_finished_after_a_midway_reset_still_counts_as_converted(monkeypatch):

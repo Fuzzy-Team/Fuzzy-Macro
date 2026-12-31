@@ -93,9 +93,12 @@ class InventoryMixin(InventorySearchMixin):
                     mouse.mouseUp()
             restoreShiftLock = False
             previousInventoryUsing = getattr(self, "_inventoryUsing", False)
+            previousBlocked = self._inventoryBlocked
             self._inventoryUsing = True
             try:
-                if wasGathering:
+                if wasGathering and not self._waitForRobloxInFront():
+                    self._inventoryBlocked = True
+                elif wasGathering:
                     # Detection can sleep. Recheck gathering before changing Shift.
                     try:
                         detection = self._detect_shift_lock_state_with_retries()
@@ -103,34 +106,45 @@ class InventoryMixin(InventorySearchMixin):
                         detection = None
                     with self._inventoryGatherInput() as active:
                         if active and detection and detection.get("state") is not None:
-                            self._gatherShiftLockEnabled = bool(detection["state"])
-                            if self._gatherShiftLockEnabled:
-                                self.releaseShiftLock()
-                                self._gatherShiftLockEnabled = False
-                                restoreShiftLock = True
+                            # Roblox can show behind another app, which would get the key
+                            if detection["state"] and not self._robloxInFront():
+                                self._inventoryBlocked = True
+                            else:
+                                self._gatherShiftLockEnabled = bool(detection["state"])
+                                if self._gatherShiftLockEnabled:
+                                    self.releaseShiftLock()
+                                    self._gatherShiftLockEnabled = False
+                                    restoreShiftLock = True
                     if restoreShiftLock:
                         self.logger.webhook("", "Shift Lock detected during inventory access, turning it off", "dark brown")
                         time.sleep(0.35)
                 yield
             finally:
+                if wasGathering and (self._inventoryBlocked or self._robloxAway or self.inventorySearchCancelled):
+                    self._gatherLostRoblox = True
                 self._inventoryUsing = previousInventoryUsing
+                self._inventoryBlocked = previousBlocked
                 if wasGathering:
-                    # With another app in front the gather loop does this instead, once Roblox is back
-                    with self._inventoryGatherInput() as active:
-                        restoreShiftLock = restoreShiftLock and active
-                        if restoreShiftLock and not self._robloxIsBack():
-                            self._gatherShiftLockOwed, restoreShiftLock = True, False
-                        if restoreShiftLock:
+                    with self._gatherInputToRestore() as active:
+                        if active and restoreShiftLock:
                             self.enableShiftLock()
                             self._gatherShiftLockEnabled = True
-                    if restoreShiftLock:
+                    if active and restoreShiftLock:
                         time.sleep(0.35)
-                    with self._inventoryGatherInput() as active:
-                        if active and self._robloxIsBack():
+                    with self._gatherInputToRestore() as active:
+                        if active:
                             self.moveMouseToDefault()
                             # a death during the search ends the gather, so the click stays up
                             if not getattr(self, "died", False):
                                 mouse.mouseDown()
+
+    @contextmanager
+    def _gatherInputToRestore(self):
+        """Like _inventoryGatherInput, but not active without Roblox in front. The gather then ends instead."""
+        with self._inventoryGatherInput() as active:
+            if active and not self._gatherLostRoblox and not self._robloxInFront():
+                self._gatherLostRoblox = True
+            yield active and not self._gatherLostRoblox
 
     @contextmanager
     def _inventoryGatherInput(self):
@@ -148,21 +162,13 @@ class InventoryMixin(InventorySearchMixin):
         finally:
             self._gatherInputLock.release()
 
-    def restoreGatherInput(self):
-        """Turn on the shift lock an inventory search left off because Roblox wasn't in front. False while it still isn't,
-        when the gather click has to stay up too."""
-        if not self._robloxIsBack():
-            return False
-        if self._gatherShiftLockOwed:
-            self._gatherShiftLockOwed = False
-            with self._inventoryGatherInput() as active:
-                if active:
-                    self.enableShiftLock()
-                    self._gatherShiftLockEnabled = True
-            if active:
-                time.sleep(0.35)
-                self.moveMouseToDefault()
-        return True
+    def releaseLeftoverShiftLock(self):
+        """Turn off a shift lock that was left on because its gather ended while paused or with another app in front."""
+        with self._gatherInputLock:
+            if (not self.isGathering and self._gatherShiftLockEnabled
+                    and not (self._gatherLostRoblox and not self._robloxInFront())):
+                self.releaseShiftLock()
+                self._gatherShiftLockEnabled = False
 
     def acquireInventoryForGather(self):
         """Acquire inventory access without hiding pause, stop, or skip requests."""
@@ -194,7 +200,7 @@ class InventoryMixin(InventorySearchMixin):
             time.sleep(0.1)
             return True
 
-        if self.checkPauseAndWait() or not self._robloxIsBack():
+        if self.checkPauseAndWait() or self._inventoryBlocked or not self._robloxIsBack():
             return
         if mode == "open": #already open
             #click the system settings
@@ -730,6 +736,9 @@ class InventoryMixin(InventorySearchMixin):
         if getattr(self, "talkingToQuestGiver", False):
             return None
         with self.inventoryInteraction():
+            if self._inventoryBlocked:
+                self.inventorySearchCancelled = True
+                return False
             search = x is None or y is None
             if search and itemName is None:
                 raise Exception("tried searching for item but no item name is provided")

@@ -260,7 +260,7 @@ def test_inventory_interaction_marks_the_inventory_busy_and_clears_it():
     from modules.macro.inventory import InventoryMixin
 
     host = SimpleNamespace(_inventoryInteractionLock=threading.RLock(), _gatherInputLock=threading.RLock(),
-                           isGathering=False, _inventoryUsing=False)
+                           isGathering=False, _inventoryUsing=False, _inventoryBlocked=False)
     with InventoryMixin.inventoryInteraction(host):
         assert host._inventoryUsing
     assert host._inventoryUsing is False
