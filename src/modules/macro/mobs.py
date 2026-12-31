@@ -352,7 +352,9 @@ class MobMixin:
                     rows = [(min(p[1] for p in item[0]), max(p[1] for p in item[0]), item[1][0]) for item in read]
                     start, end, _text = min(rows, key=lambda row: abs(row[0] - (y - top)))
                     message = "".join(row[2] for row in rows if row[0] < (start + end) / 2 < row[1]).lower()
-                    gift = "from" in message and "defeat" not in message
+                    # farther away, it's another message and the matched one couldn't be read
+                    near = abs(start - (y - top)) <= height / 4
+                    gift = near and "from" in message and "defeat" not in message
                     if gift:
                         blank = slice(y, top + int(end) + 1)
             except InterruptRequested:

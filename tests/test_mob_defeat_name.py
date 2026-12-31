@@ -61,9 +61,10 @@ def test_defeated_counts_only_when_it_can_be_the_target(monkeypatch, messages, s
 @pytest.mark.parametrize("messages, other", [
     (["+4 Pineapples (from Festive Gift)", "Deleafed Monclo Chick!"], False),
     (["Deleafed Monclo Chick!", "+4 Pineapples (from Festive Gift)"], False),
+    ([None, "+4 Pineapples (from Festive Gift)"], False),  # the defeat couldn't be read at all
     (["+4 Pineapples (from Festive Gift)", "+235,648 Honey (from Festive Gift)"], True),
     (["+4 Pineapples (from Festive Gift)"], True),
-], ids=["defeat-below", "defeat-above", "two-gifts", "gift"])
+], ids=["defeat-below", "defeat-above", "unread-above", "two-gifts", "gift"])
 def test_a_gift_line_does_not_hide_a_misread_defeat_beside_it(monkeypatch, messages, other, gap, display, scale):
     host = type("Host", (mobs.MobMixin, screen.ScreenMixin), {})()
     host.robloxWindow = type("Window", (), {"display_type": display})()
@@ -82,7 +83,7 @@ def test_a_gift_line_does_not_hide_a_misread_defeat_beside_it(monkeypatch, messa
         found = []
         for i, message in enumerate(messages):
             ys = np.flatnonzero(rows == i + 1)
-            if len(ys):
+            if len(ys) and message:
                 top, bottom = int(ys[0]), int(ys[-1])
                 found.append([[[0, top], [500, top], [500, bottom], [0, bottom]], (message, 1.0)])
         return found
