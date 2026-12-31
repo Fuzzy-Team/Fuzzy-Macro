@@ -468,6 +468,7 @@ class HiveMixin:
                 mouse.click()
 
             self.clickNo() #yes/no popup
+            self.clickOK() #message with only an OK button
 
             stickerBookImg = self.adjustImage("./images/menu", "stickerbookclose") #sticker book
             x = self.robloxWindow.mx+250
