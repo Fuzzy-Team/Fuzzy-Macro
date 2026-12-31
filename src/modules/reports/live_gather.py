@@ -204,10 +204,11 @@ class LiveBalloonReport(LiveGatherReport):
     def _capture_balloon(self):
             rw = self.roblox_window
             width_fraction, height_fraction = self.REFERENCE_BALLOON_CAPTURE
-            capture_w = int(round(rw.mw*width_fraction))
-            capture_h = int(round(rw.my*height_fraction))
+            view_h = max(1, rw.mh - rw.yOffset)
+            capture_w = max(1, int(round(rw.mw*width_fraction)))
+            capture_h = max(1, int(round(view_h*height_fraction)))
             capture_x = int(round(rw.mx + (rw.mw-capture_w) /2))
-            capture_y = int(round(rw.yOffset + rw.my + rw.my + (rw.mh - capture_h)/2))
+            capture_y = int(round(rw.yOffset + rw.my + (view_h - capture_h)/2))
             return mssScreenshot(capture_x, capture_y, capture_w, capture_h, hide_notifications=True).convert("RGBA")
             
 
