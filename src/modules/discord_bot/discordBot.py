@@ -931,7 +931,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         settings = get_cached_settings()
         allowed_ids = _parse_allowed_discord_ids(settings.get(category["setting"], ""))
         if not allowed_ids:
-            return True
+            # Public Info stays usable with a blank list so /help and /ping still work.
+            # Every other empty category fails closed.
+            return category_key == "public_info"
         return str(interaction.user.id) in allowed_ids
 
     def requires_discord_permission(category_key):
@@ -3693,7 +3695,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 from modules.logging.log import delivery_uses_bot_commands
                 target = settingsManager.loadMacroProfile(profile)["settings"]
                 allowed_ids = _parse_allowed_discord_ids(target.get(DISCORD_COMMAND_PERMISSION_CATEGORIES["profile_access"]["setting"], ""))
-                if allowed_ids and str(interaction.user.id) not in allowed_ids:
+                if not allowed_ids or str(interaction.user.id) not in allowed_ids:
                     await interaction.response.send_message(f"❌ {profile} doesn't let you swap profiles, so you couldn't switch back.", ephemeral=True)
                     return
                 if not (delivery_uses_bot_commands(target) and str(target.get("discord_bot_token") or "").strip()):
@@ -4729,7 +4731,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         ]
         embed.add_field(
             name="**Permission Categories**",
-            value="\n".join(permission_lines) + "\nLeave a category blank to allow everyone, or add Discord user IDs to restrict it.",
+            value="\n".join(permission_lines) + "\nPublic Info may be left blank to allow everyone. Leave any other category blank to deny it, or add Discord user IDs to allow those users.",
             inline=False,
         )
 

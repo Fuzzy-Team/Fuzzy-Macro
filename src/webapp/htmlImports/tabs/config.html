@@ -513,7 +513,7 @@
       buildStandardContainer(
         configAccess,
         "Bot Command Permissions",
-        "Enter Discord user IDs allowed to use each category. Separate multiple IDs with commas. Leave a category blank to allow everyone who can message the bot, including on a shared server.",
+        "Enter Discord user IDs allowed to use each category. Separate multiple IDs with commas. Public Info may be left blank so anyone who can message the bot can use /help and /ping. Leave any other category blank to deny those commands.",
         discordPermissionCategories.map(([id, title, desc]) => ({
           id,
           title,

@@ -29,7 +29,6 @@ def updater(tmp_path, monkeypatch):
         raise OSError("stop here")
 
     monkeypatch.setattr(update, "_installation_root", lambda: str(tmp_path))
-    monkeypatch.setattr(update, "_run_refreshed_updater", lambda *args, **kwargs: None)
     monkeypatch.setattr(update, "_release_zip_link", lambda release: "unused")
     monkeypatch.setattr(update.requests, "get", lambda *args, **kwargs: Response())
     monkeypatch.setattr(update, "_create_backup", backup)
@@ -50,6 +49,43 @@ def test_accepting_the_update_starts_it(updater, monkeypatch, start):
     monkeypatch.setattr(update, "msgBoxOkCancel", lambda title, text: True)
     start()
     assert updater[0] == "backup"
+
+
+@pytest.mark.parametrize("start", [update.update, lambda: update.update_from_commit("abc1234")])
+def test_the_updater_does_not_fetch_update_py_from_github(tmp_path, monkeypatch, start):
+    """The installed updater must run as shipped; fetching raw main would replace it unsigned."""
+    version = tmp_path / "src" / "webapp" / "version.txt"
+    version.parent.mkdir(parents=True)
+    version.write_text("1.0.0")
+    fetched = []
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return [{"tag_name": "1.0.1", "prerelease": False}]
+
+        @property
+        def text(self):
+            return ""
+
+    def get(url, *args, **kwargs):
+        fetched.append(url)
+        return Response()
+
+    monkeypatch.setattr(update, "_installation_root", lambda: str(tmp_path))
+    monkeypatch.setattr(update, "_release_zip_link", lambda release: "unused")
+    monkeypatch.setattr(update.requests, "get", get)
+    monkeypatch.setattr(update, "msgBox", lambda title, text: None)
+    monkeypatch.setattr(update, "msgBoxOkCancel", lambda title, text: False)
+    monkeypatch.setattr(update, "_create_backup", lambda *args: (_ for _ in ()).throw(OSError("stop here")))
+
+    start()
+    assert not any("update.py" in str(url) for url in fetched)
+    source = (ROOT / "src" / "modules" / "misc" / "update.py").read_text(encoding="utf-8")
+    assert "refs/heads/main/src/modules/misc/update.py" not in source
+    assert "Refreshing updater" not in source
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="AppleScript dialog")
