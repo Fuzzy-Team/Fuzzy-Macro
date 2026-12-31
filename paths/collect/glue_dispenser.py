@@ -41,7 +41,7 @@ if True:
             self.keyboard.walk("a",0.3)
             time.sleep(0.3)
             self.keyboard.walk("w",0.1)
-            self.useItemInInventory(x=itemCoords[0], y=itemCoords[1])
+            self.useItemInInventory("gumdrops", itemCoords[0], itemCoords[1])
             self.canDetectNight = False #dont let night be detected inside gummy bear's lair
             time.sleep(2)
             self.keyboard.walk("w",2.5)

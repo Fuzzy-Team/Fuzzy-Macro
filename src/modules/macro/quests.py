@@ -389,7 +389,8 @@ class QuestMixin:
             used = 0
             for _ in range(self.questItemsLeft(objective)):
                 if not self.useItem(name):
-                    self.questItemShort[objective["id"]] = time.time()
+                    if not self.inventorySearchCancelled:
+                        self.questItemShort[objective["id"]] = time.time()
                     break
                 used += 1
             if used and objective["remaining"] is not None and hotbar_slot_for(self.setdat, name):
@@ -441,7 +442,7 @@ class QuestMixin:
                         spot = self._findItemInInventory(QUEST_ITEMS["jellybean"][0])
                         if spot:
                             for _ in range(batch):
-                                if not self.useItemInInventory(x=spot[0], y=spot[1], closeInventoryAfter=False):
+                                if not self.useItemInInventory(QUEST_ITEMS["jellybean"][0], *spot, closeInventoryAfter=False):
                                     break
                         # The search opens the inventory and leaves it open when no beans were found.
                         self.toggleInventory("close")
@@ -543,13 +544,16 @@ class QuestMixin:
         False when a hand-in asked for items and was declined.
         """
         before = None
+        onlyBeesmas = self.onlyBeesmasQuests(questGiver)
         for _ in range(3):
             self.questCards.pop(questGiver, None)
             self.findQuest(questGiver, logDetection=False)
             cards = self.questCards.get(questGiver, {})
             # A Beesmas quest that is left alone can take a talk without changing what is read here
             unchanged = cards == before and not self.leavesBeesmasQuests()
-            if is_stopped() or unchanged or all(cards.values()):
+            # Only Beesmas: a missing Beesmas card is settled. Talking further accepts a normal quest.
+            beesmasGone = onlyBeesmas and cards.get(True) is None
+            if is_stopped() or unchanged or beesmasGone or all(cards.values()):
                 break
             before = cards
             self.keyboard.press("e")
@@ -2306,22 +2310,24 @@ class QuestMixin:
             # The talk never got past the present choice, so nothing was handed in
             self.reset(convert=False)
             return False
-        #player submitted a quest, then get a new one
+        # player submitted a quest, then get a new one — except Only Beesmas, where another
+        # talk would accept a normal quest after the Beesmas hand-in
         sleep(1)
         if is_stopped(): return
         if self.handInDeclined(questGiver):
             resetAfterTalking()
             return HAND_IN_DECLINED
-        self.keyboard.press("e")
-        sleep(0.2)
-        if is_stopped(): return
-        self.keyboard.press("e")
-        self.clickdialog()
-        if is_stopped(): return
-        sleep(1)  # the box can finish appearing after the last click
-        if self.handInDeclined(questGiver):
-            resetAfterTalking()
-            return HAND_IN_DECLINED
+        if not self.onlyBeesmasQuests(questGiver):
+            self.keyboard.press("e")
+            sleep(0.2)
+            if is_stopped(): return
+            self.keyboard.press("e")
+            self.clickdialog()
+            if is_stopped(): return
+            sleep(1)  # the box can finish appearing after the last click
+            if self.handInDeclined(questGiver):
+                resetAfterTalking()
+                return HAND_IN_DECLINED
         submitNormal = submitQuest and self.questCards.get(questGiver, {}).get(False, []) == []
         seen_key = f"{questGiver.replace(' ', '_')}_quest_seen"
         # Read before the log is, which remembers whatever quest it finds

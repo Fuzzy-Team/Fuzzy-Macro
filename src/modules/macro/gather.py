@@ -923,6 +923,7 @@ class GatherMixin:
         endedForBalloon = False
         endedForFullBag = False
         gatherStopped = False
+        self._gatherLostRoblox = False
         #the virtual display keeps Roblox apart from the windows you use, so nothing can get in front of it
         focusWatcher = None
         if self.setdat.get("pause_when_unfocused", False) and self.run is not None and not virtual_display.active():
@@ -1013,6 +1014,16 @@ class GatherMixin:
                 if not isHiveHubField:
                     self.useInventoryTimers()
 
+                if self._gatherLostRoblox and not is_stopped():
+                    if self.diedGathering:
+                        break
+                    self._gatherShiftLockEnabled = False  # not known anymore, so it is looked at instead
+                    stopGather()
+                    self.logger.webhook("Gathering: interrupted", "Roblox was not in front", "orange")
+                    self.ensure_shift_lock_off("gathering")
+                    self.reset()
+                    return
+
                 if stopWhen and stopWhen():
                     keepGathering = False
                     self.logger.webhook("Cooldown gathering finished", "A task is ready or settings changed. Returning to the task queue.",
@@ -1032,6 +1043,8 @@ class GatherMixin:
                     stopGather()
                     return
                 try:
+                    if self._gatherLostRoblox:
+                        continue
                     # between patterns nothing is walking, and holding the lock keeps the inventory shut
                     getattr(self, "servePlayerList", lambda: None)()
                     held = self.died or self.holdGatherClick()
@@ -1118,6 +1131,8 @@ class GatherMixin:
                 #a death goes before the other reasons to end the gather, and is handled after the loop
                 if self.diedGathering:
                     break
+                if self._gatherLostRoblox:
+                    continue
 
                 if inactiveHoneyEvent.is_set():
                     stopGather()
