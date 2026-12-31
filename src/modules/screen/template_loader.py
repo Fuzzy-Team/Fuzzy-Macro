@@ -1,7 +1,17 @@
 import os
 import cv2
+import numpy as np
 from modules.screen.screenData import getScreenData
 from functools import lru_cache
+
+def read_image(path, flags=cv2.IMREAD_UNCHANGED):
+    """cv2.imread for a full path, or None if it can't be read. On Windows cv2.imread can't open a file in a
+    folder with letters like é or 中 in its name."""
+    try:
+        return cv2.imdecode(np.fromfile(path, dtype=np.uint8), flags)
+    except (OSError, cv2.error):
+        return None
+
 
 def load_template_for_display(path_without_ext, display_type=None):
     # Callers that load several templates for one search pass the display type they read.
@@ -36,7 +46,7 @@ def _load_template_for_display(path_without_ext, display_type):
     if chosen is None:
         raise FileNotFoundError(f"No template found for {path_without_ext} (tried {retina_path} and {base_path})")
 
-    img = cv2.imread(chosen, cv2.IMREAD_UNCHANGED)
+    img = read_image(chosen)
     if img is None:
         raise IOError(f"Failed to read image {chosen}")
 

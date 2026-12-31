@@ -335,7 +335,13 @@ def convertCondition(text):
 
 def ahkPatternToPython(ahk):
 
+    # drop /* */ comments, such as the header of every pattern in Natro's collection. They start a line and
+    # close at the start or end of one
+    ahk = re.sub(r"^[ \t\ufeff]*/\*.*?(?:\*/[ \t\r]*$|^[ \t]*\*/)", "", ahk, flags=re.M | re.S)
     ahk = ahk.lower()
+    # Natro's more exact Sleep, unless the pattern has its own
+    if not re.search(r"\bhypersleep\s*(?:\([^)]*\)\s*\{|:=)", ahk):
+        ahk = re.sub(r"\bhypersleep\b", "sleep", ahk)
     
     for k, v in generalReplace.items():
         ahk = ahk.replace(k,v)
