@@ -673,7 +673,6 @@ class AutoGiftedBasicBeeRunner:
 
         result = {
             "raw_text": raw_text.strip(),
-            "next_item": "basicegg",
             "result_code": "other",
             "message": "",
             "is_gifted": is_gifted,
@@ -702,9 +701,9 @@ class AutoGiftedBasicBeeRunner:
 
         if is_basic:
             result["result_code"] = "basic"
-            result["message"] = "Basic Bee detected. Returning to Basic Eggs."
+            result["message"] = "Basic Bee detected."
         else:
-            result["message"] = "No Basic Bee detected. Returning to Basic Eggs."
+            result["message"] = "No Basic Bee detected."
         return result
 
     def _run(self, capture_delay_seconds):
@@ -758,10 +757,9 @@ class AutoGiftedBasicBeeRunner:
                 self._update_status(rolls=self.get_status()["rolls"] + 1)
 
                 if item_name == "basicegg":
-                    time.sleep(0.75)
-                    next_item = "royaljelly"
-                    self._update_status(message="Basic Egg applied. Using Royal Jelly next.")
-                    continue
+                    next_item, moving_on = "royaljelly", "Using Royal Jelly next."
+                else:
+                    next_item, moving_on = "basicegg", "Returning to Basic Eggs."
 
                 time.sleep(0.75)
                 inspection = self._inspect_roll_result()
@@ -774,10 +772,7 @@ class AutoGiftedBasicBeeRunner:
                     if self._should_pause_for("success"):
                         if self._prompt_pause_decision("Auto Gifted Basic Bee Tool", "Gifted Basic Bee detected."):
                             return
-                        inspection["next_item"] = "basicegg"
-                        inspection["message"] = "Gifted Basic skipped. Returning to Basic Eggs."
-                        self._update_status(message=inspection["message"])
-                        next_item = inspection["next_item"]
+                        self._update_status(message=f"Gifted Basic skipped. {moving_on}")
                         continue
                     self._update_status(
                         running=False,
@@ -793,17 +788,13 @@ class AutoGiftedBasicBeeRunner:
                     ):
                         if self._prompt_pause_decision("Auto Gifted Basic Bee Tool", "Mythic bee detected."):
                             return
-                    inspection["next_item"] = "basicegg"
-                    inspection["message"] = "Mythic skipped. Returning to Basic Eggs."
-                    self._update_status(message=inspection["message"])
+                    inspection["message"] = "Mythic skipped."
 
                 if inspection["result_code"] == "legendary":
                     if self._should_pause_for("legendary"):
                         if self._prompt_pause_decision("Auto Gifted Basic Bee Tool", "Legendary bee detected."):
                             return
-                    inspection["next_item"] = "basicegg"
-                    inspection["message"] = "Legendary skipped. Returning to Basic Eggs."
-                    self._update_status(message=inspection["message"])
+                    inspection["message"] = "Legendary skipped."
 
                 if inspection["result_code"] == "gifted_other":
                     if self._should_pause_for("gifted_other") or (
@@ -811,11 +802,9 @@ class AutoGiftedBasicBeeRunner:
                     ):
                         if self._prompt_pause_decision("Auto Gifted Basic Bee Tool", "Gifted non-Basic bee detected."):
                             return
-                    inspection["next_item"] = "basicegg"
-                    inspection["message"] = "Gifted non-Basic skipped. Returning to Basic Eggs."
-                    self._update_status(message=inspection["message"])
+                    inspection["message"] = "Gifted non-Basic skipped."
 
-                next_item = inspection["next_item"]
+                self._update_status(message=f"{inspection['message']} {moving_on}")
 
             raise RuntimeError("Stopped by user.")
         except Exception as exc:
