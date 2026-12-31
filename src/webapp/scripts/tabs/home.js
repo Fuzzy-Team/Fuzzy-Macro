@@ -259,15 +259,14 @@ async function copyText(text) {
 //returns a html string for the task
 //taskId: its id in the task priority order; rows without one can't be moved or disabled
 //entry: which gather list entry the row is, when a field can have several
-//icon: the task id whose icon to show, for rows that can't be moved
-function taskHTML(title, desc = "", taskId = "", entry = "", icon = taskId) {
+function taskHTML(title, desc = "", taskId = "", entry = "") {
   const name = escapeHtml(toTitleCase(taskId.replace(/^(gather|collect|kill|quest|badge)_/, "").replaceAll("_", " ")));
   const grip = `<span class="home-task-grip" role="button" tabindex="0" title="Drag to reorder" aria-label="Move ${name}. Use the up and down arrow keys."><svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor" aria-hidden="true"><circle cx="2" cy="2" r="1.5" /><circle cx="8" cy="2" r="1.5" /><circle cx="2" cy="8" r="1.5" /><circle cx="8" cy="8" r="1.5" /><circle cx="2" cy="14" r="1.5" /><circle cx="8" cy="14" r="1.5" /></svg></span>`;
   const remove = `<button type="button" class="home-task-remove" title="Disable ${name}" aria-label="Disable ${name}">&times;</button>`;
   return `
     <div class="home-task"${taskId ? ` data-task-id="${escapeHtml(taskId)}" data-entry="${entry}" draggable="true"` : ""}>
         ${taskId ? grip : ""}
-        ${icon ? itemIcon(TASK_ICONS, icon, desc) : ""}
+        ${taskId ? itemIcon(TASK_ICONS, taskId, desc) : ""}
         <div class="home-task-text">
             <span>${escapeHtml(toTitleCase(desc))}</span>
             <span class="home-task-type">${escapeHtml(title)}</span>
@@ -731,76 +730,15 @@ async function renderTasksOnce(setdat) {
     return;
   }
 
-  if (priorityOrder.length > 0) {
-    for (const taskId of priorityOrder) {
-      if (taskId.startsWith("gather_") || entries.has(taskId)) {
-        out += gatherRow(entries.get(taskId));
-      } else {
-        const taskInfo = getTaskDisplayInfo(taskId);
-        if (taskInfo.enabled) {
-          out += taskHTML(taskInfo.title, taskInfo.desc, taskId);
-        }
+  for (const taskId of priorityOrder) {
+    if (taskId.startsWith("gather_") || entries.has(taskId)) {
+      out += gatherRow(entries.get(taskId));
+    } else {
+      const taskInfo = getTaskDisplayInfo(taskId);
+      if (taskInfo.enabled) {
+        out += taskHTML(taskInfo.title, taskInfo.desc, taskId);
       }
     }
-  } else if (!modeRunsTask) {
-    // No saved priority order (and no Boost/Resources filter): list tasks in the old fixed order, gather tasks last
-    //load quest givers
-    for (const k of Object.keys(questGiverEmojis)) {
-      if (!setdat[k]) continue;
-      out += taskHTML(
-        "Quest",
-        toTitleCase(k.replace("_quest", "").replaceAll("_", " ")),
-        "",
-        "",
-        `quest_${k.replace("_quest", "")}`
-      );
-    }
-
-    //load collect
-    for (const k of Object.keys(collectEmojis)) {
-      if (!setdat[k]) continue;
-      out += taskHTML("Collect", toTitleCase(k.replaceAll("_", " ")), "", "", TASK_ICONS[k.toLowerCase()] ? k.toLowerCase() : `collect_${k}`);
-    }
-    //blender
-    if (setdat["blender_enable"]) {
-      out += taskHTML("Blender", blenderItems(), "", "", "blender");
-    }
-    //planters
-    if (setdat["planters_mode"]) {
-      const type = setdat["planters_mode"] == 1 ? "Manual" : "Auto";
-      out += taskHTML(type, "Planters", "", "", "planters");
-    }
-    //load kill
-    for (const k of Object.keys(killEmojis)) {
-      if (!setdat[k]) continue;
-      const name = k === "rhinobeetle" ? "rhino beetle" : k.replaceAll("_", " ");
-      out += taskHTML("Kill", toTitleCase(name), "", "", TASK_ICONS[k] ? k : `kill_${k}`);
-    }
-    //load field boosters
-    for (const k of Object.keys(fieldBoosterEmojis)) {
-      if (!setdat[k]) continue;
-      out += taskHTML(
-        "Collect Buff",
-        toTitleCase(k.replaceAll("_", " ")),
-        "",
-        "",
-        `collect_${k}`
-      );
-    }
-    //load sticker stack
-    for (const k of Object.keys(stickerStackIcon)) {
-      if (!setdat[k]) continue;
-      out += taskHTML(
-        "Collect Buff",
-        "Sticker Stack",
-        "",
-        "",
-        "collect_sticker_stack"
-      );
-    }
-
-    //load gather tasks (enabled fields)
-    out += setdat.fields.map((_, i) => gatherRow(i)).join("");
   }
 
   setTaskListHTML(out);
@@ -1048,46 +986,37 @@ $("#home-placeholder")
     event.currentTarget.focus();
     saveHomeTaskMove(row);
   })
-  .on("click", "#clear-timers-btn", async (event) => {
-    const btn = event.currentTarget;
-    if (btn.classList.contains("active")) return;
-    btn.classList.add("active");
-    const setdat = await loadAllSettings();
-    if (setdat["planters_mode"] == 1) {
-      eel.clearManualPlanters();
-    } else if (setdat["planters_mode"] == 2) {
-      eel.clearAutoPlanters();
-    }
-    document
-      .getElementById("planter-timers-container")
-      .querySelector(".planter-timers").innerHTML = planterPlaceholderHTML().repeat(PLANTER_SLOTS);
-    setTimeout(() => {
-      btn.classList.remove("active");
-    }, 700);
+  .on("click", "#clear-timers-btn", (event) => {
+    flashButton(event.currentTarget, async () => {
+      const setdat = await loadAllSettings();
+      if (setdat["planters_mode"] == 1) {
+        eel.clearManualPlanters();
+      } else if (setdat["planters_mode"] == 2) {
+        eel.clearAutoPlanters();
+      }
+      document
+        .getElementById("planter-timers-container")
+        .querySelector(".planter-timers").innerHTML = planterPlaceholderHTML().repeat(PLANTER_SLOTS);
+    });
   })
-  .on("click", ".reset-planter-btn", async (event) => {
+  .on("click", ".reset-planter-btn", (event) => {
     const btn = event.currentTarget;
-    if (btn.classList.contains("active")) return;
-    btn.classList.add("active");
-    
-    const index = parseInt(btn.getAttribute("data-index"));
-    const setdat = await loadAllSettings();
-    
-    if (setdat["planters_mode"] == 1) {
-      await eel.resetManualPlanterTimer(index)();
-    } else if (setdat["planters_mode"] == 2) {
-      await eel.resetAutoPlanterTimer(index)();
-    }
-    
-    const planterElement = btn.closest(".planter");
-    if (planterElement) {
-      planterElement.parentElement.insertAdjacentHTML("beforeend", planterPlaceholderHTML());
-      planterElement.remove();
-    }
-    
-    setTimeout(() => {
-      btn.classList.remove("active");
-    }, 700);
+    flashButton(btn, async () => {
+      const index = parseInt(btn.getAttribute("data-index"));
+      const setdat = await loadAllSettings();
+
+      if (setdat["planters_mode"] == 1) {
+        await eel.resetManualPlanterTimer(index)();
+      } else if (setdat["planters_mode"] == 2) {
+        await eel.resetAutoPlanterTimer(index)();
+      }
+
+      const planterElement = btn.closest(".planter");
+      if (planterElement) {
+        planterElement.parentElement.insertAdjacentHTML("beforeend", planterPlaceholderHTML());
+        planterElement.remove();
+      }
+    });
   })
   .on("click", ".open-report-btn", async (event) => {
     const opened = await eel.openInteractiveReport()();
