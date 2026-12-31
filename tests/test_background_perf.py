@@ -54,19 +54,19 @@ def test_buff_helpers_reuse_supplied_bar_width(monkeypatch):
 def test_find_blessing_icon_caches_mask(monkeypatch):
     detector = _make_detector()
     monkeypatch.setattr(buffs, "_blessingMaskCache", {})
-    real_imread = cv2.imread
-    imread_calls = []
+    read_image = buffs.read_image
+    reads = []
 
-    def counting_imread(path, *args, **kwargs):
-        imread_calls.append(path)
-        return real_imread(path, *args, **kwargs)
+    def counting_read(path, *args):
+        reads.append(path)
+        return read_image(path, *args)
 
-    monkeypatch.setattr(buffs.cv2, "imread", counting_imread)
+    monkeypatch.setattr(buffs, "read_image", counting_read)
     strip = np.zeros((45, 200, 3), dtype=np.uint8)
     assert detector.findBlessingIcon(strip) is None
     assert detector.findBlessingIcon(strip) is None
     assert detector.findBlessingIcon(strip) is None
-    assert len(imread_calls) == 1
+    assert len(reads) == 1
 
 
 def test_ocr_robust_keeps_tight_decimal_for_integer_partial_digit_recovery(monkeypatch):

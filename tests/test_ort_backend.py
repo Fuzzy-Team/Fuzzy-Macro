@@ -181,17 +181,19 @@ def test_two_threads_wait_for_turns_of_their_own(monkeypatch):
     assert clock.now == pytest.approx(100.1, abs=0.001)
 
 
-def test_a_gpu_failure_moves_the_model_to_the_cpu(monkeypatch):
+def test_a_gpu_failure_moves_the_model_to_the_cpu(monkeypatch, tmp_path):
     cpu = MagicMock()
     load = MagicMock(return_value=cpu)
     monkeypatch.setattr(ort_backend.cv2.dnn, "readNetFromONNX", load)
     clock = FakeClock()
     monkeypatch.setattr(ort_backend, "time", clock)
     net = make_net(max_fps=1)
+    net.path = str(tmp_path / "model.onnx")
+    (tmp_path / "model.onnx").write_bytes(b"model")
     net.session.run.side_effect = RuntimeError("device removed")
     assert net.forward("head") is cpu.forward.return_value and net.forward() is cpu.forward.return_value
     assert [call.args for call in cpu.forward.call_args_list] == [("head",), ()]
-    load.assert_called_once_with("model.onnx")
+    assert bytes(load.call_args.args[0]) == b"model"
     assert net.session is None and clock.now == 100  # the card's memory is free and its frame cap is gone
 
 
@@ -217,7 +219,7 @@ def test_opencv_is_used_unless_directml_starts(monkeypatch, tmp_path, backend, p
     monkeypatch.setitem(sys.modules, "onnxruntime", MagicMock(InferenceSession=session, get_available_providers=lambda: providers))
     monkeypatch.setattr(ort_backend, "sys", SimpleNamespace(platform=platform))
     monkeypatch.setattr(ort_backend, "read_settings", lambda: (backend, 30))
-    monkeypatch.setattr(ort_backend.cv2.dnn, "readNetFromONNX", lambda p: "opencv-net")
+    monkeypatch.setattr(ort_backend.cv2.dnn, "readNetFromONNX", lambda model: "opencv-net" if isinstance(model, np.ndarray) else model)
     net = ort_backend.read_net(path)
     assert (net == "opencv-net") is not (tries > 0 and starts(tried[-1]))
     assert len(tried) == tries
