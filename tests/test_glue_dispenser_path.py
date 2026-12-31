@@ -45,6 +45,7 @@ def _make_host(settings=None, inventory_coords=None, fail_on_lair_walk=False, to
         ),
         pressHotbarSlot=lambda slot: events.append(("pressHotbarSlot", slot)),
         findItemInInventory=lambda name: (events.append(("findItem", name)), inventory_coords)[1],
+        toggleInventory=lambda state: events.append(("toggleInventory", state)),
         useItemInInventory=lambda name, x, y: events.append(("useItem", name, x, y)),
         gummyBeeWantsGumdrops=lambda: False,
         touchingGummyBee=lambda: next(touching),
@@ -53,12 +54,12 @@ def _make_host(settings=None, inventory_coords=None, fail_on_lair_walk=False, to
     return host, events, night_during_lair
 
 
-def _exec_path(host, events):
+def _exec_path(host, events, stopped=False):
     # Match NavigationMixin.runPath(), which runs path scripts with separate globals and locals.
     fake_time = SimpleNamespace(sleep=lambda secs: events.append(("sleep", secs)))
     exec(
         PATH.read_text(encoding="utf-8"),
-        {"sleep": fake_time.sleep, "time": fake_time},
+        {"sleep": fake_time.sleep, "time": fake_time, "is_stopped": lambda: stopped},
         {"self": host},
     )
 
@@ -134,14 +135,25 @@ def test_glue_dispenser_looks_for_gummy_bee_before_using_gumdrops(walks):
     assert approach[walks:walks + 2] == [("sleep", 0.3), ("pressHotbarSlot", 4)]
 
 
-@pytest.mark.parametrize("settings", [{"hotbar4_item": "gumdrops"}, {}])
-def test_glue_dispenser_keeps_gumdrops_when_gummy_bee_is_missed(settings):
+@pytest.mark.parametrize("settings, closed", [
+    ({"hotbar4_item": "gumdrops"}, []),
+    ({}, [("toggleInventory", "close")]), # looking for Gumdrops opened the inventory
+])
+def test_glue_dispenser_keeps_gumdrops_when_gummy_bee_is_missed(settings, closed):
     host, events, night_during_lair = _make_host(settings, inventory_coords=(120, 340), touching=[False] * 4)
     _exec_path(host, events)
 
-    assert events[-5:-1] == SEARCH
-    assert events[-1] == ("webhook", "Missed Gummy Bee, keeping the Gumdrops")
+    after_search = events.index(SEARCH[-1]) + 1
+    assert events[after_search - 4:after_search] == SEARCH
+    assert events[after_search:] == closed + [("webhook", "Missed Gummy Bee, keeping the Gumdrops")]
     assert night_during_lair == []
+
+
+def test_glue_dispenser_says_nothing_about_a_miss_when_stopped():
+    host, events, _ = _make_host({"hotbar4_item": "gumdrops"}, touching=[False] * 4)
+    _exec_path(host, events, stopped=True)
+
+    assert events[-1] == SEARCH[-1]
 
 
 MINT = (162, 254, 30)
@@ -182,6 +194,7 @@ def test_gummy_bee_message_is_found_by_its_mint_bar(monkeypatch, image, seen):
     (_feed(MINT), "", False, True),
     (_feed(), "the gummy bee wants 1 gumdrops", False, True),
     (_feed(), "+1 gumdrops (from sprout)", False, False),
+    (_feed(), "+3 gumdrops (from gummy bee)", False, False),
     (_feed(), "only goo hotshots can hear gummy bee...", False, False),
     (_feed(MINT), "the gummy bee wants gumdrops", True, False),
 ])

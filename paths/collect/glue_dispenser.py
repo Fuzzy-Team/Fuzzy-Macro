@@ -44,5 +44,7 @@ if slot or itemCoords is not None:
             time.sleep(0.5)
         finally:
             self.canDetectNight = True
-    else:
+    elif not is_stopped():
+        if itemCoords is not None:
+            self.toggleInventory("close")
         self.logger.webhook("", "Missed Gummy Bee, keeping the Gumdrops", "orange", "screen")

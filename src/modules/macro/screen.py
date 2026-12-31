@@ -442,7 +442,8 @@ class ScreenMixin:
         return locateImageInScreen(target, screen, threshold)
 
     def gummyBeeWantsGumdrops(self):
-        """Whether the mint "The Gummy Bee wants Gumdrops" bar is showing, which the game does while the character touches Gummy Bee."""
+        """Whether the mint "The Gummy Bee wants Gumdrops" bar is showing, which the game shows when the character touches Gummy Bee.
+        It stays for about 4 seconds, so it doesn't prove the character is still there."""
         image = np.asarray(mssScreenshotNP(*(int(x) for x in self._blueTextRegion()))).astype(np.int16)
         blue, green, red = image[..., 0], image[..., 1], image[..., 2]
         mint = (green >= 200) & (red <= 140) & (blue >= 110) & (blue <= 210) & (green - blue >= 50)
@@ -466,7 +467,7 @@ class ScreenMixin:
         if is_stopped():
             return False
         text = self.readBlueText() # in case this screen shows the bar in another colour
-        return "gummy" in text and "gumdrop" in text
+        return "gummy" in text and "wants" in text and "gumdrop" in text
 
     #returns the coordinates of the keep old text
     def keepOldCheck(self):
