@@ -3734,6 +3734,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 with open(stream_url_file, 'r') as f:
                     stream_url = f.read().strip()
                 if _has_video_stream_key(stream_url):
+                    stream_url = stream_url.split("&r=", 1)[0]
                     await interaction.response.send_message(f"🔗 **Current Stream URL:**\n{stream_url}", ephemeral=True)
                 else:
                     await interaction.response.send_message("❌ No active stream URL found. Make sure streaming is enabled and running.\nGuide: <" + docsUrl("discord-setup/stream-setup") + ">")
@@ -3764,11 +3765,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     break
                 await asyncio.sleep(1)
             if url:
+                # While the video is on, the file holds its link, whose k must not reach a report-only user.
                 parts = urlsplit(url)
-                key = parse_qs(parts.query).get("k", [""])[0]
-                link = f"{parts.scheme}://{parts.netloc}/report"
-                if key:
-                    link += f"?k={key}"
+                keys = parse_qs(parts.query)
+                key = keys.get("k" if parts.path == "/report" else "r", [""])[0]
+                link = f"{parts.scheme}://{parts.netloc}/report?k={key}"
                 await interaction.followup.send(f"📊 **Interactive Report:**\n{link}", ephemeral=True)
             else:
                 await interaction.followup.send("❌ The link did not open in time. Cloudflared must be installed; check the macro's terminal for details.")
@@ -3798,6 +3799,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                         stream_url = f.read().strip()
 
                 if _has_video_stream_key(stream_url):
+                    stream_url = stream_url.split("&r=", 1)[0]
                     await interaction.response.send_message(f"✅ Stream is enabled and active:\n{stream_url}", ephemeral=True)
                 elif stream_url:
                     await interaction.response.send_message("⏹️ Stream video is off. The interactive report is active.", ephemeral=True)

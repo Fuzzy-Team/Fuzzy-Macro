@@ -3,8 +3,14 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
   - package-ecosystem: pip
     directory: /tests
     schedule:
-      interval: weekly
+      interval: monthly
+    groups:
+      tests:
+        patterns: ["*"]
