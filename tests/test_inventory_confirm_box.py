@@ -122,8 +122,9 @@ def test_stops_when_no_cannot_be_clicked(host):
 
 def test_words_with_no_box_on_screen_do_not_use_the_item_twice(host):
     host.state.boxes = ["Use Honey"]
-    host.state.box = False
-    assert host.useItemInInventory("glitter") is True
+    host.state.box = host.state.noWorks = False
+    assert host.useItemInInventory("glitter") is False
+    assert "yes" not in host.state.answers
     assert host.state.searches == 1
 
 
@@ -144,6 +145,26 @@ def test_a_wrong_title_seen_before_its_buttons_gets_a_no(host, item, shown):
     assert host.state.answers == ["no", "no"]
 
 
+@pytest.mark.parametrize("item, box", [
+    ("festiveplanter", "Use a Festive Bean?"), ("stickerplanter", "Use a Stinger?"), ("plasticplanter", "Use Plastic Planter?"),
+    ("paperplanter", [("Place Planter", 120, 50), ("of Plenty?", 160, 90)]),
+    ("paperplanter", [("Place Planter", 120, 50)]), ("festiveplanter", "Us a Festive Bean?"),
+    ("redclayplanter", [("Place Blue Clay", 120, 50), ("Planter?", 160, 90)])])
+def test_a_near_or_partial_title_never_places_a_planter(host, item, box):
+    host.state.boxes = [box]
+    assert host.useItemInInventory(item, 40, 300) is False
+    assert host.state.answers == ["no", "no"]
+
+
+@pytest.mark.parametrize("boxes, answers", [
+    (["Place Sticker Planter?"], ["no"]), (["Place Sticker Planter?", ""], ["no"]), (["Use Glue?"], ["no"]),
+    (["Place Sticker Planter?", "Use Glitter?"], ["yes"])])
+def test_a_wrong_title_is_remembered_when_its_buttons_are_not_seen(host, boxes, answers):
+    host.state.boxes, host.state.box, host.state.noWorks = boxes, False, False
+    assert host.useItemInInventory("glitter", 40, 300) is (answers == ["yes"])
+    assert host.state.answers == answers
+
+
 def test_a_title_that_shows_late_still_places_the_planter(host):
     host.state.boxes = ["", "", "Place Ticket Planter?"]
     assert host.useItemInInventory("ticketplanter", 40, 300) is True
@@ -153,7 +174,9 @@ def test_a_title_that_shows_late_still_places_the_planter(host):
 @pytest.mark.parametrize("box, item", [
     ("PLACE PLASTIC PLANTER?", "plasticplanter"), ("Plastic Planter?", "plasticplanter"), ("Plaoe Plastic Planter?", "plasticplanter"),
     ("P1ace Plastlc Planter?", "plasticplanter"), ("Place P1astic Planter?", "plasticplanter"), ("Place Red Clay Pianter?", "redclayplanter"),
-    ([("Place Heat-Treated", 100, 50), ("Planter?", 180, 90)], "heattreatedplanter"), ("Place Planter Of Plenty?", "planterofplentyplanter")])
+    ([("Place Heat-Treated", 100, 50), ("Planter?", 180, 90)], "heattreatedplanter"),
+    ([("Place Planter", 120, 50), ("of Plenty?", 160, 90)], "planterofplentyplanter"), ([("Place", 100, 50), ("Hydroponic", 200, 51), ("Planter", 160, 90)], "hydroponicplanter"),
+    ([("House", 10, 0), ("Place Festlve", 120, 50), ("Planter?", 160, 90)], "festiveplanter"), ("Place Planter Of Plenty?", "planterofplentyplanter")])
 def test_a_misread_or_wrapped_title_still_places_its_own_planter(host, box, item):
     host.state.boxes = [box]
     assert host.useItemInInventory(item, 40, 300) is True
@@ -162,7 +185,7 @@ def test_a_misread_or_wrapped_title_still_places_its_own_planter(host, box, item
 
 @pytest.mark.parametrize("wanted", sorted(inventory.PLANTER_ITEMS))
 def test_every_planter_title_fits_only_its_own_planter(host, wanted):
-    assert [name for name in inventory.PLANTER_ITEMS if host._titleNames(wanted, name)] == [wanted]
+    assert host._namedPlanter([wanted]) == wanted
 
 
 def test_reads_a_title_split_and_returned_out_of_order(host):

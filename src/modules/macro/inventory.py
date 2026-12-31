@@ -14,7 +14,7 @@ import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.logging import terminal
 from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time, set_run_state, sleep
-from modules.macro.inventory_search import NO_MATCH, PLANTER_ITEMS, InventorySearchMixin
+from modules.macro.inventory_search import CANCELLED, NO_MATCH, PLANTER_ITEMS, InventorySearchMixin
 from modules.macro.planters import compactText
 from modules.misc import hotbar_limit
 from modules.misc.settings_defaults import hotbar_slot_for
@@ -283,12 +283,16 @@ class InventoryMixin(InventorySearchMixin):
             readPage()
             return best[1:] if foundRow() else None
 
+        cancelled = False
         with self.inventoryInteraction():
             self.toggleInventory("open")
             try:
                 if self.checkPauseAndWait():
                     return None
                 found = self._searchInventoryBox(typed, findRow)
+                if found == CANCELLED:
+                    cancelled = True
+                    return None
                 if found == NO_MATCH:
                     return None
                 if found:
@@ -324,7 +328,7 @@ class InventoryMixin(InventorySearchMixin):
                     if self.checkPauseAndWait():
                         return None
             finally:
-                if not (self.run is not None and is_stopped()):
+                if not cancelled and not (self.run is not None and is_stopped()):
                     self.toggleInventory("close")
         # Planter names are alike ("Ticket Planter" is 0.89 of "Sticker Planter"), so one typed in full only allows a misread letter
         if best[0] < (0.9 if query in PLANTER_ITEMS else 0.7):
@@ -361,6 +365,8 @@ class InventoryMixin(InventorySearchMixin):
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
         position = self._searchInventoryBox(itemName, lambda: self._visibleItemPosition(itemName, itemImg))
+        if position == CANCELLED:
+            return None
         if position == NO_MATCH:
             self.logger.webhook("", f"Could not find {itemName} in inventory", "orange")
             return None
@@ -539,6 +545,8 @@ class InventoryMixin(InventorySearchMixin):
         if self.checkPauseAndWait(stop_event=stop_event):
             return None
         position = self._searchInventoryBox(itemName, lambda: self._visibleItemPosition(itemName, None))
+        if position == CANCELLED:
+            return None
         if position == NO_MATCH:
             self.logger.webhook("", f"Could not find {itemName} in inventory", "orange")
             return None
@@ -572,57 +580,74 @@ class InventoryMixin(InventorySearchMixin):
         self.logger.webhook("", f"Could not find {itemName} in inventory", "dark brown")
         return None
 
-    def _titleNames(self, title, wanted):
-        """True when a box's title, without its "Use" or "Place", names the wanted item."""
-        if "planter" not in wanted:
-            return self.getStringSimilarity(wanted, title) >= 0.8
-        others = PLANTER_ITEMS - {wanted}
-        # A long title can wrap, which leaves "Planter?" on a line of its own
-        for name in (title, title + "planter"):
-            score = self.getStringSimilarity(wanted, name)
-            if (score >= 0.8 and not _readsAsOtherPlanter(wanted, name)
-                    and all(self.getStringSimilarity(other, name) < score for other in others)):
-                return True
-        return False
+    def _namedPlanter(self, names):
+        """The planter that fits one of these readings of a box best, or None when no reading is clear."""
+        fits = [(self.getStringSimilarity(planter, name), planter, name) for name in names for planter in PLANTER_ITEMS
+                if planter == "planterofplenty" or self.getStringSimilarity("planter", name[-7:]) >= 0.7]
+        score, planter, name = max(fits, default=(0, None, None))
+        if (score < 0.8 or _readsAsOtherPlanter(planter, name)
+                or any(other[0] == score and other[1] != planter for other in fits)):
+            return None
+        return planter
+
+    def _boxTexts(self, boxes):
+        """Every line OCR read in a box, then the same line joined with the ones below it, since a long title wraps."""
+        merged = self._mergeOCRBoxesByRow(boxes, " ")
+        lines = [(min((point[1] for point in bbox), default=0), text, bbox) for bbox, (text, _conf) in boxes + merged]
+        rows = sorted((line for line in lines if len(line[2]) < 4 or not self._inMergedRow(line[2], merged)),
+                      key=lambda line: line[0])
+        texts = []
+        for top, text, _bbox in lines:
+            texts.append(text)
+            for below, more, _bbox in rows:
+                if "?" in text:
+                    break
+                if below > top + 10:
+                    text += " " + more
+                    texts.append(text)
+        return texts
 
     def _otherItemInBox(self, itemName, mustName=False):
         """The item a "Use <item>?" or "Place <planter>?" box names when it isn't itemName, else None. A list still moving
         under the click opens the box of the row beside the one that was found.
         A planter, or any item with mustName, has to be named: "nothing" when no title could be read. Other items may
-        open no box, or one with other words, so those count as theirs."""
+        open no box, or one with other words, so those count as theirs unless another item was named."""
         win = self.robloxWindow
         wanted = _normalizeItemOCRText(itemName).replace("_", "")
         if wanted == "planterofplentyplanter":
             wanted = "planterofplenty"
-        mustName = mustName or "planter" in wanted
+        planter = "planter" in wanted
         # A space or a capital has to follow "Use", so words like "Useful" aren't read as a title
-        title = r"\s*(?:[Uu][Ss][Ee]|[Pp][Ll1I][Aa][Cc][Ee])(?:\s+(?:an?\s+)?|(?=[A-Z]))([A-Za-z][A-Za-z0-9 '-]*?)[\s?]*"
-        names = []
+        title = r"\s*([Uu][Ss][Ee]|[Pp][Ll1I][Aa][Cc][Ee])(?:\s+(?:an?\s+)?|(?=[A-Z]))([A-Za-z][A-Za-z0-9 '-]*?)[\s?]*"
+        other = None
         for _attempt in range(BOX_READS):
             time.sleep(0.4)
             if self.checkPauseAndWait():
                 return "nothing"
             capture = mssScreenshot(win.mx+win.mw//2-240, win.my+win.mh//2-140, 480, 148)
-            boxes = list(ocr.ocrRead(capture))
-            # OCR can split the title into "Use" and the name, so read each whole row as well
-            lines = [text for _bbox, (text, _conf) in boxes + self._mergeOCRBoxesByRow(boxes)]
-            found = (re.fullmatch(title, line) for line in lines)
-            names = [_normalizeItemOCRText(match.group(1)) for match in found if match]
-            if any(self._titleNames(name, wanted) for name in names):
+            texts = self._boxTexts(list(ocr.ocrRead(capture)))
+            titles = [match.groups() for match in (re.fullmatch(title, text) for text in texts) if match]
+            names = [_normalizeItemOCRText(name) for _verb, name in titles]
+            # Only "Place" places a planter: "Use a Festive Bean?" is close to Festive Planter
+            placed = self._namedPlanter([name for (verb, _), name in zip(titles, names) if verb[0] in "Pp"])
+            if placed == wanted if planter else not placed and any(
+                    self.getStringSimilarity(wanted, name) >= 0.8 for name in names):
                 return None
             # The words alone could be anything in the world behind, so there has to be a box too
             boxOpen = self.clickYes(detectOnly=True)
             if boxOpen and not names:
                 # "Place" was misread, but a planter's name is clear enough without it
-                names = [name for name in (_normalizeItemOCRText(line.rstrip("? ")) for line in lines)
-                         if any(self.getStringSimilarity(planter, name) >= 0.8 for planter in PLANTER_ITEMS)]
-                if any(self._titleNames(name, wanted) for name in names):
+                placed = self._namedPlanter([_normalizeItemOCRText(text.rstrip("? ")) for text in texts])
+                if placed and placed == wanted:
                     return None
-            if boxOpen and names:
-                return names[-1]
-            if not (mustName or boxOpen or names):
+                names = [placed] if placed else []
+            if names:
+                other = placed or names[-1]
+                if boxOpen:
+                    return other
+            elif not (mustName or planter or boxOpen or other):
                 return None
-        return (names or ["nothing"])[-1] if mustName else None
+        return other or ("nothing" if mustName or planter else None)
 
     def _answerNoToOpenBox(self):
         """Answer No to a Yes/No box that was already up, so a Yes meant for another item can't accept it.

@@ -39,6 +39,7 @@ JUMP_SECONDS = 0.15      # the list starts to move about 0.1 seconds after a let
 SETTLE_SECONDS = 1
 NO_MATCH_READS = 3
 FRONT_SECONDS = 10       # how long another app stays in front before Roblox is brought back
+FRONT_TRIES = 6
 FAILURES_ALLOWED = 2     # searches in a row without a working box, before this server's searches only scroll
 
 # The box needs the game's own spacing. Names that may have a hyphen are searched by the part after it.
@@ -55,6 +56,7 @@ _SEARCH_NAMES.update({
 _CERTAIN_NAMES = {compactText(name) + "planter" for name in allPlanters} - {"heattreatedplanter", "planterofplentyplanter"}
 PLANTER_ITEMS = _CERTAIN_NAMES | {"heattreatedplanter", "planterofplenty"}
 NO_MATCH = "no match"
+CANCELLED = "cancelled"    # nothing may be clicked or scrolled anymore
 
 
 def searchText(itemName):
@@ -65,6 +67,7 @@ def searchText(itemName):
 class InventorySearchMixin:
     _searchAvailable = True
     _searchFailures = 0
+    _noItemReads = ()             # what the box showed when it was checked for "No items match"
     _searchTextLeft = False       # True from typing until the box has been seen empty
     _searchServer = 0
     _searchFromAnyThread = False  # /finditem outside the macro runs in a worker thread, where nothing walks
@@ -113,18 +116,20 @@ class InventorySearchMixin:
             return False
         # The magnifying glass, the cursor and the clear button can read as letters. Without a space only letters shaped
         # like them count, since a letter typed twice matches nothing either.
-        around = "(?:[qo0] ?|. )?" + re.escape(text or "") + "(?:[xil1]{1,2}| .{1,2})?"
+        around = "(?:[qo0] ?|. )?" + re.escape(text or "") + "(?: ?[il1]{0,2} ?x?| .{1,2})"
         return text is None or any(re.fullmatch(around, line) for line in lines)
 
     def _noItemHas(self, text):
         """True when the game finds no item with this text. One frame can miss it, with the message still being
         drawn or the cursor on a letter, so look again unless the drop-down already shows an item."""
+        self._noItemReads = []
         for attempt in range(NO_MATCH_READS):
             if attempt:
                 raw_time.sleep(JUMP_SECONDS)
             if any(check_run_state()):
                 return False
             lines = self._readTypedArea()
+            self._noItemReads.append(lines)
             if self._gameFindsNothing(text, lines):
                 return True
             if sum(compactText(text) in compactText(line) for line in lines) > 1:
@@ -191,12 +196,14 @@ class InventorySearchMixin:
         typed, NO_MATCH when the game says no item has it. The text is cleared, and the list stays where it is.
         Nothing in here waits out a pause or raises for a request, so the box can't keep the focus."""
         text = searchText(itemName)
+        self._noItemReads = ()
         if not text or not self.inventorySearchAvailable():
             return False
         box = self._findEmptySearchBox()
         if box is None:
             # A player or an earlier run may have left text in it, which would read like the item's row
-            self._reopenInventory()
+            if not self._reopenInventory():
+                return CANCELLED
             box = self._findEmptySearchBox()
         if box is None:
             self._inventorySearchFailed("not found")
@@ -237,36 +244,37 @@ class InventorySearchMixin:
                     mouse.clickToLeaveText(win.mx + LEAVE_SPOT[0], win.my + LEAVE_SPOT[1])
 
     def _waitForRobloxInFront(self):
-        """While another app is in front, clicks and scrolls would go to it. False if stopped."""
-        waits = 0
-        while not (virtual_display.active() or appManager.isRobloxPlayerFocused()):
+        """While another app is in front, clicks and scrolls would go to it. False if stopped, or if Roblox can't be
+        confirmed in front, such as when it has closed."""
+        for halfSeconds in range(1, FRONT_SECONDS * 2 * FRONT_TRIES + 1):
+            if virtual_display.active() or robloxTakesText():
+                return True
             if self.checkPauseAndWait():
                 return False
-            if not waits:
+            if halfSeconds == 1:
                 terminal.info("Inventory search: waiting for Roblox to be in front")
-            waits += 1
-            if waits * 0.5 % FRONT_SECONDS == 0:
-                # The app ends the macro's run when Roblox closes, but nothing ends a /finditem outside it
-                if self._searchFromAnyThread and not appManager.isAppOpen("roblox"):
-                    return False
+            if halfSeconds % (FRONT_SECONDS * 2) == 0:
                 appManager.openApp("Roblox")
             sleep(0.5)
-        return True
+        terminal.warn("Inventory search: Roblox did not come to the front, giving up")
+        return False
 
     def _reopenInventory(self):
-        """The game empties the box when the inventory closes."""
+        """The game empties the box when the inventory closes. False when nothing may be clicked."""
         if not self._waitForRobloxInFront():
-            return
+            return False
         self.toggleInventory("close")
         self.toggleInventory("open")
+        return True
 
     def _searchInventoryBox(self, itemName, findRow):
-        """Jump to the item and return findRow(), None to scroll instead, or NO_MATCH when there is no such item."""
+        """Jump to the item and return findRow(), None to scroll instead, NO_MATCH when there is no such item, or
+        CANCELLED."""
         # Held until the box is seen empty. If it couldn't be left, a key from another thread would land in it.
         with typing_text():
             jumped = self._jumpToItem(itemName)
-            if not self._waitForRobloxInFront():
-                return None
+            if jumped == CANCELLED or not self._waitForRobloxInFront():
+                return CANCELLED
             if not self._searchTextLeft:
                 return None
             self.moveMouseToDefault()
@@ -278,7 +286,8 @@ class InventorySearchMixin:
                 return None
             if not empty and not self._searchBoxIsEmpty():
                 self._inventorySearchFailed("could not be emptied")
-                self._reopenInventory()
+                if not self._reopenInventory():
+                    return CANCELLED
                 if not self.checkPauseAndWait():
                     self._searchBoxIsEmpty()
                 return None
@@ -290,5 +299,6 @@ class InventorySearchMixin:
             return NO_MATCH
         found = findRow()
         if not found:
-            terminal.info(f"Inventory search for \"{searchText(itemName)}\" did not show {itemName}, scrolling instead")
+            terminal.info(f"Inventory search for \"{searchText(itemName)}\" did not show {itemName}, scrolling instead"
+                          + (f". The box read {self._noItemReads}" if self._noItemReads else ""))
         return found

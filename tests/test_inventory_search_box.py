@@ -111,7 +111,7 @@ def game(monkeypatch):
     for module in (keyboard_module, inventory_search):
         monkeypatch.setattr(module, "robloxTakesText", inFront)
     monkeypatch.setattr(inventory_search, "appManager", SimpleNamespace(
-        isRobloxPlayerFocused=lambda: game.inFront, isAppOpen=lambda app: True, openApp=lambda app: game.opened.append(app)))
+        openApp=lambda app: game.opened.append(app)))
     monkeypatch.setattr(inventory_search, "sleep", lambda seconds: game.onWait())
     monkeypatch.setattr(keyboard_module, "pag", SimpleNamespace(keyDown=game.keyDown, keyUp=release))
     monkeypatch.setattr(keyboard_module, "keys", SimpleNamespace(keyDown=shortcutDown, keyUp=release))
@@ -303,6 +303,32 @@ def test_stop_while_another_app_is_in_front_sends_it_nothing(game, search):
     assert game.elsewhere == []
 
 
+@pytest.mark.parametrize("search", ["findItemInInventory", "findItemByName"])
+@pytest.mark.parametrize("letter", [None, "z", "g"])
+def test_roblox_closing_ends_the_search_without_touching_another_app(game, search, letter):
+    host = Host()
+    host._searchFromAnyThread = True
+    shots = []
+    game.onKey = lambda key: setattr(game, "inFront", False) if key == letter else None
+    if letter is None:
+        # it closes as soon as the inventory was opened
+        host.toggleInventory = lambda mode: setattr(game, "inFront", False)
+    host._visibleItemPosition = lambda *args: shots.append(1)
+    host._clickInventoryAndScrollToTop = lambda *args, **kwargs: shots.append(1)
+    assert getattr(host, search)("glitter") is None
+    assert game.elsewhere == shots == [] and game.opened == ["Roblox"] * inventory_search.FRONT_TRIES
+
+
+def test_logs_what_the_box_read_when_a_missing_planter_was_not_confirmed(game, monkeypatch):
+    logged = []
+    monkeypatch.setattr(inventory_search.terminal, "info", logged.append)
+    host = Host()
+    host._gameFindsNothing = lambda text=None, lines=None: text is None
+    host.findItemInInventory("petalplanter")
+    line = next(line for line in logged if "did not show" in line)
+    assert line.count("petal planter") == 1 + inventory_search.NO_MATCH_READS and "no items match" in line
+
+
 def test_asks_for_the_front_app_before_every_key(game):
     Host()._jumpToItem("glitter")
     taps = len([event for event in game.events if event[0] == "up" and event[1] not in ("command", "ctrl")])
@@ -417,7 +443,7 @@ def test_no_match_counts_only_with_the_whole_name_in_the_box(monkeypatch, typed,
 
 @pytest.mark.parametrize("line, exact", [
     ("blue clayy", False), ("bblue clay", False), ("blue clay", True), ("blue clayx", True), ("q blue clay x", True),
-    ("qblue clay", True), ("blue clay ix", True)])
+    ("qblue clay", True), ("blue clay ix", True), ("q blue clayl x", True), ("blue clay i x", True), ("blue clayyx", False), ("blue clay planter", False)])
 def test_a_letter_typed_twice_is_not_the_planters_name(line, exact):
     assert Host()._gameFindsNothing("blue clay", [line, "no items match"]) is exact
 
