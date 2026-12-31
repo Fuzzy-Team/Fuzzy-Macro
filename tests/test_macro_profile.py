@@ -132,3 +132,4 @@ def test_a_rebuff_time_of_zero_becomes_fifteen_minutes(tmp_path, saved, after):
     (tmp_path / "old" / store.MIGRATION_FILE).write_text(str(store.MIGRATIONS.index("_migrate_afb_rebuff")))
     store.initialize("old")
     assert store.load("old")["settings"]["AFB_rebuff"] == after
+    assert f"AFB_rebuff={after}" in (tmp_path / "old" / store.PROFILE_FILE).read_text(encoding="utf-8").splitlines()

@@ -136,3 +136,27 @@ def test_dice_wait_out_the_boost_when_the_rebuff_time_is_zero(rebuff, minutes):
     assert not Host().AFBDiceReady()
     since += 1
     assert Host().AFBDiceReady()
+
+
+@pytest.mark.parametrize("rebuff, extra, minutes", [(15, 0, 13), (15, 30, 13), (0, 0, 13), (20, 0, 13), (10, 0, 10), (10, 30, 10.5)])
+def test_glitter_is_used_while_the_dice_boost_is_still_active(rebuff, extra, minutes):
+    """At 15 minutes the boost had already ended when the macro set off with the Glitter, so it extended nothing."""
+    class Host(AFBMixin):
+        AFBglitter = True
+        setdat = {"AFB_rebuff": rebuff, "AFB_glitter": True, "AFB_slotG": 1}
+        hasAFBRespawned = lambda self, name, cooldown: since >= cooldown
+
+    since = minutes * 60 - 1
+    assert not Host().AFBGlitterReady(extra)
+    since += 1
+    assert Host().AFBGlitterReady(extra)
+
+
+def test_glitter_is_not_due_without_a_dice_boost_to_extend():
+    """After a failed roll or a used Glitter the dice are next, so AFB isn't called for Glitter after every task."""
+    class Host(AFBMixin):
+        AFBglitter = False
+        setdat = {"AFB_rebuff": 15, "AFB_glitter": True, "AFB_slotG": 1}
+        hasAFBRespawned = lambda self, name, cooldown: True
+
+    assert not Host().AFBGlitterReady()

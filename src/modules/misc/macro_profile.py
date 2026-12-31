@@ -660,10 +660,10 @@ class MacroProfileStore:
     @staticmethod
     def _migrate_afb_rebuff(profile_data, general_data, fields_data):
         """Re-Buff Every used to default to 0, which rolled the dice over and over. Those profiles get the new default."""
-        if profile_data.get("AFB_rebuff") not in (0, "", "0"):
-            return False, False
-        profile_data["AFB_rebuff"] = 15
-        return True, False
+        if not profile_data.get("AFB_rebuff"):
+            profile_data["AFB_rebuff"] = 15
+        # A blank box is already read as 15, so save every 15 to replace the blank in the file.
+        return profile_data["AFB_rebuff"] == 15, False
 
     def _set_gather_entry(self, profile_data, fields_data, index, field, settings):
         """Set an entry's settings, recording the edit. Returns the settings to write."""

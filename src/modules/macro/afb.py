@@ -47,6 +47,10 @@ AFB_LOOT_LINE = re.compile(
 )
 
 
+# A field boost lasts 15 minutes. The last 2 are for resetting and getting back to the field with Glitter.
+AFB_GLITTER_LATEST = 13 * 60
+
+
 class AFBMixin:
     def saveAFB(self, name, when=None):
         return settingsManager.saveSettingFile(name, time.time() if when is None else when, settingsManager.getUserDataPath("AFB.txt"))
@@ -487,8 +491,10 @@ class AFBMixin:
                     and hotbar_limit.available(self.setdat, self._AFBSlot("AFB_slotG", "glitter")))
 
     def AFBGlitterReady(self, extraSeconds=0):
-        return (self.AFBGlitterUsable()
-                and self.hasAFBRespawned("AFB_glitter_cd", self.AFBRebuffSeconds() + extraSeconds))
+        """Whether to extend the dice boost with Glitter now. Glitter only adds to a boost that is still
+        active, so a longer Re-Buff Every doesn't hold it back past AFB_GLITTER_LATEST."""
+        wait = min(self.AFBRebuffSeconds() + extraSeconds, AFB_GLITTER_LATEST)
+        return bool(self.AFBglitter and self.AFBGlitterUsable() and self.hasAFBRespawned("AFB_glitter_cd", wait))
 
     def canAFBInterruptGather(self):
         """True if AFB(gatherInterrupt=True) would leave the field to boost. Does not start the boost."""
