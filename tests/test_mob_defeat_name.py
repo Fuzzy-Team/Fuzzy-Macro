@@ -14,8 +14,14 @@ LINE_HEIGHT = 120
     (["Defeated Rhino Beetle", "Defeated Werewolf"], "looting"),
     (["Defeated Rhino Beetle", "Defeated Spider"], "timeout"),
     (["Defeated"], "looting"),  # the name couldn't be read
+    (["Defcatcd"], "looting"),  # misread letters
+    ([""], "looting"),
     ([None], "looting"),  # text reading failed
-], ids=["other-bug", "other-bug-cyrillic", "target", "both", "two-others", "unreadable", "read-fails"])
+    (["+1 Feather (from Festive Gift)"], "timeout"),
+    (["+4 Pineapples (from Festive Gift)"], "timeout"),  # looks like the picture, but isn't a defeat
+    (["+235,648 Honey (from Festive Gift)", "Defeated Werewolf"], "looting"),
+], ids=["other-bug", "other-bug-cyrillic", "target", "both", "two-others", "unreadable", "misread", "empty",
+        "read-fails", "feather", "gift", "gift-and-target"])
 def test_defeated_counts_only_when_it_can_be_the_target(monkeypatch, messages, status):
     """A rhino beetle beaten on the way to a werewolf was logged as the werewolf's kill."""
     host = type("Host", (mobs.MobMixin, screen.ScreenMixin), {})()

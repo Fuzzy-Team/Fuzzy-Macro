@@ -1,4 +1,5 @@
 import contextlib
+import difflib
 import threading
 from datetime import datetime, timedelta, timezone
 from PIL import Image
@@ -24,6 +25,13 @@ from modules.screen.imageSearch import locateImageInScreen, locateImageOnScreen
 
 #hopping stops starting new mondos at this minute of the hour
 MONDO_HOP_UNTIL = 14.75
+
+
+def saysDefeated(text):
+    """Whether these letters hold "defeated", allowing for a couple of misread ones."""
+    word = "defeated"
+    return any(difflib.SequenceMatcher(None, word, text[i:i + len(word)], autojunk=False).ratio() >= 0.7
+               for i in range(max(1, len(text) - len(word) + 1)))
 
 
 class MobMixin:
@@ -327,12 +335,13 @@ class MobMixin:
         settingsManager.saveDict(settingsManager.getUserDataPath("timings.txt"), timings)
 
     def defeatNamesOtherMob(self, mob, screen):
-        """Whether every Defeated message in this frame names a bug other than this one, such as a rhino beetle
-        beaten on the way to a werewolf. A message that names no bug may be this one's, so it counts."""
+        """Whether no Defeated message in this frame can be this bug's: each one names another bug, such as a
+        rhino beetle beaten on the way to a werewolf, or is another message that only looks like one, such as
+        "+4 Pineapples (from Festive Gift)". A Defeated message that names no bug may be this one's, so it counts."""
         template = self.adjustImage("./images/blue", "defeated")
         height = template.shape[0]
         screen = screen.copy()
-        for _ in range(3):  # the feed can hold a few messages at once
+        for _ in range(6):  # the feed can hold a few messages at once
             match = self.blueTextImageSearch("defeated", screen=screen)
             if not match:
                 break
@@ -348,7 +357,8 @@ class MobMixin:
                 return False
             text = "".join(filter(str.isalpha, text))
             named = [name for name in mobRespawnTimes if name in text]
-            if mob in text or not named:  # bosses aren't in mobRespawnTimes, so look for the name itself
+            # bosses aren't in mobRespawnTimes, so look for the name itself
+            if mob in text or not text or (not named and saysDefeated(text)):
                 return False
             screen[line] = 0  # look for the next message
         return True
