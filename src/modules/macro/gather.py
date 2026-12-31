@@ -1488,6 +1488,16 @@ class GatherMixin:
 
         def goHome():
             """True once back at the hive."""
+            actualReturnType = returnType
+            if not isHiveHubField and fieldSetting.get("low_backpack_reset", False):
+                lowBagPercentage = fieldSetting.get("low_backpack_percentage", 10)
+                bag = self.getBackpack()
+                if not bag: 
+                    time.sleep(0.3)
+                    bag = self.getBackpack()
+                if bag <= lowBagPercentage:
+                    self.logger.webhook("", f"Backpack at {bag}\%<={lowBagPercentage}%, resetting instead of {returnType}-ing", "light blue") 
+                    actualReturnType = "reset"
             #the conversion rules can send a gather that isn't full enough back to the hive without converting
             #balloon conversions that convert() decides on its own (every gather, blessing, timer) are never skipped by the rules
             balloonSetting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
@@ -1520,11 +1530,11 @@ class GatherMixin:
                     return self.reset(convert=True, forced_convert_balloon=balloonSetting == "every_gather")
                 return False
 
-            if returnType == "reset":
+            if actualReturnType == "reset":
                 return self.reset(forced_convert_balloon=balloonSetting == "every_gather")
-            elif returnType == "rejoin":
+            elif actualReturnType == "rejoin":
                 return self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True, forced_convert_balloon=balloonSetting == "every_gather")
-            elif returnType == "whirligig":
+            elif actualReturnType == "whirligig":
                 whirligigUsed = self.useItem("whirligig")
                 time.sleep(1)
                 converted = self._tryConvert(forced_convert_balloon=balloonSetting == "every_gather")
@@ -1533,7 +1543,7 @@ class GatherMixin:
                     # A slot press counts as used even when the slot is empty, so the player may still be in the field
                     return walkToHive(returnToSprinkler=not whirligigUsed or bool(hotbar_slot_for(self.setdat, "whirligig")))
                 return converted and self.reset(convert=False)
-            elif returnType == "walk":
+            elif actualReturnType == "walk":
                 return walkToHive()
 
         server, conversions = self.serverGeneration, self.conversions
