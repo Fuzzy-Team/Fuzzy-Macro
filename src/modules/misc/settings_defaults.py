@@ -124,6 +124,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'king_beetle_amulet': 'keep',
  'tunnel_bear': False,
  'planters_mode': 0,
+ 'planters_mode_before_off': 0,
  'manual_planters_collect_every': 1,
  'manual_planters_collect_full': False,
  'manual_planters_check': False,

@@ -1498,14 +1498,14 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         return bool(settings.get(task_id, False))
 
-    def _task_toggle_change(task_id: str, enabled: bool, settings: Dict) -> Optional[Tuple[str, object]]:
-        """The (setting, value) that turns a task on or off, or None when a gather_ task names a field that is not in the gather list."""
+    def _task_toggle_change(task_id: str, enabled: bool, settings: Dict) -> Optional[Dict]:
+        """The settings to save that turn a task on or off, or None when a gather_ task names a field that is not in the gather list."""
         if task_id.startswith("quest_"):
             quest_key = f"{task_id.replace('quest_', '')}_quest"
-            return quest_key, enabled
+            return {quest_key: enabled}
 
         if task_id.startswith("badge_"):
-            return f"{task_id.replace('badge_', '')}_badge", enabled
+            return {f"{task_id.replace('badge_', '')}_badge": enabled}
 
         if task_id.startswith("collect_"):
             collect_key = task_id.replace("collect_", "")
@@ -1514,11 +1514,11 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 collect_key = "sprouts_enable"
             elif collect_key == "sticker_sprout":
                 collect_key = "sticker_sprout_watch"
-            return collect_key, enabled
+            return {collect_key: enabled}
 
         if task_id.startswith("kill_"):
             mob_key = task_id.replace("kill_", "")
-            return mob_key, enabled
+            return {mob_key: enabled}
 
         if task_id.startswith("gather_"):
             field_name = task_id.replace("gather_", "").replace("_", " ")
@@ -1529,26 +1529,27 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     while i >= len(fields_enabled):
                         fields_enabled.append(False)
                     fields_enabled[i] = enabled
-                    return "fields_enabled", fields_enabled
+                    return {"fields_enabled": fields_enabled}
             return None
 
         if task_id == "blender":
-            return "blender_enable", enabled
+            return {"blender_enable": enabled}
         if task_id == "planters":
+            # turning them back on brings back Manual or Auto, whichever was chosen
+            current_mode = settings.get("planters_mode", 0)
             if enabled:
-                current_mode = settings.get("planters_mode", 0)
-                return "planters_mode", current_mode if current_mode else 1
-            return "planters_mode", 0
+                return {"planters_mode": current_mode or settings.get("planters_mode_before_off") or 1}
+            return {"planters_mode": 0, **({"planters_mode_before_off": current_mode} if current_mode else {})}
         if task_id == "ant_challenge":
-            return "ant_challenge", enabled
+            return {"ant_challenge": enabled}
         if task_id == "stinger_hunt":
-            return "stinger_hunt", enabled
+            return {"stinger_hunt": enabled}
         if task_id == "mondo_buff":
-            return "mondo_buff", enabled
+            return {"mondo_buff": enabled}
         if task_id == "auto_field_boost":
-            return "Auto_Field_Boost", enabled
+            return {"Auto_Field_Boost": enabled}
 
-        return task_id, enabled
+        return {task_id: enabled}
 
     def _refresh_app():
         """Make the app show a setting changed here."""
@@ -2616,8 +2617,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 enabled = task_id in selected
                 change = _task_toggle_change(task_id, enabled, settings)
                 if change and _is_task_toggle_enabled(task_id, settings) != enabled:
-                    changes[change[0]] = change[1]
-                    settings[change[0]] = change[1]
+                    changes.update(change)
+                    settings.update(change)
             ok = await _save_toggles(changes)
             status_message = "Updated utility settings." if ok else "Failed to update utility settings."
             await _update_category_message(interaction, "utility", status_message=status_message)
@@ -3272,8 +3273,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 switches[index] = enabled
                 return {"fields_enabled": switches}
         else:
-            setting, value = _task_toggle_change(key, enabled, settings)
-            changes = {setting: value}
+            changes = _task_toggle_change(key, enabled, settings)
         saved = await _save_toggles(changes)
         await interaction.response.send_message(f"✅ Turned {state} {name}" if saved else f"❌ Could not turn {state} {name}.")
 
@@ -4231,7 +4231,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         # own permission, choices saved as numbers, the page's text size, and the switch that turns this bot off.
         # Also the report limits, as a lower one deletes old reports, times the macro notes down for itself, and
         # settings nothing reads any more or that only count without a newer one.
-        left_out = {"discord_bot", "alt_mode_field_pending", "hive_number", "planters_mode", "font_scale",
+        left_out = {"discord_bot", "alt_mode_field_pending", "hive_number", "planters_mode", "planters_mode_before_off", "font_scale",
                     "auto_planters_collect_auto", "auto_planters_collect_full",
                     "mondo_loot_times", "sprouts_pattern_width", "tad_alt_gather_width", "tad_alt_gather_turn_times", "tad_alt_gather_distance",
                     "report_history_sessions", "report_history_hours", "main_boosted_field_time", "field_alt_move_time",
