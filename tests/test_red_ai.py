@@ -1190,6 +1190,46 @@ def test_an_old_or_repeated_picture_does_not_move_the_player(pattern, monkeypatc
         assert runtime["red_brain"].search is None
 
 
+def _ring_pictures(pattern, monkeypatch, spot):
+    """Scans get a picture of one target, taken whenever the test says."""
+    frame = np.full((732, 1364, 4), 90, np.uint8)
+    _ring(frame, spot, VIOLET)
+    taken = [0.0]
+
+    def scan_token_frame(runtime, *_args):
+        runtime["token_frame_time"] = taken[0]
+        return frame, [], (0, 0, 0, 0)
+    monkeypatch.setattr(agc, "scan_token_frame", scan_token_frame)
+    pattern.runtime.update(token_labels=agc.LABELS_TOKENS, red_delay=red_ai.FrameDelay())
+    return taken
+
+
+def test_the_same_picture_is_not_a_second_sighting(pattern, monkeypatch):
+    import time
+    taken = _ring_pictures(pattern, monkeypatch, (3.0, 2.0))
+    brain = pattern.runtime["red_brain"]
+    taken[0] = time.monotonic()
+    pattern.scan()
+    pattern.scan()
+    assert [t["sightings"] for t in brain.targets] == [1]
+    taken[0] += 0.04      # the next one counts
+    pattern.scan()
+    assert [t["sightings"] for t in brain.targets] == [2]
+
+
+def test_a_stalled_capture_stops_the_walking(pattern, monkeypatch):
+    import time
+    taken = _ring_pictures(pattern, monkeypatch, (3.0, 2.0))
+    brain = pattern.runtime["red_brain"]
+    brain.observe([("Token Link", 1, 1), ("Precise Mark Station", 3, 3)], time.monotonic())
+    brain.search_back((0, 0))
+    version = brain.version
+    taken[0] = time.monotonic() - 20
+    pattern.scan()
+    assert (brain.targets, brain.tokens, brain.marks, brain.search) == ([], [], [], None)
+    assert brain.version > version      # so a walk under way is planned again
+
+
 def test_a_correction_allows_for_the_age_of_the_picture(pattern):
     import time
     now = time.monotonic()

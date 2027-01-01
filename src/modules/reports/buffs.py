@@ -507,7 +507,7 @@ class BuffDetector():
 
     def findBuffColour(self, screen, key, barWidth=None):
         """Where a buff's colour is on the lower part of the buff bar, or an empty list."""
-        scale = self.robloxWindow.multi
+        scale = self._stripScale(screen)
         color, size = UPTIME_BUFF_COLORS[key]
         if key == "scorching_star":
             # A long stack count covers most of the star's lower half
@@ -705,13 +705,14 @@ class BuffDetector():
         hasteVal = ''.join([x for x in ocrText if x.isdigit()])
         return hasteVal if hasteVal else '1'
 
-    def getBuffQuantityFromImgTightDecimal(self, bgrImg, crop=True, show=False, _blankReads=None):
-        cacheKey = self._tileCacheKey("tight_dec", bgrImg, bool(crop), self.robloxWindow.multi)
+    def getBuffQuantityFromImgTightDecimal(self, bgrImg, crop=True, show=False, _blankReads=None, scale=None):
+        scale = scale or self.robloxWindow.multi
+        cacheKey = self._tileCacheKey("tight_dec", bgrImg, bool(crop), scale)
         mask = self._getCachedTile(cacheKey)
         if mask is None:
             # A crop that was not cut at the tile's edge runs a few pixels into the next tile, whose
             # bright edge reads as a stray digit (x523 read as x5231).
-            img = bgrImg[:, :BUFF_TILE_WIDTH * self.robloxWindow.multi]
+            img = bgrImg[:, :BUFF_TILE_WIDTH * scale]
             if crop:
                 h, *_ = img.shape
                 img = img[int(h * 0.50):, :]
@@ -756,14 +757,14 @@ class BuffDetector():
                 return buffCount
         return "1"
 
-    def getBuffQuantityFromImgOcrRobust(self, bgrImg, transform, buff=None):
+    def getBuffQuantityFromImgOcrRobust(self, bgrImg, transform, buff=None, scale=None):
         maxValue = HOURLY_BUFF_OCR_MAX_VALUES.get(buff)
         blankReads = set()
         readers = (
             lambda: self.getBuffQuantityFromImg(bgrImg, transform, _blankReads=blankReads),
             lambda: self.getBuffQuantityFromImg(bgrImg, transform, crop=False, _blankReads=blankReads),
-            lambda: self.getBuffQuantityFromImgTightDecimal(bgrImg, _blankReads=blankReads),
-            lambda: self.getBuffQuantityFromImgTightDecimal(bgrImg, crop=False, _blankReads=blankReads),
+            lambda: self.getBuffQuantityFromImgTightDecimal(bgrImg, _blankReads=blankReads, scale=scale),
+            lambda: self.getBuffQuantityFromImgTightDecimal(bgrImg, crop=False, _blankReads=blankReads, scale=scale),
         )
         best = "1"
         bestValue = 1.0
@@ -813,7 +814,8 @@ class BuffDetector():
         # The colour can start at the tile's own edge, and the number to its left would then be read
         iconX = x + buffRect[2] // 2
         tileLeft = iconX // (BUFF_TILE_WIDTH * scale) * BUFF_TILE_WIDTH * scale
-        if buff in DIGIT_MATCHED_BUFFS:
+        # the digit shapes are for the main display's scale
+        if buff in DIGIT_MATCHED_BUFFS and scale == self.robloxWindow.multi:
             count = self._readDigits(bgrScreen, tileLeft)
             if count:
                 return str(count)
@@ -824,18 +826,19 @@ class BuffDetector():
         tile = bgrScreen[cropY:cropY+size+2, cropX:right]
         if tile.size == 0:
             return "0"
-        return self.getBuffQuantityFromImgOcrRobust(tile, transform, buff=buff)
+        return self.getBuffQuantityFromImgOcrRobust(tile, transform, buff=buff, scale=scale)
 
     def getBuffQuantityFromColorOcr(self, screen, hexColor, minSize, variation=8, xOffset=None, transform=True, buff=None):
         bgrScreen = self._ensureBgrBuffScreen(screen)
         if bgrScreen is None:
             return "0"
+        scale = self._stripScale(bgrScreen)
         res = self.detectBuffColorInImage(
             bgrScreen,
             hexColor,
             minSize,
-            y1=6*self.robloxWindow.multi,
-            y2=44*self.robloxWindow.multi,
+            y1=6*scale,
+            y2=44*scale,
             variation=variation,
             searchDirection=7,
         )
@@ -899,7 +902,7 @@ class BuffDetector():
         Only its background is this yellow."""
         isYellow = self._isBalloonAuraYellow(screen)
         screen = screen.copy()
-        width = BUFF_TILE_WIDTH * self.robloxWindow.multi
+        width = BUFF_TILE_WIDTH * self._stripScale(screen)
         for left in range(0, screen.shape[1], width):
             if isYellow[:, left:left + width].mean() > 0.2:
                 screen[:, left:left + width] = 0
@@ -1028,13 +1031,14 @@ class BuffDetector():
 
         mask = cv2.inRange(cropped, lower, upper)
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        scale = self._stripScale(screen)
         coords = []
         for cnt in contours:
             rect = cv2.boundingRect(cnt)
             x, y, w, h = rect
 
             #filter area to avoid noise
-            if w > minSize[0]*self.robloxWindow.multi and h > minSize[1]*self.robloxWindow.multi:
+            if w > minSize[0]*scale and h > minSize[1]*scale:
                 coords.append((x + x1, y + y1, w, h))  # Offset by crop origin
 
         def sort_key(rect):

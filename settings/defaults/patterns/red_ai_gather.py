@@ -145,8 +145,19 @@ def _target_area(runtime, frame):
 def _scan_once(runtime):
     stop_event = runtime.get("scanner_stop_event")
     started = time.time()
+    asked = time.monotonic()
     frame, detections, timings = agc.scan_token_frame(
         runtime, SCAN_INTERVAL, min(CONFIDENCE_THRESHOLD, *red_ai.TARGET_CONFIDENCE.values()))
+    taken = runtime["token_frame_time"]
+    # How old it was when read, so that a slow model doesn't make every picture too old.
+    if asked - taken > MAX_FRAME_AGE:
+        with agc.scan_lock_for(runtime):
+            if not agc.scan_stopped(stop_event):
+                runtime["red_brain"].forget()
+        return
+    if taken == runtime.get("red_scanned"):
+        return      # it would count as a second sighting
+    runtime["red_scanned"] = taken
     labels = runtime["token_labels"]
     detections = red_ai.sure_detections(detections, labels, CONFIDENCE_THRESHOLD)
     rings = [(agc.capture_box_to_model(runtime, box), class_id, 1.0)

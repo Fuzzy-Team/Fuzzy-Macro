@@ -67,6 +67,12 @@ def test_shift_lock_switch_only_matters_when_shift_lock_is_used():
     {"macro_mode": "bug", "cooldown_field": "pepper"},
     {"macro_mode": "alt", "alt_mode_field_pending": True, "alt_mode_field": "Pepper"},
     {"macro_mode": "normal", "wind_shrine": True},
+    {"macro_mode": "resources", "wind_shrine": True},
+    {"macro_mode": "quest", "black_bear_quest": True, "quest_donate_wind_shrine": True},
+    {"macro_mode": "field", "cooldown_field": "pepper"},
+    {"macro_mode": "boost", "cooldown_field": "pepper"},
+    {"macro_mode": "resources", "cooldown_field": "pepper"},
+    {"macro_mode": "quest", "black_bear_quest": True, "planters_mode": 1, "cycle1_1_planter": "paper", "cycle1_1_field": "pepper"},
     {"macro_mode": "normal", "planters_mode": 1, "cycle2_3_planter": "paper", "cycle2_3_field": "pepper"},
 ])
 def test_the_cannon_route_to_pepper_needs_shift_lock(setdat):
@@ -80,6 +86,10 @@ def test_the_cannon_route_to_pepper_needs_shift_lock(setdat):
     {"macro_mode": "bug", "fields": ["pepper"], "fields_enabled": [True]},
     {"macro_mode": "field", "wind_shrine": True},
     {"macro_mode": "quest", "wind_shrine": True},
+    {"macro_mode": "boost", "wind_shrine": True},
+    {"macro_mode": "bug", "wind_shrine": True},
+    {"macro_mode": "resources", "quest_donate_wind_shrine": True},
+    {"macro_mode": "resources", "planters_mode": 1, "cycle1_1_planter": "paper", "cycle1_1_field": "pepper"},
     {"macro_mode": "normal", "planters_mode": 0, "cycle1_1_planter": "paper", "cycle1_1_field": "pepper"},
     {"macro_mode": "normal", "planters_mode": 1, "cycle1_1_planter": "none", "cycle1_1_field": "pepper"},
 ])
