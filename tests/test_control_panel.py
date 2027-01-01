@@ -16,7 +16,7 @@ def bot(monkeypatch):
     """The bot with a stopped macro. No connection is made."""
     if legacyCommands.IS_LEGACY:
         pytest.skip("discord.py 1.x has no buttons")
-    settings, bots = {}, []
+    settings, bots = {CONTROL: "1", INTERRUPTS: "1", OBSERVE: "1"}, []
     monkeypatch.setattr(discordBot, "get_cached_settings", lambda: settings)
     monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
@@ -141,7 +141,7 @@ def test_each_button_needs_its_commands_permission(bot, label, setting):
 def test_prefix_mode_names_the_commands_to_use_instead_of_buttons(monkeypatch):
     """The only mode discord.py 1.x has, so this must run there too."""
     bots, sent = [], []
-    monkeypatch.setattr(discordBot, "get_cached_settings", lambda: {})
+    monkeypatch.setattr(discordBot, "get_cached_settings", lambda: {CONTROL: "1"})
     monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
 

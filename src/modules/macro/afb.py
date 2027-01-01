@@ -1,5 +1,4 @@
 import re
-import threading
 import modules.misc.settingsManager as settingsManager
 import modules.screen.ocr as ocr
 from modules.controls.keyboard import HotbarDispatch
@@ -10,7 +9,7 @@ from modules.logging import terminal
 from modules.screen.imageSearch import require_match_score
 from modules.macro.game_data import startLocationDimensions
 from modules.misc import hotbar_limit
-from modules.misc.settings_defaults import hotbar_slot_for
+from modules.misc.settings_defaults import hotbar_slot_for, item_slot
 
 
 # The "(from <field>)" note on a loot line names where the item came from, never a
@@ -177,18 +176,6 @@ class AFBMixin:
                 raise
         return False
 
-    def _answerGlitterBox(self):
-        """Yes to a box still open after the walk, but only when it asks for Glitter."""
-        if not self.clickYes(detectOnly=True):
-            return
-        other = self._otherItemInBox("glitter", mustName=True)
-        if is_stopped():
-            return
-        if other is None:
-            self.clickYes()
-        else:
-            self.clickNo()
-
     def _AFBApplyGlitter(self, targetField, glitterslot):
         self.logger.webhook("", "Rebuffing: Glitter", "pink")
 
@@ -213,66 +200,28 @@ class AFBMixin:
                 self.toggleInventory("close")
             return False
 
-        if glitterslot == 0 and glitterCoords:
+        if glitterslot == 0:
             if is_stopped():
                 return False
-            used = self.useItemInInventory("glitter", *glitterCoords, closeInventoryAfter=False)
-            if is_stopped():
-                return False
-            if not used:
-                self.toggleInventory("close")
-                # the box couldn't be confirmed or closed: go back to dice, or every gather would be interrupted to try again
-                self.AFBglitter = self.cAFBglitter = False
-                return False
+            # The game refuses Glitter outside a field, and that would still count as a boost here.
             if self.goToField(targetField) is False:
                 if not is_stopped():
                     self.toggleInventory("close")
                 return False
             if is_stopped():
                 return False
-            self._answerGlitterBox()
+            used = self.useItemInInventory("glitter", *(glitterCoords or ()))
             if is_stopped():
                 return False
-            self.toggleInventory("close")
-        elif glitterslot == 0:
-            results = {}
-            def runInThread(name, func, *args):
-                try:
-                    results[name] = func(*args)
-                except BaseException as e:
-                    results[name] = e
-            glitterThread = threading.Thread(target=runInThread, args=("glitter", self.useItemInInventory, "glitter"))
-            fieldThread = threading.Thread(target=runInThread, args=("field", self.goToField, targetField))
-            glitterThread.start()
-            fieldThread.start()
-            # Plain joins: goToField and useItemInInventory take longer than a timeout and
-            # handle stop internally, so a short timeout would cut a normal run short.
-            fieldThread.join()
-            glitterThread.join()
-            for result in results.values():
-                if isinstance(result, InterruptRequested):
-                    raise result
-            if any(isinstance(result, BaseException) for result in results.values()) or results.get("field") is False:
-                if not is_stopped():
-                    self.toggleInventory("close")
-                return False
-            if is_stopped():
-                return False
-            if results.get("glitter") is None:
-                self.AFBglitter = self.cAFBglitter = False  # not confirmed: back to dice, as above
-                return False
-            if not results.get("glitter"):
-                if not self.inventorySearchCancelled:
-                    self.logger.webhook("", "Glitter: Not found in inventory", "red")
-                    # go back to dice, or every gather would be interrupted to look for Glitter again
-                    self.AFBglitter = False
-                    self.cAFBglitter = False
+            if not used:
+                missing = used is False and not glitterCoords
+                if not (missing and self.inventorySearchCancelled):
+                    if missing:
+                        self.logger.webhook("", "Glitter: Not found in inventory", "red")
+                    # not used: go back to dice, or every gather would be interrupted to try again
+                    self.AFBglitter = self.cAFBglitter = False
                 # Return to the hive; only convert when not already inside convert().
-                if not is_stopped():
-                    self.reset(convert=not getattr(self, "converting", False))
-                return False
-            self._answerGlitterBox()
-            if is_stopped():
+                self.reset(convert=not getattr(self, "converting", False))
                 return False
         else:
             if is_stopped():
@@ -495,7 +444,7 @@ class AFBMixin:
         return False
 
     def _AFBSlot(self, override, item):
-        return self.setdat.get(override) or hotbar_slot_for(self.setdat, item)
+        return item_slot(self.setdat, self.setdat.get(override), item) or hotbar_slot_for(self.setdat, item)
 
     def AFBDiceReady(self):
         """Whether a dice roll can be made now: off cooldown, and its slot not at its Daily Limit."""

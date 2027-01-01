@@ -178,8 +178,7 @@ class Host(afbModule.AFBMixin):
         self.writes = []
         self.resets = []
         self.inventoryToggles = []
-        self.clickedYes = self.clickedNo = 0
-        self.useResult, self.boxAfterWalk = True, None
+        self.useResult, self.trips = True, []
         self.logger = types.SimpleNamespace(webhook=self._webhook)
         self.keyboard = keyboardModule.keyboard(28, False, None)
 
@@ -222,6 +221,7 @@ class Host(afbModule.AFBMixin):
         return True
 
     def goToField(self, field):
+        self.trips.append("field")
         return True
 
     def findItemInInventory(self, item, *args, **kwargs):
@@ -229,22 +229,11 @@ class Host(afbModule.AFBMixin):
 
     def useItemInInventory(self, *args, **kwargs):
         self.used = args
+        self.trips.append("glitter")
         return self.useResult if self.glitterInInventory else False
 
     def toggleInventory(self, mode):
         self.inventoryToggles.append(mode)
-
-    def _otherItemInBox(self, itemName, mustName=False):
-        assert (itemName, mustName) == ("glitter", True)
-        return self.boxAfterWalk if self.boxAfterWalk != "glitter" else None
-
-    def clickYes(self, detectOnly=False):
-        if detectOnly:
-            return self.boxAfterWalk is not None
-        self.clickedYes += 1
-
-    def clickNo(self):
-        self.clickedNo += 1
 
     def reset(self, *args, **kwargs):
         self.resets.append((args, kwargs))
@@ -815,25 +804,19 @@ def test_inventory_glitter_never_checks_the_feed(tmp_path, monkeypatch):
     assert missing.getAFBtiming("AFB_glitter_cd") == missing.seeded["AFB_glitter_cd"]
     assert missing.searched == []
     assert missing.refusalWaits == 0
+    # the game refuses Glitter outside a field, which was still saved as a boost
+    assert inventory.trips == missing.trips == ["field", "glitter"]
 
 
 @pytest.mark.parametrize("result", [False, None])
 def test_a_glitter_that_was_not_used_ends_there(tmp_path, monkeypatch, result):
     host = makeMacro(tmp_path, monkeypatch, slot=0, glitterInInventory=True)
-    host.useResult, host.boxAfterWalk = result, "paper planter"
-    host.goToField = lambda field: pytest.fail("walked on without using Glitter")
+    host.useResult = result
     assert host._AFBApplyGlitter("sunflower", 0) is False
-    assert host.used == ("glitter", 400, 300) and host.clickedYes == 0
-    assert host.AFBglitter is False and host.inventoryToggles[-1] == "close"
+    assert host.used == ("glitter", 400, 300)
+    assert host.AFBglitter is False
+    assert host.resets == [((), {"convert": True})]  # it is left standing in the field
     assert host.getAFBtiming("AFB_glitter_cd") == host.seeded["AFB_glitter_cd"]
-
-
-@pytest.mark.parametrize("box, yes, no", [("glitter", 1, 0), ("paper planter", 0, 1), ("nothing", 0, 1), (None, 0, 0)])
-def test_only_a_glitter_box_gets_a_yes_after_the_walk(tmp_path, monkeypatch, box, yes, no):
-    host = makeMacro(tmp_path, monkeypatch, slot=0, glitterInInventory=True)
-    host.boxAfterWalk = box
-    assert host._AFBApplyGlitter("sunflower", 0) is not False
-    assert (host.clickedYes, host.clickedNo) == (yes, no)
 
 
 def test_the_dice_pass_only_looks_for_a_boost_after_pressing_dice(tmp_path, monkeypatch):
@@ -1065,12 +1048,12 @@ def runGlitterTask(host, slot):
 
     tree = ast.parse(inspect.getsource(macro_loop))
     task, = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "runTask"]
-    factory = ast.parse("def factory():\n    taskCompleted = lastNectarRead = runningTask = None\n    return runTask")
+    factory = ast.parse("def factory():\n    taskCompleted = lastNectarRead = runningTask = None\n    taskDepth = 0\n    return runTask")
     factory.body[0].body.insert(1, task)
     scope = dict(vars(macro_loop), macro=host, skipTask=slot, status=types.SimpleNamespace(value="afb"),
                  mouse=types.SimpleNamespace(mouseUp=lambda: None), freshQuestReads=set(), skippedCalls=[],
                  planterCommandQueue=None, processPlanterCommandQueue=lambda: None, activeRequests=[], gatherRequests=0, REQUEST_INTERRUPTS=(),
-                 servePlayerList=lambda: None, viciousBeeIsOut=lambda: False, modeRuns=lambda mode: mode == "auto_field_boost")
+                 servePlayerList=lambda: None, passEnded=lambda: False, takeSavedSettings=lambda: None, viciousBeeIsOut=lambda: False, modeRuns=lambda mode: mode == "auto_field_boost")
     exec(compile(factory, macro_loop.__file__, "exec"), scope)
     host.questTaskWatchers = {}
     host.mondoHopped = False
@@ -1192,6 +1175,9 @@ def test_a_request_that_ends_the_wait_does_not_stop_the_hive_reset(tmp_path, mon
                 slot.value = INTERRUPT_RESET if case == "runner-replace" else request
             if case.startswith("second"):
                 slot.value = INTERRUPT_RESET if case == "second" else request
+
+        def clickOK(self):
+            pass
 
         def clickNo(self):
             pass

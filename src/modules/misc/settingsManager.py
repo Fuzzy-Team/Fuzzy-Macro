@@ -467,7 +467,7 @@ def _buildDefaultAIPatternPreset(pattern, settings=None):
     return {**_fieldSettingsWithoutPatternPresets(settings), **DEFAULT_AI_PATTERN_PRESETS[pattern]}
 
 def _ensureDefaultAIPatternPresets(settings):
-    """Insert default AI Gathering / BloomsAI pattern presets when a field is missing them."""
+    """Insert default AI Gathering / Red AI / BloomsAI pattern presets when a field is missing them."""
     presets = _getFieldPatternPresets(settings)
     missing = [pattern for pattern in DEFAULT_AI_PATTERN_PRESETS if pattern not in presets]
     if not missing:
@@ -1234,7 +1234,7 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
             settings["shape"] = requested_pattern
             installed_pattern = resolve_pattern_name(requested_pattern, available_patterns)
             # Gather recognises the AI patterns by their exact ID.
-            if installed_pattern is not None and installed_pattern.lower() in ("fuzzy_ai_gather", "blooms_ai"):
+            if installed_pattern is not None and installed_pattern.lower() in DEFAULT_AI_PATTERN_PRESETS:
                 settings["shape"] = installed_pattern.lower()
             if installed_pattern is None:
                 # Replace with first available pattern (default)
@@ -1242,12 +1242,12 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
                 settings["shape"] = default_pattern
                 missing_patterns.append(f"'{requested_pattern}' → '{default_pattern}'")
 
-        if settings.get("shape") in ("fuzzy_ai_gather", "blooms_ai"):
+        if settings.get("shape") in ("fuzzy_ai_gather", "red_ai_gather", "blooms_ai"):
             token_model = getFuzzyAIModelPath("token_detection_standard.mlmodelc")
             token_model_onnx = getFuzzyAIModelPath("token_detection_standard.onnx")
             sprinkler_model = getFuzzyAIModelPath("sprinkler_detection_standard.mlmodelc")
             sprinkler_model_onnx = getFuzzyAIModelPath("sprinkler_detection_standard.onnx")
-            if settings.get("shape") == "fuzzy_ai_gather" and not os.path.exists(token_model) and not os.path.exists(token_model_onnx):
+            if settings.get("shape") in ("fuzzy_ai_gather", "red_ai_gather") and not os.path.exists(token_model) and not os.path.exists(token_model_onnx):
                 warnings.append("Missing token model: src/data/models/token_detection_standard.mlmodelc or src/data/models/token_detection_standard.onnx")
             if settings.get("shape") == "blooms_ai":
                 selected_blooms_model = str(loadAllSettings().get("blooms_ai_model", "Standard")).strip().lower()
@@ -1290,6 +1290,7 @@ def _isPlanterSettingKey(key):
     """Return True when a profile setting belongs to the planters tab."""
     if key in {
         "planters_mode",
+        "planters_mode_before_off",
         "manual_planters_collect_every",
         "manual_planters_collect_full",
         "manual_planters_check",
@@ -1443,12 +1444,20 @@ def saveProfileSettingIfCurrent(profile, setting, value):
     _getMacroProfileStore().apply_change(profile, "profile", setting, value)
     return True
 
-def saveDictProfileSettings(dict, expected_profile=None):
+def addToProfileList(profile, setting, values):
+    """Add the missing values to a list in the named profile, keeping what was saved there since it was loaded."""
+    def merge(current):
+        saved = current.get(setting)
+        saved = list(saved) if isinstance(saved, list) else []
+        return {setting: saved + [value for value in values if value not in saved]}
+    _getMacroProfileStore().apply_changes(profile, "profile", merge)
+
+def saveDictProfileSettings(dict, expected_profile=None, scope="profile"):
     loadCurrentProfile()
     target = profileName
     if expected_profile is not None and target != expected_profile:
         raise MacroProfileError("The profile changed. Reopen the settings and try again.")
-    _getMacroProfileStore().apply_changes(target, "profile", dict)
+    _getMacroProfileStore().apply_changes(target, scope, dict)
 
 #increment a setting, and return all settings after the change
 def incrementProfileSetting(setting, incrValue):

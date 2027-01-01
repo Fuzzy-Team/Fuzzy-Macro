@@ -64,7 +64,7 @@ def test_a_reset_that_ends_at_the_hive_starts_the_count_again(macro):
 def test_no_rejoin_when_the_walk_back_finds_the_hive(macro, convert, prompt):
     """Missing the respawn pad alone isn't enough: a Make Honey prompt at the player's slot shows the hive is theirs."""
     if convert:  # stands in for a conversion: the real one reports the hive when it sees the prompt
-        macro._tryConvert = lambda bypass=False, forced=None: macro.noteHiveSeen() or True
+        macro._tryConvert = lambda bypass=False, forced=None, honeyAtClaim=None: macro.noteHiveSeen() or True
     getattr(macro, prompt).return_value = True
     for _ in range(9):
         macro.reset(convert=convert)
@@ -101,7 +101,7 @@ def test_a_rejoin_says_whether_this_server_should_have_a_hive(monkeypatch, claim
 def test_the_text_check_stops_a_converting_reset_from_rejoining(macro):
     """convert() only looks for the Make Honey image, so the text check gets a say before the rejoin."""
     converted = []
-    macro._tryConvert = lambda bypass=False, forced=None: converted.append(bypass) or (True if bypass else None)
+    macro._tryConvert = lambda bypass=False, forced=None, honeyAtClaim=None: converted.append(bypass) or (True if bypass else None)
     macro.isMakeHoneyPrompt.return_value = True
     results = [macro.reset(convert=True) for _ in range(3)]
     assert not macro.rejoin.called and macro.resetsWithoutHive == 0
@@ -115,3 +115,45 @@ def test_a_resync_that_finds_the_hive_starts_the_count_again(macro, monkeypatch)
     macro.isMakeHoneyPrompt.return_value = True
     assert macro.resyncHiveSlotFromHive()
     assert macro.resetsWithoutHive == 0
+
+
+def test_a_missing_pad_prompt_does_not_walk_past_the_next_hive(monkeypatch):
+    monkeypatch.setattr(hive, "sys", SimpleNamespace(platform="darwin"))
+    host = MagicMock(hiveSlotTiles=9.75)
+    host.anyHivePromptVisible.return_value = False
+    host.hivePromptKind.return_value = None
+    host.keyboard.tileWait.return_value = True
+    ticks = iter(range(30))
+    monkeypatch.setattr(hive.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(hive.time, "sleep", lambda seconds: None)
+    assert hive.HiveMixin.moveToNextHiveSlot(host, 2, "a") == 0
+    assert host.keyboard.tileWait.call_args.args == (9.75,)
+    host.keyboard.keyUp.assert_any_call("a", False)
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_running_out_of_time_on_the_old_pad_does_not_claim_it_as_the_next_hive(monkeypatch, platform):
+    """After a pause the walk can end before the player has left the pad it started on."""
+    monkeypatch.setattr(hive, "sys", SimpleNamespace(platform=platform))
+    host = MagicMock(hiveSlotTiles=9.75)
+    host.anyHivePromptVisible.return_value = True
+    host.hivePromptKind.return_value = "claim"
+    host.keyboard.tileWait.side_effect = lambda tiles, until: any(until() for _ in range(30))
+    ticks = iter(range(100))
+    monkeypatch.setattr(hive.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(hive.time, "sleep", lambda seconds: None)
+    assert hive.HiveMixin.moveToNextHiveSlot(host, 2, "a", {3}) == 0
+    host.tryClaimHiveSlot.assert_not_called()
+
+
+@pytest.mark.parametrize("frames, expected", [
+    ([[1, 5], [5], [5]], [5]),
+    ([[1, 4, 5], [4, 6], [4, 5, 6]], [4, 5, 6]),
+    ([[], [6], [6]], [6]),
+    ([[1], [1]], [1]),
+])
+def test_spawn_detection_requires_repeat_sightings(monkeypatch, frames, expected):
+    host = hive.HiveMixin()
+    host.detectOpenHiveSlotsFromSpawn = MagicMock(side_effect=frames)
+    monkeypatch.setattr(hive.time, "sleep", lambda seconds: None)
+    assert host.confirmOpenHiveSlots() == expected

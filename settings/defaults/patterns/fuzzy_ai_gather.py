@@ -2,7 +2,7 @@
 Pattern: Fuzzy AI Gather
 Description: Uses CoreML models for token targeting and sprinkler returns.
 Best for: Blue-focused gathering where you want token chasing instead of a fixed path.
-Width: Expands the leash radius and target clustering range.
+Width: How far from the start it goes, from close by at 1 to the whole field at 8, and the target clustering range.
 Size: Scales each movement step so the pattern still respects the GUI controls.
 
 Requirements:
@@ -18,25 +18,20 @@ Requirements:
 
 import heapq
 import math
-import threading
 import time
 
 from modules.misc import ai_gather_common as agc
 
-cv2 = agc.cv2
-np = agc.np
-
-INPUT_WIDTH = agc.INPUT_WIDTH
-INPUT_HEIGHT = agc.INPUT_HEIGHT
-MODEL_DIR = agc.MODEL_DIR
 CONFIDENCE_THRESHOLD = 0.3
 SPRINKLER_CONFIDENCE_THRESHOLD = 0.6
 IDLE_RETURN_INTERVAL = 1.5
 NO_TARGET_SWEEP_INTERVAL = 0.35
 NO_TOKEN_RECALIBRATION_TIMEOUT = 12.0
 MOVEMENTS_BEFORE_RECALIBRATION = 10
+TILES_BEFORE_RECALIBRATION = 40.0    # the tracked position drifts with every tile walked, so long walks count for more
 SPRINKLER_ARRIVAL_THRESHOLD = 0.8
 MAX_SPRINKLER_DISTANCE = 10.0
+SPRINKLER_VIEW_DISTANCE = 5.0        # this close the sprinkler is well inside the picture
 SPRINKLER_RESCAN_ATTEMPTS = 3
 SPRINKLER_RESCAN_DELAY = 0.3
 DEBUG_MODE = False
@@ -57,51 +52,7 @@ PREFERRED_TOKENS = {}
 IGNORED_TOKENS = set()
 _DEBUG_LOG_TIMES = {}
 
-LABELS_TOKENS = {
-    0: "Activated Target", 1: "Baby Love", 2: "Beamstorm", 3: "Beesmas Cheer Token",
-    4: "Black Bear Morph", 5: "Bloom", 6: "Blue Bomb Sync", 7: "Blue Boost",
-    8: "Blueberry", 9: "Bomb", 10: "Brown Bear Morph", 11: "Coconut",
-    12: "ComboCoconut", 13: "Duped Baby Love", 14: "Duped Beamstorm",
-    15: "Duped Beesmas Cheer Token", 16: "Duped Black Bear Morph",
-    17: "Duped Blue Bomb Sync", 18: "Duped Blue Boost", 19: "Duped Blueberry",
-    20: "Duped Bomb", 21: "Duped Brown Bear Morph", 22: "Duped Festive Blessing Token",
-    23: "Duped Festive Gift Token", 24: "Duped Festive Mark Token", 25: "Duped Fetch",
-    26: "Duped Flame Fuel", 27: "Duped Focus", 28: "Duped Fuzz Bombs Token",
-    29: "Duped Glitch Token", 30: "Duped Glob", 31: "Duped Gumdrop Barrage",
-    32: "Duped Haste", 33: "Duped Honey Mark Token", 34: "Duped Honey Token",
-    35: "Duped Impale", 36: "Duped Inferno Token", 37: "Duped Inflate Balloons",
-    38: "Duped Inspire Token", 39: "Duped Jelly Bean", 40: "Duped Map Corruption",
-    41: "Duped Mark Surge Token", 42: "Duped Melody", 43: "Duped Mind Hack",
-    44: "Duped Mother Bear Morph", 45: "Duped Panda Bear Morph", 46: "Duped Pineapple",
-    47: "Duped Polar Bear Morph", 48: "Duped Pollen Haze", 49: "Duped Pollen Mark Token",
-    50: "Duped Pulse", 51: "Duped Puppy Love", 52: "Duped Rage Token",
-    53: "Duped Rain Cloud", 54: "Duped Red Bomb Sync", 55: "Duped Red Boost",
-    56: "Duped Science Bear Morph", 57: "Duped Scratch", 58: "Duped Snowflake",
-    59: "Duped Snowglobe Shake", 60: "Duped Strawberry", 61: "Duped Summon Frog Token",
-    62: "Duped Sunflower Seed", 63: "Duped Surprise Party", 64: "Duped Tabby Love",
-    65: "Duped Target Practice Token", 66: "Duped Token Link", 67: "Duped Tornado",
-    68: "Duped Treat", 69: "Duped Triangulate Token", 70: "Duped White Boost",
-    71: "Falling Star", 72: "Festive Blessing Token", 73: "Festive Gift Token",
-    74: "Festive Mark Station", 75: "Festive Mark Token", 76: "Fetch",
-    77: "Flame Fuel", 78: "Focus", 79: "Fully Collected Target",
-    80: "Fuzz Bombs Token", 81: "Glitch Token", 82: "Glob",
-    83: "Gumdrop Barrage", 84: "Haste", 85: "Honey Mark Station",
-    86: "Honey Mark Token", 87: "Honey Token", 88: "Impale",
-    89: "Inferno Token", 90: "Inflate Balloons", 91: "Inspire Token",
-    92: "Jelly Bean", 93: "Map Corruption", 94: "Mark Surge Token",
-    95: "Melody", 96: "Mind Hack", 97: "Mother Bear Morph",
-    98: "Panda Bear Morph", 99: "Pineapple", 100: "Polar Bear Morph",
-    101: "Pollen Haze", 102: "Pollen Mark Station", 103: "Pollen Mark Token",
-    104: "Precise Mark Station", 105: "Precise Mark Target", 106: "Pulse",
-    107: "Puppy Love", 108: "Rage Token", 109: "Rain Cloud",
-    110: "Red Bomb Sync", 111: "Red Boost", 112: "Science Bear Morph",
-    113: "Scratch", 114: "Smiley", 115: "Snowflake",
-    116: "Snowglobe Shake", 117: "Strawberry", 118: "Summon Frog Token",
-    119: "Sunflower Seed", 120: "Surprise Party", 121: "Tabby Love",
-    122: "Target Practice Token", 123: "TennisBall", 124: "Token Link",
-    125: "Tornado", 126: "Treat", 127: "Triangulate Token",
-    128: "Unactivated Target", 129: "White Boost",
-}
+LABELS_TOKENS = agc.LABELS_TOKENS
 
 
 (
@@ -155,6 +106,10 @@ SPROUT_IDLE_SQUARE = agc.coerce_bool(globals().get("pattern_sprout_idle_square")
 
 
 size, width = agc.parse_size_and_width(size, sizeword, width)
+# where tokens may be, when the field's size and the start's place in it are known
+TOKEN_AREA = agc.token_area(
+    globals().get("pattern_field_flowers"), globals().get("pattern_field_center")
+) if globals().get("pattern_field_axis_aligned") else None
 
 
 def _debug_log(message, min_interval=0.0, key=None):
@@ -188,27 +143,6 @@ def _anchor_kwargs():
 
 def onGatherEnd():
     agc.shutdown_runtime(_runtime_state(), _debug_log)
-
-
-def _preprocess_token_frame(cropped, runtime):
-    if cropped.shape[1] != INPUT_WIDTH or cropped.shape[0] != INPUT_HEIGHT:
-        cropped = cv2.resize(cropped, (INPUT_WIDTH, INPUT_HEIGHT), interpolation=cv2.INTER_LINEAR)
-
-    if runtime.get("token_model_kind") == "opencv_onnx":
-        if cropped.ndim == 3 and cropped.shape[2] == 4:
-            rgb = cv2.cvtColor(cropped, cv2.COLOR_BGRA2RGB)
-        else:
-            rgb = cv2.cvtColor(cropped, cv2.COLOR_BGR2RGB)
-        out = np.empty((1, 3, rgb.shape[0], rgb.shape[1]), dtype=np.float32)
-        for c in range(3):
-            np.copyto(out[0, c], rgb[:, :, c])
-        out /= np.float32(255.0)
-        return out
-
-    # CoreMLModel accepts BGRA/BGR numpy directly.
-    if cropped.ndim == 3 and cropped.shape[2] == 4:
-        return np.ascontiguousarray(cropped)
-    return cv2.cvtColor(cropped, cv2.COLOR_BGR2BGRA)
 
 
 def _record_debug_frame(runtime, frame, detections, target):
@@ -272,21 +206,9 @@ def _discard_stale_scan(runtime, stop_event):
 def _scan_tokens_once(runtime):
     stop_event = runtime.get("scanner_stop_event")
     detection_start = time.time()
-    screenshot_start = time.time()
-    full_frame = agc.next_scan_frame(runtime, CONTINUOUS_SCAN_INTERVAL)
+    full_frame, detections, timings = agc.scan_token_frame(runtime, CONTINUOUS_SCAN_INTERVAL, CONFIDENCE_THRESHOLD)
     if full_frame is None:
         return _discard_stale_scan(runtime, stop_event)
-    token_frame = agc.crop_rect(full_frame, runtime["token_crop"])
-    screenshot_elapsed = time.time() - screenshot_start
-    preprocess_start = time.time()
-    image = _preprocess_token_frame(token_frame, runtime)
-    preprocess_elapsed = time.time() - preprocess_start
-    inference_start = time.time()
-    output = agc.run_model(runtime, "token", image)
-    inference_elapsed = time.time() - inference_start
-    postprocess_start = time.time()
-    detections = agc.decode_detections(runtime, "token", output, CONFIDENCE_THRESHOLD)
-    postprocess_elapsed = time.time() - postprocess_start
     # A scan that outlived its scanner being stopped must not store a target for the next gather.
     if agc.scan_stopped(stop_event):
         return detections, None
@@ -297,10 +219,7 @@ def _scan_tokens_once(runtime):
     scoring_elapsed = time.time() - scoring_start
     total_elapsed = time.time() - detection_start
 
-    agc.record_scan_timing(
-        runtime, _debug_log, screenshot_elapsed, preprocess_elapsed, inference_elapsed,
-        postprocess_elapsed, scoring_elapsed, total_elapsed,
-    )
+    agc.record_scan_timing(runtime, _debug_log, *timings, scoring_elapsed, total_elapsed)
     _record_debug_frame(runtime, full_frame, detections, target)
     agc.publish_live_overlay(runtime, LIVE_OVERLAY, detections, target, LABELS_TOKENS, IGNORED_TOKENS)
 
@@ -331,9 +250,9 @@ def _candidate_priority_rank(candidate):
 
 
 def _token_metrics():
-    metrics = agc.leash_metrics(width, size, FIELD_DRIFT_COMPENSATION, FIELD_DIMENSIONS, LEASH_HARD_MARGIN)
+    metrics = agc.leash_metrics(width, size, FIELD_DRIFT_COMPENSATION, FIELD_DIMENSIONS, LEASH_HARD_MARGIN, TOKEN_AREA)
     metrics.update({
-        "max_consider": metrics["max_leash"] + 1.0 + (0.15 * width),
+        "max_consider": metrics["view"] + 1.0 + (0.15 * width),
         "cluster_radius": 1.6 + (0.1 * width),
         "toward_home_bonus": 1.4,
         "away_from_home_penalty": 0.8,
@@ -342,8 +261,10 @@ def _token_metrics():
     return metrics
 
 
-def _beyond_leash(metrics, future_dist, distance):
-    return future_dist > metrics["hard_leash"] and (
+def _beyond_leash(metrics, future_x, future_y, distance):
+    if TOKEN_AREA and not agc.in_area(TOKEN_AREA, future_x, future_y):
+        return True
+    return math.hypot(future_x, future_y) > metrics["hard_leash"] and (
         metrics["field_bounded"] or distance > LEASH_NEAR_TOKEN_ALLOWANCE
     )
 
@@ -383,7 +304,7 @@ def _find_best_token(runtime, detections):
         future_x = current_x + tx
         future_y = current_y + ty
         future_dist = math.hypot(future_x, future_y)
-        if _beyond_leash(metrics, future_dist, distance):
+        if _beyond_leash(metrics, future_x, future_y, distance):
             record_rejected({"name": token_name, "reason": "hard_leash", "confidence": confidence, "distance": distance, "future_dist": future_dist, "tx": tx, "ty": ty})
             continue
 
@@ -666,7 +587,7 @@ def _execute_planned_movement(runtime):
 
     # An anchor can move even a locked target past the boundary after scoring.
     if shift != runtime.get("_anchor_shift") or _beyond_leash(
-        _token_metrics(), math.hypot(target["future_x"], target["future_y"]), math.hypot(remaining_x, remaining_y)
+        _token_metrics(), target["future_x"], target["future_y"], math.hypot(remaining_x, remaining_y)
     ):
         agc.clear_locked_target(runtime)
         return False
@@ -715,6 +636,21 @@ def _clear_targets(runtime, reset_spot=None, frame_time=0.0):
         runtime.update(latest_target=None, latest_targets=[], locked_target=None)
 
 
+def _walk_back_to_sprinkler(runtime):
+    """Far from it the sprinkler is off screen or too small to find, and the tracked position would go on drifting. Walks to
+    where it should be. Returns whether it did."""
+    x, y = runtime["current_x"], runtime["current_y"]
+    tx, ty = agc.nearest_sprinkler_spot(runtime, 0.0, 0.0)
+    tx, ty = tx - x, ty - y
+    if math.hypot(tx, ty) < SPRINKLER_VIEW_DISTANCE:
+        return False
+    _debug_log(f"sprinkler not found, walking back to it: move=({tx:.2f},{ty:.2f})")
+    # found or not, the next try waits for more walking
+    runtime["movement_count"] = 0
+    runtime["tiles_walked"] = 0.0
+    return _execute_movement(tx, ty, update_token_time=False)
+
+
 def _recalibrate(runtime):
     if NO_SPRINKLER:
         return False
@@ -724,6 +660,8 @@ def _recalibrate(runtime):
         key="recalibrate_start",
     )
     result, frame_time = _find_sprinkler_with_retry(runtime, return_frame_time=True)
+    if not result and _walk_back_to_sprinkler(runtime):
+        result, frame_time = _find_sprinkler_with_retry(runtime, return_frame_time=True)
     if not result:
         _debug_log("recalibration failed: no sprinkler found", min_interval=1.0, key="recalibrate_failed")
         return False
@@ -748,6 +686,7 @@ def _recalibrate(runtime):
 
     _clear_targets(runtime, (spot_x, spot_y), frame_time)
     runtime["movement_count"] = 0
+    runtime["tiles_walked"] = 0.0
     runtime["last_idle_return_time"] = time.time()
     runtime["last_anchor_time"] = time.time()
     _debug_log("recalibration complete")
@@ -755,7 +694,7 @@ def _recalibrate(runtime):
 
 
 def _should_recalibrate(runtime):
-    if runtime["movement_count"] >= MOVEMENTS_BEFORE_RECALIBRATION:
+    if runtime["movement_count"] >= MOVEMENTS_BEFORE_RECALIBRATION or runtime.get("tiles_walked", 0.0) >= TILES_BEFORE_RECALIBRATION:
         return True
 
     last_token_time = runtime.get("last_token_time", 0.0)
@@ -776,119 +715,10 @@ def _fallback_pattern():
 
 
 def _initialise_runtime():
-    agc.require_vision_deps()
-
-    coreml_ok = agc.coreml_available()
-    standard_candidates = [
-        (MODEL_DIR / "token_detection_standard.mlmodelc", "coreml", "Standard"),
-        (MODEL_DIR / "token_detection_standard.onnx", "opencv_onnx", "Standard"),
-    ]
-    if not coreml_ok:
-        standard_candidates = standard_candidates[1:]  # a leftover Core ML model must not stop the ONNX download
-    token_candidates = [candidate for candidate in standard_candidates if candidate[0].exists()]
-    download_result = {}
-    if not token_candidates:
-        missing_model_names = ["token_detection_standard.onnx"]
-        if coreml_ok:
-            missing_model_names.append("token_detection_standard.mlmodelc")
-        download_result = agc.check_missing_models("fuzzy_ai_gather", missing_model_names)
-        token_candidates = [candidate for candidate in standard_candidates if candidate[0].exists()]
-    if not token_candidates:
-        failures = download_result.get("failures", {})
-        detail = f" Download attempt failed: {'; '.join(failures.values())}" if failures else ""
-        raise FileNotFoundError(
-            f"No usable token AI model was found after attempting to download it. "
-            f"Checked Standard models in {MODEL_DIR}.{detail}"
-        )
-    token_path, token_model_kind, token_model_label = token_candidates[0]
-    if token_model_kind == "coreml":
-        agc.require_coreml_or_raise()
-
-    sprinkler_path, sprinkler_model_kind = agc.resolve_sprinkler_model(tag="fuzzy_ai_gather")
-
-    capture = agc.build_capture(getattr(self, "robloxWindow", None), CAPTURE_BACKEND)
-    token_crop_info = agc.token_crop_for_capture(capture)
-    _debug_log(
-        f"capture backend={capture['backend']} size={capture['width']}x{capture['height']} token_capture={token_crop_info['rect']} token_resize={token_crop_info['resize']} token_model={token_path} sprinkler_model={sprinkler_path or 'missing'}"
+    return agc.initialise_token_runtime(
+        getattr(self, "robloxWindow", None), CAPTURE_BACKEND, "fuzzy_ai_gather", _debug_log,
+        annotate_recording_frame=_annotate_recording_frame,
     )
-
-    homography = agc.compute_homography(capture["width"], capture["height"])
-    if homography is None:
-        raise RuntimeError("Could not compute AI gather homography.")
-
-    token_load_errors = []
-    token_session = token_input = token_output = None
-    for candidate_path, candidate_kind, candidate_label in token_candidates:
-        try:
-            if candidate_kind == "opencv_onnx":
-                token_session, token_input, token_output = agc.load_onnx_model(candidate_path)
-            else:
-                token_session, token_input, token_output = agc.load_coreml_model(candidate_path)
-            token_path = candidate_path
-            token_model_kind = candidate_kind
-            token_model_label = candidate_label
-            break
-        except Exception as exc:
-            error_message = f"{candidate_label} ({candidate_path.name}): {exc}"
-            token_load_errors.append(error_message)
-            print(f"[fuzzy_ai_gather] token model load failed: {error_message}")
-    else:
-        raise RuntimeError("Could not load any token AI model: " + "; ".join(token_load_errors))
-
-    if token_path.name == "token_detection_standard.onnx":
-        agc.delete_model_path(MODEL_DIR / "token_detection_standard.mlmodelc", _debug_log)
-    elif token_path.name == "token_detection_standard.mlmodelc":
-        agc.delete_model_path(MODEL_DIR / "token_detection_standard.onnx", _debug_log)
-
-    sprinkler_session, sprinkler_input, sprinkler_output = agc.load_sprinkler_session(
-        sprinkler_path,
-        sprinkler_model_kind,
-        _debug_log,
-    )
-
-    return {
-        "capture": capture,
-        "token_crop": token_crop_info["rect"],
-        "token_session": token_session,
-        "token_input": token_input,
-        "token_output": token_output,
-        "token_model_kind": token_model_kind,
-        "token_model_label": token_model_label,
-        "token_model_path": str(token_path),
-        "sprinkler_session": sprinkler_session,
-        "sprinkler_input": sprinkler_input,
-        "sprinkler_output": sprinkler_output,
-        "sprinkler_model_kind": sprinkler_model_kind,
-        "homography": homography,
-        "current_x": 0.0,
-        "current_y": 0.0,
-        "movement_count": 0,
-        "last_token_time": time.time(),
-        "last_idle_return_time": time.time(),
-        "last_no_target_sweep_time": time.time(),
-        "sweep_index": 0,
-        "idle_square_index": 0,
-        "video_writer": None,
-        "video_path": "",
-        "detection_fps": None,
-        "last_detection_ms": None,
-        "last_timing_ms": {},
-        "latest_detections": [],
-        "latest_target": None,
-        "latest_targets": [],
-        "locked_target": None,
-        "latest_scan_time": 0.0,
-        "last_anchor_time": 0.0,
-        "last_anchor": {},
-        "last_sprinkler_detection": {},
-        "last_sprinkler_status": "",
-        "movement_active": False,
-        "scan_lock": threading.Lock(),
-        "sprinkler_infer_lock": threading.Lock(),
-        "scanner_stop_event": None,
-        "scanner_thread": None,
-        "annotate_recording_frame": _annotate_recording_frame,
-    }
 
 
 runtime = _runtime_state()

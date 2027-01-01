@@ -1,4 +1,5 @@
 import cv2
+import numpy as np
 import queue
 import re
 import threading
@@ -17,7 +18,7 @@ from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as ti
 from modules.macro.inventory_search import CANCELLED, NO_MATCH, PLANTER_ITEMS, InventorySearchMixin
 from modules.macro.planters import compactText
 from modules.misc import hotbar_limit
-from modules.misc.settings_defaults import hotbar_slot_for
+from modules.misc.settings_defaults import gumdrop_slot, hotbar_slot_for
 from modules.screen.imageSearch import locateImageInScreen, locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 
@@ -635,11 +636,11 @@ class InventoryMixin(InventorySearchMixin):
                     texts.append(text)
         return texts
 
-    def _otherItemInBox(self, itemName, mustName=False):
+    def _otherItemInBox(self, itemName):
         """The item a "Use <item>?" or "Place <planter>?" box names when it isn't itemName, else None. A list still moving
         under the click opens the box of the row beside the one that was found.
-        A planter, or any item with mustName, has to be named: "nothing" when no title could be read. Other items may
-        open no box, or one with other words, so those count as theirs unless another item was named."""
+        A planter has to be named: "nothing" when no title could be read. Other items may open no box, or one with
+        other words, so those count as theirs unless another item was named."""
         win = self.robloxWindow
         wanted = _normalizeItemOCRText(itemName).replace("_", "")
         if wanted == "planterofplentyplanter":
@@ -673,9 +674,9 @@ class InventoryMixin(InventorySearchMixin):
                 other = placed or names[-1]
                 if boxOpen:
                     return other
-            elif not (mustName or planter or boxOpen or other):
+            elif not (planter or boxOpen or other):
                 return None
-        return other or ("nothing" if mustName or planter else None)
+        return other or ("nothing" if planter else None)
 
     def _answerNoToOpenBox(self):
         """Answer No to a Yes/No box that was already up, so a Yes meant for another item can't accept it.
@@ -690,6 +691,33 @@ class InventoryMixin(InventorySearchMixin):
                 self.clearBlockingPopups()
             time.sleep(0.3)
         return not self._noButton()
+
+    def findHotbarSlot(self, item):
+        """The one hotbar slot that shows this item (a picture in images/memorymatch/normal) with some left, or None.
+        Only the part of the picture above the quantity is compared."""
+        window = getattr(self, "robloxWindow", None)
+        if not window or window.mw < 525 or window.mh < 100:
+            return None
+        bar = mssScreenshotNP(window.mx + window.mw // 2 - 262, window.my + window.mh - 100, 525, 100)
+        bar = cv2.resize(bar[:, :, :3], (525, 100))
+        icon = cv2.imread(f"./images/memorymatch/normal/{item}.webp", cv2.IMREAD_UNCHANGED)
+        if icon is None or icon.shape[2] != 4:
+            return None
+        icon = cv2.resize(icon, (40, 40))
+        mask = np.uint8(icon[:, :, 3] > 200)
+        mask[29:] = 0
+        scores = cv2.matchTemplate(bar[:65], icon[:, :, :3], cv2.TM_CCORR_NORMED, mask=mask)
+        slots = [slot for slot in range(1, 8)
+                 if np.any(scores[:, (slot - 1) * 75 + 5:(slot - 1) * 75 + 30] >= 0.95)]
+        return slots[0] if len(slots) == 1 else None
+
+    def gumdropSlot(self):
+        """The hotbar slot to press for Gumdrops: where the hotbar shows them, else where they are set. 0 when
+        neither says, so nothing is pressed that could be another item."""
+        shown = self.findHotbarSlot("gumdrops")
+        if shown:
+            return 0 if str(shown) == str(self.setdat.get("sprinkler_slot")) else shown
+        return gumdrop_slot(self.setdat)
 
     def pressHotbarSlot(self, slot):
         """Press a slot because the macro needs its item. False if the macro was stopped first, or a limited slot was not pressed.

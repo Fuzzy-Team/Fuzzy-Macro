@@ -27,7 +27,8 @@
       <button data-section="gather-until">Gather Until</button>
       <button data-section="goo-settings" title="Goo Settings">Goo</button>
       <button data-section="start-location" title="Start Location"><span class="long-label">Start Location</span><span class="short-label">Start</span></button>
-      <button data-section="ai-gathering" title="AI Gathering" hidden><span class="long-label">AI Gathering</span><span class="short-label">AI</span></button>
+      <button data-section="ai-tokens" title="AI Tokens" hidden><span class="long-label">AI Tokens</span><span class="short-label">Tokens</span></button>
+      <button data-section="red-ai" hidden>Red AI</button>
       <button data-section="pinedupe" hidden>PineDupe</button>
     </div>
     <div id="gather-settings" class="split-settings"></div>
@@ -117,10 +118,10 @@
       parentElement.appendChild(fuzzyAIContainer);
       buildStandardContainer(
         fuzzyAIContainer,
-        "AI Gathering",
+        "AI Tokens",
         "",
         [
-          settingButton("configure-fuzzy-ai-tokens-button", "Preferred Tokens", "Choose which tokens AI Gathering should chase and sort them by priority", "Customize Tokens", "openFuzzyAITokenPopup()"),
+          settingButton("configure-fuzzy-ai-tokens-button", "Preferred Tokens", "Choose which tokens to chase and sort them by priority. Red AI hits Precise Bee's targets first and picks up tokens in between", "Customize Tokens", "openFuzzyAITokenPopup()"),
         ]
       );
       fuzzyAIContainer.insertAdjacentHTML(
@@ -155,6 +156,33 @@
             </div>
           </div>
         `
+      );
+
+      const redAIContainer = document.createElement("div");
+      redAIContainer.id = "red-ai-section";
+      redAIContainer.style.display = "none";
+      parentElement.appendChild(redAIContainer);
+      buildStandardContainer(
+        redAIContainer,
+        "Red AI",
+        "",
+        [
+          settingTextbox("red_ai_precision_stacks", "Precision Stacks to Keep", "Go for all 3 targets until you have this many stacks of Precision, from 1 to 10", "int", 2, triggerFunction),
+          settingTextbox("red_ai_precision_seconds", "Refresh Precision At (Seconds Left)", "Go for all 3 targets again when Precision has this many seconds left, up to 55", "int", 2, triggerFunction),
+          settingSwitch("red_ai_purple_only", "Only Purple Targets Without Scorching Star", "While Precision is fine and there is no Scorching Star, only go for the purple target. It drops a Precise Mark, and the other 2 turn into Red Boosts. When off, always go for all 3", triggerFunction),
+          settingSwitch("red_ai_stand_on_targets", "Stand on Hit Targets", "After each Target Practice, stand on a target you already hit until the bee shoots it. This collects every ability token, but uses up your Flame Heat to convert pollen. When off, this only happens when the backpack is almost full. Never happens during Scorching Star", triggerFunction),
+        ]
+      );
+
+      buildStandardContainer(
+        redAIContainer,
+        "Scorching Star",
+        "What Red AI does during Scorching Star, in this order. After that it goes for all 3 targets close by.",
+        [
+          settingSwitch("red_ai_star_refresh", "Refresh Precision First", "Go for all 3 targets once when Scorching Star starts, unless you just did", triggerFunction),
+          settingDropdown("red_ai_star_purple", "Purple Targets at the Start", "Go for only the purple target this many times, anywhere on the field", ["0", "1", "2", "3"], triggerFunction),
+          settingDropdown("red_ai_star_marks", "Precise Marks to Keep Up", "Go for only the purple target while fewer Precise Marks than this are close by", ["0", "1", "2", "3"], triggerFunction),
+        ]
       );
 
       const pineDupeContainer = document.createElement("div");

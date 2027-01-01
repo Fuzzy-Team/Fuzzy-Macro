@@ -80,6 +80,18 @@ def test_another_prompt_saying_already_is_not_a_full_stock():
     assert not any(word in "you have already claimed this" for word in words)
 
 
+def test_only_a_booster_prompt_counts_as_reaching_a_field_booster():
+    """The Instant Converter's prompt also says "Use", and pressing E there can spend a Ticket."""
+    def arrived(prompt, words):
+        return bool(ScreenMixin.isBesideE(SimpleNamespace(getTextBesideE=lambda: prompt), words))
+
+    misread = ["booster"[:i] + "#" + "booster"[i + 1:] for i in range(len("booster"))]
+    for words, *_ in game_data.fieldBoosterData.values():
+        for booster in ["booster", *misread]:
+            assert arrived(f"use blue field {booster} (34:12)", words), booster
+        assert not arrived("use the instant converter (1 ticket)", words)
+
+
 def test_the_coconut_dispenser_waits_an_hour_after_three_failed_trips(monkeypatch):
     monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
     macro = MagicMock()
@@ -277,6 +289,34 @@ def test_an_unreached_sticker_stack_is_left_for_half_an_hour(monkeypatch):
     macro.saveTiming.assert_not_called()  # the buff length was not read, so its cooldown is left alone
 
 
+def test_an_active_sticker_stack_is_left_for_15_minutes(monkeypatch):
+    """The saved time still said it was due, so the macro went back to it after every task."""
+    macro, _visit = _walker(monkeypatch)
+    macro.stickerStackRetryAt = 0
+    macro.isBesideE.return_value = "your sticker stack is active"
+    monkeypatch.setattr(collectibles.time, "time", lambda: 1000)
+    monkeypatch.setattr(collectibles.time, "sleep", lambda _seconds: None)
+    collectibles.CollectiblesMixin.collect(macro, "sticker_stack")
+    macro.claimStickerStack.assert_not_called()
+    assert macro.stickerStackRetryAt == 1000 + 15 * 60
+    assert macro.collectBackedOff == "sticker_stack"
+
+
+@pytest.mark.parametrize("found", [True, False])
+def test_feeding_a_bee_closes_the_inventory(monkeypatch, found):
+    """The next task isn't a reset, so it started with the panel over the left of the game."""
+    macro = MagicMock()
+    macro.findItemInInventory.return_value = (100, 200)
+    macro.robloxWindow = MagicMock(mx=0, my=0, mw=800, mh=600, yOffset=0, multi=1)
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
+    monkeypatch.setattr(collectibles, "mouse", MagicMock())
+    monkeypatch.setattr(collectibles.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(collectibles, "locateImageOnScreen", lambda *_args: (1, (10, 10)) if found else None)
+    collectibles.CollectiblesMixin.feedBee(macro, "strawberry", 5)
+    macro.toggleInventory.assert_called_once_with("close")
+    assert macro.keyboard.write.called is found
+
+
 def test_an_unreached_sticker_printer_is_left_for_half_an_hour(monkeypatch):
     macro, _visit = _walker(monkeypatch)
     macro.collectCooldowns = {"sticker_printer": 60 * 60}
@@ -435,3 +475,20 @@ def test_the_wind_shrine_clicks_land_on_the_pickers_buttons(monkeypatch, platfor
 
     # the first click answers the shrine's question
     assert [button(*click) for click in clicks[1:]] == ["next", "next", "more", "more", "donate"]
+
+
+@pytest.mark.parametrize("result", ["confirmed", "unconfirmed", "stopped"])
+def test_memory_match_result_is_reported_unless_stopped(monkeypatch, result):
+    macro = MagicMock(setdat={}, collectCooldowns={"extreme_memory_match": 3600})
+    macro.isBesideE.return_value = "play extreme memory match"
+    macro.memoryMatchRewards.return_value = ([], [])
+    solve = macro.memoryMatch.solveMemoryMatch
+    solve.return_value = result == "confirmed"
+    monkeypatch.setattr(collectibles, "is_stopped", lambda: result == "stopped" and solve.called)
+    monkeypatch.setattr(collectibles.time, "sleep", lambda seconds: None)
+    collectibles.CollectiblesMixin.collect(macro, "extreme_memory_match")
+    solve.assert_called_once_with("extreme", [], [])
+    messages = [c.args[1] for c in macro.logger.webhook.call_args_list]
+    assert ("Completed: Extreme Memory Match" in messages) == (result == "confirmed")
+    assert ("Could not confirm completion of Extreme Memory Match" in messages) == (result == "unconfirmed")
+    assert macro.saveTiming.called == (result != "stopped")

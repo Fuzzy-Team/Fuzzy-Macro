@@ -49,6 +49,7 @@ globalThis.eel = {
   startAutoClickerTool: (interval, delay) => { started.push([interval, delay]); return answer({}); },
 };
 globalThis.window = globalThis;
+globalThis.addEventListener = () => {};
 globalThis.loadAllSettings = () => new Promise((resolve) => replies.push(resolve));
 const jq = { load: () => jq, on: () => jq };
 globalThis.$ = () => jq;

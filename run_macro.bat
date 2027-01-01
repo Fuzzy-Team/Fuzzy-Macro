@@ -53,5 +53,5 @@ if exist "%VENV_PATH%\Lib\site-packages\certifi\cacert.pem" set "SSL_CERT_FILE=%
 if not defined FUZZY_LAUNCHER_STARTED exit /b 0
 
 cd /d "%PROJECT_ROOT%src"
-:: One line, so cmd has nothing left to read from this file once the macro closes.
-"%PYTHON_EXE%" main.py & (if errorlevel 1 pause) & exit /b
+:: A crash can end with a negative code. One line, so cmd has nothing left to read from this file once the macro closes.
+"%PYTHON_EXE%" main.py & (if errorlevel 1 pause) & (if not errorlevel 0 pause) & exit /b

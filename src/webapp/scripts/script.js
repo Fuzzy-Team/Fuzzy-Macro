@@ -308,6 +308,14 @@ window.refreshCurrentTabContent = async function (profile) {
           typeof loadPlanters === "function"
             ? loadPlanters({ saveDefaults: false })
             : undefined,
+        config: () => {
+          // The open page can be Task Rules or Profiles, which loadInputs doesn't fill in. This also
+          // runs after most tasks, when a reload would only lose a rule that isn't saved yet
+          const page = document.querySelector("#config-placeholder .config-tab-item.active");
+          if (!page || configProfile === profile) return;
+          configProfile = profile;
+          return switchConfigTab(page);
+        },
       };
       for (const [tab, load] of Object.entries(hiddenTabs)) {
         if (tab === activeMainTab) continue;
@@ -337,6 +345,7 @@ window.refreshCurrentTabContent = async function (profile) {
       } else if (activeMainTab === "config") {
         const activeConfigTab = document.querySelector("#config-placeholder .config-tab-item.active");
         if (activeConfigTab) {
+          configProfile = profile;
           await switchConfigTab(activeConfigTab);
         } else {
           await loadConfig();
@@ -607,9 +616,10 @@ function loadInputs(obj, save = "") {
       // loadInputs can receive a full new profile (gui.py updateGUI) while cachedSettings still
       // holds the old one. Refresh only the Memory Match lists present in obj so the sync and the
       // save filter see the profile being loaded; partial obj objects never wipe absent lists.
+      // Server Finder reads its gear from there too.
       if (
         v !== undefined &&
-        (k === "memory_match_disabled_rewards" || k.startsWith("memory_match_disabled_rewards_"))
+        (k === "memory_match_disabled_rewards" || k.startsWith("memory_match_disabled_rewards_") || k === "server_finder_gear")
       ) {
         cachedSettings[k] = v;
       }
@@ -639,6 +649,7 @@ function loadInputs(obj, save = "") {
   // Ensure the beta commit input is never pre-filled from saved settings
   const betaEl = document.getElementById("beta_commit_hash");
   if (betaEl) betaEl.value = "";
+  if (typeof renderServerFinder === "function" && document.getElementById("server-finder-list")) renderServerFinder();
 }
 
 let dependentFieldsBatchDepth = 0;
@@ -857,6 +868,7 @@ function normalizeKeybindKey(key) {
     Spacebar: "Space",
     Control: "Ctrl",
     Option: "Alt",
+    AltGraph: "Alt",
     Meta: "Cmd",
     Command: "Cmd",
     Esc: "Escape",
@@ -1609,7 +1621,7 @@ function initializeImageZoom() {
   });
 
   zoomModal.onclick = (e) => {
-    if (e.target === zoomModal) {
+    if (e.target === zoomModal || e.target === imageContainer) {
       closeZoomModal();
     }
   };

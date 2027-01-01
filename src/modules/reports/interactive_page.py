@@ -352,6 +352,8 @@ canvas.st-act { height: 170px; }
 <script>
 "use strict";
 const $ = (s) => document.querySelector(s);
+const REPORT_KEY = new URLSearchParams(location.search).get("k") || "";
+const reportUrl = (path) => REPORT_KEY ? path + "?k=" + encodeURIComponent(REPORT_KEY) : path;
 const NF = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 2 });
 const fmt = (n) => NF.format(n || 0);
 const pct = (n) => Math.round(n) + "%";
@@ -723,7 +725,7 @@ function buildBuffs() {
   const chips = $("#chips"), cards = $("#cards");
   chips.innerHTML = ""; cards.innerHTML = "";
   const mk = (t, cls, text) => { const e = document.createElement(t); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-  const icon = (row) => { const i = new Image(18, 18); i.alt = ""; i.src = "report/icon/" + row.icon + ".png"; i.addEventListener("error", () => i.remove()); return i; };
+  const icon = (row) => { const i = new Image(18, 18); i.alt = ""; i.src = reportUrl("report/icon/" + row.icon + ".png"); i.addEventListener("error", () => i.remove()); return i; };
   const bulk = (label, on) => {
     const b = mk("button", "link", label); b.type = "button";
     b.addEventListener("click", () => { rows.forEach((x) => on ? hidden.delete(x.key) : hidden.add(x.key)); saveHidden(); syncHidden(); draw(); });
@@ -795,7 +797,7 @@ function setStatus() {
 }
 async function load() {
   try {
-    const res = await fetch("report/data", { cache: "no-store" });
+    const res = await fetch(reportUrl("report/data"), { cache: "no-store" });
     if (!res.ok) throw new Error(res.status);
     DATA = await res.json(); dataVersion++; fetchedAt = Date.now(); failed = false;
     applyTheme(); refresh();
@@ -831,7 +833,7 @@ const stColor = (role) => {
 };
 async function loadStats() {
   try {
-    const res = await fetch("report/statistics", { cache: "no-store" });
+    const res = await fetch(reportUrl("report/statistics"), { cache: "no-store" });
     if (!res.ok) throw new Error(res.status);
     const text = await res.text();
     if (text === statsShown) return;
@@ -1368,7 +1370,7 @@ function keptNote() {
 }
 async function loadHistory() {
   try {
-    const res = await fetch("report/history", { cache: "no-store" });
+    const res = await fetch(reportUrl("report/history"), { cache: "no-store" });
     if (!res.ok) throw new Error(res.status);
     cmp.list = await res.json();
     cmp.loaded = true;
@@ -1388,7 +1390,7 @@ async function loadHistory() {
 function fetchEntry(id) {
   if (id.startsWith("live-") || cmp.cache[id]) return Promise.resolve(cmp.cache[id] || null);
   if (cmp.pending[id]) return cmp.pending[id];
-  return (cmp.pending[id] = fetch("report/history/" + id, { cache: "no-store" })
+  return (cmp.pending[id] = fetch(reportUrl("report/history/" + id), { cache: "no-store" })
     .then((res) => { if (!res.ok) throw new Error(res.status); return res.json(); })
     .then((entry) => { dataVersion++; return (cmp.cache[id] = entry); })
     .catch(() => { cmp.bad[id] = true; return null; })

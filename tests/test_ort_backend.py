@@ -181,17 +181,19 @@ def test_two_threads_wait_for_turns_of_their_own(monkeypatch):
     assert clock.now == pytest.approx(100.1, abs=0.001)
 
 
-def test_a_gpu_failure_moves_the_model_to_the_cpu(monkeypatch):
+def test_a_gpu_failure_moves_the_model_to_the_cpu(monkeypatch, tmp_path):
     cpu = MagicMock()
     load = MagicMock(return_value=cpu)
     monkeypatch.setattr(ort_backend.cv2.dnn, "readNetFromONNX", load)
     clock = FakeClock()
     monkeypatch.setattr(ort_backend, "time", clock)
     net = make_net(max_fps=1)
+    net.path = str(tmp_path / "model.onnx")
+    (tmp_path / "model.onnx").write_bytes(b"model")
     net.session.run.side_effect = RuntimeError("device removed")
     assert net.forward("head") is cpu.forward.return_value and net.forward() is cpu.forward.return_value
     assert [call.args for call in cpu.forward.call_args_list] == [("head",), ()]
-    load.assert_called_once_with("model.onnx")
+    assert bytes(load.call_args.args[0]) == b"model"
     assert net.session is None and clock.now == 100  # the card's memory is free and its frame cap is gone
 
 
@@ -217,7 +219,7 @@ def test_opencv_is_used_unless_directml_starts(monkeypatch, tmp_path, backend, p
     monkeypatch.setitem(sys.modules, "onnxruntime", MagicMock(InferenceSession=session, get_available_providers=lambda: providers))
     monkeypatch.setattr(ort_backend, "sys", SimpleNamespace(platform=platform))
     monkeypatch.setattr(ort_backend, "read_settings", lambda: (backend, 30))
-    monkeypatch.setattr(ort_backend.cv2.dnn, "readNetFromONNX", lambda p: "opencv-net")
+    monkeypatch.setattr(ort_backend.cv2.dnn, "readNetFromONNX", lambda model: "opencv-net" if isinstance(model, np.ndarray) else model)
     net = ort_backend.read_net(path)
     assert (net == "opencv-net") is not (tries > 0 and starts(tried[-1]))
     assert len(tried) == tries
@@ -253,3 +255,15 @@ def test_the_launcher_notices_a_running_installer(tmp_path, installing):
         if installer:
             subprocess.run(["taskkill", "/PID", str(installer.pid), "/T", "/F"], capture_output=True)
             installer.wait(timeout=30)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="runs a line of run_macro.bat")
+@pytest.mark.parametrize("code, pauses", [(0, False), (1, True), (-1073741819, True)])
+def test_the_launcher_window_stays_open_after_a_crash(tmp_path, code, pauses):
+    """A crash in a native library ends with a negative code, and the window closed before anyone could read it."""
+    launcher = (Path(__file__).resolve().parents[1] / "run_macro.bat").read_text(encoding="utf-8")
+    (tmp_path / "main.py").write_text(f"import os\nos._exit({code})\n")
+    (tmp_path / "last_line.bat").write_text("@echo off\n" + launcher.splitlines()[-1] + "\n")
+    ran = subprocess.run(["cmd", "/c", "last_line.bat"], cwd=tmp_path, stdin=subprocess.DEVNULL, capture_output=True,
+                         timeout=50, env={**os.environ, "PYTHON_EXE": sys.executable})
+    assert bool(ran.stdout.strip()) is pauses
