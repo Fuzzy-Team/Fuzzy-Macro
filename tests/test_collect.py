@@ -247,10 +247,11 @@ def test_a_backed_off_dispenser_gets_one_try_until_it_is_reached(monkeypatch):
 
 
 @pytest.mark.parametrize("walking, arrives, objective, location", [
+    (True, True, "treat_dispenser", "place treat dispenser"),
+    (True, True, "mountain_booster", "place mountain booster"),
     (True, True, "blueberry_dispenser", "place blueberry dispenser"),
-    (False, True, "blueberry_dispenser", "collect"),
-    (True, False, "blueberry_dispenser", "collect"),
-    (True, True, "treat_dispenser", "collect"),
+    (False, True, "treat_dispenser", "collect"),
+    (True, False, "treat_dispenser", "collect"),
     (True, True, "coconut_dispenser", "collect"),
 ])
 def test_the_next_gather_may_start_where_there_is_a_walk(monkeypatch, walking, arrives, objective, location):

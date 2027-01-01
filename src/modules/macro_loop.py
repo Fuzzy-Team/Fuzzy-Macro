@@ -1231,7 +1231,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 and macro.hasMondoRespawned()
             ):
                 macro.closeQuestMenu()
-                macro.collectMondoBuff()
+                macro.collectMondoBuff(mayStay=True)
                 goHomeForTrip()
                 taskCompleted = True
                 takeSavedSettings()

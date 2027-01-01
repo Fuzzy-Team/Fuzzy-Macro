@@ -1019,6 +1019,25 @@ def test_a_booster_resets_as_before_when_the_backpack_is_too_full(monkeypatch):
     assert calls[:3] == [("collect", "blue_booster"), ("reset", True), ("gather", "rose")]
 
 
+@pytest.mark.parametrize("due", [False, True])
+def test_a_trip_after_mondo_starts_at_the_hive(monkeypatch, due):
+    def collect(player, *_args):
+        type(player).hasMondoRespawned = lambda self: not visits
+        type(player).collectMondoBuff = mondo
+        return "rose"
+
+    def mondo(player, mayStay=False):
+        visits.append(mayStay)
+        player.location = "place mondo"
+        type(player).hasScheduledRejoinArrived = lambda self: due
+        type(player).rejoin = lambda self, *_args: False
+
+    visits = []
+    calls, _skip_task, _webhooks = _run_one_boost_pass(monkeypatch, {**_booster_settings(), "mondo_buff": True}, {"collect": collect})
+    assert visits == [True]
+    assert calls[:3] == [("collect", "blue_booster"), ("reset", True)] + [("reset", True) if due else ("gather", "rose")]
+
+
 def test_another_task_after_a_booster_starts_at_the_hive(monkeypatch):
     def collect(player, *_args):
         player.location = "place red booster"
@@ -1032,3 +1051,18 @@ def test_another_task_after_a_booster_starts_at_the_hive(monkeypatch):
     calls, _skip_task, _webhooks = _run_one_boost_pass(
         monkeypatch, {**_booster_settings(), "walk_between_fields": True}, {"collect": collect})
     assert starts == ["spawn"] and calls[1] == ("reset", True)
+
+
+@pytest.mark.parametrize("due", [False, True])
+def test_a_gather_that_mondo_interrupted_may_end_on_mountain_top(monkeypatch, due):
+    """The next gather glides from there, unless something that starts at the hive comes first."""
+    def gather(player, *_args):
+        player.location = "place mondo"
+        type(player).hasScheduledRejoinArrived = lambda self: due
+        type(player).rejoin = lambda self, *_args: False
+        _args[2][0] += 600.0
+
+    calls, _skip_task, _webhooks = _run_one_boost_pass(
+        monkeypatch, _booster_settings(), {"collect": lambda *_args: "pine tree", "gather": gather})
+    first = calls.index(("gather", "pine tree"))
+    assert calls[first + 1] == (("reset", True) if due else ("gather", "pine tree"))

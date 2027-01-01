@@ -575,7 +575,7 @@ class GatherMixin:
                     walkedFrom = self.awayForWalk()
                     pausedBefore = paused_seconds()
                     self.logger.webhook("", f"Walking on: {walkedFrom.title()} to {field.title()}", "light blue")
-                    if len(fieldWalk) == 1 and self.location.startswith("center "): #not for the portal route
+                    if len(fieldWalk) == 1 and self.location.startswith("center "): #not for a glide
                         walkCheck = self.newWalkCheck(f"field_to_field/{walkedFrom}/{normalized_field}")
                 else:
                     if not isHiveHubField and not self.travelToField(field, "Gathering", resetIfAway=False):
@@ -642,7 +642,7 @@ class GatherMixin:
                     break
                 if is_stopped():
                     return
-                if walkedFrom and paused_seconds() == pausedBefore: #a pause in the middle of a route ruins it
+                if walkedFrom and paused_seconds() == pausedBefore: #a pause in the middle of a glide ruins it
                     self.failedFieldWalks = self.failedFieldWalks | {(walkedFrom, normalized_field)}
                 self.logger.webhook("", "Failed to land in field", "red", "screen", ping_category="ping_critical_errors")
                 self.reset()
@@ -1296,7 +1296,7 @@ class GatherMixin:
                     stopGather()
                     self.logger.webhook("Gathering: interrupted","Mondo Buff","orange")
                     self.reset(convert=False)
-                    self.collectMondoBuff()
+                    self.collectMondoBuff(mayStay=True)
                     break
                 elif normalized_field != "stump" and self.stumpTapDue():
                     #rely on the post-task check in main to do the tap
@@ -1628,8 +1628,8 @@ class GatherMixin:
                     or isHiveHubField or isSproutGather or balloonNeedsHive()):
                 return False
             backpack = self.backpackTwice()
-            #a gather leaves something in the backpack, so 0 means that it couldn't be read
-            if not 0 < backpack <= WALK_ON_MAX_BACKPACK:
+            #a nearly empty backpack reads as 0, as in canWalkOn()
+            if backpack > WALK_ON_MAX_BACKPACK:
                 return False
             #without a maximum every gather converts, which this setting is there to skip
             if self._walkOnConversionDue(backpack):
