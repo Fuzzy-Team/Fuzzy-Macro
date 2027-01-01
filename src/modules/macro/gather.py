@@ -334,6 +334,7 @@ class GatherMixin:
         return {
             **{"pattern_" + key[len("fuzzy_ai_"):]: value for key, value in FUZZY_AI_RUNTIME_DEFAULTS.items()},
             "pattern_live_overlay": bool(self.setdat.get("ai_detection_overlay", False)),
+            "pattern_catch_star_shower": bool(self.setdat.get("catch_star_shower", False)),
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
             "pattern_field_dimensions": startLocationDimensions.get(field.replace("_", " ")),
             "pattern_field_size": fieldFlowerSizes.get(field.replace("_", " ")),
