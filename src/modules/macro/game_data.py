@@ -77,9 +77,9 @@ fieldTripFields = {"blue_booster": "blue flower", "red_booster": "rose", "wind_s
 #these collects are added seperately as they need to be handled seperately instead of being iterated through by the main loop
 fieldBoosterData = {
     #"use" alone would also match "Use the Instant Converter", which can cost a Ticket
-    "blue_booster": [["boost", "ooster"], "w", 45*60], #45mins
-    "red_booster": [["boost", "ooster"], "s", 45*60], #45mins
-    "mountain_booster": [["boost", "ooster"], None, 45*60], #45mins
+    "blue_booster": [["boos", "ooster"], "w", 45*60], #45mins
+    "red_booster": [["boos", "ooster"], "s", 45*60], #45mins
+    "mountain_booster": [["boos", "ooster"], None, 45*60], #45mins
 }
 
 mergedCollectData = {**collectData, **fieldBoosterData}
