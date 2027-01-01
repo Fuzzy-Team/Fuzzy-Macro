@@ -74,30 +74,17 @@ def killProcess(proc):
     except PermissionError:
         terminal.warn(f"Process {proc.pid} did not exit after terminate")
 
-def offerFastCapture():
-    """Offer to install the package fast screen captures need on macOS. Older installs don't have it."""
-    from modules.misc import settingsManager
+def installFastCapture():
+    """Install the package fast screen captures need on macOS. Older installs don't have it."""
     from modules.screen import screen_stream
     if not screen_stream.package_missing():
         return
-    terminal.warn("Fast screen capture is off: pyobjc-framework-ScreenCaptureKit is not installed")
-    declined = settingsManager.getUserDataPath("fast_capture_declined.txt")
-    # nobody may be there to answer when the launcher starts the macro
-    if os.environ.get("FUZZY_AUTOSTART") == "1" or os.path.exists(declined):
-        return
-    choice = messageBox.msgBoxOkCancel(title="Faster screen capture", text="A package that makes screen checks much faster on this Mac is not installed.\n\nPress 'OK' to install it now, or 'Cancel' to keep using slower captures. You can install it later by running install_dependencies.command.")
-    if choice is None:
-        return
-    if not choice:
-        with open(declined, "w") as file:
-            file.write("1")
-        return
+    terminal.warn("Installing pyobjc-framework-ScreenCaptureKit for faster screen capture")
     error = screen_stream.install_package()
     if error:
-        terminal.warn(f"Could not install fast screen capture: {error}")
-        messageBox.msgBox(title="Could not install", text=f"Fast screen capture could not be installed. Run install_dependencies.command to try again.\n\n{error}")
+        terminal.warn(f"Could not install fast screen capture, will try again next time: {error}")
     else:
-        messageBox.msgBox(title="Faster screen capture", text="Installed. It is used the next time you start the macro.")
+        terminal.info("Installed fast screen capture")
 
 _exitHandlers = []
 _shutdownLock = RLock()
@@ -659,7 +646,7 @@ def runApp(macroTarget):
         except Exception as e:
             terminal.warn(f"Could not read Full Keyboard Access: {e}")
 
-        Thread(target=offerFastCapture, name="fast-capture-offer", daemon=True).start()
+        Thread(target=installFastCapture, name="fast-capture-install", daemon=True).start()
 
     discordBotProc = None
     prevDiscordBotToken = None
