@@ -1560,10 +1560,10 @@ class GatherMixin:
                 except:
                     lowBagPercentage = 10
                 bag = self.getBackpack()
-                if not bag: 
+                if not bag: #an almost empty bag and a failed read both give 0
                     time.sleep(0.3)
                     bag = self.getBackpack()
-                if bag and bag < lowBagPercentage:
+                if bag < lowBagPercentage:
                     self.logger.webhook("", f"Backpack at {bag}%, below {lowBagPercentage}%. Resetting instead of using Return Method", "light blue")
                     actualReturnType = "reset"
             #the conversion rules can send a gather that isn't full enough back to the hive without converting

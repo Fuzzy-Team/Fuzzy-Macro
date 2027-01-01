@@ -85,7 +85,7 @@
           settingSwitch("use_whirlwig_fallback", "Use Whirligig Fallback", "If walking fails to find the hive, try a whirligig before resetting", triggerFunction),
         ]),
         withSubSettings(settingSwitch("low_backpack_reset", "Reset on Low Backpack", "Reset to the hive instead of Return Method if backpack percent is low", triggerFunction), true, [
-          settingTextbox("low_backpack_reset_percentage", "Reset Below Backpack %", "Reset if the backpack % is below this. The backpack is read in steps of about 5%, so use 10, 15, 20 and so on. Not used in Hive Hub", "int", 3, triggerFunction),
+          settingTextbox("low_backpack_reset_percentage", "Reset Below Backpack %", "Reset if the backpack % is below this. The backpack is read in steps of about 5%, so use 10, 15, 20 and so on. A bag that can't be read counts as 0%. Not used in Hive Hub", "int", 3, triggerFunction),
           ])
       ]);
       buildStandardContainer(

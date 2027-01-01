@@ -147,7 +147,7 @@ def test_quest_mobs_are_fought_after_a_missed_hive_is_recovered(monkeypatch, mis
     (9, {"low_backpack_reset": True, "low_backpack_reset_percentage": 10}, ("reset", True)),
     (10, {"low_backpack_reset": True, "low_backpack_reset_percentage": 10}, "walk home"),
     (9, {"low_backpack_reset": True, "low_backpack_reset_percentage": ""}, ("reset", True)),  # an empty box means 10
-    (0, {"low_backpack_reset": True, "low_backpack_reset_percentage": 10}, "walk home"),  # the bag can't be read
+    (0, {"low_backpack_reset": True, "low_backpack_reset_percentage": 10}, ("reset", True)),  # almost empty
     (9, {"low_backpack_reset": False, "low_backpack_reset_percentage": 10}, "walk home"),
 ])
 def test_a_low_backpack_resets_instead_of_walking_home(monkeypatch, bag, settings, way_home):
