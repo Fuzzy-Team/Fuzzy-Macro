@@ -1564,7 +1564,7 @@ class GatherMixin:
                     time.sleep(0.3)
                     bag = self.getBackpack()
                 if bag and bag < lowBagPercentage:
-                    self.logger.webhook("", f"Backpack at {bag}%<={lowBagPercentage}%, resetting instead of {returnType}-ing", "light blue") 
+                    self.logger.webhook("", f"Backpack at {bag}%, below {lowBagPercentage}%. Resetting instead of using Return Method", "light blue")
                     actualReturnType = "reset"
             #the conversion rules can send a gather that isn't full enough back to the hive without converting
             #balloon conversions that convert() decides on its own (every gather, blessing, timer) are never skipped by the rules
