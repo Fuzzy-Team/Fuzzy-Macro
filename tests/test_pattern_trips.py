@@ -407,6 +407,7 @@ class Element {
 const box = new Element("div");
 globalThis.document = { getElementById: () => box, createElement: tag => new Element(tag) };
 globalThis.getInputValue = () => "dandelion";
+globalThis.window = { addEventListener: () => {} };
 globalThis.loadAllSettings = async () => ({});
 globalThis.setDropdownValue = () => {};
 let choices;
