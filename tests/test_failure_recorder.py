@@ -141,12 +141,12 @@ def test_every_started_macro_records():
 
 def test_export_debug_includes_the_recordings(recorder, monkeypatch):
     import gui
-    monkeypatch.setattr(gui.settingsManager, "exportProfile", lambda name: (True, "{}", "profile.json"))
+    monkeypatch.setattr(gui.settingsManager, "exportDebugSettings", lambda: "{}")
     monkeypatch.setattr(gui.diagnostics, "savedReport", lambda: "")
     recorder._takeFrame()
     recorder.noteMessage("", "Player died")
     save(recorder)
-    done, content, _ = gui.exportDebugZip("a")
+    done, content, _ = gui.exportDebugZip()
     assert done is True
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(content))) as archive:
         kept = sorted(name for name in archive.namelist() if name.startswith("failures/"))
