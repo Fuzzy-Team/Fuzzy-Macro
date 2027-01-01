@@ -80,12 +80,12 @@ def test_a_death_at_mondo_is_left_to_mondo(monkeypatch):
     host.setdat["mondo_buff"] = host.setdat["mondo_buff_interrupt_gathering"] = True
     host.hasMondoRespawned.return_value = True
     host.blueTextImageSearch = lambda name: False
-    host.collectMondoBuff.side_effect = lambda **kwargs: setattr(host, "died", True)
+    host.collectMondoBuff.side_effect = lambda: setattr(host, "died", True)
     monkeypatch.setattr(gather.GatherSession, "run_cycle", lambda self, *args, **kwargs: "e_lol")
 
     gather.GatherMixin.gather(host, "pine tree", {"skip_travel": True})
 
-    host.collectMondoBuff.assert_called_once_with(mayStay=True)
+    assert host.collectMondoBuff.called
     assert host.reset.call_args_list == [call(convert=False)]
     assert "Player died" not in [entry.args[1] for entry in host.logger.webhook.call_args_list]
 

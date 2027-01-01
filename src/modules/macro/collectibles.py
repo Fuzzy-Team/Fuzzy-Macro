@@ -25,7 +25,7 @@ from modules.macro.game_data import (
     stickerNames,
     windShrineDonationItems,
 )
-from modules.macro.navigation import PLACE_WALKS
+from modules.macro.navigation import SHORTCUT_PLACES
 from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, locateImageOnScreen, locateTransparentImageOnScreen, locateTransparentImagesOnScreen
 from modules.screen.screenshot import mssScreenshot
 
@@ -713,12 +713,14 @@ class CollectiblesMixin:
             # A long glide lands between the Stockings circle and the fireplace, and the steps left pass behind
             # the circle. Step back level with it and return across it. From against the fireplace that takes two steps.
             if objective == "stockings": steps += ["s", "s"] + ["d"] * 6
+            self.collectSteps = 0 # a route on from here starts this much further along
             for key in steps:
                 if reached: break
                 if is_stopped():
                     updateHourlyTime()
                     return
                 self.keyboard.walk(key, 0.2)
+                self.collectSteps += 1
                 reached = self.isBesideE(objectiveData[0])
             if reached: break
             self.logger.webhook("", f"Failed to reach {displayName}", "orange", "screen")
@@ -743,7 +745,7 @@ class CollectiblesMixin:
                 self.leaveUnreached(objective)
             updateHourlyTime()
             return
-        if self.setdat.get("walk_between_fields", False) and objective.replace("_", " ") in PLACE_WALKS:
+        if self.setdat.get("walk_between_fields", False) and objective.replace("_", " ") in SHORTCUT_PLACES:
             self.location = f"place {objective.replace('_', ' ')}"
         # Only a trip that arrives clears this: a Reset runs collect again within the same task, and that try can fail too.
         self.collectBackedOff = None

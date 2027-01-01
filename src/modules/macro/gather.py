@@ -557,7 +557,7 @@ class GatherMixin:
                     walkedFrom = self.awayForWalk()
                     pausedBefore = paused_seconds()
                     self.logger.webhook("", f"Walking on: {walkedFrom.title()} to {field.title()}", "light blue")
-                    if len(fieldWalk) == 1 and self.location.startswith("center "): #not for a glide
+                    if len(fieldWalk) == 1 and self.location.startswith("center "): #not for the portal route
                         walkCheck = self.newWalkCheck(f"field_to_field/{walkedFrom}/{normalized_field}")
                 else:
                     if not isHiveHubField and not self.travelToField(field, "Gathering", resetIfAway=False):
@@ -581,6 +581,9 @@ class GatherMixin:
                     self.reset()
                     continue
                 if not reached:
+                    if walkedFrom and not is_stopped(): #the player is somewhere along the route
+                        self.failedFieldWalks = self.failedFieldWalks | {(walkedFrom, normalized_field)}
+                        self.reset()
                     continue
                 if isHiveHubField:
                     landedInField = True
@@ -621,7 +624,7 @@ class GatherMixin:
                     break
                 if is_stopped():
                     return
-                if walkedFrom and paused_seconds() == pausedBefore: #a pause in the middle of a glide ruins it
+                if walkedFrom and paused_seconds() == pausedBefore: #a pause in the middle of a route ruins it
                     self.failedFieldWalks = self.failedFieldWalks | {(walkedFrom, normalized_field)}
                 self.logger.webhook("", "Failed to land in field", "red", "screen", ping_category="ping_critical_errors")
                 self.reset()
@@ -1261,7 +1264,7 @@ class GatherMixin:
                     stopGather()
                     self.logger.webhook("Gathering: interrupted","Mondo Buff","orange")
                     self.reset(convert=False)
-                    self.collectMondoBuff(mayStay=True)
+                    self.collectMondoBuff()
                     break
                 elif normalized_field != "stump" and self.stumpTapDue():
                     #rely on the post-task check in main to do the tap

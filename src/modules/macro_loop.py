@@ -1143,7 +1143,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 and macro.hasMondoRespawned()
             ):
                 macro.closeQuestMenu()
-                macro.collectMondoBuff(mayStay=True)
+                macro.collectMondoBuff()
                 goHomeForTrip()
                 taskCompleted = True
             #hopped to find mondos and none is left this hour: go back to the private server

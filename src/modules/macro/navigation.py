@@ -22,9 +22,9 @@ FAST_PLANTER_PATHS = False
 #along stretches that other paths already walk. Not listed: Coconut and Pepper, and fields more than about 115 tiles apart
 FIELD_WALKS = {
     "pine tree": {"pumpkin": 35.5, "rose": 79.2, "strawberry": 102.5, "cactus": 44.8},
-    "rose": {"pine tree": 79.2, "cactus": 109.5, "pumpkin": 114.8, "sunflower": 88},
+    "rose": {"pine tree": 79.2, "cactus": 109.5, "pumpkin": 114.8, "sunflower": 46},
     "spider": {"strawberry": 36, "mushroom": 67, "cactus": 109.5, "bamboo": 62.5, "blue flower": 90.9, "dandelion": 86.9},
-    "strawberry": {"spider": 36, "cactus": 82.2, "pumpkin": 98.2, "pine tree": 102.5, "bamboo": 96, "mushroom": 98.5},
+    "strawberry": {"spider": 36, "cactus": 83, "pumpkin": 98.2, "pine tree": 102.5, "bamboo": 96, "mushroom": 98.5},
     "cactus": {"pumpkin": 20.9, "pine tree": 44.5, "strawberry": 81.8, "rose": 109.2},
     "pumpkin": {"cactus": 20.9, "pine tree": 35.5, "strawberry": 97.2, "rose": 114.8},
     "pineapple": {"stump": 48},
@@ -44,18 +44,18 @@ PLACE_WALKS = {
     "mother bear": {"sunflower": 29.5},
     "black bear": {"sunflower": 41.5, "dandelion": 78, "mushroom": 92.5},
     "panda bear": {"blue flower": 20.5},
-    "mondo": {"mountain top": 19.5},
     "mountain booster": {"mountain top": 32.5},
 }
-#the fields that paths/place_to_field/mondo glides to, and where else those glides can start from
-GLIDES = ("bamboo", "blue flower", "cactus", "clover", "dandelion", "mushroom", "pine tree", "pineapple", "pumpkin", "rose",
-          "spider", "strawberry", "sunflower")
-GLIDE_STARTS = {"mondo": [], "mountain top": ["field_to_field/mountain top/glide start"],
-                "mountain booster": ["place_to_field/mountain booster/glide start"]}
+#the (start, field) walks seen arriving in the real game. The others are not used: a walk that misses can end in the field it
+#started from, where placing the sprinkler still works, so nothing would notice and the wrong field would be gathered
+PROVEN_WALKS = frozenset({("rose", "sunflower"), ("strawberry", "cactus")})
+#places with a route to the Red Cannon through the Blue Portal, which takes about PORTAL_SECONDS to reach any field
+PORTAL_STARTS = ("blueberry dispenser",)
+PORTAL_SECONDS = 13
+#places to stay at after a task, because there is a way on from them
+SHORTCUT_PLACES = frozenset(PORTAL_STARTS) | {start for start, _ in PROVEN_WALKS if start in PLACE_WALKS}
 #a reset takes about 8 seconds and the cannon and its flight about 10 more, so a longer walk isn't worth it
 LONGEST_WALK_SECONDS = 15
-GLIDE_SPEED = 75 #studs/s. It doesn't change with movespeed
-GLIDE_HEADINGS = ("s", "sw", "w", "nw", "n", "ne", "e", "se") #one "." apart
 
 
 class NavigationMixin:
@@ -176,6 +176,7 @@ class NavigationMixin:
 
     #(start, field) walks that didn't end in the field, so each is only tried once per run
     failedFieldWalks = frozenset()
+    collectSteps = 0 #steps collect() took past the end of its path to find the prompt
 
     def awayForWalk(self):
         """The place or field the player stayed at to walk on from, or None."""
@@ -183,64 +184,37 @@ class NavigationMixin:
         return start if kind in ("center", "place") else None
 
     def fieldWalk(self, field):
-        """The routes to run one after the other to a field from where the last task ended, at a place or the center of a
-        field. Empty for the same field. None when going home first is faster or the only way."""
+        """The fastest routes to run one after the other to a field from where the last task ended, at a place or the center
+        of a field. Empty when already there. None when going home first is the only proven way."""
         start = self.awayForWalk()
         if start is None or (start, field) in self.failedFieldWalks:
             return None
-        if start == field:
-            return []
-        if start in GLIDE_STARTS and field in GLIDES:
-            return [*GLIDE_STARTS[start], f"place_to_field/mondo/{field}"]
         atPlace = self.location.startswith("place ")
-        tiles = (PLACE_WALKS if atPlace else FIELD_WALKS).get(start, {}).get(field)
-        try:
-            speed = float(self.setdat.get("movespeed", 28) or 28)
-        except (TypeError, ValueError):
-            speed = 28.0
-        if tiles is None or speed <= 0 or tiles * 4 / speed > LONGEST_WALK_SECONDS:
-            return None
-        return [f"{'place' if atPlace else 'field'}_to_field/{start}/{field}"]
-
-    def glide(self, *legs):
-        """Jump off a ledge facing south and fly legs of (heading, studs), then drop. Ends facing north."""
-        facing = 0
-        def turnTo(heading):
-            nonlocal facing
-            turn = (GLIDE_HEADINGS.index(heading) - facing + 4) % 8 - 4
-            for _ in range(abs(turn)):
-                self.keyboard.press("." if turn > 0 else ",")
-            facing += turn
-        try:
-            self.keyboard.keyDown("w", False)
-            self.keyboard.slowPress("space")
-            sleep(0.3)
-            self.keyboard.slowPress("space")
-            end = time.time()
-            for heading, studs in legs:
-                turnTo(heading)
-                end += studs / GLIDE_SPEED #the turns count too, as the glider flies on
-                sleep(end - time.time())
-                if is_stopped():
-                    return
-            self.keyboard.slowPress("space")
-        finally:
-            self.keyboard.keyUp("w", False)
-        if is_stopped():
-            return
-        sleep(1.5)
-        if is_stopped():
-            return
-        turnTo("n")
+        portal = atPlace and start in PORTAL_STARTS and field != "hive hub" and not self.walksToField(field)
+        if (start, field) in PROVEN_WALKS:
+            if start == field:
+                return []
+            tiles = (PLACE_WALKS if atPlace else FIELD_WALKS).get(start, {}).get(field)
+            try:
+                speed = float(self.setdat.get("movespeed", 28) or 28)
+            except (TypeError, ValueError):
+                speed = 28.0
+            limit = PORTAL_SECONDS if portal else LONGEST_WALK_SECONDS
+            if tiles is not None and speed > 0 and tiles * 4 / speed <= limit:
+                return [f"{'place' if atPlace else 'field'}_to_field/{start}/{field}"]
+        if portal:
+            return [f"to_cannon/{start}", f"cannon_to_field/{field}"]
+        return None
 
     def walkToNextField(self, routes, field):
-        """Walk routes from fieldWalk(). Ends like goToField(). False when stopped."""
+        """Run routes from fieldWalk(). Ends like goToField(). False when stopped or a route missed a prompt."""
         self.location = field
         for route in routes:
-            self.runPath(route)
-            if is_stopped():
+            if self.runPath(route) is False or is_stopped():
                 return False
-        self.faceDirection(field, "from north")
+        #the cannon lands facing the default way already. The walks end facing north
+        if not (routes and routes[-1].startswith("cannon_to_field/")):
+            self.faceDirection(field, "from north")
         return not is_stopped()
 
     def moveMouseToDefault(self):

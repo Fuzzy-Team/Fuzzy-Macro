@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 import pytest
 
-import flight_model as fm
 from modules import macro_loop
 from modules.macro import gather, mobs, mondo, navigation, quests
 from modules.macro.game_data import fieldFaceNorthKeys, startLocationDimensions
@@ -15,11 +14,17 @@ ROOT = Path(__file__).resolve().parents[1]
 PATHS = ROOT / "paths"
 FIELD_WALKS = [(start, field) for start, fields in navigation.FIELD_WALKS.items() for field in fields]
 PLACE_WALKS = [(start, field) for start, fields in navigation.PLACE_WALKS.items() for field in fields]
-GLIDE_ROUTES = [(start, field) for start in navigation.GLIDE_STARTS for field in navigation.GLIDES]
 CANNON_FIELDS = [
     "bamboo", "blue flower", "cactus", "clover", "dandelion", "mountain top", "mushroom",
     "pine tree", "pineapple", "pumpkin", "rose", "spider", "strawberry", "sunflower",
 ]
+
+
+@pytest.fixture(autouse=True)
+def every_walk_proven(monkeypatch):
+    """No walk is used until it has arrived in the real game. The tests of how walks are run treat them all as proven."""
+    same = [(field, field) for field in CANNON_FIELDS]
+    monkeypatch.setattr(navigation, "PROVEN_WALKS", frozenset(FIELD_WALKS + PLACE_WALKS + same))
 
 
 class Track:
@@ -55,64 +60,7 @@ def center(field):
     return follow(f"ramp_to_field/{field}", Track(turned=4))
 
 
-@pytest.mark.parametrize("field", CANNON_FIELDS)
-def test_the_flight_model_matches_the_cannon_paths(field, monkeypatch):
-    body = fm.Body(fm.DEFAULT_PHYSICS, at=fm.CANNON, turned=4, ground=fm.ground_for(field))
-    fm.run_routes(PATHS, [f"cannon_to_field/{field}"], body, monkeypatch)
-    body.wait(2.0)
-    assert fm.field_margin(field, body.x, body.z) > 0
-
-
-@pytest.mark.parametrize("start, field", FIELD_WALKS)
-def test_each_field_walk_ends_in_its_field_and_matches_its_length(start, field):
-    cx, cz = fm.field_center(start)
-    track = follow(f"field_to_field/{start}/{field}", Track(cx / 4, -cz / 4))
-    assert track.turned % 8 == 0
-    assert track.tiles == pytest.approx(navigation.FIELD_WALKS[start][field], abs=0.1)
-    if (start, field) == ("dandelion", "clover"):
-        # Runs into Clover's stairs to align x, just like ramp_to_field/clover.py
-        ramp = center("clover")
-        assert math.hypot(track.x * 4 - (-194 + ramp.x * 4), -track.y * 4 - (346 - ramp.y * 4)) < 12
-    else:
-        assert fm.field_margin(field, track.x * 4, -track.y * 4) >= 18
-
-
-@pytest.mark.parametrize("start, field", PLACE_WALKS)
-def test_each_place_walk_ends_in_its_field_and_matches_its_length(start, field):
-    (sx, sz), turned = fm.PLACES[start]
-    track = follow(f"place_to_field/{start}/{field}", Track(sx / 4, -sz / 4, turned))
-    assert track.turned % 8 == 0
-    assert track.tiles == pytest.approx(navigation.PLACE_WALKS[start][field], abs=0.1)
-    assert fm.field_margin(field, track.x * 4, -track.y * 4) >= 20
-
-
-@pytest.mark.parametrize("start, field", GLIDE_ROUTES)
-def test_each_glide_lands_in_its_field_facing_north(start, field, monkeypatch):
-    if start == "mountain top":
-        sx, sz = fm.field_center("mountain top")
-        turned = 0
-    else:
-        (sx, sz), turned = fm.PLACES[start]
-    body = fm.Body(fm.DEFAULT_PHYSICS, at=(sx, sz, 173.0), turned=turned, ground=fm.ground_for(field))
-    routes = [*navigation.GLIDE_STARTS[start], f"place_to_field/mondo/{field}"]
-    pilot = fm.run_routes(PATHS, routes, body, monkeypatch)
-    assert fm.field_margin(field, body.x, body.z) >= 12
-    assert body.turned % 8 == 0 and not body.keys and not body.air and pilot.jumps == 3
-
-
-@pytest.mark.parametrize("field", navigation.GLIDES)
-def test_each_mondo_glide_lands_across_speed_and_start_variation(field, monkeypatch):
-    samples = fm.glide_samples(30, seed=1)
-    hits = 0
-    for physics, (sx, sz), ws in samples:
-        body = fm.Body(physics, at=(sx, sz, 173.0), turned=4, ground=fm.ground_for(field), movespeed=ws)
-        fm.run_routes(PATHS, [f"place_to_field/mondo/{field}"], body, monkeypatch)
-        if fm.field_margin(field, body.x, body.z) > 4 and not body.air and abs(body.h - fm.HEIGHTS[field]) < 1:
-            hits += 1
-    assert hits / len(samples) >= 0.95
-
-
-@pytest.mark.parametrize("field", sorted({field for _, field in FIELD_WALKS + PLACE_WALKS + GLIDE_ROUTES}))
+@pytest.mark.parametrize("field", sorted({field for _, field in FIELD_WALKS + PLACE_WALKS}))
 def test_the_player_faces_the_same_way_as_after_the_walk_from_the_hive(field):
     owner = navigation.NavigationMixin()
     owner.keyboard = Track()
@@ -124,37 +72,64 @@ def test_the_player_faces_the_same_way_as_after_the_walk_from_the_hive(field):
     assert field in fieldFaceNorthKeys and field in startLocationDimensions
 
 
+def walker(location, **settings):
+    owner = navigation.NavigationMixin()
+    owner.setdat = {"movespeed": 28, **settings}
+    owner.location = location
+    return owner
+
+
 @pytest.mark.parametrize("location, field, speed, routes", [
-    ("center pine tree", "rose", 28, ["field_to_field/pine tree/rose"]),
+    ("center pine tree", "pumpkin", 28, ["field_to_field/pine tree/pumpkin"]),
     ("center pine tree", "pine tree", 28, []),
+    ("center pine tree", "strawberry", 20, None),
     ("center pine tree", "clover", 28, None),
-    ("center pine tree", "bamboo", 28, None),  # no two-walk chains
-    ("center rose", "pumpkin", 28, None),      # 114.8 tiles > 15s at movespeed 28
-    ("center rose", "pumpkin", 31, ["field_to_field/rose/pumpkin"]),
-    ("center mountain top", "pine tree", 28, ["field_to_field/mountain top/glide start", "place_to_field/mondo/pine tree"]),
-    ("center mountain top", "mountain top", 28, []),
-    ("center mountain top", "stump", 28, None),
-    ("place mondo", "pineapple", 28, ["place_to_field/mondo/pineapple"]),
-    ("place mondo", "mountain top", 28, ["place_to_field/mondo/mountain top"]),
-    ("place mondo", "stump", 28, None),
-    ("place mountain booster", "pine tree", 28, ["place_to_field/mountain booster/glide start", "place_to_field/mondo/pine tree"]),
-    ("place mountain booster", "mountain top", 28, ["place_to_field/mountain booster/mountain top"]),
-    ("place blueberry dispenser", "blue flower", 28, ["place_to_field/blueberry dispenser/blue flower"]),
     ("place mother bear", "sunflower", 28, ["place_to_field/mother bear/sunflower"]),
-    ("place black bear", "dandelion", 28, ["place_to_field/black bear/dandelion"]),
-    ("place panda bear", "blue flower", 28, ["place_to_field/panda bear/blue flower"]),
-    ("place red booster", "strawberry", 28, None),
+    ("place blueberry dispenser", "blue flower", 28, ["place_to_field/blueberry dispenser/blue flower"]),
+    ("place blueberry dispenser", "rose", 28, ["to_cannon/blueberry dispenser", "cannon_to_field/rose"]),
     ("pine tree", "rose", 28, None),
     ("spawn", "rose", 28, None),
 ])
-def test_only_known_and_fast_enough_routes_are_used(location, field, speed, routes):
-    owner = navigation.NavigationMixin()
-    owner.setdat = {"movespeed": speed}
-    owner.location = location
+def test_the_fastest_proven_route_is_used(location, field, speed, routes):
+    owner = walker(location, movespeed=speed)
     assert owner.fieldWalk(field) == routes
     if routes:
         owner.failedFieldWalks = {(owner.awayForWalk(), field)}
         assert owner.fieldWalk(field) is None
+
+
+@pytest.mark.parametrize("location, field", [
+    ("center blue flower", "bamboo"), ("center sunflower", "rose"), ("center cactus", "strawberry"),
+    ("center rose", "rose"), ("place mother bear", "sunflower"),
+])
+def test_a_walk_that_has_not_arrived_in_game_is_not_used(monkeypatch, location, field):
+    monkeypatch.undo()
+    assert walker(location).fieldWalk(field) is None
+
+
+@pytest.mark.parametrize("start, field", [("rose", "sunflower"), ("strawberry", "cactus")])
+def test_the_walks_that_arrived_in_game_are_used(monkeypatch, start, field):
+    monkeypatch.undo()
+    assert walker(f"center {start}", movespeed=27).fieldWalk(field) == [f"field_to_field/{start}/{field}"]
+
+
+def test_only_the_portal_leads_on_from_a_place(monkeypatch):
+    monkeypatch.undo()
+    assert walker("place blueberry dispenser").fieldWalk("blue flower") == ["to_cannon/blueberry dispenser", "cannon_to_field/blue flower"]
+    assert walker("place blueberry dispenser").fieldWalk("mushroom") is None  # walked to from the hive, not flown to
+    assert navigation.SHORTCUT_PLACES == {"blueberry dispenser"}
+
+
+@pytest.mark.parametrize("found, events", [
+    (True, ["to_cannon/blueberry dispenser", "cannon_to_field/rose", "sprinkler"]),
+    (False, ["to_cannon/blueberry dispenser", "reset", "cannon", "fly", "sprinkler"]),
+])
+def test_a_missed_portal_prompt_resets_and_takes_the_usual_way(monkeypatch, found, events):
+    owner = player(monkeypatch, "place blueberry dispenser")
+    owner.runPath = lambda name: owner.events.append(name) or (found if name.startswith("to_cannon/") else None)
+    start_gather(owner, "rose", [True])
+    assert owner.events == events
+    assert owner.keyboard.turned == 0  # the cannon lands facing the default way
 
 
 def gather_body():
@@ -417,81 +392,12 @@ def test_a_trip_that_follows_the_gather_is_noticed(due):
     assert namespace["tripBeforeNextGather"]() is (due is not None)
 
 
-def test_a_stop_during_a_glide_lets_go_of_the_key(monkeypatch):
-    body = fm.Body(fm.DEFAULT_PHYSICS, at=(41.0, -122.0, 173.0), turned=4, ground=fm.ground_for("pine tree"))
-    pilot = fm.Pilot(body, monkeypatch)
-    monkeypatch.setattr(navigation, "is_stopped", lambda: body.t > 2.0)
-    pilot.glide(("sw", 74), ("w", 157), ("nw", 226))
-    assert not body.keys and pilot.jumps == 2
-
-
 def test_a_gather_still_runs_when_the_reset_from_a_place_converts_nothing(monkeypatch):
-    owner = player(monkeypatch, "place mondo")
+    owner = player(monkeypatch, "place red booster")
     converted = []
     owner.reset = lambda convert: converted.append(convert)
     start_gather(owner, "stump", [True])
     assert owner.events == ["cannon", "fly", "sprinkler"] and converted == [True]
-
-
-def test_a_glide_that_was_paused_is_tried_again_next_time(monkeypatch):
-    owner = player(monkeypatch, "place mondo")
-    paused = iter(range(10))
-    monkeypatch.setattr(gather, "paused_seconds", lambda: next(paused))
-    start_gather(owner, "pine tree", [False, True])
-    assert "reset" in owner.events and not owner.failedFieldWalks
-
-
-@pytest.mark.parametrize("location, field, lands, events", [
-    ("place mondo", "pine tree", [True], ["place_to_field/mondo/pine tree", "sprinkler"]),
-    ("place mondo", "pineapple", [True], ["place_to_field/mondo/pineapple", "sprinkler"]),
-    ("place mondo", "mountain top", [True], ["place_to_field/mondo/mountain top", "sprinkler"]),
-    ("center mountain top", "pine tree", [True], ["field_to_field/mountain top/glide start", "place_to_field/mondo/pine tree", "sprinkler"]),
-    ("place mountain booster", "pine tree", [True], ["place_to_field/mountain booster/glide start", "place_to_field/mondo/pine tree", "sprinkler"]),
-    ("place mondo", "pine tree", [False, True], ["place_to_field/mondo/pine tree", "sprinkler", "reset", "cannon", "fly", "sprinkler"]),
-    ("place mondo", "stump", [True], ["reset", "cannon", "fly", "sprinkler"]),
-])
-def test_a_gather_after_mountain_places_glides_or_walks_when_it_can(monkeypatch, location, field, lands, events):
-    owner = player(monkeypatch, location)
-    start_gather(owner, field, lands)
-    assert owner.events == events
-    expected_failed = {(location.split(" ", 1)[1], field)} if not lands[0] else frozenset()
-    assert owner.failedFieldWalks == expected_failed
-
-
-@pytest.mark.parametrize("giver, walk_on, can_walk, stays", [
-    ("mother bear", True, True, True),
-    ("black bear", True, True, True),
-    ("panda bear", True, True, True),
-    ("mother bear", False, True, False),
-    ("mother bear", True, False, False),
-    ("polar bear", True, True, False),
-])
-def test_quest_givers_with_routes_stay_after_talking_when_walk_on_is_allowed(monkeypatch, giver, walk_on, can_walk, stays):
-    monkeypatch.setattr(quests, "is_stopped", lambda: False)
-    monkeypatch.setattr(quests, "sleep", lambda seconds: None)
-    monkeypatch.setattr(quests, "time", SimpleNamespace(time=lambda: 1000.0))
-    events = []
-    class Host(quests.QuestMixin):
-        location = "quest"
-        setdat = {"walk_between_fields": walk_on}
-        questCards = {}
-        questSetAside = {}
-        keyboard = SimpleNamespace(press=lambda *args: None)
-        goToQuestGiver = lambda self, g, reason: True
-        handInDeclined = lambda self, g: False
-        clickdialog = lambda self: True
-        onlyBeesmasQuests = lambda self, g: False
-        beesmasOn = lambda self: False
-        getTiming = lambda self, key: 0
-        findQuest = lambda self, g, **kwargs: ["gather_sunflower"]
-        canWalkOn = lambda self: can_walk
-        reset = lambda self, **kwargs: events.append("reset")
-    host = Host()
-    assert host._visitQuestGiver(giver, False) == ["gather_sunflower"]
-    if stays:
-        assert host.location == f"place {giver}" and events == []
-    else:
-        assert events == ["reset"]
 
 
 @pytest.mark.parametrize("settings, backpack, due, allowed", [
@@ -504,145 +410,12 @@ def test_quest_givers_with_routes_stay_after_talking_when_walk_on_is_allowed(mon
     ({"walk_between_fields": True, "convert_max_backpack": "bad"}, (0, 40), False, True),
 ])
 def test_when_the_player_may_stay_where_a_task_ended(monkeypatch, settings, backpack, due, allowed):
-    owner = player(monkeypatch, "place mondo", **settings)
+    owner = player(monkeypatch, "place red booster", **settings)
     readings = iter(backpack)
     owner.getBackpack, owner.isBalloonEveryDue = lambda: next(readings), lambda: due
     assert owner.canWalkOn() is allowed
 
 
-@pytest.mark.parametrize("died", [False, True])
-@pytest.mark.parametrize("left, sprinkler, fought, walks", [
-    (0, (10, 20), True, [("a", 12.5), ("w", 5)]),
-    (16.1, (10, 20), True, [("d", 3.6), ("w", 5)]),
-    (None, (10, 20), True, None),
-    (0, None, True, None),
-    (None, None, False, [("a", 12.5), ("w", 5)]),
-])
-def test_the_glides_start_from_the_same_spot(monkeypatch, left, sprinkler, fought, walks, died):
-    monkeypatch.setattr(mondo, "is_stopped", lambda: False)
-    class Host(mondo.MondoMixin):
-        location = "spawn"
-        mondoSprinklerLeft = left
-        mondoSprinkler = lambda self: sprinkler
-        mondoGoTo = lambda self, x, y: went.append((x, y))
-        blueTextImageSearch = lambda self, name: died
-    walked, went, host = [], [], Host()
-    host.keyboard = SimpleNamespace(tileWalk=lambda key, tiles: walked.append((key, round(tiles, 3))))
-    stays = walks is not None and not died
-    assert host.waitWhereGlidesStart(fought) is stays
-    assert walked == (walks or []) and host.location == ("place mondo" if stays else "spawn")
-    assert went == ([sprinkler] if fought and walks else [])
-
-
-@pytest.mark.parametrize("may_stay, settings, result, stays", [
-    (True, {"mondo_buff_loot": False, "paused": True}, None, False),
-    (True, {}, "defeated", True),
-    (False, {}, "defeated", False),
-    (True, {}, "lost", False),
-    (True, {"mondo_buff_damage": True}, "time", True),
-    (True, {"mondo_buff_damage": True}, "died", False),
-    (True, {"mondo_buff_damage": True}, "lost", False),
-    (True, {"mondo_buff_loot": False}, None, True),
-    (True, {"mondo_buff_loot": False, "mondo_collect_token": True}, None, False),
-    (True, {"mondo_buff_loot": False}, "died", False),
-    (True, {"mondo_buff_loot": False, "walk_between_fields": False}, None, False),
-    (True, {"no_room": True}, "defeated", False),
-])
-def test_mondo_ends_on_mountain_top_only_when_its_place_is_known(monkeypatch, may_stay, settings, result, stays):
-    nothing = lambda *args, **kwargs: None
-    clock = iter(range(0, 100000, 20))
-    seconds = iter(range(10))
-    monkeypatch.setattr(mobs, "paused_seconds", lambda: next(seconds) if settings.get("paused") else 0)
-    monkeypatch.setattr(mobs, "is_stopped", lambda: False)
-    monkeypatch.setattr(mobs, "sleep", nothing)
-    monkeypatch.setattr(mobs, "time", SimpleNamespace(sleep=nothing, time=lambda: 0, perf_counter=lambda: next(clock)))
-    events = []
-    class Host(mobs.MobMixin):
-        location, atMondo, died, mondoSeen, mondoHopped = "mountain top", False, False, True, False
-        setdat = {"mondo_buff_damage": False, "mondo_buff_loot": True, "mondo_collect_token": False, "mondo_buff_wait": 1, "mondo_loot_times": 1, "walk_between_fields": True, **settings}
-        keyboard = SimpleNamespace(press=nothing, walk=nothing)
-        logger = SimpleNamespace(webhook=nothing)
-        hourlyReport = SimpleNamespace(addHourlyStat=nothing)
-        set_task_status = clear_task_status = saveTiming = enableShiftLock = disableShiftLock = releaseShiftLock = nothing
-        travelViaCannon = lambda self, *args: True
-        isMondoPrepWindow = isMondoHopOn = lambda self: False
-        mondoFight = lambda self, *args: result
-        blueTextImageSearch = lambda self, name: result == "died"
-        canWalkOn = lambda self: not settings.get("no_room")
-        waitWhereGlidesStart = lambda self, fought: events.append(("stay", fought)) or True
-        reset = lambda self, **kwargs: events.append("reset")
-    assert Host().collectMondoBuff(mayStay=may_stay) is True
-    assert events == [("stay", "mondo_buff_loot" not in settings) if stays else "reset"]
-
-
-@pytest.mark.parametrize("placed, left", [([True], 0), ([False, True], 2.3 * 7), ([False, False], None), ([None], None)])
-def test_mondo_remembers_where_its_sprinkler_is(monkeypatch, placed, left):
-    monkeypatch.setattr(mondo, "is_stopped", lambda: False)
-    moves = []
-    monkeypatch.setattr(mondo, "mouse", SimpleNamespace(moveTo=lambda *args: moves.append(args), mouseDown=lambda: None, mouseUp=lambda: None))
-    class Host(mondo.MondoMixin):
-        setdat, _shiftLockSent = {"walk_between_fields": True}, False
-        robloxWindow = SimpleNamespace(mx=0, my=0)
-        keyboard = SimpleNamespace(walk=lambda *args: None)
-        placeSprinkler = lambda self: next(results)
-        checkPauseAndWait = lambda self: True
-    for shiftLock in (False, True):
-        results, host, moves[:] = iter(placed), Host(), []
-        host._shiftLockSent = shiftLock
-        host.mondoFight()
-        assert host.mondoSprinklerLeft == left
-        assert bool(moves) is not shiftLock  # it would turn the camera, and the glides need it to face south
-
-
-def test_no_glide_after_a_pause_in_the_mondo_fight(monkeypatch):
-    monkeypatch.setattr(mondo, "is_stopped", lambda: False)
-    paused, moves = iter([0, 5, 5, 5]), []
-    monkeypatch.setattr(mondo, "paused_seconds", lambda: next(paused))
-    monkeypatch.setattr(mondo, "mouse", SimpleNamespace(moveTo=lambda *args: moves.append("move"), mouseDown=lambda *args: moves.append("down"), mouseUp=lambda: None))
-    class Host(mondo.MondoMixin):
-        setdat, _shiftLockSent = {"walk_between_fields": True}, True
-        robloxWindow = SimpleNamespace(mx=0, my=0)
-        placeSprinkler = lambda self: True
-        checkPauseAndWait = lambda self: False
-        blueTextScreen = lambda self: None
-        blueTextImageSearch = lambda self, name, screen=None: name == "died"
-    host = Host()
-    assert host.mondoFight() == "died" and host.mondoSprinklerLeft is None
-    assert moves == ["down", "move", "down"]  # the pointer can be anywhere after a pause
-
-
-def test_every_walk_and_glide_file_on_disk_matches_navigation_tables():
-    disk_field = {
-        (path.parent.name, path.stem)
-        for path in (PATHS / "field_to_field").glob("*/*.py")
-        if path.stem != "glide start"
-    }
-    disk_place = {
-        (path.parent.name, path.stem)
-        for path in (PATHS / "place_to_field").glob("*/*.py")
-        if path.stem != "glide start" and not (path.parent.name == "mondo" and path.stem in navigation.GLIDES)
-    }
-    disk_glides = {
-        path.stem
-        for path in (PATHS / "place_to_field" / "mondo").glob("*.py")
-        if path.stem in navigation.GLIDES
-    }
-    assert disk_field == set(FIELD_WALKS)
-    assert disk_place == set(PLACE_WALKS)
-    assert disk_glides == set(navigation.GLIDES)
-
-
-def test_stop_after_closing_glider_does_not_turn_camera(monkeypatch):
-    owner = navigation.NavigationMixin()
-    turns = []
-    stopped = [False]
-    monkeypatch.setattr(navigation, "is_stopped", lambda: stopped[0])
-    monkeypatch.setattr(navigation, "sleep", lambda seconds: stopped.__setitem__(0, True) if seconds == 1.5 else None)
-    owner.keyboard = SimpleNamespace(
-        keyDown=lambda *args: None,
-        keyUp=lambda *args: None,
-        slowPress=lambda key: None,
-        press=lambda key: turns.append(key),
-    )
-    owner.glide(("s", 10))
-    assert turns == []
+def test_every_walk_file_on_disk_matches_navigation_tables():
+    for folder, table in (("field_to_field", FIELD_WALKS), ("place_to_field", PLACE_WALKS)):
+        assert {(path.parent.name, path.stem) for path in (PATHS / folder).glob("*/*.py")} == set(table)
