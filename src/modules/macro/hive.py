@@ -166,7 +166,7 @@ class HiveMixin:
         self.convertingBalloon = False #a night check can start this conversion inside another one
         liveGatherReport = None
         liveBalloonReport = None
-        boosting = False #Auto Field Boost can take the player away from the balloon
+        boosting = False #Auto Field Boost can take the player away from the balloon, until the hive is converting again
         try:
             # Honey only rises while converting, so the balance here is a floor for every later
             # read: a balloon start that lost digits sits below it and cannot report more than the
@@ -213,6 +213,8 @@ class HiveMixin:
                     return False
             
                 text = self.getTextBesideE()
+                if "stop" in text or "making" in text:
+                    boosting = False #back at the hive and converting
                 if nothingToConvert(text):
                     break
                 alreadyEmpty = False
@@ -354,7 +356,6 @@ class HiveMixin:
                         boosting = True
                         time.sleep(1)
                         self.AFB()
-                        boosting = False
                         self.cAFBDice = False
                         self.logger.webhook("", "Still converting", "brown")
                     #glitter is up, g
@@ -365,7 +366,6 @@ class HiveMixin:
                         boosting = True
                         time.sleep(1)
                         self.AFB()
-                        boosting = False
                         self.AFBglitter = False
                         self.cAFBglitter = False
                         self.logger.webhook("", "Continuing conversion", "brown")
