@@ -214,3 +214,71 @@ def test_the_backup_stores_ai_models_without_compressing_them(tmp_path):
         stored = {item.filename for item in archive.infolist() if item.compress_type == zipfile.ZIP_STORED}
         assert {name.replace(os.sep, "/") for name in stored} == models
         assert all(archive.read(item) == b"a" * 1000 for item in archive.infolist())
+
+
+def backed_up(installed, backup):
+    update._create_backup(str(installed), str(backup), [], [])
+    with zipfile.ZipFile(backup) as archive:
+        assert archive.testzip() is None
+        return {name.replace(os.sep, "/") for name in archive.namelist()}
+
+
+def refuse(monkeypatch, name, error):
+    """Make one file fail while the backup reads it, which is how Windows treats a file another program has locked."""
+    original = zipfile.ZipFile.write
+    def write_entry(self, filename, *args, **kwargs):
+        if filename.endswith(name):
+            raise error
+        return original(self, filename, *args, **kwargs)
+    monkeypatch.setattr(zipfile.ZipFile, "write", write_entry)
+
+
+@pytest.mark.parametrize("date", [0, 4420000000])
+def test_the_backup_accepts_dates_a_zip_cannot_hold(tmp_path, date):
+    installed = tmp_path / "installed"
+    write(installed, {"src/main.py": "a"})
+    os.utime(installed / "src/main.py", (date, date))
+    assert backed_up(installed, tmp_path / "backup.zip") == {"src/main.py"}
+
+
+@pytest.mark.parametrize("name, error", [
+    ("statistics.json.lock", PermissionError(13, "locked")),
+    ("main.py", FileNotFoundError(2, "gone")),
+])
+def test_the_backup_goes_on_without_a_file_it_does_not_need(tmp_path, monkeypatch, name, error):
+    installed = tmp_path / "installed"
+    files = {"src/main.py": "a", "src/gui.py": "a", "src/data/user/statistics.json.lock": ""}
+    write(installed, files)
+    refuse(monkeypatch, name, error)
+    assert backed_up(installed, tmp_path / "backup.zip") == {file for file in files if not file.endswith(name)}
+
+
+@pytest.mark.parametrize("name, error", [
+    ("main.py", PermissionError(13, "locked")),
+    ("blooms_ai.py", PermissionError(13, "locked")),  # updates replace this pattern
+    ("statistics.json.lock", OSError(28, "No space left on device")),
+])
+def test_a_backup_that_cannot_be_trusted_keeps_the_old_one(tmp_path, monkeypatch, name, error):
+    installed, backup = tmp_path / "installed", tmp_path / "backup.zip"
+    write(installed, {"src/main.py": "a", "src/data/user/statistics.json.lock": "", "settings/patterns/blooms_ai.py": "a"})
+    backup.write_text("old backup")
+    refuse(monkeypatch, name, error)
+    with pytest.raises(OSError, match=error.strerror):
+        backed_up(installed, backup)
+    assert backup.read_text() == "old backup"
+    assert [path.name for path in tmp_path.iterdir() if path.is_file()] == ["backup.zip"]
+
+
+def test_the_backup_waits_for_antivirus_to_let_go_of_it(tmp_path, monkeypatch):
+    installed = tmp_path / "installed"
+    write(installed, {"src/main.py": "a"})
+    replace, tries = os.replace, []
+    def busy(source, destination):
+        tries.append(source)
+        if len(tries) < 3:
+            raise PermissionError(13, "in use")
+        replace(source, destination)
+    monkeypatch.setattr(update.sys, "platform", "win32")
+    monkeypatch.setattr(update.os, "replace", busy)
+    monkeypatch.setattr(update.time, "sleep", lambda seconds: None)
+    assert backed_up(installed, tmp_path / "backup.zip") == {"src/main.py"} and len(tries) == 3
