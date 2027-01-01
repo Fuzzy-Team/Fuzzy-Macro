@@ -746,11 +746,11 @@
         </div>
       `);
 
-      buildStandardContainer(configUpdates, "Export Debug", "Create a zip with your exported profile, recent logs, system and macro version, chip info and the last performance diagnostics result.", [
+      buildStandardContainer(configUpdates, "Export Debug", "Create a zip with your exported profile, recent logs, system and macro version, chip info, the last performance diagnostics result and recordings of the last failures.", [
         {
           id: "export_debug_button",
           title: "Export Debug Folder",
-          desc: "Downloads a zip containing your profile export, recent logs, and system info",
+          desc: "Downloads a zip containing your profile export, recent logs, system info, and up to 10 recordings of failures. Whenever the macro misses a field, gets stuck, dies or can't find something, it saves small pictures from the 30 seconds before, with its messages and the keys it pressed. The pictures can show usernames, chat and anything that covers Roblox. They stay on this computer unless you share the zip",
           type: {
             name: "button",
             text: "Export Debug Folder",
