@@ -18,6 +18,7 @@ from modules.screen.ocr import ocrRead
 from modules.screen import ocr, virtual_display
 from modules.screen.robloxWindow import RobloxWindowBounds
 from modules.screen.screenshot import mssScreenshotNP
+from modules.screen.template_loader import read_image
 
 
 NATRO_BUFF_CHARACTER_TEMPLATES = {
@@ -353,7 +354,7 @@ def _loadBlessingMask():
     cached = _blessingMaskCache.get(maskPath)
     if cached is not None:
         return cached
-    mask = cv2.imread(maskPath)
+    mask = read_image(maskPath, cv2.IMREAD_COLOR)
     if mask is None:
         return None
     balloon, surround, notch = (mask[:, :, channel] > 127 for channel in range(3))

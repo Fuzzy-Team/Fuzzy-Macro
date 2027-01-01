@@ -202,7 +202,7 @@ class MemoryMatch:
         for target_h in (16, 20, 24, 28, 32):
             scale = target_h / template_gray.shape[0]
             target_w = int(template_gray.shape[1] * scale)
-            if target_w < 8 or target_h < 8:
+            if target_w < 8:
                 continue
             resized = cv2.resize(template_gray, (target_w, target_h), interpolation=cv2.INTER_AREA)
             variants.append((target_w, target_h, resized))

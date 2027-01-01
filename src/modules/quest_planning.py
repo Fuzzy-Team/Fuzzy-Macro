@@ -163,11 +163,30 @@ def bee_locked_quest_givers(settings):
             if settings.get(giver.replace(" ", "_") + "_quest", False) and settings.get("bees", 50) < needed]
 
 
+def quest_title_label(title):
+    return title.title().replace("'S", "'s")
+
+
 def manual_objective_name(action):
     """'manual_use 10 red portal' -> 'Use 10 Red Portal'; 'use_10_fielddice' -> 'Use 10 Field Dice'"""
     if action in GATHER_LABELS:
         return GATHER_LABELS[action]
     kind, _, target = action.partition("_")
+    if kind == "manual":
+        return quest_title_label(target)
+    if kind == "pollengoo":
+        return "Collect Goo" if target == "any" else f"Collect {target.title()} Goo"
+    if kind == "collect":
+        return "Use the " + target.replace("-", " ").title()
+    if action == "challenge_ant":
+        return "Play the Ant Challenge"
+    if kind == "feed":
+        count, _, item = target.partition("_")
+        amount = "" if count == "*" else count + " "
+        name = item.title()
+        if count != "1":
+            name = name[:-1] + "ies" if item.endswith("berry") else name + "s"
+        return f"Feed {amount}{name} to Bees"
     if kind == "loot":
         return f"Collect {target.replace('_', ' ').title()}"
     if kind == "gathergoo":
@@ -182,15 +201,17 @@ def manual_objective_name(action):
         return f"Collect {name} Tokens"
     if kind == "fieldtoken" and target in ("blueberry", "strawberry"):
         return f"Collect {target[:-1].title()}ies"
-    if kind == "kill" and target.endswith("_fireant"):
-        return "Defeat Fire Ants"
     if kind == "kill":
         count, mob = target.split("_", 1) if "_" in target else ("", target)
-        name = {"werewolf": "Werewolves"}.get(mob) or mob.title() + ("" if count == "1" or mob.endswith("s") else "s")
+        name = {"armyant": "Army Ant", "fireant": "Fire Ant", "flyingant": "Flying Ant", "giantant": "Giant Ant",
+                "kingbeetle": "King Beetle", "rhinobeetle": "Rhino Beetle", "tunnelbear": "Tunnel Bear"}.get(mob, mob.title())
+        if count != "1":
+            name = {"werewolf": "Werewolves", "mantis": "Mantises"}.get(mob, name + "s")
         return f"Defeat {count} {name}" if count else f"Defeat {name}"
     if kind == "use":
         count, _, key = target.partition("_")
-        return f"Use {count} {QUEST_ITEMS[key][0].title()}"
+        if key in QUEST_ITEMS:
+            return f"Use {count} {QUEST_ITEMS[key][0].title()}"
     if kind == "donate":
         count, _, item = target.partition("_")
         return f"Donate {count} {item.title()} to the Wind Shrine"
@@ -202,7 +223,7 @@ def manual_objective_name(action):
         return f"Defeat {target} Vicious Bees"
     if kind == "craft":
         return f"Craft {target} ingredients with the Blender"
-    return target.title()
+    return action
 
 
 def quest_item(objective):
@@ -213,6 +234,14 @@ def quest_item(objective):
 def beesmas_task_key(title, action):
     """How a task turned off for a Beesmas quest is saved. A feed row's amount changes as it is done."""
     return title + "|" + re.sub(r"^feed_(\d+|\*)_", "feed_", action)
+
+
+def beesmas_quest_task_keys(giver, title):
+    """Saved off-task keys for every task the macro can do in a Beesmas quest."""
+    actions = load_quest_catalog().get(giver, {}).get(title, ())
+    return [beesmas_task_key(title, objective["action"])
+            for objective in make_quest_objectives(giver, title, actions, ["unknown"] * len(actions))
+            if objective["kind"] != "manual"]
 
 
 def beesmas_task_off(objective, settings):
@@ -355,7 +384,7 @@ def beesmas_quest_tasks(settings, field_settings):
                 tasks.append({"key": key, "label": manual_objective_name(objective["action"]),
                               "manual": manual, "on": key not in off,
                               "need": None if manual else _beesmas_task_need(objective, everything, field_settings)})
-            quests.append({"giver": giver.title(), "title": title.title().replace("'S", "'s"), "tasks": tasks})
+            quests.append({"giver": giver.title(), "title": quest_title_label(title), "tasks": tasks})
     return quests
 
 

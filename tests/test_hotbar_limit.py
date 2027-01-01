@@ -211,12 +211,13 @@ def test_a_planter_comes_from_the_inventory_when_its_slot_was_just_used_up(monke
     host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
     host.hourlyReport = types.SimpleNamespace(addHourlyStat=lambda *args: None)
     host.blueTextScreen = lambda: None
+    host.inventorySearchAvailable = lambda: False
     host.goToPlanter = lambda *args: hotbar_limit.take(host.setdat, 1)  # someone else takes it on the way
 
     def find(name, stop_event=None):
         host.planterCoords = (3, 4)
 
-    def use(x, y):
+    def use(name, x, y):
         raise Placed((x, y))
 
     host.findPlanterInInventory = find
@@ -247,9 +248,9 @@ def test_a_used_up_dice_slot_does_not_interrupt_a_gather():
 
 
 def test_glue_dispenser_is_not_due_while_its_gumdrop_slot_is_used_up():
-    host = makeMacro(glue_dispenser_use_gumdrop_slot=True, goo_slot=1, hotbar1_daily_limit=1)
+    host = makeMacro(glue_dispenser_use_gumdrop_slot=True, goo_slot=2, hotbar2_daily_limit=1)
     assert host.hasRespawned("glue_dispenser", 10, timing=0)
-    hotbar_limit.take(host.setdat, 1)
+    hotbar_limit.take(host.setdat, 2)
     assert not host.hasRespawned("glue_dispenser", 10, timing=0)
     assert host.hasRespawned("wreath", 10, timing=0)
 
@@ -316,3 +317,64 @@ def test_an_interrupted_inventory_search_keeps_only_a_use_that_was_made(clock, p
     with pytest.raises(InterruptRequested):
         host.useInventoryTimers()
     assert hotbar_limit.available(host.setdat, 1) is left
+
+
+def test_sprouts_never_press_the_sprinkler_when_the_bean_slot_conflicts(monkeypatch):
+    from modules.macro import sprouts
+    host = sprouts.SproutMixin()
+    host.setdat = dict(sprouts_enable=True, sprinkler_slot=1, sprouts_magic_bean_slot=1, sprouts_field="clover")
+    host.sproutBeansUsed = 0
+    host.location = "clover"
+    host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
+    slots = []
+    host.gather = lambda field, options: slots.append(options["sprout_magic_bean_slot"])
+    host.findHotbarSlot = lambda item: 4
+    assert host.collectSprouts()
+    assert slots == [4]
+    host.findHotbarSlot = lambda item: None
+    assert not host.collectSprouts()
+    assert slots == [4]
+
+
+def test_bean_detection_requires_a_unique_hotbar_icon(monkeypatch):
+    import cv2
+    import numpy as np
+    from modules.macro import inventory
+
+    host = inventory.InventoryMixin()
+    host.robloxWindow = types.SimpleNamespace(mx=0, my=0, mw=1920, mh=1080)
+    bar = np.full((100, 525, 4), 200, np.uint8)
+    monkeypatch.setattr(inventory, "mssScreenshotNP", lambda *args: bar)
+    assert host.findHotbarSlot("magic bean") is None
+    icon = cv2.resize(cv2.imread("./images/memorymatch/normal/magic bean.webp", -1), (40, 40))
+    bar[12:52, 239:279] = icon
+    assert host.findHotbarSlot("magic bean") == 4
+    bar[12:52, 89:129] = icon
+    assert host.findHotbarSlot("magic bean") is None
+
+
+@pytest.mark.parametrize("cancelled, failure", [(True, "search_cancelled"), (False, "missing_inventory")])
+def test_a_planter_is_only_missing_when_the_search_could_look_for_it(monkeypatch, cancelled, failure):
+    host = PlanterMixin.__new__(PlanterMixin)
+    host.setdat = {}
+    messages = []
+    host.logger = types.SimpleNamespace(webhook=lambda title, desc, *args, **kwargs: messages.append((desc, kwargs.get("ping_category"))))
+    host.hourlyReport = types.SimpleNamespace(addHourlyStat=lambda *args: None)
+    host.blueTextScreen = lambda: None
+    host.inventorySearchAvailable = lambda: True
+    host.goToPlanter = lambda planter, field, method, *args: method == "place"
+    host.toggleInventory = lambda mode: None
+    host.isBesideEImage = host.isBesideE = lambda *args, **kwargs: False
+    host.inventorySearchCancelled, host.inventoryHasNoMatch = cancelled, False
+    searches = []
+    host.findItemInInventory = host._findItemInInventoryByText = lambda *args, **kwargs: searches.append(1)
+    monkeypatch.setattr(planters, "is_stopped", lambda: False)
+    monkeypatch.setattr(planters.time, "sleep", lambda seconds: None)
+    assert host.placePlanter("Paper", "sunflower", False) is False
+    assert host.lastPlanterPlacementFailure == failure
+    assert len(searches) % 2 == 0 or cancelled
+    retries = [(desc, ping) for desc, ping in messages if desc.endswith(("in inventory, retrying", "Paper, retrying"))]
+    assert retries
+    for desc, ping in retries:
+        assert ("Roblox was not in front" in desc) is cancelled
+        assert (ping is None) is cancelled

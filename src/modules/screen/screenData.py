@@ -1,7 +1,6 @@
 #update the screen user data
 import pyautogui as pag
 import os
-import mss
 import sys
 if sys.platform == "darwin":
     import mss.darwin
@@ -14,18 +13,6 @@ BASE_SCREEN_WIDTH = 2880
 BASE_SCREEN_HEIGHT = 1800
 
 screenPath = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../data/user/screen.txt'))
-
-
-def _get_reference_scale(screen_data=None):
-    if screen_data is None:
-        screen_data = getScreenData()
-
-    screen_width = screen_data.get("screen_width", BASE_SCREEN_WIDTH) or BASE_SCREEN_WIDTH
-    screen_height = screen_data.get("screen_height", BASE_SCREEN_HEIGHT) or BASE_SCREEN_HEIGHT
-    return (
-        screen_width / BASE_SCREEN_WIDTH,
-        screen_height / BASE_SCREEN_HEIGHT,
-    )
 
 
 def primaryMonitor(monitors):
@@ -47,12 +34,6 @@ def setScreenData():
         "screen_height": whd,
         "reference_width": BASE_SCREEN_WIDTH,
         "reference_height": BASE_SCREEN_HEIGHT,
-        "x_scale": 1,
-        "y_scale": 1,
-        "y_multiplier": 1,
-        "x_multiplier": 1,
-        "y_length_multiplier": 1,
-        "x_length_multiplier": 1
     }
 
     # On macOS, grab 150x150 points: a 300 px wide capture means a 2x Retina backing scale.
@@ -77,7 +58,10 @@ def setScreenData():
         if is_macos:
             screenData["display_type"] = "retina"
 
-    screenData["x_scale"], screenData["y_scale"] = _get_reference_scale(screenData)
+    screen_width = screenData["screen_width"] or BASE_SCREEN_WIDTH
+    screen_height = screenData["screen_height"] or BASE_SCREEN_HEIGHT
+    screenData["x_scale"] = screen_width / BASE_SCREEN_WIDTH
+    screenData["y_scale"] = screen_height / BASE_SCREEN_HEIGHT
     screenData["x_multiplier"] = BASE_SCREEN_WIDTH / screenData["screen_width"]
     screenData["y_multiplier"] = BASE_SCREEN_HEIGHT / screenData["screen_height"]
     screenData["x_length_multiplier"] = screenData["x_multiplier"]

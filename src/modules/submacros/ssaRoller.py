@@ -94,22 +94,21 @@ def _is_passive(key, tokens):
     return all(any(_has_word(tokens, word) for word in group) for group in PASSIVES[key])
 
 
+STAT_WORDS = {
+    "gather": ("gather", "pollen"),
+    "critical": ("critical", "chance"),
+    "instant": ("instant", "conversion"),
+    "ability": ("ability", "rate"),
+    "convert": ("convert", "rate"),
+}
+
+
 def _is_stat_line(key, tokens):
     if key == "pollen":
         return _has_word(tokens, "pollen") and not any(
             _has_word(tokens, word) for word in ("red", "blue", "white", "bee", "gather")
         )
-    if key == "gather":
-        return _has_word(tokens, "gather") and _has_word(tokens, "pollen")
-    if key == "critical":
-        return _has_word(tokens, "critical") and _has_word(tokens, "chance")
-    if key == "instant":
-        return _has_word(tokens, "instant") and _has_word(tokens, "conversion")
-    if key == "ability":
-        return _has_word(tokens, "ability") and _has_word(tokens, "rate")
-    if key == "convert":
-        return _has_word(tokens, "convert") and _has_word(tokens, "rate")
-    return _has_word(tokens, key)  # red, blue, white
+    return all(_has_word(tokens, word) for word in STAT_WORDS.get(key, (key,)))
 
 
 def _digits(text):

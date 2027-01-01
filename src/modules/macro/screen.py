@@ -1,4 +1,5 @@
 import cv2
+import math
 import re
 import numpy as np
 from difflib import SequenceMatcher
@@ -54,10 +55,28 @@ class ScreenMixin:
     def convertCyrillic(self, original):
         return "".join(cyrillicToLatin.get(x, x) for x in original)
 
+    def _besideEPromptRect(self, scaleTop=False):
+        rw = self.robloxWindow
+        try:
+            uiScale = float(getattr(rw, "uiScale", 1.0) or 1.0)
+        except (TypeError, ValueError):
+            uiScale = 1.0
+        if not math.isfinite(uiScale) or uiScale <= 1.0:
+            return rw.mx + (rw.mw // 2 - 200), rw.my + rw.yOffset + 34, 400, 140
+        halfW = int(round(200 * uiScale))
+        height = int(round(140 * uiScale))
+        left = max(0, rw.mw // 2 - halfW)
+        width = min(halfW * 2, max(1, rw.mw - left))
+        rawTop = int(round((rw.yOffset + 34) * uiScale)) if scaleTop else (rw.yOffset + 34)
+        top = max(0, min(rawTop, max(0, rw.mh - 1)))
+        capHeight = min(height, max(1, rw.mh - top))
+        return rw.mx + left, rw.my + top, width, capHeight
+
     def getTextBesideE(self):
-        img = mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw//2-200), self.robloxWindow.my+self.robloxWindow.yOffset+34, 400, 140)
-        textRaw = ''.join([x[1][0] for x in ocr.ocrRead(img)]).lower()
-        return self.convertCyrillic(textRaw)
+        img = mssScreenshot(*self._besideEPromptRect(scaleTop=True))
+        lines = [self.convertCyrillic(x[1][0].lower()) for x in ocr.ocrRead(img)]
+        #the ONNX reader can put the big "E" key between the two lines of a long prompt, in the middle of a planter's name
+        return ''.join([line for line in lines if line.strip() != "e"])
 
     def isBesideE(self, includeList = [], excludeList = [], log=False):
         text = self.getTextBesideE()
@@ -121,6 +140,8 @@ class ScreenMixin:
         if not harvest:
             return False
         remainder = compactPrompt[harvest[1]:]
+        if remainder.startswith("the"):
+            remainder = remainder[3:]
         #words can sit between the verb and the name ("Harvest the Plastic Planter"), but the
         #name must start there: an extra leading letter would turn "sticker" into "ticket"
         position = remainder.find(target)
@@ -141,10 +162,28 @@ class ScreenMixin:
         return False
 
     def isBesideEImage(self, name, screen=None):
-        template = self.adjustImage("./images/menu",name)
-        if screen is not None:
+        try:
+            uiScale = float(getattr(self.robloxWindow, "uiScale", 1.0) or 1.0)
+        except (TypeError, ValueError):
+            uiScale = 1.0
+        if not math.isfinite(uiScale) or uiScale <= 0:
+            uiScale = 1.0
+        if screen is None:
+            x, y, w, h = self._besideEPromptRect()
+            if uiScale == 1.0:
+                template = self.adjustImage("./images/menu", name)
+                return locateTransparentImageOnScreen(template, x, y, w, h, 0.75)
+            screen = mssScreenshotNP(x, y, w, h)
+        elif uiScale == 1.0:
+            template = self.adjustImage("./images/menu", name)
             return locateTransparentImage(template, screen, 0.75)
-        return locateTransparentImageOnScreen(template, self.robloxWindow.mx+(self.robloxWindow.mw//2-200), self.robloxWindow.my+self.robloxWindow.yOffset+34, 400, 140, 0.75)
+
+        template = adjustImage("./images/menu", name, self.robloxWindow.display_type, scale=uiScale)
+        match = locateTransparentImage(template, screen, 0.75)
+        if match is not None:
+            return match
+        # Fall back to 1x if Windows scale changed without restarting Roblox or a DPI override is active.
+        return locateTransparentImage(self.adjustImage("./images/menu", name), screen, 0.75)
 
     def isMakeHoneyPrompt(self, log=False):
         if self.isBesideEImage("makehoney"):
@@ -376,9 +415,54 @@ class ScreenMixin:
             return False
         return self._clickNoAt(position)
 
+    def _okButton(self):
+        """Screen position of the green OK of a message such as "The trade was canceled", or None when there is none.
+        Resetting doesn't close it. It is a blue box with a darker panel for the text and one button in the middle below that."""
+        window, multi = self.robloxWindow, self.robloxWindow.multi
+        x = window.mx + window.mw // 2 - 300
+        y = int(window.my + window.mh * 0.35)
+        screen = captureRegionBGR(x, y, 600, max(1, int(window.mh * 0.45)))
+        hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
+        # All contours, as the box can have grass all around it
+        buttons, _ = cv2.findContours(cv2.inRange(hsv, (45, 110, 70), (80, 255, 200)), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+        for button in buttons:
+            left, top, width, height = cv2.boundingRect(button)
+            right, bottom = left + width, top + height
+            if height < 20 * multi or not 2 * height < width < 6 * height or cv2.contourArea(button) < 0.85 * width * height:
+                continue
+            if abs((left + right) / 2 - 300 * multi) > 10 * multi: # Yes and No are beside the middle
+                continue
+            gap, side = height // 8, width // 3
+            if top < height or left < side + gap:
+                continue
+            frame = cv2.inRange(hsv[top + gap:bottom - gap], (100, 130, 215), (118, 255, 255))
+            panel = cv2.inRange(hsv[top - height:top - height // 2, left:right], (100, 120, 110), (118, 255, 205))
+            if (frame[:, left - gap - side:left - gap].mean() < 240 or frame[:, right + gap:right + gap + side].mean() < 240
+                    or panel.mean() < 150): # the text can reach into the panel's part
+                continue
+            # Two letters on their own are sometimes not read at all, but a longer word is, and then it is some other button
+            try:
+                lines = ocr.ocrRead(Image.fromarray(cv2.cvtColor(screen[top:bottom, left:right], cv2.COLOR_BGR2RGB)))
+            except InterruptRequested:
+                raise
+            except Exception:
+                lines = []
+            if len("".join(line[1][0] for line in lines).replace(" ", "")) <= 2:
+                return x + (left + right) // 2 // multi, y + (top + bottom) // 2 // multi
+        return None
+
+    def clickOK(self):
+        """Close a message that only has an OK button. False when there is none."""
+        position = self._okButton()
+        if not position:
+            return False
+        self.logger.webhook("", "Closing a message with an OK button", "orange", "screen")
+        return self._clickNoAt(position)
+
     def clearBlockingPopups(self):
         """Answer No to a Yes/No box nothing asked for, so the next task isn't stuck behind it.
         Only runs where no task is waiting on an answer, so never while the macro means to click Yes."""
+        self.clickOK()
         position = self._noButton()
         if not position:
             return
@@ -404,6 +488,44 @@ class ScreenMixin:
         if screen is None:
             return locateImageOnScreen(target, *self._blueTextRegion(), threshold)
         return locateImageInScreen(target, screen, threshold)
+
+    def gummyBeeWantsGumdrops(self):
+        """Whether the mint "The Gummy Bee wants Gumdrops" bar is showing, which the game shows when the character touches Gummy Bee.
+        It stays for about 4 seconds, so it doesn't prove the character is still there."""
+        image = np.asarray(mssScreenshotNP(*(int(x) for x in self._blueTextRegion()))).astype(np.int16)
+        blue, green, red = image[..., 0], image[..., 1], image[..., 2]
+        mint = (green >= 200) & (red <= 140) & (blue >= 110) & (blue <= 210) & (green - blue >= 50)
+        # The game draws the bar about 340 pixels wide whatever the window size, or twice that on a Retina screen.
+        # Only the few rows above its text have no gaps, so find its sides from those.
+        height, width = mint.shape
+        line = min(int(250 * self.robloxWindow.multi), width * 3 // 4)
+        solid = cv2.erode(mint.astype(np.uint8), np.ones((1, line), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        columns = np.flatnonzero(solid.any(axis=0))
+        if not len(columns):
+            return False
+        sides = slice(max(0, columns[0] - line // 2), columns[-1] + line // 2)
+        rows = np.flatnonzero(mint[:, sides].mean(axis=1) >= 0.5)
+        for block in np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1):
+            if len(block) < 3 or len(block) > height // 6:
+                continue # a stray line, or something bigger than a message
+            bar = image[block[0]:block[-1] + 1, sides, :3]
+            if (bar.max(axis=2) < 80).mean() > 0.03: # black text
+                return True
+        return False
+
+    def touchingGummyBee(self, timeout=0.8):
+        """Wait for the Gummy Bee message, which can take a moment while the character is still landing."""
+        end = time.monotonic() + timeout
+        while not is_stopped():
+            if self.gummyBeeWantsGumdrops():
+                return True
+            if time.monotonic() >= end:
+                break
+            time.sleep(0.05)
+        if is_stopped():
+            return False
+        text = self.readBlueText() # in case this screen shows the bar in another colour
+        return "gummy" in text and "wants" in text and "gumdrop" in text
 
     #returns the coordinates of the keep old text
     def keepOldCheck(self):
