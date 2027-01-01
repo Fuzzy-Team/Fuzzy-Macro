@@ -91,14 +91,14 @@ def _walk_loop_keyboard(clock, speed_at, run_state, *, tick=0.01, oversleep=0.0,
     module = ast.parse(path.read_text()).body
     cls = next(n for n in module if isinstance(n, ast.ClassDef) and n.name == "keyboard")
     # a pause lets go of the held keys and a walk ends on keys the display held back, so the module's own records are used
-    names = ("_pausePoint", "_refused", "_dropKeys", "_lifted", "_ownHolds", "_sendDown", "_noteKeyChange", "_Hold", "_Withheld")
+    names = ("_pausePoint", "_refused", "_dropKeys", "_lifted", "_ownHolds", "_sendDown", "_noteKeyChange", "_Hold", "_Withheld", "_waitForTyping")
     helpers = [n for n in module if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
     settle = [n for n in module if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) in ("REFUSED_SETTLE_SECONDS", "MOVE_KEYS")]
     ns = dict(time=SimpleNamespace(perf_counter=clock, sleep=lambda s: clock.advance(max(s, 1e-6) + oversleep)),
               WALK_TICK=tick, check_run_state=run_state, wait_while_paused=wait_while_paused, is_stopped=is_stopped,
               begin_walk_step=lambda _amount: None, raise_if_walk_blocked=lambda: None, walk_on_hold=contextlib.nullcontext,
               is_paused=lambda: False, threading=threading, sys=SimpleNamespace(platform="test"),
-              sleepModule=SimpleNamespace(walkCheck=None), _shiftPresses=0, _held=[], _heldLock=threading.RLock(),
+              sleepModule=SimpleNamespace(walkCheck=None), _shiftPresses=0, _held=[], _heldLock=threading.RLock(), _typingThread=None,
               keys=SimpleNamespace(keyDown=keys.keyDown, keyUp=keys.keyUp), virtual_display=SimpleNamespace(
                   active=lambda: False, stalled=lambda: False, input_allowed=lambda kind: True))
     exec(compile(ast.Module(body=module[:1] + helpers + settle + [cls], type_ignores=[]), str(path), "exec"), ns)
@@ -1278,6 +1278,36 @@ def test_a_wrong_position_is_still_corrected_when_sprinkler_scans_are_slow(monke
     clock[0] += 3  # and it rests again once the sprinkler is out of sight
     agc.run_model(runtime, "sprinkler", None)
     assert agc.rest_left(runtime, "sprinkler") == 1.0
+
+
+def test_the_scan_after_a_walk_never_shares_the_model_with_the_scanner_thread(monkeypatch):
+    # OpenCV's nets can't be used by two threads at once.
+    running, overlaps, scanned_by = [], [], set()
+
+    class Net:
+        def setInput(self, _image):
+            running.append(1)
+            overlaps.append(len(running) > 1)
+
+        def forward(self):
+            time.sleep(0.01)
+            running.pop()
+
+    runtime = {"ready": True, "bloom_model_kind": "opencv_onnx", "bloom_session": Net()}
+    monkeypatch.setattr(agc, "ensure_capture_thread", lambda *a, **kw: None)
+    monkeypatch.setattr(agc, "wait_for_capture_ready", lambda *a, **kw: True)
+
+    def scan(rt):
+        scanned_by.add(threading.current_thread())
+        agc.run_model(rt, "bloom", None)
+
+    try:
+        for _ in range(30):
+            runtime["latest_scan_time"] = 0.0
+            agc.start_scanners(runtime, scan, 0.0, {}, {}, None)
+    finally:
+        agc.stop_scanner_thread(runtime)
+    assert len(scanned_by) == 2 and not any(overlaps)
 
 
 def test_the_scan_loops_wait_out_the_rest():

@@ -62,19 +62,50 @@ def _warnSlow():
         print("The blocked walk check needs fast screen capture, so walks are not checked while captures are slow")
 
 
-def _sameScenery(last, view):
-    """Whether part of the scenery is still in the same place on the screen."""
-    corners = cv2.goodFeaturesToTrack(last, MAX_CORNERS, 0.02, 8, blockSize=5)
+_EMPTY_CORNERS = np.empty((0, 2), dtype=int)
+
+
+def _findCorners(image):
+    corners = cv2.goodFeaturesToTrack(image, MAX_CORNERS, 0.02, 8, blockSize=5)
     if corners is None or len(corners) < MIN_CORNERS:
+        return _EMPTY_CORNERS
+    return corners[:, 0].astype(int)
+
+
+def _sameScenery(last, view, corners=None):
+    """Whether part of the scenery is still in the same place on the screen."""
+    if corners is None:
+        corners = _findCorners(last)
+    else:
+        corners = np.asarray(corners)
+        if corners.ndim == 3:
+            corners = corners[:, 0]
+        corners = corners.astype(int, copy=False)
+    if len(corners) < MIN_CORNERS:
         return False
+    if last.ndim != 2 or view.ndim != 2 or last.shape != view.shape:
+        raise ValueError(f"Expected matching 2D grayscale frames, got {last.shape} and {view.shape}")
     #how alike the patches around each point are, whatever their brightness (normalized cross-correlation)
-    a, b = last.astype(np.float32), view.astype(np.float32)
-    meanA, meanB = cv2.blur(a, PATCH), cv2.blur(b, PATCH)
-    together = cv2.blur(a * b, PATCH) - meanA * meanB
-    spread = (cv2.blur(a * a, PATCH) - meanA * meanA) * (cv2.blur(b * b, PATCH) - meanB * meanB)
+    kw, kh = PATCH
+    rx, ry = kw // 2, kh // 2
+    padA = cv2.copyMakeBorder(last, ry, ry, rx, rx, cv2.BORDER_REFLECT_101)
+    padB = cv2.copyMakeBorder(view, ry, ry, rx, rx, cv2.BORDER_REFLECT_101)
+    h, w = last.shape[:2]
+    sA0, sA1 = padA.strides
+    sB0, sB1 = padB.strides
+    winA = np.lib.stride_tricks.as_strided(padA, shape=(h, w, kh, kw), strides=(sA0, sA1, sA0, sA1), writeable=False)
+    winB = np.lib.stride_tricks.as_strided(padB, shape=(h, w, kh, kw), strides=(sB0, sB1, sB0, sB1), writeable=False)
+    x, y = corners.T
+    pa = winA[y, x].reshape(len(x), -1).astype(np.float32)
+    pb = winB[y, x].reshape(len(x), -1).astype(np.float32)
+    meanA = pa.mean(axis=1, keepdims=True)
+    meanB = pb.mean(axis=1, keepdims=True)
+    da = pa - meanA
+    db = pb - meanB
+    together = (da * db).mean(axis=1)
+    spread = (da * da).mean(axis=1) * (db * db).mean(axis=1)
     alike = together / np.sqrt(np.maximum(spread, 1e-3))
-    x, y = corners[:, 0].astype(int).T
-    return float((alike[y, x] > SAME_PATCH).mean()) >= STILL_SHARE
+    return float((alike > SAME_PATCH).mean()) >= STILL_SHARE
 
 
 class WalkBlocked(Exception):
@@ -130,13 +161,14 @@ class WalkCheck:
         self._lock = threading.Lock()
         self._ended = threading.Event()
         self._view = None
+        self._viewCorners = None
         self._step = None
         self._holds = 0  #waits with the keys up that are still going, see walk_on_hold()
         self._breaks = self._countBreaks()
         self._lookedAt = None
         self._still = 0.0  #time stood still since the held keys last changed or the player last got past something
         self._moving = 0.0  #time moved since the player last stood still
-        self._stoodAt = None  #(view, time) where the player last stood still, see look()
+        self._stoodAt = None  #(view, time, corners) where the player last stood still, see look()
         self._stuckFor = None
         self._longest = {}  #step -> longest time it stood still on this walk
         try:
@@ -198,6 +230,7 @@ class WalkCheck:
         with self._lock:
             self._holds -= 1
             self._view = None
+            self._viewCorners = None
             self._restart()
 
     def _restart(self):
@@ -248,6 +281,7 @@ class WalkCheck:
                     return
                 with self._lock:
                     self._view = None
+                    self._viewCorners = None
                     self._restart()
                 failed += 1
                 if failed >= MAX_FAILED_LOOKS:
@@ -266,12 +300,14 @@ class WalkCheck:
         if self._holds or is_paused():
             with self._lock:
                 self._view = None
+                self._viewCorners = None
                 self._restart()
             return
         view = self._look()
         breaks = self._countBreaks()
         with self._lock:
-            last, self._view = self._view, view
+            last, lastCorners = self._view, self._viewCorners
+            self._view, self._viewCorners = view, None
             if self._holds or breaks != self._breaks:
                 self._breaks = breaks
                 self._restart()
@@ -288,16 +324,27 @@ class WalkCheck:
             else:
                 #A jump moves the whole view. When the view from before it comes back, the player jumped on the spot, so
                 #the jump counts as standing still too
-                if self._stoodAt and _sameScenery(self._stoodAt[0], view):
-                    since = self._stoodAt[1]
-                else:
-                    since = before if _sameScenery(last, view) else None
+                since = None
+                if self._stoodAt:
+                    stoodView, stoodTime, stoodCorners = self._stoodAt
+                    if stoodCorners is None:
+                        stoodCorners = _findCorners(stoodView)
+                        self._stoodAt = (stoodView, stoodTime, stoodCorners)
+                    if _sameScenery(stoodView, view, corners=stoodCorners):
+                        since = stoodTime
+                if since is None and not (self._stoodAt and self._stoodAt[0] is last):
+                    if lastCorners is None:
+                        lastCorners = _findCorners(last)
+                    if _sameScenery(last, view, corners=lastCorners):
+                        since = before
                 standing = since is not None
                 #added up, because one odd look in between doesn't mean the player got past
                 if standing:
                     self._still += now - since
                     self._moving = 0.0
-                    self._stoodAt = view, now
+                    reused = self._stoodAt[2] if self._stoodAt and self._stoodAt[0] is view else None
+                    self._viewCorners = reused
+                    self._stoodAt = (view, now, reused)
                 else:
                     self._moving += now - before
                     if self._moving >= MOVING_SECONDS:
@@ -313,4 +360,5 @@ class WalkCheck:
         """The middle of the Roblox window, in grey."""
         w = self.window
         image = screenshot.mssScreenshotNP(w.mx + w.mw * 0.25, w.my + w.mh * 0.2, w.mw * 0.5, w.mh * 0.6)
-        return cv2.cvtColor(cv2.resize(image, VIEW_SIZE, interpolation=cv2.INTER_AREA), cv2.COLOR_BGRA2GRAY)
+        gray = cv2.cvtColor(image, cv2.COLOR_BGRA2GRAY)
+        return cv2.resize(gray, VIEW_SIZE, interpolation=cv2.INTER_AREA)

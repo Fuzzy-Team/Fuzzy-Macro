@@ -1245,7 +1245,7 @@ def test_the_macro_process_shares_its_sign_in_wait_with_the_app(monkeypatch):
     start.body = [node for node in start.body if not isinstance(node, ast.Nonlocal)]
     names = {node.id for node in ast.walk(start) if isinstance(node, ast.Name)} - {"str", "OSError"}
     scope = {name: getattr(env, name) for name in names}
-    scope.update(signInPending=pending, sys=SimpleNamespace(platform="win32"))
+    scope.update(signInPending=pending, quitRequested=[], sys=SimpleNamespace(platform="win32"))
     exec(compile(ast.Module(body=[start], type_ignores=[]), "app.py", "exec"), scope)
     scope["startMacroProcess"]()
     assert pending.value == 0

@@ -1443,6 +1443,14 @@ def saveProfileSettingIfCurrent(profile, setting, value):
     _getMacroProfileStore().apply_change(profile, "profile", setting, value)
     return True
 
+def addToProfileList(profile, setting, values):
+    """Add the missing values to a list in the named profile, keeping what was saved there since it was loaded."""
+    def merge(current):
+        saved = current.get(setting)
+        saved = list(saved) if isinstance(saved, list) else []
+        return {setting: saved + [value for value in values if value not in saved]}
+    _getMacroProfileStore().apply_changes(profile, "profile", merge)
+
 def saveDictProfileSettings(dict, expected_profile=None, scope="profile"):
     loadCurrentProfile()
     target = profileName

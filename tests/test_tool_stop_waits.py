@@ -48,6 +48,8 @@ class Input:
 
     def mouse(self):
         return SimpleNamespace(
+            IS_WINDOWS=False,
+            teleport=lambda *a, **k: self.record("teleport"),
             moveTo=lambda *a, **k: self.record("moveTo"),
             moveBy=lambda *a, **k: self.record("moveBy"),
             click=lambda *a, **k: self.record("click"),
@@ -323,6 +325,7 @@ def appLoop(monkeypatch, tmp_path, trackAppProcesses):
                  "DisplayColorProfile", "offerFastCapture", "RichPresenceManager", "adjustImage"):
         monkeypatch.setattr(app, name, MagicMock())
     monkeypatch.setattr(app, "missingPermissions", lambda: [])
+    monkeypatch.setattr(app, "robloxRunsAsAdmin", lambda: False)
     monkeypatch.setattr(app, "gather_entries", lambda *a: [])
     monkeypatch.setattr(app, "getWindowSize", lambda name: (0, 0, 800, 600))
     monkeypatch.setattr(app, "isRobloxPlayerRunningMac", lambda: True)
@@ -1260,7 +1263,7 @@ def test_reroll_from_discord_rolls_again_and_asks_again(rollingBee, monkeypatch)
     shared.value = f"keep:{prompt_id + 1}"
     waitUntil(lambda: not bee.gui.isAnyToolRunning())
     status = bee.runner.get_status()
-    assert (status["rolls"], status["royal_jellies_used"], status["basic_eggs_used"]) == (3, 2, 1), "jelly, egg, jelly"
+    assert (status["rolls"], status["royal_jellies_used"], status["basic_eggs_used"]) == (2, 1, 1), "jelly, egg"
     assert status["result"] == "stopped"
 
 

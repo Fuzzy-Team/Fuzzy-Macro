@@ -9,11 +9,11 @@ import time
 from datetime import datetime
 from modules.logging import terminal
 from modules.misc import settingsManager
+from modules.misc.macro_profile import replaceFile
 from modules.reports import statistics
 from modules.misc.formatting import millify
 from modules.misc.planter_clock import heldSeconds
 from modules.macro.planter_plan import dueTimes
-from modules.misc.settingsManager import loadFields
 from modules.reports.buffs import (
     BuffDetector,
     UPTIME_BUFF_COLORS,
@@ -72,28 +72,6 @@ def loadReportPlanterData(setdat):
     except Exception as e:
         terminal.warn(f"Error loading planter data: {e}")
     return ""
-
-
-def enabledFieldPatterns(setdat):
-    """The enabled gather fields and the pattern each one uses, shown beneath the planters."""
-    enabled_fields, field_patterns = [], {}
-    try:
-        profile_fields_settings = loadFields()
-    except Exception:
-        profile_fields_settings = {}
-    fields_list = setdat.get("fields", []) if isinstance(setdat, dict) else []
-    fields_enabled = list(setdat.get("fields_enabled", [])) if isinstance(setdat, dict) else []
-    if len(fields_enabled) < len(fields_list):
-        fields_enabled += [False] * (len(fields_list) - len(fields_enabled))
-    for i, fname in enumerate(fields_list):
-        try:
-            if fields_enabled[i]:
-                enabled_fields.append(fname)
-                pattern = profile_fields_settings.get(fname, {}).get("shape") if isinstance(profile_fields_settings, dict) else None
-                field_patterns[fname] = pattern or "unknown"
-        except Exception:
-            continue
-    return enabled_fields, field_patterns
 
 
 def saveReportCanvas(canvas, path):
@@ -228,7 +206,7 @@ class HourlyReport():
                 self.sessionUptimeBuffsValues[buffName] = values[::2]
             self.sessionUptimeStride *= 2
 
-    def generateEmbedFields(self, hourlyReportStats, sessionTime, sessionHoney, honeyThisHour, onlyValidHourlyHoney, buffQuantity, nectarQuantity, planterData, reportType="hourly", itemMonitorData=None):
+    def generateEmbedFields(self, hourlyReportStats, sessionTime, sessionHoney, honeyThisHour, onlyValidHourlyHoney, nectarQuantity, planterData, reportType="hourly"):
         """Text sections for the report's Discord message. Discord puts three inline sections on a row, or stacks them on a phone."""
         def fmt(n):
             return millify(n, "compact")
@@ -345,7 +323,7 @@ class HourlyReport():
 
         return fields
 
-    def generateHourlyReport(self, setdat, itemMonitorData=None, hourStart=None, endedAt=None):
+    def generateHourlyReport(self, setdat, hourStart=None, endedAt=None):
         raw_hourly = setdat.get("hourly_report_hourly_buffs", "") if isinstance(setdat, dict) else ""
         hourly_buffs = normalizeHourlyBuffSelection(raw_hourly, self.configuredHourlyBuffs)
         self.configuredHourlyBuffs = hourly_buffs
@@ -393,8 +371,6 @@ class HourlyReport():
             # fall back to hourlyReportStats and its hourly time labels.
             sessionStats = None
 
-        enabled_fields, field_patterns = enabledFieldPatterns(setdat)
-
         # the report theme (colors and accent) follows the macro's GUI theme
         gui_theme = setdat.get("gui_theme", "Brown") if isinstance(setdat, dict) else "Brown"
         theme  = resolveReportTheme(gui_theme, setdat)
@@ -422,7 +398,6 @@ class HourlyReport():
                                                           sessionHoney, honeyThisHour, onlyValidHourlyHoney,
                                                           displayBuffQuantity, nectarQuantity, planterData,
                                                           self.uptimeBuffsValues, self.buffGatherIntervals,
-                                                          enabled_fields, field_patterns,
                                                           configuredUptimeBuffs=uptime_buffs,
                                                           configuredHourlyBuffs=hourly_buffs,
                                                           sessionStats=sessionStats)
@@ -436,8 +411,8 @@ class HourlyReport():
         if send_embed_text:
             self.lastEmbedFields = self.generateEmbedFields(
                 hourlyReportStats, sessionTime, sessionHoney, honeyThisHour,
-                    onlyValidHourlyHoney, displayBuffQuantity, nectarQuantity, planterData,
-                    reportType="hourly")
+                onlyValidHourlyHoney, nectarQuantity, planterData,
+                reportType="hourly")
         else:
             self.lastEmbedFields = None
 
@@ -476,19 +451,8 @@ class HourlyReport():
             terminal.warn(f"Could not load previous report statistics: {exc}")
         from modules.reports.interactive import archiveSession
         archiveSession(self)
-        self.hourlyReportStats["start_time"] = 0
-        self.hourlyReportStats["start_honey"] = 0
-        self.sessionReportStats = self._defaultSessionReportStats()
-        self.sessionUptimeBuffsValues = self._defaultSessionUptimeBuffs()
-        self.sessionBuffGatherIntervals = []
-        self.sessionUptimeStride = 1
-        self.sessionUptimeSampleCount = 0
-        self.latestBuffQuantity = []
-        self.latestBuffKeys = []
-        self.latestNectarQuantity = []
-        self.itemMonitorSnapshot = None
-        self.reportHour = 0
-        self.resetHourlyStats()
+        self._resetStats()
+        self.saveHourlyReportData()
         # the Honey Earned arrow compares with the last hour of this run only
         settingsManager.saveUserLiteral("hourly_report_history.txt", [])
 
@@ -593,7 +557,7 @@ class HourlyReport():
                 tmp.write(data)
                 tmp.flush()
                 os.fsync(tmp.fileno())
-            os.replace(tmp.name, path)
+            replaceFile(tmp.name, path)
         except BaseException:
             try:
                 os.unlink(tmp.name)
@@ -614,13 +578,20 @@ class HourlyReport():
         if not os.path.exists(path):
             return
         try:
-            with open(path, "rb") as f:
-                data = pickle.load(f)
-                # The writer replaces the path, so take the time from the file we read.
+            for attempt in range(20):
                 try:
-                    savedAt = os.fstat(f.fileno()).st_mtime
-                except OSError:
-                    savedAt = 0
+                    with open(path, "rb") as f:
+                        data = pickle.load(f)
+                        # The writer replaces the path, so take the time from the file we read.
+                        try:
+                            savedAt = os.fstat(f.fileno()).st_mtime
+                        except OSError:
+                            savedAt = 0
+                    break
+                except PermissionError:
+                    if os.name != "nt" or attempt == 19:
+                        raise
+                    time.sleep(0.01)
             if not isinstance(data, dict):
                 raise ValueError("expected a dictionary")
             self.hourlyReportStats = data["hourlyReportStats"]
@@ -659,11 +630,16 @@ class HourlyReport():
                 else:
                     self.sampleRanges = {60: (0, 60), 600: (0, 600)}
             self.snapshotSavedAt = savedAt
+        except PermissionError as exc:
+            # Exhausted lock retries on Windows mean another process still holds the file, not corruption.
+            terminal.warn(f"Could not load hourly report data: {exc}")
+            self._resetStats()
         except Exception as exc:
             terminal.warn(f"Could not load hourly report data: {exc}")
             corruptPath = f"{path}.corrupt"
             try:
-                # a reader that is not the writer must not move a file the macro may just have replaced
+                # a reader that is not the writer must not move a file the macro may just have replaced;
+                # keep quarantine best-effort with a single replace so a retry cannot move a newly published snapshot
                 if quarantine:
                     os.replace(path, corruptPath)
                     terminal.info(f"Moved corrupt hourly report data to {corruptPath}")

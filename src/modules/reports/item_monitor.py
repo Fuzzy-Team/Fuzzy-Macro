@@ -97,6 +97,7 @@ ITEM_META = {
     "Bitterberry": {"display": "Bitterberry", "category": "Material", "icon": "bitterberry"},
     "Neonberry": {"display": "Neonberry", "category": "Material", "icon": "neonberry"},
     "Super Smoothie": {"display": "Super Smoothie", "category": "Consumable", "icon": "super_smoothie"},
+    "Snowflake": {"display": "Snowflake", "category": "Currency", "icon": "snowflake"},
 }
 # Don't probe OCR-only filenames when loading templates.
 TEMPLATE_KEYS = tuple(ITEM_META)
@@ -170,8 +171,8 @@ def _add_items(category, names, suffix=""):
 
 
 # OCR only: allow possible drop names, not every inventory item.
-# A named source is required, but item/source pairs aren't validated.
-_add_items("Currency", ("Snowflake", "Cog", "Brick",))
+# A named source is required, except for snowflakes, but item/source pairs aren't validated.
+_add_items("Currency", ("Cog", "Brick",))
 _add_items("Material", (
     "Atomic Treat", "Star Treat", "Gingerbread Bear", "White Drive", "Red Drive", "Blue Drive",
     "Glitched Drive",
@@ -269,6 +270,9 @@ ITEM_BY_NAME.update({
     "greenfallingbeesmaslightsticker": "Green Beesmas Light Sticker",
     "yellowfallingbeesmaslightsticker": "Yellow Beesmas Light Sticker",
 })
+
+# Snowflake pop-ups end after the name. A bracket after it is a source that TOAST_RE reads, or a half-read one.
+SNOWFLAKE_RE = re.compile(r"\+\s*(\d[\d,]*)\s*(Snowflakes?)\b(?!\s*[\(\|I])", re.IGNORECASE)
 
 # Require a space before numeric-leading labels so a digit cannot be taken from the amount.
 TOAST_RE = re.compile(
@@ -429,17 +433,19 @@ class ItemMonitor:
             self.start_time = float(data["start_time"])
 
     def _create_haystack(self, stickers=False):
-        scale = self._scale()
-        w = HAYSTACK_W * scale
-        h = HAYSTACK_H * scale
+        # On macOS, window bounds and mssScreenshotPillowRGBA use logical points while
+        # returning physical (backing) pixels; on Windows they use physical pixels.
+        coord_scale = 1 if sys.platform == "darwin" else self._scale()
+        w = HAYSTACK_W * coord_scale
+        h = HAYSTACK_H * coord_scale
         rw = getattr(self.robloxWindow, "mw", 0) or 0
         rh = getattr(self.robloxWindow, "mh", 0) or 0
         if rw < w or rh < h:
             return None
-        if (self._reads_items() or stickers) and rh >= (HAYSTACK_H + OCR_EXTRA_H) * scale:
-            h += OCR_EXTRA_H * scale
+        if (self._reads_items() or stickers) and rh >= (HAYSTACK_H + OCR_EXTRA_H) * coord_scale:
+            h += OCR_EXTRA_H * coord_scale
         if stickers:
-            w = min(int(rw), w + OCR_EXTRA_W * scale)
+            w = min(int(rw), w + OCR_EXTRA_W * coord_scale)
         left = int(self.robloxWindow.mx + rw - w)
         top = int(self.robloxWindow.my + rh - h)
         try:
@@ -455,6 +461,15 @@ class ItemMonitor:
         if bw < 9 or bh < 5:
             return None
         return haystack.crop((x, y, x + bw, y + bh))
+
+    @staticmethod
+    def _has_near_blue_pixels(haystack: Image.Image) -> bool:
+        """Fast 1x pre-check before upscaling for OCR: skip LANCZOS resize on blank ticks."""
+        arr = np.asarray(haystack, dtype=np.uint8)
+        if arr.ndim < 3 or arr.shape[0] < 2 or arr.shape[1] < 2:
+            return False
+        near = _in_range_mask(arr, BANNER_RGB, OCR_BANNER_TOLERANCE + 5)
+        return cv2.countNonZero(near) >= 8
 
     def _ocr_frame(self, haystack: Image.Image) -> Image.Image:
         """The capture at Retina size, which the text reading crop and clean-up are tuned for."""
@@ -945,7 +960,9 @@ class ItemMonitor:
                 result = ocr.ocrRead(self._prepare_ocr_image(image))
                 text = " ".join(t for _box, (t, _conf) in result)
                 rows = []
-                for amount, name, source in TOAST_RE.findall(text):
+                toasts = TOAST_RE.findall(text)
+                toasts += [(amount, name, "no source") for amount, name in SNOWFLAKE_RE.findall(text)]
+                for amount, name, source in toasts:
                     key = _item_key(name)
                     source = _compact(source)
                     if key is not None and source:
@@ -1041,8 +1058,15 @@ class ItemMonitor:
         banner = self._isolate_haystack(template_area)
         if banner is None:
             if reading:
-                haystack = self._ocr_frame(haystack)
-                ocr_banner = self._isolate_ocr_banner(haystack)
+                if (
+                    self._scale() == 2
+                    or "_isolate_ocr_banner" in self.__dict__
+                    or self._has_near_blue_pixels(haystack)
+                ):
+                    haystack = self._ocr_frame(haystack)
+                    ocr_banner = self._isolate_ocr_banner(haystack)
+                else:
+                    ocr_banner = None
                 if ocr_banner is not None:
                     self._ocr_fallback(haystack, ocr_banner, wanted=wanted)
                     return completed

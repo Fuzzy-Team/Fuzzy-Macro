@@ -421,7 +421,7 @@ class SenseFight:
         character walks back to the field's corner."""
         macro = self.macro
         found = None
-        for attempt in range(2):
+        for _ in range(2):
             frame = macro.mondoFrame()
             bar = macro.mondoHealthBar(frame, False)
             if bar:
@@ -501,7 +501,7 @@ class SenseFight:
         if i <= cutoff:
             fog, hit = (3 if i == 2 and not beesmas else i), True
         if i >= 5 or (i >= 3 and not beesmas):
-            again_i, again = search(macro.mondoFrame())
+            _, again = search(macro.mondoFrame())
             if again:
                 point = again
         shift = 0.02 * h
@@ -547,8 +547,6 @@ class SenseFight:
             if self.idx == 7:
                 self.idx = 0
                 self.octos += 1
-            if self.idx == 8:
-                self.idx = 0
         found = None
         if self.getting or not self.tokenSeq:
             self.getting = False

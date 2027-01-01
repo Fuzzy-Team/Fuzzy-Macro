@@ -232,7 +232,7 @@ class _Capture:
         try:
             output1 = output.query("IDXGIOutput1", IID_IDXGIOutput1)
         except DuplicationError as error:
-            if (error.code & 0xFFFFFFFF) == 0x80004002:  # E_NOINTERFACE
+            if error.code == 0x80004002:  # E_NOINTERFACE
                 raise NotUsable("this display does not support Desktop Duplication")
             raise
         with output1:
