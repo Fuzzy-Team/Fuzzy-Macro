@@ -20,6 +20,7 @@ class LiveGatherReport:
         (320, 0, 615, 40),
     )
     REFERENCE_CARD_RADIUS = 7
+    REFERENCE_BALLOON_CAPTURE = (0.3, 0.5, 0.1)
 
     def __init__(self, webhook_url, roblox_window, interval=15, time_format=24, route_settings=None, bot_token="", ping_user_id=None, delivery_mode="both", route_category="gathering"):
         if delivery_mode == "discord_bot":
@@ -95,6 +96,8 @@ class LiveGatherReport:
     def _publish_current(self, field, gather_time_limit, elapsed_seconds, activity="Gathering"):
         embed = self._build_embed(field, gather_time_limit, elapsed_seconds, activity)
         image_bytes = self._capture_honey_pollen()
+        if self.stop_event.is_set():
+            return
         if self.route_kind == "bot":
             create_url = f"https://discord.com/api/channels/{self.channel_id}/messages"
             edit_url = f"{create_url}/{self.message_id}" if self.message_id else None
@@ -193,6 +196,43 @@ class LiveGatherReport:
             return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
         return f"{minutes:02d}:{seconds:02d}"
 
+class LiveBalloonReport(LiveGatherReport):
+    """An auto-update Discord attachment showing the hive balloon"""
+    
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.image_filename = "live_balloon_report.png"
+
+    def _capture_balloon(self):
+        rw = self.roblox_window
+        width_fraction, height_fraction, offset_fraction = self.REFERENCE_BALLOON_CAPTURE
+        view_h = max(1, rw.mh - rw.yOffset)
+        capture_w = max(1, int(round(rw.mw*width_fraction)))
+        capture_h = max(1, int(round(view_h*height_fraction)))
+        capture_x = int(round(rw.mx + (rw.mw-capture_w) /2))
+        capture_y = int(round(rw.yOffset + rw.my - view_h * offset_fraction + (view_h - capture_h)/2))
+        return mssScreenshot(capture_x, capture_y, capture_w, capture_h, hide_notifications=True).convert("RGBA")
+            
+
+    def _capture_honey_pollen(self):
+        out = io.BytesIO()
+        self._capture_balloon().save(out, format="PNG")
+        return out.getvalue()
+
+    def _build_embed(self, field, gather_time_limit, elapsed_seconds, activity="Converting Balloon"):
+        now = self._clock_time()
+        elapsed = self._format_duration(elapsed_seconds)
+        if activity == "Converting Balloon":
+            title = f"[{now}] Converting Balloon: {elapsed}"
+            color = 0xA52A2A
+        else:
+            title = f"[{now}] Converting: {elapsed}"
+            color = 0xA52A2A
+        return {
+            "title": title,
+            "color": color,
+            "image": {"url": f"attachment://{self.image_filename}"},
+        }
 
 class LiveQuestProgressReport(LiveGatherReport):
     """An auto-updating Discord attachment showing the visible quest panel."""

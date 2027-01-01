@@ -794,6 +794,8 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
     for key, value in (
         ('infinite_gather', False),
         ('use_whirlwig_fallback', False),
+        ('low_backpack_reset', False),
+        ('low_backpack_reset_percentage', 10),
         ('goo', False),
         ('goo_interval', 3),
         ('pine_dupe_detection', 'Pixel'),
