@@ -381,7 +381,9 @@ const eel = {saveDictProfileSettings: (...save) => async () => saves.push(save)}
 const finderValue = (id) => values[id], finderGearInputs = () => ["ssa"], trackSave = (save) => save;
 const shown = {}, setFinderValue = (id, value) => { shown[id] = value; }, renderServerFinder = () => {};
 // another profile was selected while this one was saved
-const loadAllSettings = async () => ({server_finder_hive_color: "Red", server_finder_bees: 30, server_finder_level: 9});
+const cachedSettings = {server_finder_hive_color: "Red", server_finder_bees: 30, server_finder_level: 9};
+// this read answers last but is older than the one the cache holds
+const loadAllSettings = async () => ({server_finder_hive_color: "White", server_finder_bees: 1, server_finder_level: 1});
 """ + code + "saveFinderProfile().then(() => console.log(JSON.stringify([saves, shown])));"
     saves, shown = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout)
     assert saves == [[{"server_finder_gear": {"ssa": "yes"}, "server_finder_hive_color": "Blue",
@@ -417,14 +419,17 @@ const loadAllSettings = async () => {
 ])
 def test_a_save_message_stays_only_while_it_is_true(backup, result, states, kept):
     source = (Path(__file__).parents[1] / "src/webapp/scripts/tabs/tools.js").read_text(encoding="utf-8")
-    code = source[source.index("function saveFinderLink"):source.index("async function joinFinderServer")]
+    code = (source[source.index("function setFinderMessage"):source.index("// hive colour, bees and level are the same")]
+            + source[source.index("function saveFinderLink"):source.index("async function joinFinderServer")])
     script = f"const backup = {json.dumps(backup)}, result = {json.dumps(result)}, states = {json.dumps(states)};" + """
-let holds;
-const serverFinder = {}, trackSave = (save) => save, applyFinderState = () => {}, renderServerFinder = () => {};
-const setFinderMessage = (server, message, check) => { holds = check; };
-const eel = {saveFinderLink: () => async () => result, getServerFinderState: () => async () => ({saved: states[0]})};
-""" + code + """saveFinderLink({id: "a1", target: "x"}, backup)
-  .then(() => console.log(JSON.stringify(states.map((saved) => holds({saved})))));"""
+const serverFinder = {version: 1}, trackSave = (save) => save, renderServerFinder = () => {};
+result.message = "Done";
+const layoutFinderList = () => {}, finderFilterKey = () => "";
+const eel = {saveFinderLink: () => async () => result, getServerFinderState: () => async () => ({version: 1, saved: states[0]})};
+""" + code + """saveFinderLink({id: "a1", target: "x"}, backup).then(() => console.log(JSON.stringify(states.map((saved) => {
+  applyFinderState({version: 1, saved});
+  return !!serverFinder.message;
+}))));"""
     assert json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout) == kept
 
 
@@ -451,3 +456,34 @@ def test_joining_now_and_rejoining_with_the_saved_link_go_to_the_same_server(lin
     from modules.macro.rejoin import RejoinMixin
     saved = parseServers({"servers": [row(link=link)]})[0]["link"]
     assert RejoinMixin._privateServerDeeplink(None, 1537690962, saved) == deeplink(link)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_picking_a_field_keeps_servers_for_any_field():
+    source = (Path(__file__).parents[1] / "src/webapp/scripts/tabs/tools.js").read_text(encoding="utf-8")
+    code = source[source.index("function finderMatches"):source.index("function finderNeeds")]
+    script = """
+const values = {server_finder_hive_color: "any", "server-finder-field": "Pine Tree"};
+const finderValue = (id) => values[id] || "", finderProfile = () => ({}), finderProfileIsSet = () => false;
+const document = {getElementById: () => ({checked: false})};
+const serverFinder = {servers: ["Pine Tree", "Any", "Rose"].map((field) => ({field, hiveColor: "Any", updated: ""}))};
+""" + code + "console.log(JSON.stringify(finderMatches().map((server) => server.field)));"
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+    assert json.loads(result.stdout) == ["Pine Tree", "Any"]
+
+
+def test_only_a_real_true_bans_a_bee_and_a_broken_row_is_skipped():
+    rows = ["broken", {"name": "Demon Bee", "notAllowed": "false", "count": 2}]
+    server = parseServers({"servers": [row(requirements={"required_bees": rows})]})[0]
+    assert server["requiredBees"] == ["2x Demon Bee"]
+    assert [rule["banned"] for rule in server["beeRules"]] == [False]
+
+
+@pytest.mark.parametrize("cancelled, opened", [(True, []), (False, ["roblox://x"])])
+def test_a_cancelled_windows_join_does_not_open_the_link(monkeypatch, cancelled, opened):
+    from modules.misc import appManager
+    links = []
+    monkeypatch.setattr(appManager, "noteOpenRoblox", lambda: None)
+    monkeypatch.setattr(appManager, "roblox_launcher", SimpleNamespace(open_link=links.append), raising=False)
+    appManager.openDeeplinkWin("roblox://x", lambda: cancelled)
+    assert links == opened

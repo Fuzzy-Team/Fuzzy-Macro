@@ -143,7 +143,7 @@ def _requiredBees(requirements):
     """The bee requirements as data, for comparing with the game profile."""
     rows = requirements.get("required_bees")
     rules = [{"name": _text(row.get("name")), "count": _count(row.get("count")), "gifted": _gifted(row),
-              "banned": bool(row.get("notAllowed"))}
+              "banned": row.get("notAllowed") is True}
              for row in (map(_dict, rows[:30] if isinstance(rows, list) else [])) if _text(row.get("name"))]
     others = _texts(_dict(requirements.get("gifted_bees")).get("other"))
     return rules + [{"name": name, "count": 0, "gifted": 1, "banned": False} for name in others]
@@ -155,10 +155,11 @@ def _bees(requirements):
     named = {}  # how many gifted ones each bee's own phrase already asks for
     rows = requirements.get("required_bees")
     for row in rows[:30] if isinstance(rows, list) else []:
-        name = _text(_dict(row).get("name"))
+        row = _dict(row)
+        name = _text(row.get("name"))
         if not name:
             continue
-        if row.get("notAllowed"):
+        if row.get("notAllowed") is True:
             phrases.append(f"No {name}")
             continue
         phrase = f"{_count(row.get('count'))}x {name}" if _count(row.get("count")) else name

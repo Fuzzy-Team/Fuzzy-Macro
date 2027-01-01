@@ -1566,7 +1566,10 @@ function buildFinderDropdowns() {
   for (const [id, type] of Object.entries(picks)) {
     const box = document.querySelector(`[data-pick="${id}"]`);
     const label = escapeHtml(box.textContent);
-    box.innerHTML = `<span>${label}</span>${buildInput(id, { name: "dropdown", triggerFunction: "", label, ...type })}`;
+    const title = finderElement("span", "", box.textContent);
+    box.textContent = "";
+    box.appendChild(title);
+    box.insertAdjacentHTML("beforeend", buildInput(id, { name: "dropdown", triggerFunction: "", label, ...type }));
     setDropdownValue(document.getElementById(id), "");
   }
 }
@@ -1689,7 +1692,7 @@ function finderMatches() {
   return serverFinder.servers
     .filter((server) =>
       (color === "any" || server.hiveColor === color || server.hiveColor === "Any") &&
-      (!field || server.field === field) &&
+      (!field || server.field === field || server.field === "Any") &&
       (!region || server.region === region) &&
       (!bees || server.bees <= bees) &&
       (!level || server.level <= level) &&
@@ -1885,6 +1888,7 @@ function setFinderMessage(server, message, holds = null) {
 }
 
 function applyFinderState(state) {
+  if (state.version < serverFinder.version) return; // an earlier poll that answered late
   layoutFinderList();
   const outdated = !!serverFinder.message && !!serverFinder.messageHolds && !serverFinder.messageHolds(state);
   if (outdated) serverFinder.message = "";
@@ -1955,7 +1959,8 @@ async function saveFinderSettings(what, changes, profile) {
     alert(`${what} was not saved: ${error?.errorText || error}`);
     return null;
   }
-  return loadAllSettings();
+  await loadAllSettings();
+  return cachedSettings; // the newest read, if this one answered after a profile switch's
 }
 
 function saveFinderProfile() {
@@ -2036,8 +2041,8 @@ function saveFinderLink(server, backup = false) {
         result = await eel.saveFinderLink(server.id, backup, result.confirm)();
       }
       if (result.changes) {
-        const settings = await loadAllSettings(); // the profile may have been switched during the save
-        loadInputs(Object.fromEntries(Object.keys(result.changes).map((key) => [key, settings[key]])));
+        await loadAllSettings(); // the profile may have been switched during the save
+        loadInputs(Object.fromEntries(Object.keys(result.changes).map((key) => [key, cachedSettings[key]])));
       }
       const state = await eel.getServerFinderState(serverFinder.version)();
       setFinderMessage(server, result.message, ({ saved }) => {
