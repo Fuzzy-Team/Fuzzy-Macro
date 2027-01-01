@@ -1139,7 +1139,7 @@ def _bloom_sprinkler_anchor_should_run(runtime):
 
 
 def _refresh_bloom_sprinkler_anchor(runtime):
-    if not _bloom_sprinkler_anchor_should_run(runtime):
+    if agc.rest_left(runtime, "sprinkler") or not _bloom_sprinkler_anchor_should_run(runtime):
         return False
     return agc.refresh_sprinkler_anchor(
         runtime,
@@ -1246,6 +1246,8 @@ def _initialise_runtime():
         "idle_patrol_active": False,
         "scan_lock": threading.Lock(),
         "sprinkler_infer_lock": threading.Lock(),
+        # For slow computers. The sprinkler model is the larger one, and the sprinkler stays put.
+        "scan_rests": {"bloom": 1, "sprinkler": 3},
         "scanner_stop_event": None,
         "scanner_thread": None,
         "bloom_mode": "patrol",

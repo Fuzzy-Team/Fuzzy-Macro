@@ -29,7 +29,7 @@ def game(monkeypatch):
         return True
 
     monkeypatch.setattr(appManager, "isAppOpen", lambda app: True)
-    monkeypatch.setattr(player_list, "_focusRoblox", lambda: True)
+    monkeypatch.setattr(player_list, "focusRoblox", lambda: True)
     monkeypatch.setattr(player_list, "_inFront", lambda: True)
     monkeypatch.setattr(player_list, "_windowVisible", lambda: True)
     monkeypatch.setattr(player_list, "_pressEsc", press)
@@ -77,7 +77,7 @@ def test_the_list_is_put_back_when_the_second_capture_fails(game, monkeypatch):
 @pytest.mark.parametrize("isOpen, focused", [(False, True), (True, False)])
 def test_no_key_is_pressed_without_roblox_in_front(game, monkeypatch, isOpen, focused):
     monkeypatch.setattr(appManager, "isAppOpen", lambda app: isOpen)
-    monkeypatch.setattr(player_list, "_focusRoblox", lambda: focused)
+    monkeypatch.setattr(player_list, "focusRoblox", lambda: focused)
     message, images = player_list.capturePlayerList()
     assert images == [] and message and game["presses"] == 0
 
@@ -195,7 +195,7 @@ def test_a_resume_while_roblox_is_being_focused_stops_the_first_press(monkeypatc
             paused[0] = False
         return True
 
-    monkeypatch.setattr(player_list, "_focusRoblox", focus)
+    monkeypatch.setattr(player_list, "focusRoblox", focus)
     message, images = player_list.capturePlayerList(lambda: paused[0])
     assert images == [] and "again" in message and sent == []
 
@@ -328,9 +328,9 @@ def test_the_menu_is_not_opened_while_a_tool_is_running(game, players_command):
 
 def test_a_tool_started_just_before_the_key_stops_it(game, players_command, monkeypatch):
     remote = SimpleNamespace(toolRunning=False)
-    monkeypatch.setattr(player_list, "_focusRoblox", lambda: setattr(remote, "toolRunning", True) or True)
+    monkeypatch.setattr(player_list, "focusRoblox", lambda: setattr(remote, "toolRunning", True) or True)
     sent, _ = players_command(3, None, remote)
     assert "again" in sent[0][0] and sent[0][1] == 0 and game["presses"] == 0
     remote.toolRunning = False
-    monkeypatch.setattr(player_list, "_focusRoblox", lambda: True)
+    monkeypatch.setattr(player_list, "focusRoblox", lambda: True)
     assert players_command(3, None, remote)[0] == [("Macro is stopped. Player list", 1)]

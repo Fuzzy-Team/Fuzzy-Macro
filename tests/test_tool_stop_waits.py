@@ -48,6 +48,8 @@ class Input:
 
     def mouse(self):
         return SimpleNamespace(
+            IS_WINDOWS=False,
+            teleport=lambda *a, **k: self.record("teleport"),
             moveTo=lambda *a, **k: self.record("moveTo"),
             moveBy=lambda *a, **k: self.record("moveBy"),
             click=lambda *a, **k: self.record("click"),
@@ -271,6 +273,7 @@ def appLoop(monkeypatch, tmp_path, trackAppProcesses):
                  "DisplayColorProfile", "offerFastCapture", "RichPresenceManager", "adjustImage"):
         monkeypatch.setattr(app, name, MagicMock())
     monkeypatch.setattr(app, "missingPermissions", lambda: [])
+    monkeypatch.setattr(app, "robloxRunsAsAdmin", lambda: False)
     monkeypatch.setattr(app, "gather_entries", lambda *a: [])
     monkeypatch.setattr(app, "getWindowSize", lambda name: (0, 0, 800, 600))
     monkeypatch.setattr(app, "isRobloxPlayerRunningMac", lambda: True)
@@ -1208,7 +1211,7 @@ def test_reroll_from_discord_rolls_again_and_asks_again(rollingBee, monkeypatch)
     shared.value = f"keep:{prompt_id + 1}"
     waitUntil(lambda: not bee.gui.isAnyToolRunning())
     status = bee.runner.get_status()
-    assert (status["rolls"], status["royal_jellies_used"], status["basic_eggs_used"]) == (3, 2, 1), "jelly, egg, jelly"
+    assert (status["rolls"], status["royal_jellies_used"], status["basic_eggs_used"]) == (2, 1, 1), "jelly, egg"
     assert status["result"] == "stopped"
 
 
@@ -1482,6 +1485,25 @@ def test_a_pending_sign_in_is_shared_with_the_discord_bot(appLoop):
 
     appLoop.runUntil(finished, signInMacro)
     assert seen["signInPending"] is True
+
+
+def test_when_the_task_and_the_session_began_is_shared_with_the_discord_bot(appLoop, monkeypatch):
+    """Rich Presence shows "paused" as the task, which does not start the task again."""
+    from modules import app
+    import modules.misc.settingsManager as settingsManager
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {"blender_enable": False, "blender_slots": 0, "discord_rich_presence": True})
+    monkeypatch.setattr(app, "RichPresenceManager", lambda *_args, **_kwargs: SimpleNamespace(start=lambda: None, set_enabled=lambda _on: None))
+    seen = []
+
+    def finished(run, macroStarted):
+        times = remoteState().startedAt, remoteState().taskStart[1]
+        if seen or macroStarted and times[1] > times[0] > 0 and run.value == 2:
+            seen.append(times)
+            run.value = 6 if 10 < len(seen) < 20 else 2
+        return len(seen) == 40
+
+    appLoop.runUntil(finished)
+    assert len(set(seen[5:])) == 1  # the task sets its name just after it starts
 
 
 def test_a_standby_during_a_start_records_stopped(appLoop, monkeypatch):

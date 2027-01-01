@@ -41,7 +41,7 @@ from modules.reports import pattern_trips
 from modules.reports.buffs import BuffDetector, normalizeHotbarBuffConditions
 from modules.screen.robloxWindow import RobloxWindowBounds
 import modules.logging.log as logModule
-from modules.logging import app_log, terminal, terminal_log
+from modules.logging import app_log, failure_recorder, terminal, terminal_log
 from modules.submacros import tadAltSync
 
 # eel parses every matching file for eel.expose() at launch. Only these scripts expose
@@ -759,7 +759,7 @@ def openInteractiveReport(kind="hourly"):
     if _report_stream is None or not _report_stream.ensureServer():
         return False
     kind = "session" if kind == "session" else "hourly"
-    webbrowser.open(f"http://127.0.0.1:{_report_stream.port}/report#{kind}", new=2)
+    webbrowser.open(f"http://127.0.0.1:{_report_stream.port}/report?k={_report_stream.reportKey}#{kind}", new=2)
     return True
 
 
@@ -1393,6 +1393,12 @@ def exportDebugZip(profile_name=None):
             except Exception as e:
                 zf.writestr("performance_diagnostics.txt", f"Failed to include diagnostics: {e}".encode("utf-8"))
 
+            for path in failure_recorder.forExport():
+                try:
+                    zf.write(path, f"failures/{os.path.basename(path)}")
+                except OSError:
+                    pass # a new recording replaced it
+
             try:
                 machine = platform.machine() or "unknown"
                 plat = platform.platform() or "unknown"
@@ -1917,7 +1923,7 @@ def syncToolSession(session_id):
 def _run_update(update_fn):
     def send_update_progress(percent, message):
         try:
-            eel.updateProgress(percent, message)()
+            eel.updateProgress(percent, message)
         except Exception:
             pass
 
@@ -1930,7 +1936,7 @@ def _run_update(update_fn):
         sys.exit()
     else:
         try:
-            eel.updateButtonReset()()
+            eel.updateButtonReset()
         except Exception:
             pass
 
@@ -2048,7 +2054,8 @@ def updateGUI():
     eel.loadInputs(settings)
     eel.loadTasks()
     try:
-        eel.refreshCurrentTabContent(settingsManager.getCurrentProfile())()
+        # not waited for: with only the Mini window open nothing answers, which held up the app for 10 seconds
+        eel.refreshCurrentTabContent(settingsManager.getCurrentProfile())
     except Exception:
         pass
 
@@ -2239,7 +2246,7 @@ def launch():
 
     def openInDefaultBrowser():
         eel.start('index.html', block=False, mode=None, port=port)
-        time.sleep(2)
+        eel.sleep(2)  # lets the page start; time.sleep would hold it back until after the browser looked for it
         webbrowser.open(start_url, new=2)
 
     browser = appBrowser.find()

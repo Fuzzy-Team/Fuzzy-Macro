@@ -335,7 +335,13 @@ def convertCondition(text):
 
 def ahkPatternToPython(ahk):
 
+    # drop /* */ comments, such as the header of every pattern in Natro's collection. They start a line and
+    # close at the start or end of one
+    ahk = re.sub(r"^[ \t\ufeff]*/\*.*?(?:\*/[ \t\r]*$|^[ \t]*\*/)", "", ahk, flags=re.M | re.S)
     ahk = ahk.lower()
+    # Natro's more exact Sleep, unless the pattern has its own
+    if not re.search(r"\bhypersleep\s*(?:\([^)]*\)\s*\{|:=)", ahk):
+        ahk = re.sub(r"\bhypersleep\b", "sleep", ahk)
     
     for k, v in generalReplace.items():
         ahk = ahk.replace(k,v)
@@ -534,15 +540,16 @@ def ahkPatternToPython(ahk):
             if condition and not condition.startswith("𑑛"):
                 out[i] = indent + f"while {convertCondition(condition)}:" + comment
         #one line if/else statements
-        elif convertTernary(code.partition("𑑛")[2] if "𑑛" in code else code) is not None:
-            lhs, separator, _ = code.partition("𑑛")
-            replacement = convertTernary(code.partition("𑑛")[2] if "𑑛" in code else code)
-            if separator:
-                replacement = f"{lhs}{separator} {replacement}"
-            out[i] = indent + replacement + comment
-        #function definition
-        elif re.search(r"\(.*\).*\{", line) and not re.search(r"𑑛.*\(.*\).*\{", line):
-            out[i] = "def " + out[i].replace("{", ":")
+        else:
+            lhs, separator, rhs = code.partition("𑑛")
+            replacement = convertTernary(rhs if separator else code)
+            if replacement is not None:
+                if separator:
+                    replacement = f"{lhs}{separator} {replacement}"
+                out[i] = indent + replacement + comment
+            #function definition
+            elif re.search(r"\(.*\).*\{", line) and not re.search(r"𑑛.*\(.*\).*\{", line):
+                out[i] = "def " + out[i].replace("{", ":")
             
         
     out.insert(0, "#Ahk code converted by Fuzzy Macro\n\n")

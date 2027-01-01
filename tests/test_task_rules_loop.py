@@ -1,6 +1,7 @@
 """Task rules in the real task queue, against a stubbed macro."""
 from contextlib import nullcontext
 from copy import deepcopy
+from queue import Queue
 from types import SimpleNamespace
 
 import pytest
@@ -31,7 +32,7 @@ def _settings(order, rules=None, **extra):
     }
 
 
-def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, saved=None):
+def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, saved=None, requests=None):
     """Run the loop for a number of passes and return (tasks run, idle sleeps, webhooks)."""
     count = [0]
 
@@ -91,7 +92,7 @@ def _run(monkeypatch, tmp_path, settings, passes=1, hooks=None, stubs=None, save
 
     monkeypatch.setattr(fake, "start", start)
     try:
-        macro_loop._run_macro(status, None, update_gui, run, skip_task)
+        macro_loop._run_macro(status, None, update_gui, run, skip_task, planterCommandQueue=requests)
     except _StopAfterPasses:
         pass  # the stub raised it to stop the loop once the passes under test have run
     return [call for call in calls if call[0] != "reset"], sleeps, webhooks
@@ -135,6 +136,25 @@ def test_limits_count_runs_across_passes(monkeypatch, tmp_path):
     assert calls.count(ROSE) == 1
     assert calls.count(CLOCK) == 2
     assert calls.count(HONEY) == 3
+
+
+@pytest.mark.parametrize("order", [["collect_honey_dispenser", "collect_wealth_clock"], ["collect_honey_dispenser", "kill_rhino_beetle"]])
+def test_a_request_counts_for_no_rule_and_the_task_it_cut_off_still_does(monkeypatch, tmp_path, order):
+    """It arrives before the second task begins. A bug goes on with its other fields; a collect waits for its next turn."""
+    requests, saved, killed, cut = Queue(), {}, [], order[1]
+
+    def saves(name):
+        if name == "honey_dispenser":
+            requests.put({"action": "task", "task": "collect_treat_dispenser"})
+        return True
+
+    calls, _, _ = _run(monkeypatch, tmp_path, _settings(order, {task: {"per_hour": 5} for task in order}, rhino_beetle=True), saved=saved, requests=requests,
+                       hooks={"collect_saves": saves, "mobs": {"clover": ["rhino_beetle"], "blue flower": ["rhino_beetle"]},
+                              "killMob": lambda *_args: killed.append(True)},
+                       stubs={"hasMobRespawned": lambda *_args, **_kwargs: not killed})
+    assert calls[:2] == [HONEY, ("collect", "treat_dispenser")]
+    assert "collect_treat_dispenser" not in saved and len(saved["collect_honey_dispenser"]) == 1
+    assert len(killed) == (cut in saved) == cut.startswith("kill_")
 
 
 def test_before_gather_runs_ahead_of_the_gather(monkeypatch, tmp_path):
@@ -388,7 +408,8 @@ def test_the_cooldown_field_runs_when_there_is_no_sprout_to_plant(monkeypatch, t
     settings = _settings(["collect_sprouts"], cooldown_field="rose", sprouts_enable=True, sprouts_max_beans=5,
                          moon_sprouts_enable=moon, moon_sprouts_count=2, sprouts_field="clover")
     _run(monkeypatch, tmp_path, settings, hooks={"gather": gather},
-         stubs={**real, "sproutBeansUsed": used, "moonSproutsStart": 0, "sproutLimitLoggedAt": 0, "checkAndReloadSettings": reload})
+         stubs={**real, "sproutBeansUsed": used, "moonSproutsStart": 0, "sproutLimitLoggedAt": 0, "checkAndReloadSettings": reload,
+                "findHotbarSlot": lambda self, item: None})
     assert gathered.count("clover") == planted
     assert ("rose" in gathered) == waited
 
@@ -450,6 +471,41 @@ def test_blender_arguments_do_not_stop_the_loop(monkeypatch, tmp_path):
     stubs = {"blender": blender}
     _run(monkeypatch, tmp_path, settings, stubs=stubs)
     assert ran and isinstance(ran[0], dict)
+
+
+def test_blender_starts_again_once_a_slot_can_be_crafted(monkeypatch, tmp_path):
+    """Starting once with nothing to craft saved -1, and Blender then stayed off however its slots were set."""
+    from unittest import mock
+    import modules.macro.collectibles as collectibles
+
+    saved = {"item": 1, "collectTime": 0}
+    trips = []
+    monkeypatch.setattr(macro_loop.settingsManager, "loadUserLiteral", lambda name: dict(saved))
+    monkeypatch.setattr(collectibles.settingsManager, "saveUserLiteral", lambda name, value: saved.update(value))
+
+    def blender(self, data):
+        host = SimpleNamespace(
+            setdat=self.setdat, hourlyReport=mock.Mock(), logger=mock.Mock(), set_task_status=lambda *args, **kwargs: None,
+            travelViaCannon=lambda place: trips.append(place))  # gives up on the way there
+        collectibles.CollectiblesMixin.blender(host, data)
+
+    def run(**slots):
+        settings = _settings(["blender"], blender_enable=True, blender_slots=2, **{
+            "blender_item_1": "blue extract", "blender_repeat_1": 0, "blender_repeat_inf_1": False,
+            "blender_item_2": "none", "blender_repeat_2": 1, "blender_repeat_inf_2": False, **slots})
+        _run(monkeypatch, tmp_path, settings, passes=2, stubs={"blender": blender})
+
+    run()  # the default slots: nothing can be crafted
+    assert saved == {"item": 0, "collectTime": -1} and not trips
+    run()
+    assert not trips  # and it doesn't try again while that stays so
+    run(blender_item_1="enzymes", blender_repeat_1=1, blender_repeat_inf_1=True, blender_item_2="glitter")
+    assert trips
+
+    trips.clear()
+    saved.update(item=1, collectTime=macro_loop.time.time() + 3600)
+    run(blender_item_1="enzymes", blender_repeat_inf_1=True)
+    assert not trips  # a craft that is still running is left alone
 
 
 @pytest.mark.parametrize("rules", [{"per_session": 1}, {"per_session": 1, "before_gather": True}])
@@ -588,6 +644,50 @@ def test_a_badge_scan_that_finds_it_done_does_not_count_a_run(monkeypatch, tmp_p
     }
     _run(monkeypatch, tmp_path, settings, stubs=stubs, saved=saved)
     assert "badge_sunflower" not in saved
+
+
+@pytest.mark.parametrize("status, tier, expected", [("done", "grandmaster", 1), ("not_found", None, 3)])
+def test_only_a_finished_badge_is_not_scanned_again(monkeypatch, tmp_path, status, tier, expected):
+    scans = []
+
+    def findBadge(self, badgeId, keepBadgeMenuOpen=True):
+        scans.append(badgeId)
+        return {"status": status, "tier": tier}
+
+    stubs = {"findBadge": findBadge, "moveMouseToDefault": lambda self: None}
+    _run(monkeypatch, tmp_path, _settings(["badge_sunflower"], {}, sunflower_badge=True), passes=3, stubs=stubs)
+    assert scans == ["sunflower"] * expected
+
+
+def _claimBadge(monkeypatch, tmp_path, found, claimed, passes):
+    """Runs the badge task with these findBadge and claimBadgeReward results. Returns the number of scans,
+    the tiers claimed and the number of gathers."""
+    scans, claims, gathers = [], [], []
+
+    def findBadge(self, badgeId, keepBadgeMenuOpen=True):
+        scans.append(badgeId)
+        return dict(found[min(len(scans), len(found)) - 1])
+
+    def claimBadgeReward(self, badgeId, info):
+        claims.append(info["tier"])
+        return dict(claimed[min(len(claims), len(claimed)) - 1])
+
+    stubs = {"findBadge": findBadge, "claimBadgeReward": claimBadgeReward, "moveMouseToDefault": lambda self: None,
+             "gather": lambda self, *args, **kwargs: gathers.append(args[0])}
+    _run(monkeypatch, tmp_path, _settings(["badge_sunflower"], {}, sunflower_badge=True), passes=passes, stubs=stubs)
+    return len(scans), claims, len(gathers)
+
+
+def test_a_grandmaster_claim_is_tried_once_more_before_the_badge_is_finished(monkeypatch, tmp_path):
+    ready = {"status": "claimable", "tier": "grandmaster"}
+    assert _claimBadge(monkeypatch, tmp_path, [ready], [ready], 4) == (2, ["grandmaster"] * 2, 0)
+
+
+def test_claiming_hotshot_does_not_finish_a_claimable_grandmaster(monkeypatch, tmp_path):
+    hotshot, ready = {"status": "claimable", "tier": "hotshot"}, {"status": "claimable", "tier": "grandmaster"}
+    done = {"status": "done", "tier": "grandmaster"}
+    # The second scan is the one after gathering, in the same pass.
+    assert _claimBadge(monkeypatch, tmp_path, [hotshot, ready], [ready, done], 3) == (2, ["hotshot", "grandmaster"], 1)
 
 
 def test_a_reset_during_a_badge_scan_does_not_count_a_run(monkeypatch, tmp_path):

@@ -34,6 +34,7 @@ LINK = "https://example.invalid/screen?k=private"
     ("33", "both", "pin failed", 33),
     ("33", "both", "stopped while pinning", 33),
     (SYSTEM, "both", "another message", 22),
+    (SYSTEM, "both", "missing access", 22),
 ])
 def test_only_the_delivered_stream_announcement_can_replace_a_pin(monkeypatch, route, mode, result, destination):
     settings = dict(discord_delivery_mode=mode, discord_bot_token="" if result == "no token" else "test",
@@ -91,12 +92,18 @@ def test_only_the_delivered_stream_announcement_can_replace_a_pin(monkeypatch, r
     notice = SimpleNamespace(id=1, author=author, unpin=AsyncMock(), embeds=[SimpleNamespace(title="Rules", description="Be kind")])
     pinned = [notice, old, other, current, newer]
 
+    warnings = []
+    if result == "missing access":
+        monkeypatch.setattr(terminal, "warn", warnings.append)
+
     def channel(bot, channel_id):
         async def send(**kwargs):
             return SimpleNamespace(id=deliver(channel_id, kwargs["embed"].description), channel=SimpleNamespace(id=channel_id))
 
         async def fetch(message_id):
             events.append(("fetch", channel_id, message_id))
+            if result == "missing access":
+                raise discordBot.discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "Missing Access")
             if result == "rotated":
                 pins.reset()
             return current
@@ -137,7 +144,9 @@ def test_only_the_delivered_stream_announcement_can_replace_a_pin(monkeypatch, r
     assert messages.unfinished_tasks == 0
     if destination:
         expected = [("sent", destination, 3), ("fetch", destination, 3)]
-        if result not in ("rotated", "another message"):
+        if result == "missing access":
+            assert any("View Channel" in warning and "Read Message History" in warning for warning in warnings)
+        elif result not in ("rotated", "another message"):
             # the old pin goes first: a channel at its pin limit refuses another
             expected += ["unpin", ("pin", destination, 3)]
         assert events == expected

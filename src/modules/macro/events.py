@@ -5,12 +5,13 @@ import threading
 from pathlib import Path
 from functools import lru_cache
 import modules.misc.settingsManager as settingsManager
+from modules.screen.template_loader import read_image
 
 
 @lru_cache(maxsize=9)
 def _vicious_bitmap(name):
     path = Path(__file__).resolve().parents[2] / "images" / "vicious" / (name + ".png")
-    bitmap = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    bitmap = read_image(path)
     if bitmap is None:
         raise FileNotFoundError(path)
     return bitmap
@@ -420,6 +421,8 @@ class EventDetectionMixin:
         candidates = seedPoints.reshape(-1, 2)[:, ::-1]
         for dy in range(iconH):
             for dx in range(iconW):
+                if dy == 0 and dx == 0:
+                    continue
                 if not len(candidates):
                     return False
                 ys, xs = candidates[:, 0] + dy, candidates[:, 1] + dx
