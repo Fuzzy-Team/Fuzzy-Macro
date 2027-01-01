@@ -1,14 +1,13 @@
-# Starts at the foot of the hive ramp. Walk back and left around the fields, line up against the walls under Clover, then climb onto the ledge beside it.
-self.keyboard.multiTileWalk(["s", "a"], 56)
-self.keyboard.tileWalk("a", 46)
-self.keyboard.tileWalk("s", 10)
-self.keyboard.tileWalk("a", 6)
-self.keyboard.multiTileWalk(["s", "a"], 12)
-self.keyboard.tileWalk("d", 1.5)
-self.keyboard.tileWalk("w", 12.2)
-self.keyboard.tileWalk("a", 14)
-self.keyboard.multiTileWalk(["d", "s"], 1.5)
-self.keyboard.tileWalk("s", 15)
-self.keyboard.tileWalk("a", 7.5)
-self.keyboard.tileWalk("d", 1.75)
+# Starts at the foot of the hive ramp. Climb to the edge of Clover, where walking left leads to the wall beside Brown Bear.
+# Walk back and left, then left to the wall of the terrace under Clover, then forward to the brick wall beside it.
+self.keyboard.multiTileWalk(["s", "a"], 38.5)
+self.keyboard.tileWalk("a", 43)
+self.keyboard.tileWalk("w", 8)
+# From that corner, step back to the middle of the first ladder and climb it. Climbing is slower than walking.
+self.keyboard.tileWalk("d", 2.5)
+self.keyboard.tileWalk("s", 9.5)
+self.keyboard.tileWalk("a", 13)
+# Back to the wall at the far end, then forward to the middle of the second ladder and climb it.
+self.keyboard.tileWalk("s", 16)
 self.keyboard.tileWalk("w", 4)
+self.keyboard.tileWalk("a", 15)
