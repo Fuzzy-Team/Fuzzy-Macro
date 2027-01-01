@@ -17,7 +17,7 @@ try:
 except Exception:
     use_slot = False
 
-slot = self.setdat.get("goo_slot", 2) if use_slot else hotbar_slot_for(self.setdat, "gumdrops")
+slot = self.gumdropSlot() if use_slot else hotbar_slot_for(self.setdat, "gumdrops")
 itemCoords = None if slot else self.findItemInInventory("gumdrops")
 if slot or itemCoords is not None:
     # Step off the snow ledge onto Gummy Bee, stopping when the game says it wants Gumdrops

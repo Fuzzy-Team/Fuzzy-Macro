@@ -9,7 +9,7 @@ from modules.logging import terminal
 from modules.screen.imageSearch import require_match_score
 from modules.macro.game_data import startLocationDimensions
 from modules.misc import hotbar_limit
-from modules.misc.settings_defaults import hotbar_slot_for
+from modules.misc.settings_defaults import hotbar_slot_for, item_slot
 
 
 # The "(from <field>)" note on a loot line names where the item came from, never a
@@ -444,7 +444,7 @@ class AFBMixin:
         return False
 
     def _AFBSlot(self, override, item):
-        return self.setdat.get(override) or hotbar_slot_for(self.setdat, item)
+        return item_slot(self.setdat, self.setdat.get(override), item) or hotbar_slot_for(self.setdat, item)
 
     def AFBDiceReady(self):
         """Whether a dice roll can be made now: off cooldown, and its slot not at its Daily Limit."""

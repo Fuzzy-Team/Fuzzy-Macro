@@ -1,10 +1,8 @@
 import re
-import cv2
-import numpy as np
-from modules.screen.screenshot import mssScreenshotNP
 from datetime import datetime
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hotbar_limit
+from modules.misc.settings_defaults import item_slot
 from modules.controls.sleep import INTERRUPT_STICKER_SPROUT, is_stopped, pause_aware_time as time
 from modules.macro.game_data import (
     LOOT_ALL_TOKENS,
@@ -214,8 +212,7 @@ class SproutMixin:
             return 0
         if self.sproutRetryAt > time.time():
             return 0
-        slot = _clampedInt(self.setdat, "sprouts_magic_bean_slot", 1, 1, 7)
-        if str(slot) != str(self.setdat.get("sprinkler_slot")) and not hotbar_limit.available(self.setdat, slot):
+        if not hotbar_limit.available(self.setdat, self.magicBeanSlot()):
             return 0
 
         gatherLimit = self._sproutGatherBeanLimit()
@@ -228,23 +225,9 @@ class SproutMixin:
             gatherLimit = max(0, min(gatherLimit, moonLeft))
         return gatherLimit
 
-    def detectMagicBeanSlot(self):
-        """Match the bean above the quantity digits in the seven bottom-centred hotbar cells."""
-        window = self.robloxWindow
-        if window.mw < 525 or window.mh < 100:
-            return None
-        bar = mssScreenshotNP(window.mx + window.mw // 2 - 262, window.my + window.mh - 100, 525, 100)
-        bar = cv2.resize(bar[:, :, :3], (525, 100))
-        bean = cv2.imread("./images/memorymatch/normal/magic bean.webp", cv2.IMREAD_UNCHANGED)
-        if bean is None or bean.shape[2] != 4:
-            return None
-        bean = cv2.resize(bean, (40, 40))
-        mask = np.uint8(bean[:, :, 3] > 200)
-        mask[29:] = 0
-        scores = cv2.matchTemplate(bar[:65], bean[:, :, :3], cv2.TM_CCORR_NORMED, mask=mask)
-        slots = [slot for slot in range(1, 8)
-                 if np.any(scores[:, (slot - 1) * 75 + 5:(slot - 1) * 75 + 30] >= 0.95)]
-        return slots[0] if len(slots) == 1 else None
+    def magicBeanSlot(self):
+        """The Magic Bean Slot, or 0 when the sprinkler or another item is set there."""
+        return item_slot(self.setdat, _clampedInt(self.setdat, "sprouts_magic_bean_slot", 1, 1, 7), "magic beans")
 
     def collectSprouts(self):
         gatherLimit = self.sproutBeansReady()
@@ -254,15 +237,18 @@ class SproutMixin:
         field = str(self.setdat.get("sprouts_field", "sunflower") or "sunflower").replace("_", " ").strip().lower()
         if field not in startLocationDimensions:
             field = "sunflower"
-        slot = _clampedInt(self.setdat, "sprouts_magic_bean_slot", 1, 1, 7)
-        if str(slot) == str(self.setdat.get("sprinkler_slot")):
-            slot = self.detectMagicBeanSlot()
-            if not slot or str(slot) == str(self.setdat["sprinkler_slot"]) or not hotbar_limit.available(self.setdat, slot):
-                self.sproutRetryAt = time.time() + 300
-                self.logger.webhook("Sprouts", "Magic Bean Slot overlaps the sprinkler and no usable bean slot was found.",
-                                    "orange", "screen", route_category="activities")
-                return False
-            self.logger.webhook("Sprouts", f"Magic Bean Slot overlaps the sprinkler. Found Magic Beans in slot {slot}.",
+        setSlot = self.magicBeanSlot()
+        slot = self.findHotbarSlot("magic bean") or setSlot
+        if slot != setSlot:
+            if str(slot) == str(self.setdat["sprinkler_slot"]) or not hotbar_limit.available(self.setdat, slot):
+                slot = 0
+        if not slot:
+            self.sproutRetryAt = time.time() + 300
+            self.logger.webhook("Sprouts", "Magic Bean Slot is set to another item's slot and no usable Magic Beans were found on the hotbar.",
+                                "orange", "screen", route_category="activities")
+            return False
+        if slot != setSlot:
+            self.logger.webhook("Sprouts", f"Magic Beans are in hotbar slot {slot}, not in the Magic Bean Slot. Using slot {slot}.",
                                 "light blue", route_category="activities")
         sproutPatternWidth = _clampedInt(self.setdat, "sprouts_pattern_width", 5, 1, 10)
 

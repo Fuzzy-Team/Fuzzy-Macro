@@ -44,7 +44,7 @@ from modules.submacros import patternSync
 from modules.submacros.tadAltSync import ALT_BUFF_STATE_USE_WHEN, TadAltSync, active_alt_buff_states, is_field_alt
 from modules.macro.shift_lock import ShiftLockMixin
 from modules.misc import hotbar_limit
-from modules.misc.settings_defaults import hotbar_slot_for
+from modules.misc.settings_defaults import gumdrop_slot, hotbar_slot_for
 from modules.macro.events import EventDetectionMixin
 from modules.macro.sprouts import SproutMixin
 from modules.macro.hotbar import INVENTORY_MIN_SECS, INVENTORY_RETRY_SECS, activitySeconds, inventoryItemName, isSprinklerSlot
@@ -462,7 +462,7 @@ class macro(
         # Not due while its gumdrop slot is used up, and its cooldown is left alone
         if name == "glue_dispenser":
             # the slot paths/collect/glue_dispenser.py presses
-            slot = (self.setdat.get("goo_slot", 2) if self.setdat.get("glue_dispenser_use_gumdrop_slot")
+            slot = (gumdrop_slot(self.setdat) if self.setdat.get("glue_dispenser_use_gumdrop_slot")
                     else hotbar_slot_for(self.setdat, "gumdrops"))
             if not hotbar_limit.available(self.setdat, slot):
                 return False
