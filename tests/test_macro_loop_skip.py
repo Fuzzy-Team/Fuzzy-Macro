@@ -66,6 +66,9 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
         def onlyBeesmasQuests(self, _giver):
             return False
 
+        def AFBRebuffSeconds(self):
+            return 900
+
         def clear_task_status(self):
             pass
 

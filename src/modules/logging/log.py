@@ -16,9 +16,6 @@ import modules.misc.settingsManager as settingsManager
 from modules.screen.screenshot import mssScreenshot
 import modules.logging.webhook as logWebhook
 import mss
-if sys.platform == "darwin":
-    import mss.darwin
-    mss.darwin.IMAGE_OPTIONS = 0
 from modules.screen import virtual_display
 from modules.screen.robloxWindow import RobloxWindowBounds
 
@@ -181,7 +178,7 @@ def infer_route_category(title, desc=""):
         return "badges"
     if "boost" in text or "afb" in text:
         return "activities"
-    if "blender" in text or "crafted:" in text or "craft" in text:
+    if "blender" in text or "craft" in text:
         return "activities"
     if "collecting:" in text or "collected:" in text or "claimed" in text:
         return "activities"
@@ -235,40 +232,32 @@ def get_default_delivery_route(settings):
     return settings.get("webhook_link", "")
 
 
-def resolve_route(route_settings, category, legacy_webhook_url=""):
+def _resolve_route(route_settings, category, legacy_route="", kind=None):
     route_settings = route_settings or {}
     category = normalize_route_category(category) or "default"
     candidates = [category] + ROUTE_FALLBACKS.get(category, ["default"])
     for candidate in candidates:
         route = str(route_settings.get(candidate, "") or "").strip()
-        if route_type(route):
-            return route, candidate, route_type(route)
-    legacy = str(legacy_webhook_url or "").strip()
-    if legacy:
-        return legacy, "default", route_type(legacy)
-    return "", category, None
-
-
-def _resolve_kind_route(route_settings, category, kind, legacy_route=""):
-    route_settings = route_settings or {}
-    category = normalize_route_category(category) or "default"
-    candidates = [category] + ROUTE_FALLBACKS.get(category, ["default"])
-    for candidate in candidates:
-        route = str(route_settings.get(candidate, "") or "").strip()
-        if route_type(route) == kind:
-            return route, candidate, kind
+        resolved = route_type(route)
+        if resolved and (kind is None or resolved == kind):
+            return route, candidate, resolved
     legacy = str(legacy_route or "").strip()
-    if route_type(legacy) == kind:
-        return legacy, "default", kind
+    resolved = route_type(legacy)
+    if (kind is None and legacy) or (kind is not None and resolved == kind):
+        return legacy, "default", resolved
     return "", category, None
+
+
+def resolve_route(route_settings, category, legacy_webhook_url=""):
+    return _resolve_route(route_settings, category, legacy_webhook_url)
 
 
 def resolve_webhook_route(route_settings, category, legacy_webhook_url=""):
-    return _resolve_kind_route(route_settings, category, "webhook", legacy_webhook_url)
+    return _resolve_route(route_settings, category, legacy_webhook_url, "webhook")
 
 
 def resolve_bot_route(route_settings, category, legacy_route=""):
-    return _resolve_kind_route(route_settings, category, "bot", legacy_route)
+    return _resolve_route(route_settings, category, legacy_route, "bot")
 
 
 def getLogDir():
@@ -452,11 +441,7 @@ class webhookQueue:
             except Exception as exc:
                 terminal.warn(f"Webhook queue error: {exc}")
             finally:
-                if cleanupImage:
-                    try:
-                        os.remove(cleanupImage)
-                    except OSError:
-                        pass
+                log._cleanup_temp_image(cleanupImage)
                 self.queue.task_done()
 
     def wait(self, timeout):
@@ -494,10 +479,7 @@ class log:
         self.webhookTimeFormat = webhookTimeFormat
 
         self.webhookQueue = webhookQueue()
-
-    def log(self, msg):
-        """Print a message without adding it to the app's log or Discord."""
-        terminal.info(msg)
+        self.failureRecorder = None # set when the macro starts
 
     def _capture_image(self, ss=None, imagePath=None):
         if not self.sendScreenshots:
@@ -518,7 +500,6 @@ class log:
 
         screenshotRegions = {
             "screen": (robloxWindow.mx, robloxWindow.my, robloxWindow.mw, robloxWindow.mh),
-            "honey-pollen": (robloxWindow.mx+robloxWindow.mw//2-320, robloxWindow.my+robloxWindow.yOffset, 650, 40),
             "sticker": (robloxWindow.mx+200, robloxWindow.my+70, 376, 225),
             "blue": (robloxWindow.mx+robloxWindow.mw*3/4, robloxWindow.my+robloxWindow.mh*2/3, robloxWindow.mw//4, robloxWindow.mh//3),
         }
@@ -548,10 +529,7 @@ class log:
             return snapshotPath
         except Exception as exc:
             terminal.warn(f"Could not snapshot webhook image: {exc}")
-            try:
-                os.remove(snapshotPath)
-            except OSError:
-                pass
+            log._cleanup_temp_image(snapshotPath)
             return imagePath
 
     @staticmethod
@@ -605,7 +583,7 @@ class log:
         # Checked before the snapshot so a dropped message does not leak its temp copy.
         if not self._bot_queue_ready():
             self._warn_bot_unavailable(title, desc)
-            return None
+            return
         # the bot reads the file after the macro has moved on, so give it its own copy
         imageCopy = self._snapshot_image(imagePath)
         data = {
@@ -627,7 +605,6 @@ class log:
         if imageCopy != imagePath:
             data["_temporaryImage"] = imageCopy
         _outbox.send(self._put_bot, data, image)
-        return None
 
     def _put_bot(self, data):
         # messages that waited behind a screenshot may have filled the queue since the first check
@@ -668,13 +645,18 @@ class log:
         route, _, resolved_type = self._resolve_delivery(title, "", ping_category)
         return self._can_deliver_route(route, resolved_type)
 
-    def _resolve_delivery(self, title, desc, ping_category=None, route_category=None):
-        category = normalize_route_category(route_category) or normalize_route_category(ping_category) or infer_route_category(title, desc)
+    @staticmethod
+    def _route_category(title, desc, ping_category=None, route_category=None):
+        return normalize_route_category(route_category) or normalize_route_category(ping_category) or infer_route_category(title, desc)
+
+    def _resolve_delivery(self, title, desc, ping_category=None, route_category=None, category=None):
+        if category is None:
+            category = self._route_category(title, desc, ping_category, route_category)
         if self.enableWebhook and not self.enableDiscordBot:
             if self._both_mode_bot_routes() and self.discordMessageQueue is not None:
                 # Both transports are enabled: a category route may be either type.
                 route, resolved_category, resolved_type = resolve_route(self.routeSettings, category, "")
-                if not route or resolved_type not in ("webhook", "bot"):
+                if not route:
                     route, resolved_category, resolved_type = resolve_webhook_route(self.routeSettings, category, self.webhookURL)
                 if not route:
                     route, resolved_category, resolved_type = resolve_bot_route(
@@ -706,7 +688,8 @@ class log:
             return
 
         time = timeModule.strftime("%H:%M:%S", timeModule.localtime())
-        route, resolved_category, resolved_type = self._resolve_delivery(title, desc, ping_category, route_category)
+        category = self._route_category(title, desc, ping_category, route_category)
+        route, resolved_category, resolved_type = self._resolve_delivery(title, desc, ping_category, route_category, category=category)
         ping_user_id = self._ping_user_id(resolved_category, ping_category)
         time_format = time_format if time_format is not None else self.webhookTimeFormat
 
@@ -737,7 +720,6 @@ class log:
         if resolved_type == "bot":
             # The bot process sends the message here if Discord refuses the bot in its channel. The stream
             # link opens the user's screen, so it never moves to a channel they didn't pick for it.
-            category = normalize_route_category(route_category) or normalize_route_category(ping_category) or infer_route_category(title, desc)
             fallbackWebhook = ""
             if self.enableWebhook and category != "stream":
                 fallbackWebhook = resolve_webhook_route(self.routeSettings, category, self.webhookURL)[0]
@@ -761,6 +743,8 @@ class log:
         app_log.put(logData, self.logQueue)
 
         terminal.activity(title, desc, color)
+        if self.failureRecorder:
+            self.failureRecorder.noteMessage(title, desc)
 
         if self.hourlyReportOnly:
             return

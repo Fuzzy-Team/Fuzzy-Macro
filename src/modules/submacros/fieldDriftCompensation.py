@@ -101,8 +101,9 @@ class fieldDriftCompensation():
         if self._sprinkler_model_failed:
             return False
 
+        coreml = import_coreml()
         # The app downloads missing models in the background, so wait for this one if it hasn't arrived yet
-        ensure_missing_models(("sprinkler_detection_standard.mlmodelc" if import_coreml() is not None else "sprinkler_detection_standard.onnx",))
+        ensure_missing_models(("sprinkler_detection_standard.mlmodelc" if coreml is not None else "sprinkler_detection_standard.onnx",))
         model_path_coreml = settingsManager.getFuzzyAIModelPath("sprinkler_detection_standard.mlmodelc")
         has_coreml = bool(model_path_coreml and os.path.exists(model_path_coreml))
         model_path_onnx = settingsManager.getFuzzyAIModelPath("sprinkler_detection_standard.onnx")
@@ -113,9 +114,8 @@ class fieldDriftCompensation():
             self._warn_sprinkler_model("sprinkler_detection_standard.mlmodelc and sprinkler_detection_standard.onnx are missing")
             return False
 
-        coreml = import_coreml() if has_coreml else None
         try:
-            if coreml is not None:
+            if has_coreml and coreml is not None:
                 self._sprinkler_session = CoreMLModel(model_path_coreml)
                 self._sprinkler_model_kind = "coreml"
                 self._sprinkler_input_name = "image"
@@ -126,9 +126,6 @@ class fieldDriftCompensation():
                 from modules.misc import ort_backend
                 self._sprinkler_session = ort_backend.read_net(model_path_onnx)
                 self._sprinkler_model_kind = "opencv_onnx"
-                self._sprinkler_input_name = None
-                self._sprinkler_output_name = None
-                self._sprinkler_input_size = 736
                 return True
             self._sprinkler_model_failed = True
             self._warn_sprinkler_model("Core ML isn't used on this computer and no ONNX sprinkler model was found")
@@ -151,6 +148,13 @@ class fieldDriftCompensation():
     def _postprocess_sprinkler_output(self, output):
         return postprocess(output, self._sprinkler_confidence_threshold)
 
+    def _set_sprinkler_target_from_settings(self, settings):
+        self._sprinkler_target_read = True
+        self._sprinkler_target_label = self._sprinkler_type_map.get(
+            str(settings.get("sprinkler_type", "")).strip().lower()
+        )
+        return self._sprinkler_target_label
+
     def _target_sprinkler_label(self):
         # The correction loop re-detects every 20 ms and loadAllSettings re-reads and re-parses
         # settings.txt + generalsettings.txt (~14 ms), so the type is read once per correction run.
@@ -160,13 +164,11 @@ class fieldDriftCompensation():
             settings = settingsManager.loadAllSettings()
         except Exception:
             return None
-        self._sprinkler_target_read = True
-        self._sprinkler_target_label = self._sprinkler_type_map.get(
-            str(settings.get("sprinkler_type", "")).strip().lower()
-        )
-        return self._sprinkler_target_label
+        return self._set_sprinkler_target_from_settings(settings)
 
     def getSprinklerInImage(self, imgSRC):
+        if imgSRC is None:
+            return None
         if not self._load_sprinkler_model():
             return None
 
@@ -206,15 +208,14 @@ class fieldDriftCompensation():
             return self.getSaturatorLocation()
         from modules.misc import ort_backend
         ort_backend.wait_turn(self._sprinkler_session)
-        screenshot = cv2.cvtColor(
-            mssScreenshotNP(
-                self.robloxWindow.mx,
-                self.robloxWindow.my + 100,
-                self.robloxWindow.mw,
-                self.robloxWindow.mh - 100,
-            ),
-            cv2.COLOR_BGRA2BGR,
+        screenshot = mssScreenshotNP(
+            self.robloxWindow.mx,
+            self.robloxWindow.my + 100,
+            self.robloxWindow.mw,
+            self.robloxWindow.mh - 100,
         )
+        if screenshot is None:
+            return None
         sprinklerLocation = self.getSprinklerInImage(screenshot)
         if self._sprinkler_model_failed:
             # Loaded model failed during inference: use saturator detection now,
@@ -326,6 +327,8 @@ class fieldDriftCompensation():
                     if (vmove == "w" and y >= winUp) or (vmove == "s" and y <= winDown):
                         keyboard.keyUp(vmove, False)
                         vmove = ""
+                    if not (hmove or vmove):
+                        break
                 
                     time.sleep(0.02)
                     #taking too long, just give up
@@ -351,9 +354,9 @@ class fieldDriftCompensation():
                                     return
                                 #move towards saturator
                                 if hmove:
-                                    keyboard.keyDown(hmove)
+                                    keyboard.keyDown(hmove, False)
                                 if vmove:
-                                    keyboard.keyDown(vmove)
+                                    keyboard.keyDown(vmove, False)
                                 x,y = saturatorLocation
                                 break
                         else: #still cant find it, give up
@@ -368,10 +371,7 @@ class fieldDriftCompensation():
             settings = {}
         # This run already has the settings, so resolve the sprinkler type here once instead of
         # letting every detection frame re-read the files.
-        self._sprinkler_target_read = True
-        self._sprinkler_target_label = self._sprinkler_type_map.get(
-            str(settings.get("sprinkler_type", "")).strip().lower()
-        )
+        self._set_sprinkler_target_from_settings(settings)
 
         use_sprinkler_model = bool(settings.get("use_sprinkler_model_for_drift_compensation", False))
         if use_sprinkler_model and self._load_sprinkler_model():

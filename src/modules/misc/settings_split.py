@@ -86,7 +86,7 @@ ACCOUNT = (
     r"enable_stream", r"stream_resolution", r"pin_stream_url", r"emergency_balloon_mins",
     # running, rejoining and safety
     r"roblox_version", r"always_rejoin", r"rejoin_(schedule_type|at_time|timezone|every|attempts)", r"auto_stop_after",
-    r"inactive_honey_(reset|timeout)", r"full_bag_(timeout|wait)", r"blocked_walk_check",
+    r"inactive_honey_(reset|timeout)", r"full_bag_(timeout|wait)", r"blocked_walk_check", r"wait_for_bees_after_death",
     r"pause_when_unfocused(_limit)?", r"cannon_hive_resync_attempts", r"max_cannon_attempts", r"convert_wait",
     r"convert_exact_honey",
     # this computer and the app

@@ -143,9 +143,20 @@ function switchHotbarSlot(prefix, buttonId, panelId) {
 //briefly mark a reset button active (ignoring clicks meanwhile) and run fn
 function flashButton(el, fn) {
     if (el.classList.contains("active")) return
-    fn()
     el.classList.add("active")
-    setTimeout(() => el.classList.remove("active"), 700)
+    const clear = () => setTimeout(() => el.classList.remove("active"), 700)
+    let result
+    try {
+        result = fn()
+    } catch (error) {
+        clear()
+        throw error
+    }
+    if (result && typeof result.then === "function") {
+        result.then(clear, clear)
+    } else {
+        clear()
+    }
 }
 
 //icon-only tabs show their name on hover

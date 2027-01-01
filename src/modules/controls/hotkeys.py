@@ -30,7 +30,7 @@ MODIFIER_KEYS = ["Ctrl", "Alt", "Shift", "Cmd"]
 IGNORED_KEYS = {"Fn"}
 KEY_ALIASES = {
     "ctrl_l": "Ctrl", "ctrl_r": "Ctrl", "control": "Ctrl", "ctrl": "Ctrl",
-    "alt_l": "Alt", "alt_r": "Alt", "option": "Alt", "alt": "Alt",
+    "alt_l": "Alt", "alt_r": "Alt", "alt_gr": "Alt", "altgraph": "Alt", "option": "Alt", "alt": "Alt",
     "shift_l": "Shift", "shift_r": "Shift", "shift": "Shift",
     "cmd_l": "Cmd", "cmd_r": "Cmd", "cmd": "Cmd", "meta": "Cmd", "command": "Cmd",
     "space": "Space", "spacebar": "Space",
@@ -49,6 +49,11 @@ KEY_ALIASES = {
     "page_up": "PageUp", "pageup": "PageUp",
     "page_down": "PageDown", "pagedown": "PageDown",
     "insert": "Insert",
+    "pause": "Pause",
+    "print_screen": "PrintScreen", "printscreen": "PrintScreen",
+    "scroll_lock": "ScrollLock", "scrolllock": "ScrollLock",
+    "num_lock": "NumLock", "numlock": "NumLock",
+    "menu": "ContextMenu", "contextmenu": "ContextMenu",
     "fn": "Fn",
     # characters macOS produces when Option is held
     "¡": "1", "™": "2", "£": "3", "¢": "4", "∞": "5",
@@ -94,24 +99,33 @@ else:
 def listener_key_name(key):
     """The canonical name of a key from the pynput listener."""
     char = getattr(key, "char", None)
-    if char and char.isdigit() and getattr(key, "vk", None) in NUMPAD_DIGITS:
-        return NUMPAD_DIGITS[key.vk]
-    if sys.platform == "win32" and char and len(char) == 1 and 1 <= ord(char) <= 26:
-        # Windows reports a letter held with Ctrl as a control character (Ctrl+G is \x07). On macOS
-        # numpad Enter is \x03, which is not Ctrl+C.
-        char = chr(ord(char) + 64)
+    vk = getattr(key, "vk", None)
+    if vk in NUMPAD_DIGITS:
+        return NUMPAD_DIGITS[vk]
+    if sys.platform == "win32" and vk is not None and 0x41 <= vk <= 0x5A:
+        # On Windows the character depends on the modifiers and the layout: \x07 for Ctrl+G, none for
+        # Ctrl+Alt+G. The key code of a letter is always the letter.
+        return chr(vk)
     return normalize_key_name(char or str(key))
 
 
-def parse_keybind(keybind):
+def parse_keybind(keybind, _cache={}):
+    text = str(keybind or "")
+    cached = _cache.get(text)
+    if cached is not None:
+        return cached
     keys = []
-    for raw_key in str(keybind or "").split("+"):
+    for raw_key in text.split("+"):
         key_name = normalize_key_name(raw_key)
         if key_name and key_name not in IGNORED_KEYS and key_name not in keys:
             keys.append(key_name)
     ordered = [key for key in MODIFIER_KEYS if key in keys]
     ordered.extend(sorted(key for key in keys if key not in MODIFIER_KEYS))
-    return tuple(ordered)
+    result = tuple(ordered)
+    if len(_cache) >= 64:
+        _cache.clear()
+    _cache[text] = result
+    return result
 
 
 def release_inputs():
@@ -143,12 +157,15 @@ def watch_for_hotkeys(run):
             last_settings_load = time.time()
         return settings_cache
 
-    def keys_match_keybind(keybind):
+    def keys_match_keybind(keybind, _modifier_keys=frozenset(MODIFIER_KEYS)):
         expected_keys = parse_keybind(keybind)
         # The listener also sees the keys the macro is holding, so only the modifiers have
         # to match exactly. Otherwise pause did nothing while the macro was walking.
-        expected = set(expected_keys)
-        return bool(expected) and expected <= pressed_keys and pressed_keys & set(MODIFIER_KEYS) <= expected
+        return (
+            bool(expected_keys)
+            and all(key in pressed_keys for key in expected_keys)
+            and all(key in expected_keys for key in pressed_keys if key in _modifier_keys)
+        )
 
     def is_stop_keybind_held():
         settings = get_settings()
@@ -199,8 +216,8 @@ def watch_for_hotkeys(run):
                 settings = get_settings()
                 # The OS repeats a key-down for as long as the key stays down and the listener reports
                 # every repeat here, so a pause keybind that was already held is not a new press.
-                pause_keys = set(parse_keybind(settings.get("pause_keybind", "F2")))
-                pause_was_held = bool(pause_keys) and pause_keys <= held_keys
+                pause_keys = parse_keybind(settings.get("pause_keybind", "F2"))
+                pause_was_held = bool(pause_keys) and all(k in held_keys for k in pause_keys)
                 held_keys.add(key_name)
                 last_key_down[key_name] = now
                 pressed_keys.add(key_name)

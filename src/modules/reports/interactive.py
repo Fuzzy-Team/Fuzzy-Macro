@@ -14,6 +14,7 @@ from datetime import datetime
 
 from modules.logging import terminal
 from modules.misc import settingsManager
+from modules.misc.macro_profile import readFile, replaceFile
 from modules.reports.buffs import (BUFF_LABELS, BUFF_RENDER_CONFIG, DEFAULT_UPTIME_BUFFS, expandUptimeBuffDataKeys,
                                    normalizeUptimeBuffSelection, uptimeChartMax)
 from modules.reports.theme import THEMES, resolveReportTheme
@@ -408,7 +409,7 @@ def _writeJson(path, value):
     try:
         with os.fdopen(handle, "w") as f:
             json.dump(value, f, separators=(",", ":"))
-        os.replace(tmp, path)
+        replaceFile(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -416,8 +417,7 @@ def _writeJson(path, value):
 
 def _readIndex(kind):
     try:
-        with open(os.path.join(_historyDir(), f"{kind}.index.json")) as f:
-            index = json.load(f)
+        index = json.loads(readFile(os.path.join(_historyDir(), f"{kind}.index.json"), "rb"))
         return index if isinstance(index, list) else []
     except (OSError, ValueError):
         return []
@@ -501,8 +501,7 @@ def loadEntry(entryId):
         # Open the name the folder lists, never one built from the request.
         for name in os.listdir(_historyDir()):
             if name == entryId + ".json":
-                with open(os.path.join(_historyDir(), name)) as f:
-                    return json.load(f)
+                return json.loads(readFile(os.path.join(_historyDir(), name), "rb"))
     except (OSError, ValueError):
         return None
     return None

@@ -23,8 +23,8 @@ CANVAS_SIZE = 2560
 TEXT_THRESHOLD = 0.7
 LINK_THRESHOLD = 0.4
 LOW_TEXT = 0.4
-# Grouping detected words into lines
-SLOPE_THS = 0.1
+# Grouping detected words into lines (allow slight tilt from descenders like y/p/g)
+SLOPE_THS = 0.35
 YCENTER_THS = 0.5
 HEIGHT_THS = 0.5
 WIDTH_THS = 0.5
@@ -135,7 +135,7 @@ def _wordBoxes(textmap, linkmap):
         label_roi = labels[y:y + h, x:x + w]
         text_roi = textmap[y:y + h, x:x + w]
         component = label_roi == k
-        if not np.any(component) or np.max(text_roi[component]) < TEXT_THRESHOLD:
+        if np.max(text_roi[component]) < TEXT_THRESHOLD:
             continue
         niter = int(math.sqrt(size * min(w, h) / (w * h)) * 2)
         sx, ex = max(0, x - niter), min(mapW, x + w + niter + 1)
@@ -279,10 +279,8 @@ def _raiseContrast(crop):
 
 def _recognize(crop, inputWidth, raiseContrast=False):
     """Read one line. Returns (text, confidence)."""
-    image = Image.fromarray(crop, "L")
+    image = Image.fromarray(_raiseContrast(crop) if raiseContrast else crop, "L")
     w, h = image.size
-    if raiseContrast:
-        image = Image.fromarray(_raiseContrast(crop), "L")
     width = min(math.ceil(LINE_HEIGHT * w / float(h)), inputWidth)
     pixels = np.asarray(image.resize((width, LINE_HEIGHT), Image.BICUBIC), dtype=np.float32) / 255
     pixels = (pixels - 0.5) / 0.5

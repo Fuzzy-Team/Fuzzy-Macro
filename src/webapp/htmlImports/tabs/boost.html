@@ -142,12 +142,12 @@
       buildTaskPage(splitPanel("boost-auto-field-boost", { docs: "using-the-macro/boosts-and-hotbar" }), "", settingSwitch("Auto_Field_Boost", "Auto Field Boost", "AFB keeps a field boosted with dice and Glitter. Turning off tasks other than gathering is recommended. Created by Sev"), [
         settingDropdown("AFB_field", "Field", "The field to keep boosted", fields.map((field) => ({ label: fieldLabel(field), value: field }))),
         settingTextbox("AFB_wait", "Wait", "Seconds to wait before boosting after a gather is interrupted", "int", 3),
-        settingTextbox("AFB_rebuff", "Re-Buff Every", "Minutes between boosts. Must be above 0", "float", 4),
+        settingTextbox("AFB_rebuff", "Re-Buff Every", "Minutes between boosts. 0 or blank counts as 15", "float", 4),
         withSubSettings(settingDropdown("AFB_dice", "Field Dice", "Type of field dice to use", diceIconsArray), {}, [
           settingSlot("AFB_slotD", "Dice Slot", "Hotbar slot of the dice. \"Find it for me\" looks on the hotbar, then in the inventory", "Find it for me"),
           settingTextbox("AFB_attempts", "Dice Attempts", "Most times to roll the dice", "int", 3),
         ]),
-        withSubSettings(settingSwitch("AFB_glitter", "Glitter", "Use Glitter to keep the boost going"), true, [
+        withSubSettings(settingSwitch("AFB_glitter", "Glitter", "Use Glitter to extend the dice boost after 13 minutes, or sooner with a shorter Re-Buff Every"), true, [
           settingSlot("AFB_slotG", "Glitter Slot", "Hotbar slot of the Glitter. \"Find it for me\" looks on the hotbar, then in the inventory", "Find it for me"),
         ]),
         withSubSettings(settingSwitch("AFB_limit_on", "Time Limit", "Turn Auto Field Boost off after a set time"), true, [
