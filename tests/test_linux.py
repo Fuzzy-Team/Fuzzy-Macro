@@ -444,3 +444,25 @@ def test_share_helper_reports_missing_libraries(tmp_path):
     finally:
         helper.kill()
         helper.communicate()
+
+
+# ---- installer ----
+@pytest.mark.parametrize("name, keys, readable, expected", [
+    ("Keyboard", "1000000000007 fffffffffffffffe", True, True),
+    ("Keyboard", "1000000000007 fffffffffffffffe", False, False),
+    ("Power Button", "10000000000000 0", False, True),
+    ("Fuzzy Macro keyboard", "fffffffe", False, True),
+])
+def test_installer_checks_the_keyboard_can_be_read(tmp_path, name, keys, readable, expected):
+    script = (Path(__file__).parents[1] / "install_dependencies.sh").read_text(encoding="utf-8")
+    function = script[script.index("keyboard_readable() {"):script.index("allow_input() {")]
+    device = tmp_path / "sys" / "event0" / "device"
+    (device / "capabilities").mkdir(parents=True)
+    (device / "name").write_text(name + "\n")
+    (device / "capabilities" / "key").write_text(keys + "\n")
+    (tmp_path / "dev").mkdir()
+    if readable:  # a device that is not there cannot be read
+        (tmp_path / "dev" / "event0").write_text("")
+    function = function.replace("/sys/class/input", str(tmp_path / "sys")).replace("/dev/input", str(tmp_path / "dev"))
+    result = subprocess.run(["bash", "-c", function + "keyboard_readable"])
+    assert (result.returncode == 0) == expected

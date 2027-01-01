@@ -58,6 +58,21 @@ UDEV_TEXT='# Fuzzy Macro: lets the signed-in user press keys, move the mouse and
 KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
 KERNEL=="event*", SUBSYSTEM=="input", ENV{ID_INPUT_KEYBOARD}=="1", TAG+="uaccess"'
 
+# The same test as input_problems in linux_input.py: one real keyboard can be read, or there is none.
+keyboard_readable() {
+    local folder name keys found=0
+    for folder in /sys/class/input/event*; do
+        name=$(cat "$folder/device/name" 2>/dev/null)
+        case "$name" in "Fuzzy Macro"*) continue ;; esac # the macro's own
+        keys=$(cat "$folder/device/capabilities/key" 2>/dev/null)
+        keys=${keys##* } # the lowest keys are in the last word, and a keyboard has every key from Esc to S
+        [ -n "$keys" ] && [ $((16#$keys & 0xFFFFFFFE)) -eq $((0xFFFFFFFE)) ] || continue
+        [ -r "/dev/input/${folder##*/}" ] && return 0
+        found=1
+    done
+    [ "$found" = 0 ]
+}
+
 allow_input() {
     if [ "$(cat "$UDEV_RULES" 2>/dev/null)" != "$UDEV_TEXT" ]; then
         info "Allowing keyboard and mouse control. Your password may be needed."
@@ -70,7 +85,7 @@ allow_input() {
     as_root udevadm control --reload-rules
     as_root udevadm trigger --subsystem-match=input --subsystem-match=misc
     as_root udevadm settle
-    if [ -w /dev/uinput ]; then
+    if [ -w /dev/uinput ] && keyboard_readable; then
         good "Keyboard and mouse control is allowed"
     else
         warn "Log out and back in, or restart, to finish allowing keyboard and mouse control."
