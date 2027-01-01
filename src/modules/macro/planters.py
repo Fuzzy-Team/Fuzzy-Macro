@@ -128,8 +128,11 @@ class PlanterMixin:
                 return
             if self.inventorySearchCancelled:
                 return
-            help_line = guide("troubleshooting/planters") if attempt else ""
-            self.logger.webhook("", f"Could not find {name}planter in inventory (attempt {attempt+1}) - retrying{help_line}", "red")
+            # Reading the labels can't find what the game itself says isn't there
+            if attempt or self.inventoryHasNoMatch:
+                self.logger.webhook("", f"Could not find {name}planter in inventory" + guide("troubleshooting/planters"), "orange")
+                return
+            self.logger.webhook("", f"Could not find {name}planter in inventory (attempt {attempt+1}) - retrying", "red")
             time.sleep(1)
 
     def refindPlanterInInventory(self, name):
