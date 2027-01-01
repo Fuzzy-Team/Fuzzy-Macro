@@ -29,7 +29,8 @@ def test_fast_capture_is_installed_only_when_missing_and_not_already_being_insta
 
 def test_only_one_copy_holds_the_install_lock(monkeypatch, tmp_path):
     pytest.importorskip("fcntl")
-    monkeypatch.setattr(screen_stream.sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(screen_stream.sys, "prefix", str(tmp_path / "not writable" / "python"))
+    monkeypatch.setattr(screen_stream.tempfile, "gettempdir", lambda: str(tmp_path))
     with screen_stream.install_lock() as first:
         with screen_stream.install_lock() as second:
             assert (first, second) == (True, False)
@@ -47,13 +48,20 @@ def test_a_package_that_does_not_import_counts_as_missing(monkeypatch):
 
 def test_a_damaged_install_is_written_again(monkeypatch):
     calls = []
-    missing = iter([True, False])
+    imports = iter([False, True])
     monkeypatch.setitem(sys.modules, "objc", types.SimpleNamespace(__version__="1.0"))
     monkeypatch.setattr(screen_stream, "_pipInstall", lambda arguments: calls.append(arguments))
-    monkeypatch.setattr(screen_stream, "package_missing", lambda: next(missing))
+    monkeypatch.setattr(screen_stream, "_packageImports", lambda: next(imports))
     assert screen_stream.install_package() is None
-    assert "--force-reinstall" not in calls[0]
-    assert calls[1][:2] == ["--force-reinstall", "--no-deps"]
+    assert "--ignore-installed" not in calls[0]
+    assert calls[1][:2] == ["--ignore-installed", "--no-deps"]
+
+
+def test_a_check_that_cannot_run_after_installing_is_not_success(monkeypatch):
+    monkeypatch.setitem(sys.modules, "objc", types.SimpleNamespace(__version__="1.0"))
+    monkeypatch.setattr(screen_stream, "_pipInstall", lambda arguments: None)
+    monkeypatch.setattr(screen_stream, "_packageImports", lambda: None)
+    assert "checking" in screen_stream.install_package()
 
 
 def test_pip_cannot_ask_for_input_and_is_stopped_when_the_app_closes(monkeypatch):
@@ -76,10 +84,13 @@ def test_pip_cannot_ask_for_input_and_is_stopped_when_the_app_closes(monkeypatch
             return "", ""
 
         def kill(self):
-            pass
+            events.append("kill")
+
+        def wait(self, timeout):
+            events.append("wait")
 
     monkeypatch.setattr(screen_stream.subprocess, "Popen", Pip)
     monkeypatch.setattr(atexit, "register", lambda function: events.append("register"))
     monkeypatch.setattr(atexit, "unregister", lambda function: events.append("unregister"))
     assert screen_stream._pipInstall(["package"]) is None
-    assert events == [("start", True, True), "register", "running", "unregister"]
+    assert events == [("start", True, True), "register", "running", "kill", "wait", "unregister"]
