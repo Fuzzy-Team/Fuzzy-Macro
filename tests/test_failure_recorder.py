@@ -28,7 +28,9 @@ def recorder(monkeypatch, tmp_path):
     monkeypatch.setattr(failure_recorder.screenshot, "mssScreenshot", lambda *args, **kwargs: Image.new("RGB", (1440, 900), (200, 30, 30)))
     monkeypatch.setattr(failure_recorder.appManager, "robloxInFront", lambda: True)
     monkeypatch.setattr(failure_recorder, "is_paused", lambda: False)
-    return FailureRecorder(WINDOW)
+    rec = FailureRecorder(WINDOW)
+    yield rec
+    rec.stop()
 
 
 def save(recorder):
@@ -53,6 +55,9 @@ def save(recorder):
     ("Not in a field, couldn't place Heat-Treated", "missed the field"),
     ("Planter Paper still not found in inventory after 3 attempts. Keeping planter state and retrying later.", "planter not found"),
     ("Couldn't find the quest", None),
+    ("Spawn detection found no claimable hive", "hive not claimed"),
+    ("Died soon after arriving: no quest gathering in Rose for 10 minutes", "died"),
+    ("Roblox was not in front, so Petal could not be placed", "planter not placed"),
     ("Gathering: Pine Tree", None),
 ])
 def test_only_failures_are_recorded(message, name):
@@ -125,7 +130,7 @@ def test_every_started_macro_records():
     source = Path(core.__file__).read_text(encoding="utf-8")
     start = next(node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.FunctionDef) and node.name == "start")
     line = next(node for node in start.body if "FailureRecorder" in ast.dump(node))
-    rejoin = next(node for node in start.body if ".rejoin(" in ast.unparse(node))
+    rejoin = next(node for node in start.body if "attr='rejoin'" in ast.dump(node))
     assert line.lineno < rejoin.lineno  # so a failure to join is recorded too
     macro = SimpleNamespace(robloxWindow=WINDOW, setdat={}, logger=SimpleNamespace(failureRecorder=None))
     with pytest.MonkeyPatch.context() as patch:
@@ -170,9 +175,9 @@ def test_a_repeating_failure_is_saved_once_and_old_recordings_go(recorder, monke
     for day in range(10, 22):
         for end in ("jpg", "txt"):
             (folder / f"2026-01-{day}_10-00-00 died.{end}").write_text("old")
+    recorder._takeFrame()
     for _ in range(3):
         recorder.noteMessage("", "Could not find cannon (attempt 1/3)")
-    recorder._takeFrame()
     assert len(recorder._failures) == 1
     save(recorder)
     names = [os.path.basename(path) for path in failure_recorder.saved()]
@@ -232,6 +237,9 @@ def test_the_macros_messages_reach_a_running_recorder(recorder, monkeypatch):
     logger = logModule.log(SimpleNamespace(put=lambda entry: None), False, "", False)
     logger.webhook("", "Player died", "red")  # not started yet
     logger.failureRecorder = recorder.start()
+    deadline = time.monotonic() + 5
+    while not recorder.frames and time.monotonic() < deadline:
+        time.sleep(0.005)
     logger.webhook("", "Failed to land in field", "red")
     deadline = time.monotonic() + 5
     while len(failure_recorder.saved()) < 2 and time.monotonic() < deadline:
@@ -264,3 +272,118 @@ def test_every_key_is_noted_and_still_sent(monkeypatch):
     fake.press("e")
     assert sent == [("keyDown", "w"), ("keyUp", "fn"), ("keyUp", "w"), ("press", "e")]
     assert noted == [("w", True), ("w", False), ("e", True), ("e", False)]
+
+
+def test_events_after_a_failure_are_excluded(recorder, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(failure_recorder, "time", SimpleNamespace(monotonic=lambda: now[0], strftime=time.strftime, time=time.time))
+    recorder.noteKey("w", True)
+    recorder._takeFrame()
+    now[0] = 101.0
+    recorder.noteMessage("", "Player died")
+    # Later events arrive before _save runs
+    now[0] = 102.0
+    recorder.noteKey("w", False)
+    recorder.noteKey("d", True)
+    recorder.noteMessage("", "After failure")
+    recorder._takeFrame()
+    save(recorder)
+    text = next(p for p in failure_recorder.saved() if p.endswith(".txt"))
+    content = open(text, encoding="utf-8").read()
+    assert "After failure" not in content
+    assert "key d" not in content
+    assert "key w still held" in content
+    assert "+" not in content.split("Seconds before the failure:", 1)[1]
+
+
+def test_blocked_capture_does_not_stall_saving(recorder, monkeypatch):
+    import threading
+    gate = threading.Event()
+    monkeypatch.setattr(failure_recorder.screenshot, "mssScreenshot", lambda *args, **kwargs: gate.wait(5) or Image.new("RGB", (1440, 900)))
+    monkeypatch.setattr(failure_recorder.keyboard, "watchKeys", lambda note: None)
+    recorder.start()
+    recorder.noteMessage("", "Player died")
+    deadline = time.monotonic() + 2
+    while not failure_recorder.saved() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    gate.set()
+    assert any(p.endswith(".txt") for p in failure_recorder.saved())
+
+
+def test_for_export_keeps_recording_pairs_whole_and_newest_first_even_after_clock_jump(recorder, monkeypatch, tmp_path):
+    folder = tmp_path / "failures"
+    folder.mkdir()
+    # Legacy recording with a far-future timestamp
+    (folder / "2099-01-10_00-00-00 died.txt").write_bytes(b"a" * 100)
+    (folder / "2099-01-10_00-00-00 died.jpg").write_bytes(b"b" * 100)
+    # Save a newer recording (gets sequence prefix 000001)
+    recorder._takeFrame()
+    recorder.noteMessage("", "Failed to land in field")
+    save(recorder)
+    new_files = [p for p in failure_recorder.saved() if "missed the field" in p]
+    pair_size = sum(os.path.getsize(p) for p in new_files)
+    # Budget fits the new pair + only half of the older pair -> older pair must not be split
+    monkeypatch.setattr(failure_recorder, "EXPORT_BYTES", pair_size + 150)
+    exported = failure_recorder.forExport()
+    assert sorted(exported) == sorted(new_files)
+
+
+def test_uninitialized_window_bounds_do_not_capture_desktop(recorder, monkeypatch):
+    recorder.window = SimpleNamespace(mx=0, my=0, mw=1440, mh=900, boundsReady=False)
+    recorder._takeFrame()
+    assert not recorder.frames
+    recorder.window.boundsReady = True
+    recorder._takeFrame()
+    assert len(recorder.frames) == 1
+
+
+def test_unsent_keys_are_not_recorded(monkeypatch):
+    noted = []
+    fake = SimpleNamespace(
+        keyDown=lambda key, **kwargs: False if key == "w" else True,
+        keyUp=lambda key, **kwargs: True,
+        press=lambda key, **kwargs: None,
+    )
+    monkeypatch.setattr(keyboard, "keys", fake)
+    monkeypatch.setattr(keyboard.sys, "platform", "darwin")
+    keyboard.watchKeys(lambda key, down: noted.append((key, down)))
+    assert fake.keyDown("w") is False
+    assert fake.keyDown("a") is True
+    assert fake.press("e") is None
+    assert noted == [("a", True), ("e", True), ("e", False)]
+
+
+def test_cooldown_persists_across_restarts(recorder):
+    recorder.noteMessage("", "Player died")
+    save(recorder)
+    restarted = FailureRecorder(WINDOW)
+    restarted.noteMessage("", "Player died")
+    assert not restarted._failures
+
+
+def test_forget_evicts_expired_keys_behind_a_held_key_and_keeps_cross_boundary_press(recorder, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(failure_recorder, "time", SimpleNamespace(monotonic=lambda: now[0], strftime=time.strftime, time=time.time))
+    recorder.noteKey("w", True)   # held the whole time
+    now[0] = 101.0
+    recorder.noteKey("e", True)   # expired before window
+    now[0] = 102.0
+    recorder.noteKey("e", False)
+    now[0] = 105.0
+    recorder.noteKey("a", True)   # pressed before window, released inside window
+    now[0] = 140.0
+    recorder.noteKey("a", False)
+    now[0] = 160.0  # before = 130.0
+    recorder._takeFrame()
+    assert list(recorder.keys) == [(100.0, "w", True), (105.0, "a", True), (140.0, "a", False)]
+
+
+def test_watch_keys_does_not_stack_wrappers_on_repeated_calls(monkeypatch):
+    noted = []
+    fake = SimpleNamespace(keyDown=lambda key, **kwargs: True, keyUp=lambda key, **kwargs: True, press=lambda key, **kwargs: None)
+    monkeypatch.setattr(keyboard, "keys", fake)
+    monkeypatch.setattr(keyboard.sys, "platform", "darwin")
+    keyboard.watchKeys(lambda key, down: noted.append(("first", key, down)))
+    keyboard.watchKeys(lambda key, down: noted.append(("second", key, down)))
+    fake.keyDown("w")
+    assert noted == [("second", "w", True)]

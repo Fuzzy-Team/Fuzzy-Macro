@@ -2,7 +2,7 @@ import sys
 
 from modules.screen import screenData, virtual_display
 from operator import itemgetter
-from modules.misc.appManager import getWindowSize, enterRobloxFullscreen
+from modules.misc.appManager import getWindowSize, enterRobloxFullscreen, robloxWindowVisible
 
 def titleBarHeight():
     """Points of title bar at the top of the bounds getWindowSize gives for Roblox."""
@@ -75,6 +75,8 @@ class RobloxWindowBounds:
         self.my = 0
         self.mw = self.screenw
         self.mh = self.screenh
+        self.bounds = (self.mx, self.my, self.mw, self.mh)
+        self.boundsReady = False
         self.yOffset = 21 #bss offset due to the new ui
 
         screenInfo = screenData.getScreenData()
@@ -87,15 +89,22 @@ class RobloxWindowBounds:
         if virtual_display.active():
             result = virtual_display.prepare_window(cancelled)
             if not result.get("window_ready"):
+                self.boundsReady = False
                 if setYOffset:
                     raise virtual_display.DisplayError("Roblox has no window on Fuzzy Display.")
                 return
-            self.mx, self.my = 0, 0
-            self.mw, self.mh = virtual_display.size()
+            mw, mh = virtual_display.size()
+            self.mx, self.my, self.mw, self.mh = 0, 0, mw, mh
+            self.bounds = (0, 0, mw, mh)
+            self.boundsReady = mw > 0 and mh > 0
             self.uiScale = 1.0
             return
         # A windowed Roblox includes its title bar in the window bounds. Fullscreen removes it.
         if setYOffset:
             enterRobloxFullscreen()
-        self.mx, self.my, self.mw, self.mh = getWindowSize("roblox roblox")
+        visible = robloxWindowVisible()
+        mx, my, mw, mh = getWindowSize("roblox roblox")
+        self.mx, self.my, self.mw, self.mh = mx, my, mw, mh
+        self.bounds = (mx, my, mw, mh)
+        self.boundsReady = bool(visible) and mw > 0 and mh > 0
         self.uiScale = _windowsUiScale()
