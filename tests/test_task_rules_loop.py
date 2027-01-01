@@ -408,7 +408,8 @@ def test_the_cooldown_field_runs_when_there_is_no_sprout_to_plant(monkeypatch, t
     settings = _settings(["collect_sprouts"], cooldown_field="rose", sprouts_enable=True, sprouts_max_beans=5,
                          moon_sprouts_enable=moon, moon_sprouts_count=2, sprouts_field="clover")
     _run(monkeypatch, tmp_path, settings, hooks={"gather": gather},
-         stubs={**real, "sproutBeansUsed": used, "moonSproutsStart": 0, "sproutLimitLoggedAt": 0, "checkAndReloadSettings": reload})
+         stubs={**real, "sproutBeansUsed": used, "moonSproutsStart": 0, "sproutLimitLoggedAt": 0, "checkAndReloadSettings": reload,
+                "findHotbarSlot": lambda self, item: None})
     assert gathered.count("clover") == planted
     assert ("rose" in gathered) == waited
 
@@ -470,6 +471,42 @@ def test_blender_arguments_do_not_stop_the_loop(monkeypatch, tmp_path):
     stubs = {"blender": blender}
     _run(monkeypatch, tmp_path, settings, stubs=stubs)
     assert ran and isinstance(ran[0], dict)
+
+
+def test_blender_starts_again_once_a_slot_can_be_crafted(monkeypatch, tmp_path):
+    """Starting once with nothing to craft saved -1, and Blender then stayed off however its slots were set."""
+    from unittest import mock
+    import modules.macro.collectibles as collectibles
+
+    saved = {"item": 1, "collectTime": 0}
+    trips = []
+    monkeypatch.setattr(macro_loop.settingsManager, "loadUserLiteral", lambda name: dict(saved))
+    monkeypatch.setattr(collectibles.settingsManager, "saveUserLiteral", lambda name, value: saved.update(value))
+
+    def blender(self, data):
+        host = SimpleNamespace(
+            setdat=self.setdat, hourlyReport=mock.Mock(), logger=mock.Mock(), set_task_status=lambda *args, **kwargs: None,
+            walkPath=lambda folder, place: None,
+            travelToField=lambda field, place, **kwargs: trips.append(place))  # gives up on the way there
+        collectibles.CollectiblesMixin.blender(host, data)
+
+    def run(**slots):
+        settings = _settings(["blender"], blender_enable=True, blender_slots=2, **{
+            "blender_item_1": "blue extract", "blender_repeat_1": 0, "blender_repeat_inf_1": False,
+            "blender_item_2": "none", "blender_repeat_2": 1, "blender_repeat_inf_2": False, **slots})
+        _run(monkeypatch, tmp_path, settings, passes=2, stubs={"blender": blender})
+
+    run()  # the default slots: nothing can be crafted
+    assert saved == {"item": 0, "collectTime": -1} and not trips
+    run()
+    assert not trips  # and it doesn't try again while that stays so
+    run(blender_item_1="enzymes", blender_repeat_1=1, blender_repeat_inf_1=True, blender_item_2="glitter")
+    assert trips
+
+    trips.clear()
+    saved.update(item=1, collectTime=macro_loop.time.time() + 3600)
+    run(blender_item_1="enzymes", blender_repeat_inf_1=True)
+    assert not trips  # a craft that is still running is left alone
 
 
 @pytest.mark.parametrize("rules", [{"per_session": 1}, {"per_session": 1, "before_gather": True}])

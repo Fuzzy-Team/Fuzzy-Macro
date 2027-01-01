@@ -1,5 +1,6 @@
 """Exercise the Windows installer's Python probe without running the batch file."""
 import hashlib
+import importlib.util
 import re
 import subprocess
 import sys
@@ -90,8 +91,51 @@ class WindowsPinnedDownloadTests(unittest.TestCase):
         self.assertEqual(source.count("[Security.Cryptography.SHA256]::Create()"), 2)
         self.assertIn("*version ' + $pinned + ' *", source)
 
+    def test_a_blocked_streaming_tool_does_not_fail_the_installation(self):
+        source = INSTALLER.read_text(encoding="utf-8")
+        start = source.index("echo Checking the remote access tool")
+        step = source[start:source.index("echo Installation complete.", start)]
+        self.assertNotIn(":failed", step)
+        # An altered download is still deleted.
+        self.assertIn("if ($hash -ne $sha) { Remove-Item -Force $download;", step)
+        # The last check is the one that prints the warning. A bare bracket in its text would end the block early.
+        warning = re.search(r"^if errorlevel 1 \(\n((?:    echo .*\n)+)\)\n", step, re.MULTILINE)
+        self.assertIsNotNone(warning)
+        self.assertNotRegex(warning.group(1), r"(?<!\^)[()&|<>]")
+        self.assertIn("cloudflared", warning.group(1))
+        # The errorlevel of the failed step ends here.
+        after = [line for line in step[warning.end():].splitlines() if line and not line.startswith("::")]
+        self.assertEqual(after, ["call :clear_onnx_download"])
+        cleanup = source[source.index("\n:clear_onnx_download\n"):]
+        self.assertTrue(cleanup[:cleanup.index("\n\n")].endswith("\nexit /b 0"))
+
+    def test_a_blocked_file_is_not_reported_only_as_a_wrong_one(self):
+        source = INSTALLER.read_text(encoding="utf-8")
+        for message in ("could not start, or is not Windows x64 Python", "The Python installer could not be read or",
+                        "The Visual C++ installer could not be read or"):
+            following = source[source.index(message):].splitlines()[1]
+            self.assertIn("If your antivirus blocked it", following)
+            self.assertNotRegex(following, r"[()&|<>]")  # these messages are inside a block
+        verify = source[source.index("\n:verify_sha256\n"):source.index("\n:try_python\n")]
+        self.assertIn("catch { Write-Host $_ }", verify)
+        self.assertIn("Remove-Item -Force -LiteralPath $env:VERIFY_FILE", verify)
+
 
 class WindowsBitmapMatcherTests(unittest.TestCase):
+    def test_a_blocked_matcher_says_why_when_it_is_used(self):
+        from modules import bitmap_matcher
+
+        spec = importlib.util.spec_from_file_location("blocked_bitmap_matcher", bitmap_matcher.__file__)
+        blocked = importlib.util.module_from_spec(spec)
+        with patch.object(sys, "platform", "win32"), \
+                patch("importlib.util.spec_from_file_location", side_effect=ImportError("Access is denied.")), \
+                patch("pathlib.Path.exists", return_value=True):
+            spec.loader.exec_module(blocked)
+        with self.assertRaises(RuntimeError) as raised:
+            blocked.find_bitmap_cython()
+        self.assertIn("Access is denied.", str(raised.exception))
+        self.assertIn("antivirus", str(raised.exception))
+
     def test_x64_python_on_an_arm_pc_loads_the_x64_matcher(self):
         from modules import bitmap_matcher
 

@@ -128,8 +128,11 @@ class PlanterMixin:
                 return
             if self.inventorySearchCancelled:
                 return
-            help_line = guide("troubleshooting/planters") if attempt else ""
-            self.logger.webhook("", f"Could not find {name}planter in inventory (attempt {attempt+1}) - retrying{help_line}", "red")
+            # Reading the labels can't find what the game itself says isn't there
+            if attempt or self.inventoryHasNoMatch:
+                self.logger.webhook("", f"Could not find {name}planter in inventory" + guide("troubleshooting/planters"), "orange")
+                return
+            self.logger.webhook("", f"Could not find {name}planter in inventory (attempt {attempt+1}) - retrying", "red")
             time.sleep(1)
 
     def refindPlanterInInventory(self, name):
@@ -175,13 +178,15 @@ class PlanterMixin:
             self.hourlyReport.addHourlyStat("misc_time", now-lastHourlyUpdate)
             lastHourlyUpdate = now
 
-        def recoverAlreadyPlacedPlanterState():
+        def recoverAlreadyPlacedPlanterState(move=True):
             if is_stopped():
                 return False
             try:
                 promptText = self.getTextBesideE()
                 if self.isSpecificPlanterPrompt(planter, promptText):
                     return True
+                if not move:
+                    return False
                 self.moveToPlanter()
                 if is_stopped():
                     return False
@@ -189,6 +194,11 @@ class PlanterMixin:
                 return self.isSpecificPlanterPrompt(planter, promptText)
             except Exception:
                 return False
+
+        def alreadyPlaced():
+            self.logger.webhook("", f"{planter.title()} is already in {field.title()}", "orange", "screen")
+            updateHourlyTime()
+            return True
 
         max_attempts = 2
         cooldown_seconds = 3  # Wait 3 seconds before retrying if planter is missing
@@ -236,6 +246,17 @@ class PlanterMixin:
                 if is_stopped():
                     updateHourlyTime()
                     return False
+                #a planter that is already here isn't in the inventory, and looking for it there can take minutes
+                if recoverAlreadyPlacedPlanterState(move=False):
+                    joinInventorySearch(stop=True)
+                    if is_stopped():
+                        updateHourlyTime()
+                        return False
+                    if findPlanterInventoryThread is not None:
+                        self.toggleInventory("close")
+                    if glitter and attempt: #the first attempt placed it without being able to tell
+                        self.glitterUsedOnPlanter = self.useItem("glitter")
+                    return alreadyPlaced()
                 if hotbarSlot:
                     self.logger.webhook("", f"Placing {planter.title()} (slot {hotbarSlot})", "dark brown")
                     # A key that was not sent is caught by the placement check below
@@ -266,6 +287,9 @@ class PlanterMixin:
                 # resetAfter=False would otherwise keep walking and gathering underneath it.
                 if not is_stopped():
                     self.toggleInventory("close")
+                # Walking there again could end somewhere else, so look for the planter from here first
+                if recoverAlreadyPlacedPlanterState(move=not self.inventorySearchCancelled):
+                    return alreadyPlaced()
                 # If not found: retry only if we haven't exhausted attempts.
                 if attempt < max_attempts - 1:
                     if self.inventorySearchCancelled:
@@ -276,11 +300,6 @@ class PlanterMixin:
                     time.sleep(cooldown_seconds)
                     continue
                 else:
-                    # Final attempt failed: unless the planter is already placed here, give up.
-                    if recoverAlreadyPlacedPlanterState():
-                        self.logger.webhook("", f"{planter.title()} is already in {field.title()}", "orange", "screen")
-                        updateHourlyTime()
-                        return True
                     if self.inventorySearchCancelled:
                         self.logger.webhook("", f"Roblox was not in front, so {planter.title()} could not be placed", "red", "screen", ping_category="ping_critical_errors")
                         self.lastPlanterPlacementFailure = "search_cancelled"
@@ -351,9 +370,7 @@ class PlanterMixin:
                 updateHourlyTime()
                 return True
             if placementError == "maxplanters" and recoverAlreadyPlacedPlanterState():
-                self.logger.webhook("", f"{planter.title()} is already in {field.title()}", "orange", "screen")
-                updateHourlyTime()
-                return True
+                return alreadyPlaced()
             if placementError == "notinfield":
                 failMsg = f"Not in a field, couldn't place {planter.title()}"
             elif placementError == "maxplanters":

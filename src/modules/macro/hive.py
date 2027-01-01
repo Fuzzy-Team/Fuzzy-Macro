@@ -41,6 +41,11 @@ def convertReport(duration, limit, startHoney=0, endHoney=0, exact=False):
     return f"{title} (Time: {duration})", lines
 
 
+def nothingToConvert(prompt):
+    """Whether the hive's prompt asks for pollen, like "To Make Honey, Collect Pollen From Flowers"."""
+    return "stop" not in prompt and "making" not in prompt and any(word in prompt for word in ("pollen", "flower", "field"))
+
+
 def hiveRedMask(hsv):
     """Bright pure red, the claim arrows' heads. Hive faces are more orange (hue 4-7) and avatar parts are dimmer."""
     return cv2.inRange(hsv, np.array([0, 130, 200]), np.array([3, 255, 255]))
@@ -108,12 +113,10 @@ class HiveMixin:
         if self.resetsWithoutHive is not None:
             self.resetsWithoutHive = 0
 
-    def convert(self, bypass = False, forced_convert_balloon=None):
-        return bool(self._tryConvert(bypass, forced_convert_balloon))
+    def convert(self, bypass = False, forced_convert_balloon=None, honeyAtClaim=None):
+        return bool(self._tryConvert(bypass, forced_convert_balloon, honeyAtClaim))
 
-    def _tryConvert(self, bypass=False, forced_convert_balloon=None):
-        """Only a missing initial prompt returns None. A later failure can reset or rejoin."""
-        self.location = "spawn"
+    def checkStartHoney(self):
         if self.startHoneyUnchecked:
             try:
                 self.hourlyReport.checkStartHoney(self.getSettledHoney(agreedOnly=True))
@@ -122,6 +125,12 @@ class HiveMixin:
                 raise
             except Exception:
                 terminal.exception("Could not check the starting honey")
+
+    def _tryConvert(self, bypass=False, forced_convert_balloon=None, honeyAtClaim=None):
+        """Only a missing initial prompt returns None. A later failure can reset or rejoin.
+        honeyAtClaim is the honey when the hive was claimed, if that just happened."""
+        self.location = "spawn"
+        self.checkStartHoney()
         if not bypass and not self.isBesideEImage("makehoney"):
             self.alreadyConverted = False
             return None
@@ -129,7 +138,9 @@ class HiveMixin:
             self.noteHiveSeen()
         # Pressing E adds honey, so a check that failed can't be repeated after it
         self.startHoneyUnchecked = False
-        for _ in range(3):  #must always be an odd number
+        # Read before pressing E: afterwards, a bag that just emptied looks the same
+        alreadyEmpty = honeyAtClaim is not None and nothingToConvert(self.getTextBesideE())
+        for _ in range(0 if alreadyEmpty else 3):  #must always be an odd number
             self.keyboard.press("e", 0.08)
             time.sleep(1)
             if self.isBesideE(["stop", "making"], ["make"], log=True): 
@@ -138,7 +149,7 @@ class HiveMixin:
             # Right after a claim the player can be just off the front of the pad, where there is no prompt and E
             # does nothing. With pollen left, honey still trickles in, so nothing below notices until the time
             # limit. Step forward until a honey prompt shows. Resetting instead would throw the pollen away.
-            if bypass and sys.platform == "win32":
+            if bypass and not alreadyEmpty and sys.platform == "win32":
                 for step in range(5):
                     prompt = self.getTextBesideE()
                     if any(word in prompt for word in ("mak", "stop", "pollen", "flower", "field")):
@@ -200,14 +211,9 @@ class HiveMixin:
                     return False
             
                 text = self.getTextBesideE()
-                doneConverting = False
-                if not "stop" in text and not "making" in text:
-                    for i in ["pollen", "flower", "field"]:
-                        if i in text:
-                            doneConverting = True
-                            break
-                if doneConverting:
+                if nothingToConvert(text):
                     break
+                alreadyEmpty = False
                 if "make" in text and not "stop" in text:
                     self.keyboard.press("e", 0.08)
                     time.sleep(2)
@@ -377,7 +383,8 @@ class HiveMixin:
             except (TypeError, ValueError):
                 pass
             self.logger.webhook(title, "\n".join(lines), "brown", "screen", ping_category="ping_conversion_events")
-            wait = self.setdat["convert_wait"]
+            # The wait is for the last of the pollen. Honey can still come in after the prompt asks for pollen.
+            wait = 0 if alreadyEmpty and self.readHoney() == honeyAtClaim else self.setdat["convert_wait"]
             if (wait):
                 self.logger.webhook("", f'Waiting for an additional {wait} seconds', "light green")
             time.sleep(wait)
@@ -468,6 +475,7 @@ class HiveMixin:
                 mouse.click()
 
             self.clickNo() #yes/no popup
+            self.clickOK() #message with only an OK button
 
             stickerBookImg = self.adjustImage("./images/menu", "stickerbookclose") #sticker book
             x = self.robloxWindow.mx+250

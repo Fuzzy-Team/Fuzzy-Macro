@@ -28,6 +28,7 @@ from modules.macro.game_data import (
     fieldFlowerSizes,
     startLocationDimensions,
     turnedFieldSize,
+    turnedSpots,
 )
 
 
@@ -54,6 +55,8 @@ MIN_SPRINKLER_GAP = 9
 #a death this soon after arriving means something was waiting there, and how long quests then avoid the field
 QUICK_DEATH_SECONDS = 60
 DEADLY_FIELD_SECONDS = 30*60
+#how long an infinite gather can have a full bag and make no honey before it resets
+FULL_BAG_STUCK_SECONDS = 120
 
 #where to place each sprinkler so every one covers its own part of the field
 #the field is split into equal zones, one per sprinkler: 2 and 3 sprinklers are strips along the longer side, 4 is a square
@@ -242,6 +245,7 @@ class GatherMixin:
     BEE_DEATH_STALE_SECS = 30
     beesRestingAfterDeath = False
     lastBeeRestTime = 0
+    gumdropsMissingLogged = False # said once per run
 
     def notePlayerDied(self):
         """Record an in-game death so the next combat departure waits for bees to recover.
@@ -318,9 +322,11 @@ class GatherMixin:
             sleep(0.01)
 
     def aiGatherPatternVariables(self, field, fieldSetting, sproutIdleSquare=False):
-        """The pattern_* names Fuzzy AI Gather reads: AI Gathering defaults, the field's token lists, its sprinkler and start offset."""
+        """The pattern_* names Fuzzy AI Gather and Red AI read: AI Gathering defaults, the field's token lists, its sprinkler and start offset."""
         overlay.on_stream = bool(self.setdat.get("stream_ai_detections", False))
-        ranking = settingsManager.loadFuzzyAITokenRanking(field, self.setdat.get("ai_token_hive_color"))
+        #Red AI is always a red hive's; the hive color setting is AI Gathering's
+        hiveColor = "red" if fieldSetting.get("shape") == "red_ai_gather" else self.setdat.get("ai_token_hive_color")
+        ranking = settingsManager.loadFuzzyAITokenRanking(field, hiveColor)
         sprinklerLabels = {
             "basic": "Sprinkler",
             "silver": "Sprinkler",
@@ -335,6 +341,8 @@ class GatherMixin:
             "pattern_live_overlay": bool(self.setdat.get("ai_detection_overlay", False)),
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
             "pattern_field_dimensions": startLocationDimensions.get(field.replace("_", " ")),
+            #the stump is round, so its square doesn't show where the edge is
+            "pattern_field_flowers": fieldFlowerSizes.get(field.replace("_", " ")) if field.replace("_", " ") != "stump" else None,
             "pattern_field_size": fieldFlowerSizes.get(field.replace("_", " ")),
             "pattern_sprinkler_spots": [] if field.replace("_", " ") == "hive hub" else list(getattr(self, "placedSprinklerSpots", [(0.0, 0.0)])),
             "pattern_field_center": (
@@ -342,14 +350,22 @@ class GatherMixin:
                 if getattr(self, "gatherStartTiles", None) is not None
                 else None
             ),
+            #the dimensions only match the pattern's directions with the camera unturned, and the stump is round
+            "pattern_field_axis_aligned": (
+                field.replace("_", " ") != "stump"
+                and (fieldSetting.get("turn") not in ("left", "right") or not int(fieldSetting.get("turn_times", 0) or 0) % 8)
+            ),
             "pattern_use_sprinkler_model_for_drift_compensation": bool(
                 self.setdat.get("use_sprinkler_model_for_drift_compensation", False)
             ),
+            "pattern_backpack_limit": fieldSetting.get("backpack", 100),
+            "pattern_red_ai_plan": {key: value for key, value in fieldSetting.items() if key.startswith("red_ai_")},
+            "pattern_stand_on_targets": bool(fieldSetting.get("red_ai_stand_on_targets", False)),
             "pattern_target_sprinkler_label": sprinklerLabels.get(str(self.setdat.get("sprinkler_type", "")).strip().lower(), ""),
             "pattern_preferred_tokens": fieldSetting.get("fuzzy_ai_preferred_tokens", ranking.get("preferred_tokens", "")),
             "pattern_ignored_tokens": hive_colors.ignored_for_hive(
                 fieldSetting.get("fuzzy_ai_ignored_tokens", ranking.get("ignored_tokens", "")),
-                fieldSetting.get("fuzzy_ai_hive_color", self.setdat.get("ai_token_hive_color")),
+                fieldSetting.get("fuzzy_ai_hive_color", hiveColor),
                 keep_tokens=fieldSetting.get("fuzzy_ai_allow_tokens", ()),
             ),
             "pattern_sprout_idle_square": sproutIdleSquare,
@@ -461,7 +477,7 @@ class GatherMixin:
             patternRunner.mark_failed(f"Pattern cannot run in {normalized_field}")
             pattern = patternRunner.active_pattern
             fieldSetting["shape"] = pattern
-        aiPatternLabels = {"fuzzy_ai_gather", "blooms_ai"}
+        aiPatternLabels = {"fuzzy_ai_gather", "red_ai_gather", "blooms_ai"}
         def shouldUseHoneyWreathReturn():
             if altMode or not fieldSetting.get("honey_wreath_return", True):
                 return False
@@ -483,12 +499,14 @@ class GatherMixin:
             return self.hasRespawned("wreath", cooldown) and not getattr(self, "taskHeld", lambda _id: False)("collect_wreath")
 
         preloadedAIGatherNameSpace = None
-        if pattern == "fuzzy_ai_gather":
+        if pattern in ("fuzzy_ai_gather", "red_ai_gather"):
             try:
                 aiPatternVariables = self.aiGatherPatternVariables(normalized_field, fieldSetting, isSproutGather)
                 pattern_ai_warmup_only = True
                 if isSproutGather and pattern == "fuzzy_ai_gather":
                     self._fuzzy_ai_gather_state = {}
+                elif isSproutGather and pattern == "red_ai_gather":
+                    self._red_ai_gather_state = {}
                 preloadedAIGatherNameSpace = {**locals(), **aiPatternVariables, **field_pattern_variables(fieldSetting), **vars(patternEnvironment)}
                 pattern = patternRunner.warmup(preloadedAIGatherNameSpace, owner=self)
             except InterruptRequested:
@@ -638,7 +656,7 @@ class GatherMixin:
             if sproutBeansUsedThisGather >= sproutGatherBeanLimit:
                 return "gather_limit"
             sproutSlotUsedUp = not hotbar_limit.available(self.setdat, sproutSlot)
-            if sproutSlotUsedUp or not self.canUseSproutBeanSlot(sproutSlot):
+            if sproutSlotUsedUp or self.sproutBeansUsed >= self._sproutBeanLimit():
                 return "limit"
             lastSproutPlantAttempt = time.time()
             previousSproutRarity = currentSproutRarity
@@ -706,6 +724,10 @@ class GatherMixin:
             aiPatternVariables["pattern_field_center"] = None
             aiPatternVariables["pattern_field_size"] = turnedFieldSize(
                 aiPatternVariables.get("pattern_field_size"), startingPatternYaw
+            )
+            # the sprinklers too, or a walk to one goes the wrong way
+            aiPatternVariables["pattern_sprinkler_spots"] = turnedSpots(
+                aiPatternVariables.get("pattern_sprinkler_spots") or [], startingPatternYaw
             )
         # Before the gather timer starts, so inventory time isn't counted as gathering, and before
         # the quest watch opens the menu, since using an item closes it. The Hive Hub has no field
@@ -818,7 +840,11 @@ class GatherMixin:
 
         self.robloxWindow.questMenuVisibleForAI = questMenuKeptOpen or badgeMenuKeptOpen
 
-        useGoo = bool(fieldSetting.get("goo", False))
+        gooSlot = self.gumdropSlot() if fieldSetting.get("goo", False) else 0
+        useGoo = bool(gooSlot)
+        if fieldSetting.get("goo", False) and not useGoo and not self.gumdropsMissingLogged:
+            self.gumdropsMissingLogged = True
+            self.logger.webhook("", "Gathering without goo: could not tell which hotbar slot has Gumdrops. Pick the Gumdrop Slot in the settings, even if the right one already shows", "orange", "screen", route_category="gathering")
         lastGooTime = 0  # Track when goo was last used
         gooTimerActive = True  # Flag to control goo timer thread
         honeyWreathReturnEnabled = shouldUseHoneyWreathReturn()
@@ -847,8 +873,7 @@ class GatherMixin:
             while gooTimerActive:
                 currentTime = time.time()
                 if not is_stopped() and not isGatherPaused() and (currentTime - lastGooTime) >= gooInterval \
-                        and hotbar_limit.press(self.setdat, self.setdat["goo_slot"],
-                                               lambda: self.keyboard.press(str(self.setdat["goo_slot"]))):
+                        and hotbar_limit.press(self.setdat, gooSlot, lambda: self.keyboard.press(str(gooSlot))):
                     time.sleep(0.05)
                     lastGooTime = currentTime
                 time.sleep(0.5)
@@ -856,18 +881,25 @@ class GatherMixin:
         def inactiveHoneyTimerThread():
             #stop once no honey has been made for the Inactive Honey Timeout (seconds) with room left in the bag
             inactive = HeldCondition(self.setdat.get("inactive_honey_timeout", 30))
+            #a full bag doesn't end an infinite gather, so one that makes no honey is most likely off the field. It gets
+            #longer, because the pollen can be waiting for the next instant conversion
+            stuckFull = HeldCondition(max(inactive.seconds, FULL_BAG_STUCK_SECONDS) if inactive.seconds > 0 else 0)
             while inactiveHoneyTimerActive:
                 try:
                     if self.isInactiveHoneyResetPaused():
                         inactive.update(False, time.time())
+                        stuckFull.update(False, time.time())
                         time.sleep(1)
                         continue
-                    stalled = self.getBackpack() < fieldSetting["backpack"] and not self.isActiveHoney()
-                    if inactive.update(stalled, time.time()):
+                    hasRoom = self.getBackpack() < fieldSetting["backpack"]
+                    stalled = (hasRoom or (infiniteGather and not altMode)) and not self.isActiveHoney()
+                    isInactive = inactive.update(stalled and hasRoom, time.time())
+                    if stuckFull.update(stalled, time.time()) or isInactive:
                         inactiveHoneyEvent.set()
                         return
                 except Exception:
                     inactive.update(False, time.time())
+                    stuckFull.update(False, time.time())
                 time.sleep(1)
 
         def deathWatchThread():
@@ -1343,7 +1375,7 @@ class GatherMixin:
                 if isinstance(runtime, dict):
                     keys = (gatherNameSpace["tcfbkey"], gatherNameSpace["afcfbkey"],
                             gatherNameSpace["tclrkey"], gatherNameSpace["afclrkey"])
-                    # Vision uses physical axes, not inverted commands, and spread spots predate the camera turn.
+                    # Vision uses physical axes, not inverted commands. Turned gathers with spread spots stay put too.
                     # Fuzzy AI can also recalibrate from the model without recording a passive anchor.
                     turned = fieldSetting["turn"] in ("left", "right") and fieldSetting["turn_times"] % 8 != 0
                     if runtime.get("sprinkler_session") is not None and (

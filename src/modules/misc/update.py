@@ -1085,6 +1085,11 @@ def _run_install_script(destination):
         pass  # Dependency setup is best-effort after the application files have been updated.
 
 
+def _short_error(error):
+    """The error without the long signed part of GitHub's download addresses."""
+    return re.sub(r"\?\S+", "", str(error))
+
+
 def update(t="main", update_channel="stable", progress_callback=None):
     """Install the latest release from the selected update channel."""
     _report_update_progress(progress_callback, 0, "Starting update")
@@ -1108,18 +1113,19 @@ def update(t="main", update_channel="stable", progress_callback=None):
     backup_path = os.path.join(destination, "backup_macro.zip")
     local_version = _read_local_version(destination)
 
-    release = None
+    release, problem = None, "No release was found."
     try:
         _report_update_progress(progress_callback, 25, "Checking latest version")
         r = requests.get(GITHUB_RELEASES_API, timeout=10, headers=_GITHUB_HEADERS)
         r.raise_for_status()
         release = _select_release(r.json(), update_channel)
-    except Exception:
-        pass
+    except Exception as exc:
+        problem = _short_error(exc)
 
     if not release:
+        terminal.error(f"Could not fetch remote version: {problem}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: could not fetch remote version")
-        msgBox("Update failed", "Could not fetch remote version. Update aborted.")
+        msgBox("Update failed", f"Could not fetch remote version. Update aborted.\n\n{problem}")
         return False
 
     remote_version = release["tag_name"].lstrip("v")
@@ -1155,9 +1161,11 @@ def update(t="main", update_channel="stable", progress_callback=None):
         zipf = _download_update_zip(zip_link, progress_callback, 35, 65)
         _report_update_progress(progress_callback, 68, "Extracting update")
         temp_dir, extracted = _extract_update_zip(zipf)
-    except Exception:
+    except Exception as exc:
+        problem = _short_error(exc)
+        terminal.error(f"Could not download or extract the update: {problem}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: could not download or extract")
-        msgBox("Update failed", "Could not download or extract update zip.")
+        msgBox("Update failed", f"Could not download or extract update zip.\n\n{problem}")
         return False
     finally:
         _close_zip(zipf)
@@ -1221,9 +1229,11 @@ def update_from_commit(commit_hash, progress_callback=None):
         _report_update_progress(progress_callback, 68, "Extracting update")
         temp_dir, extracted = _extract_update_zip(zipf)
         zip_comment = zipf.comment
-    except Exception:
+    except Exception as exc:
+        problem = _short_error(exc)
+        terminal.error(f"Could not download or extract the update: {problem}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: could not download or extract")
-        msgBox("Update failed", "Could not download or extract update zip for the specified commit.")
+        msgBox("Update failed", f"Could not download or extract update zip for the specified commit.\n\n{problem}")
         return False
     finally:
         _close_zip(zipf)

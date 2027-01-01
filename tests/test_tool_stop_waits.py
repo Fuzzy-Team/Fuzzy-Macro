@@ -210,6 +210,58 @@ def test_the_gate_waits_for_every_tool(tools, monkeypatch, runner):
     assert time.monotonic() - started >= 0.1  # half the timeout it was given
 
 
+def test_a_macro_start_ends_a_server_finder_join_and_waits_for_it(tools, monkeypatch):
+    from modules.misc import appManager
+    gui = tools.gui
+    opening, step = threading.Event(), threading.Event()
+    seen = []
+
+    def openDeeplink(link, cancelled):
+        opening.set()
+        step.wait(20)
+        seen.append(cancelled())
+
+    link = "https://www.roblox.com/games/1537690962?privateServerLinkCode=1"
+    monkeypatch.setattr(appManager, "openDeeplink", openDeeplink)
+    monkeypatch.setattr(gui._server_finder, "find", lambda serverId: {"link": link})
+    monkeypatch.setattr(gui, "run", SimpleNamespace(value=3))
+    try:
+        assert gui.joinFinderServer("a")["ok"]
+        assert opening.wait(10)
+        assert not gui.joinFinderServer("a")["ok"]
+        assert gui.startAutoClickerTool()["message"] == "Roblox is still opening."
+        assert not gui.isAnyToolRunning()
+        gui.stopAllTools()  # what a macro start does, whether it came from the app, a hotkey or Discord
+        assert gui.waitForToolsToStop(timeout=0.2) is False
+    finally:
+        step.set()
+    assert gui.waitForToolsToStop(timeout=10) is True
+    assert seen == [True]
+
+
+@pytest.mark.parametrize("started", ["tool", "macro"])
+def test_a_server_finder_join_gives_way_to_a_start_just_before_it(tools, monkeypatch, started):
+    from modules.misc import appManager
+    gui = tools.gui
+    run = SimpleNamespace(value=3)
+    opened = []
+
+    def find(serverId):  # the last step before the join asks for its turn
+        if started == "tool":
+            patch.setattr(gui._hotbar_buff_runner, "is_active", lambda: True)
+        else:
+            run.value = 2
+        return {"link": "https://www.roblox.com/games/1537690962?privateServerLinkCode=1"}
+
+    with monkeypatch.context() as patch:  # undone before the fixture waits for every tool to stop
+        patch.setattr(appManager, "openDeeplink", lambda *args: opened.append(args))
+        patch.setattr(gui._server_finder, "find", find)
+        patch.setattr(gui, "run", run)
+        answer = gui.joinFinderServer("a")
+        assert not answer["ok"] and answer["busy"]
+        assert not gui.isFinderJoining() and opened == []
+
+
 def test_the_gate_is_free_when_no_tool_is_running(tools):
     started = time.monotonic()
     assert tools.gui.waitForToolsToStop() is True

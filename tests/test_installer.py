@@ -248,3 +248,28 @@ def test_macos_sha256_check_deletes_a_mismatched_download(tmp_path):
     accepted = _bash(helper + '\nverify_sha256 "' + str(payload) + '" "' + digest + '"', cwd=tmp_path)
     assert accepted.returncode == 0
     assert payload.exists()
+
+
+@bash_only
+@pytest.mark.parametrize("download", ["exit 22", 'printf altered > "${@: -1}"'], ids=["blocked", "altered"])
+def test_a_missing_streaming_tool_does_not_fail_the_installation(tmp_path, download):
+    script = INSTALLER.read_text(encoding="utf-8")
+    environment, temporary, tools = tmp_path / "env", tmp_path / "temporary", tmp_path / "tools"
+    for folder in (environment / "bin", temporary, tools):
+        folder.mkdir(parents=True)
+    (tools / "curl").write_text("#!/bin/bash\n" + download + "\n")
+    (tools / "mktemp").write_text(f'#!/bin/bash\nmkdir "{temporary}/download" && echo "{temporary}/download"\n')
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+
+    result = _bash(
+        f'PATH="{tools}:$PATH"\nVENV_PATH="{environment}"\ncf_ver=1 cf_arch=arm64 cf_sha=expected\n'
+        + _between(script, "verify_sha256() {", "\n# BSD sort")
+        + "\n" + script[script.index('cf_installed=""\n'):],
+        cwd=tmp_path, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Could not install the remote access tool (cloudflared)" in result.stdout
+    assert "Installation complete!" in result.stdout
+    assert ("did not match the expected SHA-256" in result.stdout) == ("altered" in download)
+    assert not list(temporary.iterdir()) and not list((environment / "bin").iterdir())

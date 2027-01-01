@@ -9,7 +9,7 @@ from unittest import mock
 import pytest
 from hypothesis import example, given, strategies as st
 
-from modules.misc import settingsManager
+from modules.misc import hive_colors, settingsManager
 
 token_lists = st.text(alphabet="abcdefg,_ ", max_size=20)
 
@@ -74,6 +74,21 @@ def test_read_settings_file_keeps_good_lines_among_bad_ones(tmp_path_factory, go
     path = tmp_path_factory.mktemp("s") / "timings.txt"
     path.write_text("\n".join(lines))
     assert settingsManager._readSettingsFileUncached(str(path), {}) == good
+
+
+def test_red_ai_ranking_is_saved_apart_from_ai_gathering():
+    """Red AI's order starts from the red hive's preset, and saving either order leaves the other alone."""
+    flat = {"preferred_tokens": "Haste", "ignored_tokens": "Focus"}
+    red = {"preferred_tokens": "Melody", "ignored_tokens": "Haste"}
+    store = {"sunflower": dict(flat)}
+    with mock.patch.object(settingsManager, "loadFuzzyAITokenRankings", lambda strict=False: store), \
+            mock.patch.object(settingsManager, "saveFuzzyAITokenRankings", store.update):
+        assert settingsManager.loadFuzzyAITokenRanking("sunflower", "red") == hive_colors.preset_ranking("red")
+        settingsManager.saveFuzzyAITokenRanking("sunflower", red, "red")
+        assert store == {"sunflower": {"standard": flat, "red": red}}
+        settingsManager.saveFuzzyAITokenRanking("sunflower", {"preferred_tokens": "Pulse"})
+        assert settingsManager.loadFuzzyAITokenRanking("sunflower")["preferred_tokens"] == "Pulse"
+        assert settingsManager.loadFuzzyAITokenRanking("sunflower", "red") == red
 
 
 @pytest.fixture
@@ -219,6 +234,7 @@ def test_existing_hidden_profile_can_still_be_read_and_copied(profiles):
 
 @pytest.mark.parametrize("shape, installed", [
     ("Fuzzy_AI_Gather", "fuzzy_ai_gather"),
+    ("Red_AI_Gather", "red_ai_gather"),
     ("BLOOMS_AI", "blooms_ai"),
 ])
 def test_importing_an_ai_pattern_in_another_case_stores_its_id(profiles, monkeypatch, shape, installed):

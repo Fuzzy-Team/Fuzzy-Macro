@@ -411,9 +411,9 @@ case "$cf_installed" in
 		   ! chmod +x "$cf_tmp/cloudflared" ||
 		   ! "$cf_tmp/cloudflared" --version ||
 		   ! mv "$cf_tmp/cloudflared" "$VENV_PATH/bin/cloudflared"; then
-			rm -rf "$cf_tmp"
-			echo "Installing cloudflared failed. Run this installer again."
-			exit 1
+			# Only streaming needs it, so carry on without it.
+			echo "Could not install the remote access tool (cloudflared). Streaming may not work, but everything else will."
+			echo "If your antivirus blocked it, check its quarantine or notifications. Run this installer again to retry."
 		fi
 		rm -rf "$cf_tmp"
 		;;

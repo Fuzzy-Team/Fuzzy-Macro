@@ -141,6 +141,7 @@ def test_ready_sprouts_leave_spare_time_for_planters(monkeypatch, tmp_path, due)
                     timingSnapshot=macro.timingSnapshot, questWantsCollect=lambda self, item: False,
                     placePlanterInCycle=macro.placePlanterInCycle, directPath=lambda self, field: False,
                     sproutBeansUsed=0,
+                    findHotbarSlot=lambda self, item: None,
                     placePlanter=lambda self, planter, field, glitter: actions.append(("place", field)) or True,
                     collectPlanter=lambda self, planter, field: actions.append(("harvest", field)) or True,
                     gather=lambda self, field, override: actions.append(("gather", field)), **methods)

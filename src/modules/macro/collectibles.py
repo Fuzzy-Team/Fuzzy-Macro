@@ -1215,7 +1215,9 @@ class CollectiblesMixin:
         #decrement the repeat count
         if not questCraft:
             if not self.setdat[f"blender_repeat_inf_{itemNo}"]:
-                self.setdat = {**self.setdat, **settingsManager.incrementProfileSetting(f"blender_repeat_{itemNo}", -1)}
+                # only its own key, as the rest of setdat holds what this pass runs with
+                repeat = f"blender_repeat_{itemNo}"
+                self.setdat[repeat] = settingsManager.incrementProfileSetting(repeat, -1)[repeat]
                 self.updateGUI.value = 1
             blenderData["item"] = getNextItem()
         craftTime = quantity*5*60 #5mins per item

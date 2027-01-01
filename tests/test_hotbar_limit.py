@@ -248,9 +248,9 @@ def test_a_used_up_dice_slot_does_not_interrupt_a_gather():
 
 
 def test_glue_dispenser_is_not_due_while_its_gumdrop_slot_is_used_up():
-    host = makeMacro(glue_dispenser_use_gumdrop_slot=True, goo_slot=1, hotbar1_daily_limit=1)
+    host = makeMacro(glue_dispenser_use_gumdrop_slot=True, goo_slot=2, hotbar2_daily_limit=1)
     assert host.hasRespawned("glue_dispenser", 10, timing=0)
-    hotbar_limit.take(host.setdat, 1)
+    hotbar_limit.take(host.setdat, 2)
     assert not host.hasRespawned("glue_dispenser", 10, timing=0)
     assert host.hasRespawned("wreath", 10, timing=0)
 
@@ -328,10 +328,10 @@ def test_sprouts_never_press_the_sprinkler_when_the_bean_slot_conflicts(monkeypa
     host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
     slots = []
     host.gather = lambda field, options: slots.append(options["sprout_magic_bean_slot"])
-    host.detectMagicBeanSlot = lambda: 4
+    host.findHotbarSlot = lambda item: 4
     assert host.collectSprouts()
     assert slots == [4]
-    host.detectMagicBeanSlot = lambda: None
+    host.findHotbarSlot = lambda item: None
     assert not host.collectSprouts()
     assert slots == [4]
 
@@ -339,18 +339,18 @@ def test_sprouts_never_press_the_sprinkler_when_the_bean_slot_conflicts(monkeypa
 def test_bean_detection_requires_a_unique_hotbar_icon(monkeypatch):
     import cv2
     import numpy as np
-    from modules.macro import sprouts
+    from modules.macro import inventory
 
-    host = sprouts.SproutMixin()
+    host = inventory.InventoryMixin()
     host.robloxWindow = types.SimpleNamespace(mx=0, my=0, mw=1920, mh=1080)
     bar = np.full((100, 525, 4), 200, np.uint8)
-    monkeypatch.setattr(sprouts, "mssScreenshotNP", lambda *args: bar)
-    assert host.detectMagicBeanSlot() is None
+    monkeypatch.setattr(inventory, "mssScreenshotNP", lambda *args: bar)
+    assert host.findHotbarSlot("magic bean") is None
     icon = cv2.resize(cv2.imread("./images/memorymatch/normal/magic bean.webp", -1), (40, 40))
     bar[12:52, 239:279] = icon
-    assert host.detectMagicBeanSlot() == 4
+    assert host.findHotbarSlot("magic bean") == 4
     bar[12:52, 89:129] = icon
-    assert host.detectMagicBeanSlot() is None
+    assert host.findHotbarSlot("magic bean") is None
 
 
 @pytest.mark.parametrize("cancelled, failure", [(True, "search_cancelled"), (False, "missing_inventory")])
@@ -365,7 +365,7 @@ def test_a_planter_is_only_missing_when_the_search_could_look_for_it(monkeypatch
     host.goToPlanter = lambda planter, field, method, *args: method == "place"
     host.toggleInventory = lambda mode: None
     host.isBesideEImage = host.isBesideE = lambda *args, **kwargs: False
-    host.inventorySearchCancelled = cancelled
+    host.inventorySearchCancelled, host.inventoryHasNoMatch = cancelled, False
     searches = []
     host.findItemInInventory = host._findItemInInventoryByText = lambda *args, **kwargs: searches.append(1)
     monkeypatch.setattr(planters, "is_stopped", lambda: False)
