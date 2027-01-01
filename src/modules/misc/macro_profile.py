@@ -301,6 +301,14 @@ class MacroProfileStore:
                 "warnings": list(warnings),
             }
 
+    @staticmethod
+    def _remember_planters_mode(before, after):
+        """Keep Manual or Auto when planters are turned off, from anywhere. Returns the keys added to after."""
+        if not before.get("planters_mode") or after.get("planters_mode"):
+            return ()
+        after["planters_mode_before_off"] = before["planters_mode"]
+        return ("planters_mode_before_off",)
+
     def apply_change(self, profile, scope, setting, value):
         """Validate and save one setting. Returns all settings (profile and general) after the change."""
         with self._lock, self._file_lock(profile):
@@ -312,8 +320,10 @@ class MacroProfileStore:
             defaults = self._profile_defaults if owner == "profile" else self._general_defaults
             self._validate(setting, value, defaults, {**profile_data, **general_data})
             target = profile_data if owner == "profile" else general_data
+            before = dict(profile_data)
             target[setting] = copy.deepcopy(value)
-            self._write_file(os.path.join(self._profile_dir(profile), filename), target, changed=(setting,))
+            self._write_file(os.path.join(self._profile_dir(profile), filename), target,
+                             changed=(setting,) + self._remember_planters_mode(before, profile_data))
             return {**profile_data, **general_data}
 
     def apply_changes(self, profile, scope, changes):
@@ -342,9 +352,10 @@ class MacroProfileStore:
                 defaults = self._profile_defaults if owners[setting] == "profile" else self._general_defaults
                 self._validate(setting, value, defaults, combined, validation_cache=validation_cache)
             profile_dir = self._profile_dir(profile)
+            remembered = self._remember_planters_mode(profile_data, next_profile)
             if next_profile != profile_data:
                 self._write_file(os.path.join(profile_dir, self.PROFILE_FILE), next_profile,
-                                 changed=[key for key in changes if owners[key] == "profile"])
+                                 changed=[key for key in changes if owners[key] == "profile"] + list(remembered))
             if next_general != general_data:
                 self._write_file(os.path.join(profile_dir, self.GENERAL_FILE), next_general,
                                  changed=[key for key in changes if owners[key] == "general"])

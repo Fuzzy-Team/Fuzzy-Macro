@@ -318,6 +318,21 @@ class macro(
                 )
         return settingsChanged
 
+    def applySavedSettings(self):
+        """Take up settings saved during a pass, between two of its tasks. What the pass changed in memory,
+        such as what a quest turned on, stays unless that setting was saved too.
+        Returns (something was saved, the mode or profile is another one now)."""
+        before = self._loadedProfile
+        saved = before["settings"]
+        mode = self.setdat.get("macro_mode", "normal")
+        passChanges = {key: value for key, value in self.setdat.items() if key not in saved or value != saved[key]}
+        changed = self.checkAndReloadSettings()
+        newProfile = self._loadedProfile["profile"] != before["profile"]
+        if not newProfile:
+            now = self._loadedProfile["settings"]
+            self.setdat.update({key: value for key, value in passChanges.items() if now.get(key) == saved.get(key)})
+        return changed, newProfile or self.setdat.get("macro_mode", "normal") != mode
+
     def _applySettingsState(self):
         """State derived from settings, rebuilt whenever settings reload."""
         self.collectCooldowns = {k: v[2] for k, v in mergedCollectData.items()}

@@ -649,6 +649,9 @@ class QueueBosses(mobs.MobMixin):
     def start(self):
         pass
 
+    def applySavedSettings(self):
+        return False, False
+
     def checkAndReloadSettings(self):
         return False
 

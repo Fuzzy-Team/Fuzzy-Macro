@@ -1290,6 +1290,7 @@ def _isPlanterSettingKey(key):
     """Return True when a profile setting belongs to the planters tab."""
     if key in {
         "planters_mode",
+        "planters_mode_before_off",
         "manual_planters_collect_every",
         "manual_planters_collect_full",
         "manual_planters_check",
