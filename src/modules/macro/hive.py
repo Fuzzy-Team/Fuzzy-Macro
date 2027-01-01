@@ -680,26 +680,36 @@ class HiveMixin:
     def turnFromHiveSide(self):
         """Face the hive when the player respawned sideways to it. The pad looks the same from every side, and half
         turns never fix this view. Facing the hive shows its yellow walls on both sides, sideways only on one."""
+        key = self.hiveSideTurn()
+        if key is None:
+            return
+        time.sleep(0.3)
+        if self.hiveSideTurn() != key: # bees flying past can hide a wall for a moment
+            return
+        terminal.info("Respawned sideways to the hive, turning to face it")
+        for _ in range(2):
+            if is_stopped():
+                return
+            self.keyboard.press(key)
+        time.sleep(0.35)
+
+    def hiveSideTurn(self):
+        """The camera key that turns toward the hive, or None unless the view is clearly sideways to it."""
         window = self.robloxWindow
         # The game sizes its view by the window's height, so measure from the middle of the window in heights
-        width, height, top = int(window.mh*0.15), int(window.mh*0.35), int(window.my+window.mh*0.1)
-        middle, offset = window.mx+window.mw/2, window.mh*0.33
+        width, height, top = int(window.mh*0.35), int(window.mh*0.38), int(window.my+window.mh*0.12)
+        middle, offset = window.mx+window.mw/2, window.mh*0.25
         if offset+width > window.mw/2:
-            return  # too narrow to show the walls
+            return None  # too narrow to show the walls
         walls = []
         for x in (middle-offset-width, middle+offset):
             hsv = cv2.cvtColor(pillowToCv2(mssScreenshot(int(x), top, width, height)), cv2.COLOR_BGR2HSV)
             walls.append(cv2.inRange(hsv, hiveWallLower, hiveWallUpper).mean()/255)
         left, right = walls
         terminal.debug(f"Hive walls beside the player: {left:.0%} left, {right:.0%} right")
-        if is_stopped() or max(walls) < 0.3 or min(walls) > 0.1:
-            return
-        terminal.info("Respawned sideways to the hive, turning to face it")
-        for _ in range(2):
-            if is_stopped():
-                return
-            self.keyboard.press("," if left > right else ".")
-        time.sleep(0.35)
+        if max(walls) < 0.3 or min(walls) > 0.08:
+            return None
+        return "," if left > right else "."
 
     def walkHiveSlots(self, direction, slots):
         for _ in range(max(0, int(slots))):

@@ -207,3 +207,10 @@ def test_a_stop_during_the_first_turn_skips_the_second(macro, monkeypatch):
     monkeypatch.setattr(hive, "is_stopped", lambda: macro.keyboard.press.called)
     macro.turnFromHiveSide()
     assert macro.keyboard.press.call_count == 1
+
+
+def test_a_wall_hidden_for_a_moment_does_not_turn_the_camera(macro, monkeypatch):
+    views = iter([YELLOW, SNOW, YELLOW, YELLOW])
+    monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: Image.new("RGB", (w, h), next(views)))
+    macro.turnFromHiveSide()
+    assert next(views, None) is None and not macro.keyboard.press.called
