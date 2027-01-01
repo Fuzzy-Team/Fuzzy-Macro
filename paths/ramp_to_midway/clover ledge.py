@@ -1,6 +1,6 @@
 # Starts at the foot of the hive ramp. Walk back and left around the fields, line up against the walls under Clover, then climb onto the ledge beside it.
-self.keyboard.multiTileWalk(["s", "a"], 44)
-self.keyboard.tileWalk("a", 29)
+self.keyboard.multiTileWalk(["s", "a"], 56)
+self.keyboard.tileWalk("a", 46)
 self.keyboard.tileWalk("s", 10)
 self.keyboard.tileWalk("a", 6)
 self.keyboard.multiTileWalk(["s", "a"], 12)
