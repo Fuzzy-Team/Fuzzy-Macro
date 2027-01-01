@@ -69,3 +69,74 @@ def test_a_profile_change_reloads_the_boost_tab_behind_another_tab():
     """ + refresh + """
         window.refreshCurrentTabContent("two").then(() => console.log(JSON.stringify(loaded)));
     """)
+
+
+@pytest.mark.parametrize("page, profile, loaded", [
+    ("config-rules", "two", ["config-rules"]),
+    ("config-rules", "one", []),  # runs after most tasks, and a reload would drop a rule that isn't saved yet
+    (None, "two", []),
+])
+def test_a_profile_change_reloads_the_config_page_behind_another_tab(page, profile, loaded):
+    """Task Rules and Profiles still showed the old profile after /swapprofile."""
+    source = (SCRIPTS / "script.js").read_text(encoding="utf-8")
+    refresh = source[source.index("window.refreshCurrentTabContent ="):source.index("eel.expose(window.refreshCurrentTabContent")]
+    assert run_page(f"const page = {json.dumps(page and {'id': page})}, profile = {json.dumps(profile)};" + """
+        let configProfile = "one";
+        const window = globalThis, loaded = [];
+        const document = { querySelector: (selector) => selector.startsWith("#config-placeholder") ? page : null, getElementById: () => null };
+        globalThis.switchConfigTab = async (target) => loaded.push(target.id);
+    """ + refresh + """
+        window.refreshCurrentTabContent(profile).then(() => window.refreshCurrentTabContent(profile))
+          .then(() => console.log(JSON.stringify(loaded)));
+    """) == loaded
+
+
+def test_clicking_beside_a_zoomed_picture_closes_it():
+    """The box that centers the picture covers the whole background, so it got every click."""
+    source = (SCRIPTS / "script.js").read_text(encoding="utf-8")
+    zoom = source[source.index("let zoomLevel = 1;"):source.index("function zoomImageAtMouse")]
+    assert run_page("""
+        const element = () => ({ style: {}, appendChild() {}, addEventListener() {} });
+        globalThis.document = { ...element(), body: element(), createElement: element };
+    """ + zoom + """
+        initializeImageZoom();
+        const open = [zoomedImage, imageContainer, zoomModal].map((target) => {
+          zoomModal.style.display = "block";
+          zoomModal.onclick({ target });
+          return zoomModal.style.display === "block";
+        });
+        console.log(JSON.stringify(open));
+    """) == [True, False, False]
+
+
+def test_the_stream_page_reconnects_after_every_failed_video(monkeypatch):
+    """It waited for a fourth error, but the browser reports one and stops, so the picture stayed broken."""
+    from modules.submacros.stream import cloudflaredStream
+
+    monkeypatch.setattr(cloudflaredStream, "_clearStreamURLFile", lambda self: None)
+    page = cloudflaredStream().index("key")
+    script = page[page.index("<script>") + len("<script>"):page.index("</script>")]
+    requests = run_page("""
+        const requests = [], timers = [];
+        const retry = () => timers.splice(0).forEach((run) => run && run());
+        const node = { addEventListener() {}, replaceChildren() {} };
+        const img = { removeAttribute() {}, set src(url) { requests.push(url.split("&t=")[0]); } };
+        globalThis.setInterval = () => {};
+        globalThis.setTimeout = (run) => timers.push(run);
+        globalThis.clearTimeout = (id) => { if (id) timers[id - 1] = null; };
+        globalThis.fetch = () => new Promise(() => {});
+        console.error = console.log;
+        const print = console.log;
+        console.log = () => {};
+        const page = { hidden: false, addEventListener: (event, run) => { page[event] = run; }, getElementById: () => node, querySelector: () => img };
+        globalThis.document = page;
+    """ + script + """
+        page.DOMContentLoaded();
+        for (let failure = 0; failure < 2; failure++) { img.onerror(); img.onerror(); retry(); }
+        page.hidden = true;
+        page.visibilitychange();
+        img.onerror();
+        retry();
+        print(JSON.stringify(requests));
+    """)
+    assert requests == ["/video_feed?k=key"] * 3  # one for each round of failures, none while hidden

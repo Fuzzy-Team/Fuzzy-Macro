@@ -832,6 +832,8 @@ class CollectiblesMixin:
                 time.sleep(2)
                 if completed:
                     self.logger.webhook("", f"Completed: {displayName}", "bright green", "blue")
+                elif not is_stopped():
+                    self.logger.webhook("", f"Could not confirm completion of {displayName}", "orange", "screen")
             elif objective in fieldBoosterData:
                 claimedAt = time.time()
                 sleep(3)
@@ -899,6 +901,11 @@ class CollectiblesMixin:
             elif objective == "sticker_stack":
                 if "your" in reached or "activated" in reached:
                     self.logger.webhook("", "Sticker Stack on cooldown", "orange", "screen")
+                    if not is_stopped():
+                        # the saved time says it is due, so without a wait the macro comes straight back
+                        self.stickerStackRetryAt = time.time() + 15*60
+                        self.collectBackedOff = objective
+                    updateHourlyTime()
                     return
                 if not self.claimStickerStack():
                     updateHourlyTime()
@@ -1431,8 +1438,7 @@ class CollectiblesMixin:
     def feedBee(self, item, quantity):
         res = self.findItemInInventory(item)
         if not res: 
-            # The search leaves the inventory open when the item is missing, and every
-            # caller runs feedBee with resetAfter=False, so close it before returning.
+            # Every caller runs feedBee with resetAfter=False, so close the inventory before returning.
             if not is_stopped():
                 self.toggleInventory("close")
             return
@@ -1457,7 +1463,8 @@ class CollectiblesMixin:
         fy = self.robloxWindow.my + self.robloxWindow.yOffset + (46*self.robloxWindow.mh)//100-59
         fres = locateImageOnScreen(feedButtonImg, fx, fy, 300, 120, 0.75)
         if not fres:
-            self.moveMouseToDefault()
+            if not is_stopped():
+                self.toggleInventory("close")
             return
 
         frx, fry = [x//self.robloxWindow.multi for x in fres[1]]
@@ -1477,4 +1484,5 @@ class CollectiblesMixin:
         
         self.logger.webhook("",f"Fed {quantity} {item}", "bright green")
 
-        self.moveMouseToDefault()
+        if not is_stopped():
+            self.toggleInventory("close")

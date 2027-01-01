@@ -107,7 +107,7 @@ def walk_that_misses_the_hive(monkeypatch, owner, events, whirligig):
     owner.lastConvertTime = 0
     owner.keyboard = SimpleNamespace(press=lambda key: None, walk=lambda key, seconds: None,
                                      keyDown=lambda key: None, keyUp=lambda key: None,
-                                     tileWait=lambda tiles, until=None: None)
+                                     tileWalk=lambda key, tiles: None, tileWait=lambda tiles, until=None: None)
     owner.hiveSlotTiles = 9.75
     owner.faceDirection = lambda field, direction: None
     owner.set_task_status = lambda *args, **kwargs: None

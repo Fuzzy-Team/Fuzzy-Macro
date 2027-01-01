@@ -164,3 +164,27 @@ def test_a_choice_that_cannot_be_read_is_not_a_hand_in(monkeypatch):
     macro.setdat, macro.clickNo = {}, lambda: False
     assert macro.getNewQuest("black bear", True) is False
     assert clicks == [] and resets == [{"convert": False}]
+
+
+def test_quest_webhook_uses_player_facing_names():
+    body = quests.formatQuestReport(["pollen_conversion", "donate_1_star jelly"],
+                                    ["gathergoo_rose", "manual_let lobs bounce 400 times", "use_400_jellybean"],
+                                    ["pairs_80", "gatherpetal_pine_tree", "unknown_action"])
+    assert body == ("**Completed Objectives:**\nComplete Honey Conversion Links\nDonate 1 Star Jelly to the Wind Shrine"
+                    "\n\n**Incomplete Objectives:**\nCollect Goo in Rose\nLet Lobs Bounce 400 Times (manual)\nUse 400 Jelly Beans"
+                    "\n\n**Unread Objectives:**\nMatch 80 Memory Match pairs\nGather Petals in Pine Tree Field\nunknown_action")
+    assert quests.quest_title_label("spirit bear's galentine's shrine") == "Spirit Bear's Galentine's Shrine"
+
+
+@pytest.mark.parametrize("action, label", [
+    ("feed_*_blueberry", "Feed Blueberries to Bees"),
+    ("feed_1_treat", "Feed 1 Treat to Bees"),
+    ("kill_1_werewolf", "Defeat 1 Werewolf"),
+    ("kill_10_fireant", "Defeat 10 Fire Ants"),
+    ("pollengoo_any", "Collect Goo"),
+    ("collect_blue-booster", "Use the Blue Booster"),
+    ("challenge_ant", "Play the Ant Challenge"),
+    ("use_1_unknown", "use_1_unknown"),
+])
+def test_quest_report_preserves_objective_details(action, label):
+    assert quests.objectiveLabel(action) == label

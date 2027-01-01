@@ -60,6 +60,9 @@ if __name__ == "__main__":
             pass  # the part that is missing or damaged; the error itself is still printed
 
     try:
+        if sys.platform == "win32":
+            from modules.misc.windows_certificates import trustWindowsCertificates
+            trustWindowsCertificates()
         # Check all startup imports before deleting backups, downloading models, or launching the app.
         import requests  # noqa: F401
         from modules.app import runApp, shutDown
