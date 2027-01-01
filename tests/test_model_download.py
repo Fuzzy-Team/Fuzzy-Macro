@@ -147,12 +147,24 @@ def test_one_drop_does_not_download_every_model(server, models):
 def lockOut(path):
     """Leave the file in place without the right to open it."""
     if sys.platform == "win32":
-        system = "*S-1-5-18:F"
-        subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", system], check=True, capture_output=True)
+        subprocess.run(["icacls", str(path), "/deny", "*S-1-1-0:F"], check=True, capture_output=True)
     else:
         os.chmod(path, 0)
     with pytest.raises(PermissionError):
         open(path, "rb")
+
+
+def refuse(monkeypatch, path, *names):
+    """Deny these os functions when the last path they get is this one."""
+    def deny(function):
+        def denied(*args, **kwargs):
+            if str(args[-1]) == str(path):
+                raise PermissionError(13, "Permission denied", str(path))
+            return function(*args, **kwargs)
+        return denied
+
+    for name in names:
+        monkeypatch.setattr(modelManager.os, name, deny(getattr(os, name)))
 
 
 DOWNLOADS = [lambda: modelManager.ensure_missing_models([MODEL]), lambda: modelManager.ensure_missing_supported_models()]
@@ -175,19 +187,36 @@ def test_a_model_that_cannot_be_replaced_says_what_to_do(server, models, monkeyp
     (models / MODEL).write_bytes(b"from an administrator")
     lockOut(models / MODEL)
 
-    remove = os.remove
-
-    def refuse(path, *args, **kwargs):
-        if str(path) == str(models / MODEL):
-            raise PermissionError(13, "Permission denied", path)
-        return remove(path, *args, **kwargs)
-
-    monkeypatch.setattr(modelManager.os, "remove", refuse)
+    refuse(monkeypatch, models / MODEL, "remove", "replace")
     for download in downloads:
         result = download()
         assert result["downloaded"] == result["skipped"] == [] and "as administrator" in result["failures"][MODEL]
         assert len(server.requests) == 1  # downloaded once to find out, and not again
     assert [path.name for path in models.iterdir() if path.name != modelManager.DOWNLOAD_LOCK_NAME] == [MODEL]
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can open every file")
+def test_a_model_the_user_deleted_is_not_called_locked_again(server, models, monkeypatch):
+    with monkeypatch.context() as denied:
+        (models / MODEL).write_bytes(b"from an administrator")
+        lockOut(models / MODEL)
+        refuse(denied, models / MODEL, "remove", "replace")
+        assert MODEL in modelManager.ensure_missing_models([MODEL])["failures"]
+    os.remove(models / MODEL)
+    for content in (CONTENT, b"from an administrator"):
+        assert modelManager.ensure_missing_models([MODEL])["downloaded"] == [MODEL]
+        assert (models / MODEL).read_bytes() == CONTENT
+        (models / MODEL).write_bytes(content)
+        lockOut(models / MODEL)
+
+
+def test_a_model_that_opens_is_kept_when_it_cannot_be_replaced(models, monkeypatch):
+    (models / MODEL).write_bytes(b"older")
+    (models / "new").write_bytes(CONTENT)
+    refuse(monkeypatch, models / MODEL, "replace")
+    with pytest.raises(PermissionError):
+        modelManager._replaceModel(str(models / "new"), str(models / MODEL))
+    assert (models / MODEL).read_bytes() == b"older"
 
 
 @pytest.mark.parametrize("error", [PermissionError(13, "Permission denied"), OSError(24, "Too many open files")])

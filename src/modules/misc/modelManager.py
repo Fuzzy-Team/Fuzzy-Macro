@@ -321,20 +321,27 @@ _lockedForGood = {}  # path: what the user has to do, so the same model isn't do
 
 
 def _replaceModel(new, destination):
-    """Move a complete download into place. The old model stays until then, in case the download fails."""
+    """Move a complete download into place. A model that still opens is kept when that fails."""
     try:
         if os.path.isdir(destination):
             shutil.rmtree(destination)
-        elif os.path.exists(destination):
+        elif os.path.isdir(new) and os.path.exists(destination):
             os.remove(destination)
-    except PermissionError as exc:
-        if not isLocked(destination):
+        os.replace(new, destination)
+    except PermissionError:
+        if not os.path.exists(destination) or not isLocked(destination, tries=3):
             raise
-        _lockedForGood[destination] = (f"{os.path.basename(destination)} can't be opened or replaced. Delete it from "
-                                       f"{MODEL_DIR} as administrator, then start the macro normally.")
-        terminal.warn(f"{_lockedForGood[destination]} ({exc})", "models")
-        raise ModelLocked(_lockedForGood[destination]) from exc
-    os.replace(new, destination)
+        # Windows can allow deleting a locked file without allowing to replace it
+        try:
+            os.remove(destination)
+        except PermissionError as exc:
+            reason = (f"{os.path.basename(destination)} can't be opened or replaced. Delete it from {MODEL_DIR} "
+                      "as administrator, then start the macro normally.")
+            _lockedForGood[destination] = reason
+            terminal.warn(f"{reason} ({exc})", "models")
+            raise ModelLocked(reason) from exc
+        os.replace(new, destination)
+    _lockedForGood.pop(destination, None)
 
 
 def _checkReplaceable(path):
