@@ -486,6 +486,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         """The tasks the rules allow now, for the modes with their own loop. Each one that ran is recorded."""
         nonlocal runningTask
         for key in taskIds:
+            if passOver:
+                return
             taskId = gather_task_id(key, macro.setdat)
             if ruleBlocked(taskId):
                 continue
@@ -496,6 +498,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             runningTask = None
             if countedRuns[taskId] != countedBefore:
                 recordRuleRun(taskId)
+            takeSavedSettings() # the next task uses what was saved while this one ran
 
     def questGiverSkipped(giver):
         # A finished-with Beesmas quest only holds the giver back while nothing else is wanted from it.
@@ -1535,6 +1538,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             questScanScreens = None
             macro.questReads = {}
             questScanOcrCache = {}
+            if not takeSavedSettings():
+                break
         # Nothing was picked to use the menu a scan left open.
         if macro.questMenuOpen:
             runTask(macro.closeQuestMenu, resetAfter=False, allowAFB=False)
@@ -1823,6 +1828,22 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             lastGuiSignature = signature
             updateGUI.value = 1
 
+    # Settings saved during a pass are taken up after the task that was running, not only by the next pass
+    settingsApplied = False
+    passOver = False # the mode or profile changed, so the rest of this pass belongs to the old one
+
+    def takeSavedSettings():
+        """Call between two tasks of a pass. False when the rest of the pass must not run."""
+        nonlocal settingsApplied, passOver
+        changed, restart = macro.applySavedSettings()
+        if changed:
+            settingsApplied = True
+            taskFailures.clear()
+            planterWaitUntil.clear()
+            ruleTracker.failures.clear()
+        passOver = passOver or restart
+        return not passOver
+
     def serveWhileWaiting():
         """Wait for the host of Alt mode, answering commands such as /finditem meanwhile."""
         if requestWaiting(planterCommandQueue):
@@ -1845,7 +1866,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         ruleTracker.pass_started()
 
         # Idle passes reuse the board until work or a settings change can affect it.
-        settingsChanged = macro.checkAndReloadSettings()
+        settingsChanged = macro.checkAndReloadSettings() or settingsApplied
+        settingsApplied = passOver = False
         if settingsChanged:
             taskFailures.clear()  # a changed planter or field is a different task
             planterWaitUntil.clear()
@@ -1947,7 +1969,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             runTask(macro.gather, args=(entryField, entrySettings, None, None, None, True), resetAfter=False)
                     executedTasks.add(taskId)
 
-            if not executedTasks and not taskCompleted:
+            if not executedTasks and not taskCompleted and not passOver:
                 clickWhileIdle(requireFocus=True)
                 idle_wait(1.0, run)
             continue
@@ -1992,6 +2014,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
             for taskId in ruledTasks(bugOnlyTasks):
                 if taskId in executedTasks:
+                    continue
+                # the list was made before the tasks above ran, so check the switches saved since
+                if taskId in ("ant_challenge", "stinger_hunt") and not macro.setdat.get(taskId, False):
                     continue
 
                 if taskId == "ant_challenge":
@@ -2040,7 +2065,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     if killedInAnyField:
                         executedTasks.add(taskId)
 
-            waitForReadyTask()
+            if not passOver:
+                waitForReadyTask()
             continue
 
         # Boost and Resources modes run only their own task types, so quests, planter gathers
@@ -3179,16 +3205,21 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             runBeforeGather = lambda: None
             for taskId in priorityOrder:
                 if run.value != 0 and not ruleBlocked(taskId) and questUsesOwnTask(taskId):
-                    runRuledTask(taskId)
+                    ran = runRuledTask(taskId)
                     # Harvesting leaves the player in the planter's field.
                     if taskId == "planters" and not is_stopped() and macro.location != "spawn":
                         runTask(macro.reset, resetAfter=False, allowAFB=False)
+                    if ran and not takeSavedSettings():
+                        break
+            if passOver:
+                continue
             if run.value != 0 and (macro.questTaskWatchers.get("mondo_buff") or macro.stingerHuntDue()):
                 # The check at the start of the pass came before the quests were read.
                 runTask(resetAfter=False, allowAFB=False)
             if run.value != 0:
                 runQuestGathers()
-                waitForReadyTask()
+                if not passOver:
+                    waitForReadyTask()
             continue
 
         # A stop requested earlier in this pass must not begin a pass of tasks.
@@ -3226,8 +3257,16 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     # For regular mob tasks, if we killed in any field, break to start next iteration
                     # This ensures we check all fields for the mob before moving to the next task
                     # The break causes the while loop to continue, which will re-check this mob
+                    if not takeSavedSettings():
+                        break
+                    order = get_task_list_order(macro.setdat)
+                    if order != priorityOrder:
+                        priorityOrder = order # the next round follows the new list
+                        break
                     if isRegularMobTask and anyTaskExecuted:
                         break
+                if passOver:
+                    break
                 if not anyTaskExecuted:
                     break
         elif not taskTypeMode:
@@ -3248,6 +3287,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         # A stop in the priority loop must not start the gathers and idle work below.
         if run.value == 0:
             break
+        if passOver:
+            continue
 
         if taskTypeMode:
             if taskCompleted:
@@ -3256,10 +3297,13 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             continue
 
         allGatheredFields = runQuestGathers()
+        if passOver:
+            continue
 
         # Only an unreadable planter file is skipped. An error while gathering must reach macro().
         planterFields = []
-        if planterDataRaw:
+        plantersMode = macro.setdat.get("planters_mode")
+        if planterDataRaw and plantersMode == 1:
             try:
                 planterFields += normalizeManualPlanterData(ast.literal_eval(planterDataRaw))["gatherFields"]
             except Exception:
@@ -3278,7 +3322,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 runBeforeGather()
                 runTask(macro.gather, args=(field,), resetAfter=False)
                 allGatheredFields.append(field)
+                # planters turned off or changed to the other mode leave the rest of these fields alone
+                if not takeSavedSettings() or macro.setdat.get("planters_mode") != plantersMode:
+                    break
 
+        if passOver:
+            continue
         if taskCompleted:
             mouse.click()
         waitForReadyTask()

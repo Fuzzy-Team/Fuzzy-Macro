@@ -4215,6 +4215,16 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         "icicles_beequip": (0, 99), "movespeed": (1, 999), "rejoin_attempts": (0, 99), "server_hop_limit": (1, 100), "stick_bug_amulet": (0, 99),
     }
 
+    # Read when the macro starts or a window opens, so a change doesn't reach what is already running.
+    APPLIES_LATER = {
+        "boost_tracker_on_top": "the next time the boost tracker is opened",
+        "hide_on_run": "the next time the macro is started",
+        "max_model_fps": "after the macro is stopped and started",
+        "mini_window_on_top": "the next time the mini window is opened",
+        "top_nav": "the next time the app is opened",
+        "use_1080p_virtual_display": "the next time the macro is started",
+    }
+
     def _remote_settings() -> Dict:
         """The on/off and number settings /setting can change, each with its default."""
         # Left out: hotbar and planter options the app keeps in step with each other, the stream, which has its
@@ -4280,6 +4290,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         if success:
             _refresh_app()
             message = f"✅ **{_setting_name(key)}** is now {shown(parsed)}."
+            if key in APPLIES_LATER:
+                message += f" It applies {APPLIES_LATER[key]}."
         await interaction.response.send_message(message)
 
     # === QUEST MANAGEMENT COMMANDS ===
