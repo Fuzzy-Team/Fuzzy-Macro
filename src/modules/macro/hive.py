@@ -684,13 +684,15 @@ class HiveMixin:
         # The game sizes its view by the window's height, so measure from the middle of the window in heights
         width, height, top = int(window.mh*0.15), int(window.mh*0.35), int(window.my+window.mh*0.1)
         middle, offset = window.mx+window.mw/2, window.mh*0.33
+        if offset+width > window.mw/2:
+            return  # too narrow to show the walls
         walls = []
         for x in (middle-offset-width, middle+offset):
             hsv = cv2.cvtColor(pillowToCv2(mssScreenshot(int(x), top, width, height)), cv2.COLOR_BGR2HSV)
             walls.append(cv2.inRange(hsv, hiveWallLower, hiveWallUpper).mean()/255)
         left, right = walls
         terminal.debug(f"Hive walls beside the player: {left:.0%} left, {right:.0%} right")
-        if max(walls) < 0.3 or min(walls) > 0.1:
+        if is_stopped() or max(walls) < 0.3 or min(walls) > 0.1:
             return
         terminal.info("Respawned sideways to the hive, turning to face it")
         for _ in range(2):
