@@ -128,7 +128,7 @@ def runPlan(monkeypatch, tmp_path, trackAppProcesses):
         "blender_enable": False, "blender_slots": 0, "discord_rich_presence": True})
     # release_inputs is bound to the real mouse module, so it would post real releases.
     for name in ("release_inputs", "atexit", "signal", "subprocess", "mouse", "messageBox", "host_sync", "watch_for_hotkeys",
-                 "DisplayColorProfile", "offerFastCapture", "RichPresenceManager", "adjustImage"):
+                 "DisplayColorProfile", "installFastCapture", "RichPresenceManager", "adjustImage"):
         monkeypatch.setattr(app, name, MagicMock())
     monkeypatch.setattr(app, "missingPermissions", lambda: [])
     monkeypatch.setattr(app, "robloxRunsAsAdmin", lambda: False)

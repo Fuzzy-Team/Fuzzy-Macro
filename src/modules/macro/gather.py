@@ -1552,6 +1552,20 @@ class GatherMixin:
 
         def goHome():
             """True once back at the hive."""
+            actualReturnType = returnType
+            if not (is_stopped() or isHiveHubField or endedForFullBag or honeyWreathPending) and returnType != "reset" and fieldSetting.get("low_backpack_reset", False):
+                try:
+                    lowBagPercentage = fieldSetting.get("low_backpack_reset_percentage", 10)
+                    lowBagPercentage = min(100, max(int(lowBagPercentage), 0))
+                except:
+                    lowBagPercentage = 10
+                bag = self.getBackpack()
+                if not bag: #an almost empty bag and a failed read both give 0
+                    time.sleep(0.3)
+                    bag = self.getBackpack()
+                if bag < lowBagPercentage:
+                    self.logger.webhook("", f"Backpack at {bag}%, below {lowBagPercentage}%. Resetting instead of using Return Method", "light blue")
+                    actualReturnType = "reset"
             #the conversion rules can send a gather that isn't full enough back to the hive without converting
             #balloon conversions that convert() decides on its own (every gather, blessing, timer) are never skipped by the rules
             balloonSetting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
@@ -1565,7 +1579,7 @@ class GatherMixin:
                     due = convert_due(self.setdat, self.getBackpack(), minutesSinceConvert)
                 if not due:
                     self.logger.webhook("", "Conversion not due yet, returning without converting", "light blue")
-                    if returnType == "walk":
+                    if actualReturnType == "walk":
                         #walking keeps the pollen for the next conversion; if the hive isn't found it resets itself
                         if walkToHive(convertAtHive=False):
                             self.location = "spawn"
@@ -1584,11 +1598,11 @@ class GatherMixin:
                     return self.reset(convert=True, forced_convert_balloon=balloonSetting == "every_gather")
                 return False
 
-            if returnType == "reset":
+            if actualReturnType == "reset":
                 return self.reset(forced_convert_balloon=balloonSetting == "every_gather")
-            elif returnType == "rejoin":
+            elif actualReturnType == "rejoin":
                 return self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True, forced_convert_balloon=balloonSetting == "every_gather")
-            elif returnType == "whirligig":
+            elif actualReturnType == "whirligig":
                 whirligigUsed = self.useItem("whirligig")
                 time.sleep(1)
                 converted = self._tryConvert(forced_convert_balloon=balloonSetting == "every_gather")
@@ -1597,7 +1611,7 @@ class GatherMixin:
                     # A slot press counts as used even when the slot is empty, so the player may still be in the field
                     return walkToHive(returnToSprinkler=not whirligigUsed or bool(hotbar_slot_for(self.setdat, "whirligig")))
                 return converted and self.reset(convert=False)
-            elif returnType == "walk":
+            elif actualReturnType == "walk":
                 return walkToHive()
 
         server, conversions = self.serverGeneration, self.conversions

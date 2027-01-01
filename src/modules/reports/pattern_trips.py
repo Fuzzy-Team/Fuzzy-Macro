@@ -27,7 +27,7 @@ OTHER_SHARE = 0.2
 
 #saved with a pattern's preset, but they belong to the gather, not to the pattern
 GATHER_ONLY_SETTINGS = frozenset((
-    "mins", "backpack", "infinite_gather", "return", "use_whirlwig_fallback", "goo", "goo_interval",
+    "mins", "backpack", "infinite_gather", "return", "use_whirlwig_fallback", "low_backpack_reset", "low_backpack_reset_percentage", "goo", "goo_interval",
     "pattern_presets",
 ))
 
