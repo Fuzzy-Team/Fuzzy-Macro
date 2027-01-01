@@ -29,6 +29,7 @@ from modules.macro.game_data import (
     fieldFlowerSizes,
     startLocationDimensions,
     turnedFieldSize,
+    turnedSpots,
 )
 
 
@@ -245,6 +246,7 @@ class GatherMixin:
     BEE_DEATH_STALE_SECS = 30
     beesRestingAfterDeath = False
     lastBeeRestTime = 0
+    gumdropsMissingLogged = False # said once per run
 
     def notePlayerDied(self):
         """Record an in-game death so the next combat departure waits for bees to recover.
@@ -660,7 +662,7 @@ class GatherMixin:
             if sproutBeansUsedThisGather >= sproutGatherBeanLimit:
                 return "gather_limit"
             sproutSlotUsedUp = not hotbar_limit.available(self.setdat, sproutSlot)
-            if sproutSlotUsedUp or not self.canUseSproutBeanSlot(sproutSlot):
+            if sproutSlotUsedUp or self.sproutBeansUsed >= self._sproutBeanLimit():
                 return "limit"
             lastSproutPlantAttempt = time.time()
             previousSproutRarity = currentSproutRarity
@@ -674,8 +676,11 @@ class GatherMixin:
             getattr(self, "noteWork", lambda _name: None)("gather") #a bean is spent, so the run counts
             sproutBeansUsedThisGather += 1
             time.sleep(0.6)
+            planted = False
             for _ in range(5):
                 sproutInfo = self.blueSproutMessageInfo()
+                if sproutInfo and "planted" in sproutInfo.get("text", ""):
+                    planted = True
                 if sproutInfo and sproutInfo.get("rarity"):
                     currentSproutRarity = sproutInfo["rarity"]
                 if sproutInfo and "already" in sproutInfo.get("text", "") and "field" in sproutInfo.get("text", ""):
@@ -685,11 +690,20 @@ class GatherMixin:
                     self.logger.webhook("Sprouts", "A sprout is already in this field; Magic Bean use was not counted. Continuing to collect.", "orange", "screen", route_category="activities")
                     return "already"
                 time.sleep(0.4)
+            if not planted:
+                # Keep the press against the limits even if OCR missed a successful use.
+                self.logger.webhook("Sprouts", f"Could not confirm planting from slot {sproutSlot}. Checking for a sprout pop.",
+                                    "orange", "screen", route_category="activities")
+                return "unconfirmed"
             return "planted"
 
         if not altMode and fieldSetting.get("plant_sprout", False):
             self.ensure_shift_lock_off("sprouts")
             initialSproutPlantResult = plantSproutBean()
+            if initialSproutPlantResult == "unsent":
+                self.sproutRetryAt = time.time() + 60
+                self.reset()
+                return
             if initialSproutPlantResult == "limit":
                 self.logger.webhook("", "Sprout bean limit reached before planting", "orange", route_category="activities")
                 return
@@ -716,6 +730,10 @@ class GatherMixin:
             aiPatternVariables["pattern_field_center"] = None
             aiPatternVariables["pattern_field_size"] = turnedFieldSize(
                 aiPatternVariables.get("pattern_field_size"), startingPatternYaw
+            )
+            # the sprinklers too, or a walk to one goes the wrong way
+            aiPatternVariables["pattern_sprinkler_spots"] = turnedSpots(
+                aiPatternVariables.get("pattern_sprinkler_spots") or [], startingPatternYaw
             )
         # Before the gather timer starts, so inventory time isn't counted as gathering, and before
         # the quest watch opens the menu, since using an item closes it. The Hive Hub has no field
@@ -828,7 +846,11 @@ class GatherMixin:
 
         self.robloxWindow.questMenuVisibleForAI = questMenuKeptOpen or badgeMenuKeptOpen
 
-        useGoo = bool(fieldSetting.get("goo", False))
+        gooSlot = self.gumdropSlot() if fieldSetting.get("goo", False) else 0
+        useGoo = bool(gooSlot)
+        if fieldSetting.get("goo", False) and not useGoo and not self.gumdropsMissingLogged:
+            self.gumdropsMissingLogged = True
+            self.logger.webhook("", "Gathering without goo: could not tell which hotbar slot has Gumdrops. Pick the Gumdrop Slot in the settings, even if the right one already shows", "orange", "screen", route_category="gathering")
         lastGooTime = 0  # Track when goo was last used
         gooTimerActive = True  # Flag to control goo timer thread
         honeyWreathReturnEnabled = shouldUseHoneyWreathReturn()
@@ -857,8 +879,7 @@ class GatherMixin:
             while gooTimerActive:
                 currentTime = time.time()
                 if not is_stopped() and not isGatherPaused() and (currentTime - lastGooTime) >= gooInterval \
-                        and hotbar_limit.press(self.setdat, self.setdat["goo_slot"],
-                                               lambda: self.keyboard.press(str(self.setdat["goo_slot"]))):
+                        and hotbar_limit.press(self.setdat, gooSlot, lambda: self.keyboard.press(str(gooSlot))):
                     time.sleep(0.05)
                     lastGooTime = currentTime
                 time.sleep(0.5)
@@ -952,6 +973,7 @@ class GatherMixin:
         endedForBalloon = False
         endedForFullBag = False
         gatherStopped = False
+        self._gatherLostRoblox = False
         #the virtual display keeps Roblox apart from the windows you use, so nothing can get in front of it
         focusWatcher = None
         if self.setdat.get("pause_when_unfocused", False) and self.run is not None and not virtual_display.active():
@@ -1042,6 +1064,16 @@ class GatherMixin:
                 if not isHiveHubField:
                     self.useInventoryTimers()
 
+                if self._gatherLostRoblox and not is_stopped():
+                    if self.diedGathering:
+                        break
+                    self._gatherShiftLockEnabled = False  # not known anymore, so it is looked at instead
+                    stopGather()
+                    self.logger.webhook("Gathering: interrupted", "Roblox was not in front", "orange")
+                    self.ensure_shift_lock_off("gathering")
+                    self.reset()
+                    return
+
                 if stopWhen and stopWhen():
                     keepGathering = False
                     self.logger.webhook("Cooldown gathering finished", "A task is ready or settings changed. Returning to the task queue.",
@@ -1061,6 +1093,8 @@ class GatherMixin:
                     stopGather()
                     return
                 try:
+                    if self._gatherLostRoblox:
+                        continue
                     # between patterns nothing is walking, and holding the lock keeps the inventory shut
                     getattr(self, "servePlayerList", lambda: None)()
                     held = self.died or self.holdGatherClick()
@@ -1147,6 +1181,8 @@ class GatherMixin:
                 #a death goes before the other reasons to end the gather, and is handled after the loop
                 if self.diedGathering:
                     break
+                if self._gatherLostRoblox:
+                    continue
 
                 if inactiveHoneyEvent.is_set():
                     stopGather()
@@ -1345,7 +1381,7 @@ class GatherMixin:
                 if isinstance(runtime, dict):
                     keys = (gatherNameSpace["tcfbkey"], gatherNameSpace["afcfbkey"],
                             gatherNameSpace["tclrkey"], gatherNameSpace["afclrkey"])
-                    # Vision uses physical axes, not inverted commands, and spread spots predate the camera turn.
+                    # Vision uses physical axes, not inverted commands. Turned gathers with spread spots stay put too.
                     # Fuzzy AI can also recalibrate from the model without recording a passive anchor.
                     turned = fieldSetting["turn"] in ("left", "right") and fieldSetting["turn_times"] % 8 != 0
                     if runtime.get("sprinkler_session") is not None and (
@@ -1452,6 +1488,11 @@ class GatherMixin:
                 self.logger.webhook("", "No hive to the left, sweeping back to the right", "orange", "screen")
             walkEnd = None #a full screen image, so not held through the conversion
             if missed:
+                if self.checkPauseAndWait() or is_stopped():
+                    return False
+                # The return can land on the path in front of the pads. Sweeping back
+                # along that same line misses every prompt a second time.
+                self.keyboard.tileWalk("w", 1.7)
                 if self.checkPauseAndWait() or is_stopped():
                     return False
                 try:

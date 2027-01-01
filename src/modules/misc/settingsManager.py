@@ -1451,12 +1451,20 @@ def saveProfileSettingIfCurrent(profile, setting, value):
     _getMacroProfileStore().apply_change(profile, "profile", setting, value)
     return True
 
-def saveDictProfileSettings(dict, expected_profile=None):
+def addToProfileList(profile, setting, values):
+    """Add the missing values to a list in the named profile, keeping what was saved there since it was loaded."""
+    def merge(current):
+        saved = current.get(setting)
+        saved = list(saved) if isinstance(saved, list) else []
+        return {setting: saved + [value for value in values if value not in saved]}
+    _getMacroProfileStore().apply_changes(profile, "profile", merge)
+
+def saveDictProfileSettings(dict, expected_profile=None, scope="profile"):
     loadCurrentProfile()
     target = profileName
     if expected_profile is not None and target != expected_profile:
         raise MacroProfileError("The profile changed. Reopen the settings and try again.")
-    _getMacroProfileStore().apply_changes(target, "profile", dict)
+    _getMacroProfileStore().apply_changes(target, scope, dict)
 
 #increment a setting, and return all settings after the change
 def incrementProfileSetting(setting, incrValue):

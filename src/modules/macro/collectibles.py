@@ -103,12 +103,7 @@ class CollectiblesMixin:
 
         def readSelectedShrineItem(nameX, nameY, nameW, nameH):
             itemTextImg = mssScreenshot(nameX, nameY, nameW, nameH)
-            textParts = []
-            for _bbox, (text, _conf) in ocr.ocrRead(itemTextImg):
-                try:
-                    textParts.append(text)
-                except Exception:
-                    continue
+            textParts = [text for _bbox, (text, _conf) in ocr.ocrRead(itemTextImg)]
             return normalizeShrineItemName(" ".join(textParts))
 
         def clickWindShrineDialogsUntilGone():
@@ -837,6 +832,8 @@ class CollectiblesMixin:
                 time.sleep(2)
                 if completed:
                     self.logger.webhook("", f"Completed: {displayName}", "bright green", "blue")
+                elif not is_stopped():
+                    self.logger.webhook("", f"Could not confirm completion of {displayName}", "orange", "screen")
             elif objective in fieldBoosterData:
                 claimedAt = time.time()
                 sleep(3)
@@ -904,6 +901,11 @@ class CollectiblesMixin:
             elif objective == "sticker_stack":
                 if "your" in reached or "activated" in reached:
                     self.logger.webhook("", "Sticker Stack on cooldown", "orange", "screen")
+                    if not is_stopped():
+                        # the saved time says it is due, so without a wait the macro comes straight back
+                        self.stickerStackRetryAt = time.time() + 15*60
+                        self.collectBackedOff = objective
+                    updateHourlyTime()
                     return
                 if not self.claimStickerStack():
                     updateHourlyTime()
@@ -1170,8 +1172,8 @@ class CollectiblesMixin:
         mouse.moveTo(self.robloxWindow.mx+(self.robloxWindow.mw/2-60), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48))+140)
         #check if max
         if not questCraft and self.setdat[f"blender_quantity_max_{itemNo}"]:
-            def quantityScreenshot(save = False):
-                return average_hash(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-60-140), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)+140-20), 110, 20*2, save))
+            def quantityScreenshot():
+                return average_hash(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw/2-60-140), self.robloxWindow.my+(math.floor(self.robloxWindow.mh*0.48)+140-20), 110, 20*2))
             quantity1Img = quantityScreenshot()
             while True:
                 if is_stopped():
@@ -1436,8 +1438,7 @@ class CollectiblesMixin:
     def feedBee(self, item, quantity):
         res = self.findItemInInventory(item)
         if not res: 
-            # The search leaves the inventory open when the item is missing, and every
-            # caller runs feedBee with resetAfter=False, so close it before returning.
+            # Every caller runs feedBee with resetAfter=False, so close the inventory before returning.
             if not is_stopped():
                 self.toggleInventory("close")
             return
@@ -1462,7 +1463,8 @@ class CollectiblesMixin:
         fy = self.robloxWindow.my + self.robloxWindow.yOffset + (46*self.robloxWindow.mh)//100-59
         fres = locateImageOnScreen(feedButtonImg, fx, fy, 300, 120, 0.75)
         if not fres:
-            self.moveMouseToDefault()
+            if not is_stopped():
+                self.toggleInventory("close")
             return
 
         frx, fry = [x//self.robloxWindow.multi for x in fres[1]]
@@ -1482,4 +1484,5 @@ class CollectiblesMixin:
         
         self.logger.webhook("",f"Fed {quantity} {item}", "bright green")
 
-        self.moveMouseToDefault()
+        if not is_stopped():
+            self.toggleInventory("close")

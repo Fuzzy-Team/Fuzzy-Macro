@@ -33,7 +33,7 @@ class FakeKeyboard:
         if key in self.held:
             self.held.remove(key)
 
-    def press(self, key):
+    def press(self, key, delay=0.02):
         self.events.append(("press", key))
 
 
@@ -113,6 +113,12 @@ def test_shutdown_runtime_handles_missing_coords():
     assert runtime["gather_end_offset"] == (0.0, 0.0)
     assert runtime["current_x"] == 0.0
     assert runtime["current_y"] == 0.0
+
+
+def test_shutdown_runtime_forgets_the_distance_walked():
+    runtime = {"tiles_walked": 40.0, "movement_count": 5}
+    agc.shutdown_runtime(runtime, lambda *args, **kwargs: None)
+    assert (runtime["tiles_walked"], runtime["movement_count"]) == (0.0, 0)
 
 
 def test_start_runtime_clears_stale_gather_end_offset():

@@ -100,14 +100,7 @@ async function pollBoost() {
 }
 
 async function loadBoostTheme() {
-  const settings = await eel.loadAllSettings()();
-  const colors = Object.assign({}, CUSTOM_THEME_COLORS);
-  for (const id of Object.keys(colors)) {
-    if (HEX_COLOR.test(settings[id])) colors[id] = normalizeHex(settings[id]);
-  }
-  setCustomColors(colors);
-  applyTheme(settings.gui_theme);
-  applyFont(settings.gui_font);
+  applyThemeFromSettings(await eel.loadAllSettings()());
 }
 
 boostEls.run.addEventListener("click", () => {

@@ -651,6 +651,12 @@ class RedBrain:
                 self.triangle[corner] = x + dx, y + dy
         self.search = None
 
+    def forget(self):
+        """Drop everything remembered from the screen, once it is too old to walk to."""
+        self.version += 1       # a walk under way is planned again
+        self.targets, self.marks, self.tokens = [], [], []
+        self.under = self.search = None
+
     def search_back(self, position):
         """Walk towards the camera to bring the sprinkler into view. Targets still come first."""
         self.search = position[0], position[1] - SEARCH_STEP

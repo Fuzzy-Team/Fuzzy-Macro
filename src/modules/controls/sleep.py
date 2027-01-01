@@ -17,7 +17,7 @@ _resume_callback = None
 walkCheck = None
 # Interrupt requests are only delivered while a task is running. The task runner
 # arms them for its duration on every thread, so helper threads a task spawns
-# (AFB's glitter/field pair, mob watchers) still abort with InterruptRequested and
+# (such as mob watchers) still abort with InterruptRequested and
 # hand it back to the caller. Rejoining, startup and menu scanning stay disarmed,
 # so an action requested there waits for the next task instead of raising inside a
 # sleep that would kill the macro process.
@@ -212,7 +212,7 @@ def summarize_hang(trace, limit=1800):
     header, *blocks = re.split(r"(?m)^(?=(?:Current thread|Thread) 0x)", trace.strip())
     if not blocks:
         return header[:limit]
-    blocks = [re.sub(r'File "[^"]*/([^"/]+)"', r'File "\1"', b.strip()).split("\n") for b in blocks]
+    blocks = [re.sub(r'File "[^"]*[/\\]([^"/\\]+)"', r'File "\1"', b.strip()).split("\n") for b in blocks]
     idle = lambda frames: len(frames) > 1 and re.search(r'(sleep.py", line \d+ in (sleep|wait_while_paused|is_paused)|threading.py", line \d+ in wait)$', frames[1])
     kept = [b for b in blocks[:-1] if not idle(b)] + blocks[-1:]
     notes = [header.strip()]
@@ -338,9 +338,7 @@ def sleep(duration, get_now=time.perf_counter):
         raise_if_walk_blocked()
 
         remaining = end - now
-        chunk = min(0.05, remaining)
-        if chunk > 0:
-            time.sleep(chunk)
+        time.sleep(min(0.05, remaining))
         now = get_now()
 
 # Kept for custom patterns that import it by name

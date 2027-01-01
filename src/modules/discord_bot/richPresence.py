@@ -57,38 +57,6 @@ class RichPresenceManager:
                 self.map = json.load(f)
         except Exception:
             pass
-
-        # Build asset lookup mapping from provided assets and sensible defaults
-        asset_mapping = {}
-        # Known quest NPCs
-        asset_mapping.update({
-            "polar_bear": "polar_bear",
-            "polar bear": "polar_bear",
-            "brown_bear": "brown_bear",
-            "brown bear": "brown_bear",
-            "black_bear": "black_bear",
-            "black bear": "black_bear",
-            "honey_bee": "honey_bee",
-            "honey bee": "honey_bee",
-            "bucko_bee": "bucko_bee",
-            "bucko bee": "bucko_bee",
-            "riley_bee": "riley_bee",
-            "riley bee": "riley_bee",
-        })
-        # Add assets lists from the map (if present)
-        assets_section = self.map.get("assets", {})
-        for group, lst in assets_section.items():
-            for name in lst:
-                key = name.replace(" ", "_")
-                asset_mapping[key] = key
-                asset_mapping[name] = key
-
-        # Allow optional explicit lookup section
-        explicit = self.map.get("asset_lookup", {}) or {}
-        for k, v in explicit.items():
-            asset_mapping[k] = v
-
-        self.asset_mapping = asset_mapping
         
     def connect(self) -> bool:
         """Initialize Discord RPC connection"""
@@ -163,9 +131,7 @@ class RichPresenceManager:
                 payload["state"] = payload["state"].replace("{field}", field).replace("{key}", key)
                 payload["details"] = payload.get("details", "").replace("{field}", field).replace("{key}", key)
                 payload["small_text"] = payload.get("small_text", "").replace("{field}", field).replace("{key}", key)
-                small_image = payload.get("small_image") or ""
-                small_image = small_image.replace("{asset}", self.asset_mapping.get(key) or key).replace("{key}", key)
-                payload["small_image"] = small_image or None
+                payload["small_image"] = payload.get("small_image") or None
                 return withOverrides(payload, payload_overrides)
 
         # contains rules - checked in map order

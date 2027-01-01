@@ -130,7 +130,7 @@ class HiveMixin:
         # Pressing E adds honey, so a check that failed can't be repeated after it
         self.startHoneyUnchecked = False
         for _ in range(3):  #must always be an odd number
-            self.keyboard.press("e")
+            self.keyboard.press("e", 0.08)
             time.sleep(1)
             if self.isBesideE(["stop", "making"], ["make"], log=True): 
                 break
@@ -209,7 +209,7 @@ class HiveMixin:
                 if doneConverting:
                     break
                 if "make" in text and not "stop" in text:
-                    self.keyboard.press("e")
+                    self.keyboard.press("e", 0.08)
                     time.sleep(2)
 
                 if self.setdat.get("inactive_honey_reset", False) and time.time() - st > 60:
@@ -265,12 +265,9 @@ class HiveMixin:
                         backpackEmptySince = None
                         balloonStartHoney = 0
                     else:
-                        if not convertBalloon:
-                            convertedBackpack = True
-                            break
                         # getBackpack reads 0 for the last <5% and for colour gaps. Wait for
                         # that tail and the last bee flights to roll into the honey counter,
-                        # and for the hive prompt to confirm that a balloon is actually running.
+                        # and for the hive prompt to confirm that conversion is actually running.
                         # No honey is sampled during the wait: an OCR spike in any one of those
                         # reads would raise every later end read below it. The start is taken
                         # once, when the balloon is confirmed.
@@ -281,6 +278,8 @@ class HiveMixin:
                             backpackEmptySince = time.time()
                         if backpackEmptySince is not None and time.time() - backpackEmptySince >= 5.0 and ("stop" in text or "making" in text):
                             convertedBackpack = True
+                            if not convertBalloon:
+                                break
                             # Honey only rises while converting, so keep the middle of the reads
                             # at or above the balance from before the conversion: lower reads lost
                             # a digit, and the middle drops a lone extra-digit spike. A start of
@@ -469,6 +468,7 @@ class HiveMixin:
                 mouse.click()
 
             self.clickNo() #yes/no popup
+            self.clickOK() #message with only an OK button
 
             stickerBookImg = self.adjustImage("./images/menu", "stickerbookclose") #sticker book
             x = self.robloxWindow.mx+250
@@ -742,12 +742,7 @@ class HiveMixin:
         time.sleep(0.25)
 
     def _captureBesideEPrompt(self):
-        return mssScreenshotNP(
-            self.robloxWindow.mx + (self.robloxWindow.mw // 2 - 200),
-            self.robloxWindow.my + self.robloxWindow.yOffset + 34,
-            400,
-            140,
-        )
+        return mssScreenshotNP(*self._besideEPromptRect())
 
     def _tryCaptureBesideEPrompt(self):
         try:
@@ -853,51 +848,50 @@ class HiveMixin:
     def moveToNextHiveSlot(self, slot, direction, excluded_slots=None):
         """Leave the current pad and stop when the next hive prompt appears."""
         excluded_slots = excluded_slots or set()
-        claimed = 0
-        # Each prompt check reads the screen, so poll counts alone can run for minutes; a pad is
-        # ~2.5s of walking, so a pad that has not shown a prompt by now will not.
+        prompt = None
+        leftPad = False
         deadline = time.monotonic() + 10
+
+        def reachedPad():
+            nonlocal leftPad, prompt
+            if self._hiveAcquisitionControlStatus() == "stopped" or time.monotonic() >= deadline:
+                return True
+            if not leftPad:
+                leftPad = not self.anyHivePromptVisible(walking=True)
+            else:
+                prompt = self.hivePromptKind(walking=True)
+            if sys.platform == "win32" and not prompt:
+                self.keyboard.keyDown(direction, False)  # a text read stops the walk
+            return bool(prompt)
+
         try:
             self.keyboard.keyDown(direction, False)
-            # Wait until the current pad's prompt disappears.
-            for _ in range(40):
-                if self._hiveAcquisitionControlStatus() == "stopped":
-                    return 0
-                # Sharing frames can exhaust the poll cap while still on the same pad.
-                if time.monotonic() >= deadline or not self.anyHivePromptVisible(walking=True):
-                    break
-                if sys.platform == "win32":
-                    self.keyboard.keyDown(direction, False)  # a text read stops the walk
-                time.sleep(0.01)
-            # Walk until the next pad's claim/occupied prompt appears.
-            while True:
-                if self._hiveAcquisitionControlStatus() == "stopped":
-                    break
-                if time.monotonic() >= deadline:
-                    self.logger.webhook("", f"Hive {slot} prompt not seen", "orange")
-                    break
-                if sys.platform == "win32":
-                    self.keyboard.keyDown(direction, False)
-                prompt = self.hivePromptKind(walking=True)
-                if prompt == "claim":
-                    self.keyboard.keyUp("a", False)
-                    self.keyboard.keyUp("d", False)
-                    self.logger.webhook("", f"Hive {slot} detected as available", "light green")
-                    claimed = self.tryClaimHiveSlot(
-                        slot, excluded_slots, prompt_confirmed=True
-                    )
-                    break
-                if prompt == "occupied":
-                    self.logger.webhook("", f"Hive {slot} occupied", "dark brown")
-                    break
-                time.sleep(0.01)
+            # A missed prompt must not carry the player across several pads while counting only one.
+            if sys.platform == "win32":
+                # Windows releases movement for OCR, so elapsed time includes standing still.
+                while not reachedPad():
+                    time.sleep(0.01)
+            else:
+                self.keyboard.tileWait(self.hiveSlotTiles, until=reachedPad)
         finally:
             try:
                 self.keyboard.keyUp("a", False)
             finally:
                 self.keyboard.keyUp("d", False)
         time.sleep(0.1)
-        return claimed
+        if self._hiveAcquisitionControlStatus() == "stopped":
+            return 0
+        # Out of time while still on the old pad, as after a pause: its prompt is not the next hive's.
+        if not prompt and (leftPad or time.monotonic() < deadline):
+            prompt = self.hivePromptKind()
+        if prompt == "claim":
+            self.logger.webhook("", f"Hive {slot} detected as available", "light green")
+            return self.tryClaimHiveSlot(slot, excluded_slots, prompt_confirmed=True)
+        if prompt == "occupied":
+            self.logger.webhook("", f"Hive {slot} occupied", "dark brown")
+        else:
+            self.logger.webhook("", f"Hive {slot} prompt not seen", "orange")
+        return 0
 
     def scanHivesForClaim(self, start_slot, excluded_slots=None):
         """
@@ -1032,6 +1026,17 @@ class HiveMixin:
             slots.add(6)
         return sorted(slots)
 
+    def confirmOpenHiveSlots(self):
+        """A passing red object can look like an arrowhead in a single frame."""
+        first = set(self.detectOpenHiveSlotsFromSpawn())
+        time.sleep(0.12)
+        second = set(self.detectOpenHiveSlotsFromSpawn())
+        if first == second:
+            return sorted(first)
+        time.sleep(0.12)
+        third = set(self.detectOpenHiveSlotsFromSpawn())
+        return sorted((first & second) | ((first | second) & third))
+
     def chooseDetectedHiveSlot(self, available_slots, preferred_slot, excluded_slots=None):
         excluded_slots = set(excluded_slots or set())
         open_slots = sorted(
@@ -1083,7 +1088,7 @@ class HiveMixin:
             pitch = self.setCameraPitch(2, 0)
             time.sleep(0.35)
 
-            available = self.detectOpenHiveSlotsFromSpawn()
+            available = self.confirmOpenHiveSlots()
             # Some Windows joins start with the camera facing straight away from the hives, and the spin check
             # above never matches at spawn. A pad is always open here, so seeing none means look behind.
             if not available and sys.platform == "win32":
@@ -1093,7 +1098,7 @@ class HiveMixin:
                     if turn:
                         break
                     time.sleep(0.35)
-                    available = self.detectOpenHiveSlotsFromSpawn()
+                    available = self.confirmOpenHiveSlots()
                     if available:
                         self.logger.webhook("", "The camera faced away from the hives; turned it round", "dark brown")
                         break

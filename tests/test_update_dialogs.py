@@ -52,6 +52,35 @@ def test_accepting_the_update_starts_it(updater, monkeypatch, start):
     assert updater[0] == "backup"
 
 
+@pytest.mark.parametrize("start", [update.update, lambda: update.update_from_commit("abc1234")])
+def test_a_failed_download_says_why(updater, monkeypatch, capsys, start):
+    texts = []
+
+    def refused(*args, **kwargs):
+        raise OSError("url: /fuzzy.zip?sp=r&sig=abc&jwt=def (Caused by certificate verify failed)")
+
+    monkeypatch.setattr(update, "msgBoxOkCancel", lambda title, text: True)
+    monkeypatch.setattr(update, "msgBox", lambda title, text: texts.append(text))
+    monkeypatch.setattr(update, "_create_backup", lambda *args: None)
+    monkeypatch.setattr(update, "_download_update_zip", refused)
+    assert start() is False
+    assert "certificate verify failed" in texts[0] and "sig=" not in texts[0]
+    assert "certificate verify failed" in capsys.readouterr().out
+
+
+def test_a_failed_version_check_says_why(updater, monkeypatch, capsys):
+    texts = []
+
+    def refused(*args, **kwargs):
+        raise OSError("certificate verify failed")
+
+    monkeypatch.setattr(update, "msgBox", lambda title, text: texts.append(text))
+    monkeypatch.setattr(update.requests, "get", refused)
+    assert update.update() is False
+    assert "certificate verify failed" in texts[0]
+    assert "certificate verify failed" in capsys.readouterr().out
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="AppleScript dialog")
 def test_message_boxes_only_offer_ok(monkeypatch):
     commands = []

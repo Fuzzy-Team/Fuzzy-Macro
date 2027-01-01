@@ -496,7 +496,7 @@ def test_only_a_night_without_a_hunt_ends_a_gather(monkeypatch, hunted):
 
 
 @pytest.mark.parametrize("convert_balloon, hunted, expected", [
-    ("always", None, [False, False, True]), ("never", None, [False]), ("always", True, [False, False, True]), ("always", False, [False])])
+    ("always", None, [False, False, True]), ("never", None, [False, False]), ("always", True, [False, False, True]), ("always", False, [False])])
 def test_a_conversion_marks_only_the_balloon_part(monkeypatch, convert_balloon, hunted, expected):
     """At night (hunted isn't None) only a Stinger Hunt still to come ends the conversion."""
     from modules.macro import hive, vicious
@@ -510,7 +510,7 @@ def test_a_conversion_marks_only_the_balloon_part(monkeypatch, convert_balloon, 
     host.convertingBalloon = True  # left on by a conversion this one interrupted
     host.startHoneyUnchecked = host.enableNightDetection = False
     host.night, host.huntedThisNight, host.vicFields = hunted is not None, hunted, ["rose"]
-    host.keyboard = types.SimpleNamespace(press=lambda key: None)
+    host.keyboard = types.SimpleNamespace(press=lambda key, *_: None)
     host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
     host.hourlyReport = types.SimpleNamespace(addHourlyStat=lambda *args: None)
     host.buffDetector = types.SimpleNamespace(getBuffsWithImage=lambda buffs: [0])
@@ -700,15 +700,29 @@ def test_a_quest_backs_off_when_its_hotbar_slot_did_nothing(itemHost, monkeypatc
 
 @pytest.mark.parametrize("settings, slot", [
     ({"hotbar5_item": "gumdrops"}, "5"),
-    ({"glue_dispenser_use_gumdrop_slot": True, "goo_slot": 3, "hotbar5_item": "gumdrops"}, "3"),
+    ({"glue_dispenser_use_gumdrop_slot": True, "goo_slot": 4}, "4"),
     ({}, None),
 ])
 def test_the_glue_dispenser_uses_the_gumdrops_hotbar_slot(itemHost, pressed, settings, slot):
     host = itemHost(**settings)
-    host.keyboard = types.SimpleNamespace(press=pressed.append, **{name: lambda *args: None for name in
+    host.keyboard = types.SimpleNamespace(press=pressed.append, **{name: lambda *args, **kwargs: None for name in
                                           ("slowPress", "keyDown", "keyUp", "walk")})
+    host.findHotbarSlot = lambda item: None
     host.findItemInInventory = lambda name: host.searched.append(name)
+    host.gummyBeeWantsGumdrops = host.touchingGummyBee = lambda: True
     path = Path(__file__).parents[1] / "paths/collect/glue_dispenser.py"
     exec(path.read_text(encoding="utf-8"), {"self": host, "sleep": lambda secs: None, "time": inventory.time})
     assert pressed == ([slot] if slot else [])
     assert host.searched == ([] if slot else ["gumdrops"])
+
+
+def test_a_search_without_roblox_in_front_is_not_a_missing_item(clock, pressed):
+    host = makeMacro(hotbar1_use_when="always", hotbar1_item="enzymes", hotbar1_from_inventory=True)
+
+    def use(name):
+        host.inventorySearchCancelled = True
+        return False
+
+    host.useItemInInventory = use
+    host.useInventoryTimers()
+    assert host.inventoryRetryAt == {}

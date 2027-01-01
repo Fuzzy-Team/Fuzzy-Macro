@@ -21,7 +21,7 @@ def cropWidth(scale, tileRight, monkeypatch, buff="blessing", path="icon"):
     detector = buffs.BuffDetector(types.SimpleNamespace(isRetina=scale == 2, multi=scale, display_type="retina"))
     widths = []
     monkeypatch.setattr(detector, "getBuffQuantityFromImgOcrRobust",
-                        lambda img, transform, buff=None: widths.append(img.shape[1]) or "29")
+                        lambda img, transform, **kwargs: widths.append(img.shape[1]) or "29")
     if path == "icon":
         template = np.zeros((23 * scale, 34 * scale, 3), np.uint8)
         monkeypatch.setattr(buffs, "adjustImage", lambda *args: template)
@@ -187,6 +187,57 @@ def test_red_hive_stacks_are_read_from_their_own_tile(monkeypatch, key, crop_slo
     assert detector.readBuffTile(screen, key) == 6
     left = (2 + crop_slot) * 76
     np.testing.assert_array_equal(crops[0][:, :76], screen[90 - 78:, left:left + 76])
+
+
+@pytest.mark.parametrize("scale, display", [(1, 2), (2, 1)])
+@pytest.mark.parametrize("key", list(buffs.TILE_UPTIME_BUFFS))
+def test_red_hive_buffs_are_read_on_a_screen_with_another_scale(monkeypatch, scale, display, key):
+    detector, crops = reader(display), []
+    monkeypatch.setattr(detector, "getBuffQuantityFromImgOcrRobust", lambda img, *args, **kwargs: crops.append(img) or "6")
+    monkeypatch.setattr(detector, "_readDigits", lambda *args: 0)
+    screen, _ = red_bar(scale)
+    found = detector.findBuffTile(screen, key)
+    assert found and found[0] == (2 + RED_TILES[key]) * 38 * scale
+    expected = 2.0 if key == "flame_heat" else 1 if buffs.BUFF_RENDER_CONFIG[key][0] == "binary" else 6
+    assert detector.readBuffTile(screen, key) == pytest.approx(expected, abs=0.04)
+    if crops:  # the count is read from its own tile, all of it
+        left = found[0]
+        np.testing.assert_array_equal(crops[0][:, :38 * scale], screen[-crops[0].shape[0]:, left:left + 38 * scale])
+
+
+@pytest.mark.parametrize("scale, display", [(1, 2), (2, 1)])
+def test_scorching_star_is_found_on_a_screen_with_another_scale(scale, display):
+    detector = reader(display)
+    for slots in ([9, 4], [slot for slot in range(11) if slot != 4]):
+        screen = red_bar(scale, slots)[0]
+        assert detector.findBuffColour(screen, "scorching_star") == reader(scale).findBuffColour(screen, "scorching_star")
+
+
+@pytest.mark.parametrize("scale, display", [(1, 2), (2, 1)])
+def test_colours_are_found_on_a_screen_with_another_scale(scale, display):
+    screen = np.zeros((45 * scale, 200 * scale, 3), np.uint8)
+    screen[32 * scale:40 * scale, 50 * scale:60 * scale] = 200
+    found = reader(display).detectBuffColorInImage(screen, 0xc8c8c8, (8, 1), y1=30 * scale)
+    assert found == reader(scale).detectBuffColorInImage(screen, 0xc8c8c8, (8, 1), y1=30 * scale) != []
+
+
+@pytest.mark.parametrize("scale, display", [(1, 2), (2, 1)])
+@pytest.mark.parametrize("key, slot", [("precision", 1), ("focus", 5)])
+def test_every_stack_reader_gets_the_same_picture_on_a_screen_with_another_scale(monkeypatch, scale, display, key, slot):
+    screen, _ = red_bar(scale)
+    rect = ((2 + slot) * 38 * scale, 0, 38 * scale, 38 * scale)
+
+    def pictures(detector):
+        seen = []
+        monkeypatch.setattr(detector, "_readText", lambda image, *_args: seen.append(np.asarray(image)) or "")
+        monkeypatch.setattr(detector, "_readDigits", lambda *_args: 0)
+        detector.getBuffQuantityFromDetectedRect(screen, rect, xOffset=0, buff=key)
+        return seen
+
+    expected, seen = pictures(reader(scale)), pictures(reader(display))
+    assert len(seen) == len(expected)
+    for picture, wanted in zip(seen, expected):
+        np.testing.assert_array_equal(picture, wanted)
 
 
 @pytest.mark.parametrize("scale", [1, 2])

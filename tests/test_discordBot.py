@@ -1280,11 +1280,13 @@ def discord_app(profile, monkeypatch):
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
     discordBot.clear_settings_cache()
     standby = SimpleNamespace(active=False)
-    discordBot.discordBot("offline", run=SimpleNamespace(value=3), status=SimpleNamespace(value=""), skipTask=None, updateGUI=updateGUI, standby_state=standby)
+    discordBot.discordBot("offline", run=SimpleNamespace(value=3), status=SimpleNamespace(value=""), skipTask=None, updateGUI=updateGUI, standby_state=standby,
+                          stream_control_queue=Queue())
 
     def interact(callback, *args):
-        response = SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock(), is_done=lambda: False)
-        asyncio.run(callback(SimpleNamespace(user=SimpleNamespace(id=1), channel_id=None, message=None, response=response), *args))
+        response = SimpleNamespace(send_message=AsyncMock(), edit_message=AsyncMock(), send_modal=AsyncMock(), is_done=lambda: False,
+                                   defer=AsyncMock(), followup=SimpleNamespace(send=AsyncMock()))
+        asyncio.run(callback(SimpleNamespace(user=SimpleNamespace(id=1), channel_id=None, message=None, response=response, followup=response.followup), *args))
         return response
 
     def choose(view, placeholder, *values):
@@ -1320,10 +1322,12 @@ def test_cooldownreset_offers_what_is_waiting_and_resets_it(discord_app, monkeyp
 
 @pytest.mark.parametrize("typed", ["boosting", "Boosting"])
 @pytest.mark.parametrize("saved, refusal", [
-    ({}, "no Discord bot set up"), ({"discord_bot_token": "abc", "discord_delivery_mode": "webhook"}, "no Discord bot set up"),
+    ({"discord_permission_profile_access_ids": "1"}, "no Discord bot set up"),
+    ({"discord_bot_token": "abc", "discord_delivery_mode": "webhook", "discord_permission_profile_access_ids": "1"}, "no Discord bot set up"),
     ({"discord_bot_token": "abc", "discord_permission_profile_access_ids": "2"}, "couldn't switch back"),
+    ({"discord_bot_token": "abc", "discord_delivery_mode": "both"}, "couldn't switch back"),
     ({"discord_bot_token": "abc", "discord_delivery_mode": "both", "discord_permission_profile_access_ids": "1, 2"}, None),
-], ids=["no token", "webhook only", "not allowed there", "bot set up"])
+], ids=["no token", "webhook only", "not allowed there", "blank profile access", "bot set up"])
 def test_swapprofile_refuses_a_profile_you_could_not_leave_again(discord_app, monkeypatch, tmp_path, saved, refusal, typed):
     """A new profile has no bot token, so the app stopped the bot and nobody could switch back from Discord."""
     settingsManager.initializeMacroProfile("boosting")
@@ -1343,6 +1347,19 @@ def test_interactivereport_says_at_once_that_standby_is_on(discord_app):
     discord_app.standby.active = True
     reply = discord_app.command("interactivereport").send_message.await_args.args[0]
     assert "standby" in reply
+
+
+@pytest.mark.parametrize("saved", [
+    "https://x.trycloudflare.com/?k=VIDEO&r=REPORT",
+    "https://x.trycloudflare.com/report?k=REPORT",
+], ids=["video on", "report only"])
+def test_interactivereport_never_gives_out_the_video_key(discord_app, monkeypatch, tmp_path, saved):
+    from modules.discord_bot import discordBot
+
+    monkeypatch.setattr(discordBot, "__file__", str(tmp_path / "modules" / "discord_bot" / "discordBot.py"))
+    (tmp_path / "stream_url.txt").write_text(saved)
+    reply = discord_app.command("interactivereport").followup.send.await_args.args[0]
+    assert reply.endswith("https://x.trycloudflare.com/report?k=REPORT")
 
 
 def test_help_fields_fit_a_discord_embed(discord_app):
@@ -1759,7 +1776,7 @@ def test_only_task_interrupt_users_may_answer_and_a_second_press_is_ignored(beeB
 def test_the_reroll_button_passes_reroll_to_the_tool(beeBot, monkeypatch):
     beeBot.shared.value = "waiting:7"  # a press before the bot has even reported the message as sent
     _, reroll = beeBot.view(7).children
-    pressed = pressBeeButton(beeBot, monkeypatch, reroll, user_id=2, allowed="")
+    pressed = pressBeeButton(beeBot, monkeypatch, reroll, user_id=2, allowed="2")
     pressed.response.edit_message.assert_awaited_once_with(content="Rerolling.", view=None)
     assert beeBot.shared.value == "reroll:7"
     assert beeBot.answer(8, "keep") == (False, "This question has already been answered or closed."), "an old question's press was taken"
@@ -1853,7 +1870,7 @@ def test_the_text_answers_match_the_buttons_and_a_closed_question_is_not_answere
     beeQuestion(queue, 7)
     channel = BeeChannel()
     runMessageLoop(prefix, monkeypatch, channel)
-    allowTaskInterrupts(monkeypatch, "")
+    allowTaskInterrupts(monkeypatch, "2")
 
     typeCommand(prefix.bot, "bee", 2, action="reroll", question=7)
     assert shared.value == "reroll:7"
@@ -1911,7 +1928,7 @@ def test_an_answer_typed_before_the_question_is_posted_ends_up_on_the_question(m
 
     shared, queue = beeSlot("waiting:7"), Queue()
     prefix = prefixBeeBot(monkeypatch, shared, queue)
-    allowTaskInterrupts(monkeypatch, "")
+    allowTaskInterrupts(monkeypatch, "2")
     beeQuestion(queue, 7)
     channel = BeeChannel()
     if editFails:
@@ -1977,7 +1994,7 @@ def test_failed_slash_button_edit_keeps_answer_and_watcher_retries_removal(monke
             is_done=lambda: False,
         ),
     )
-    allowTaskInterrupts(monkeypatch, "")
+    allowTaskInterrupts(monkeypatch, "2")
 
     async def run():
         await keep.callback(interaction)
@@ -2011,7 +2028,7 @@ def test_failed_prefix_text_edit_keeps_answer_and_watcher_retries_without_view(m
     channel.message.edit.side_effect = [RuntimeError("first"), RuntimeError("second"), None]
     runMessageLoop(prefix, monkeypatch, channel)
     monkeypatch.setattr(asyncio, "sleep", real_sleep)
-    allowTaskInterrupts(monkeypatch, "")
+    allowTaskInterrupts(monkeypatch, "2")
 
     async def run():
         await prefix.bot.get_command("bee").callback(typedContext(prefix.bot, 2), action="reroll", question=7)
@@ -2040,7 +2057,7 @@ def test_failed_prefix_text_edit_retries_when_watcher_already_exited(monkeypatch
     channel = BeeChannel()
     runMessageLoop(prefix, monkeypatch, channel)
     monkeypatch.setattr(asyncio, "sleep", real_sleep)
-    allowTaskInterrupts(monkeypatch, "")
+    allowTaskInterrupts(monkeypatch, "2")
 
     async def run():
         first_started = asyncio.Event()
@@ -2089,7 +2106,7 @@ def test_watcher_does_not_overwrite_answered_slash_question_after_next_prompt(mo
     _, reroll = view.children
     message = SimpleNamespace(edit=AsyncMock())
 
-    pressed = pressBeeButton(bot, monkeypatch, reroll, user_id=2, allowed="")
+    pressed = pressBeeButton(bot, monkeypatch, reroll, user_id=2, allowed="2")
     pressed.response.edit_message.assert_awaited_once_with(content="Rerolling.", view=None)
     assert shared.value == "reroll:7"
     shared.value = "waiting:8"
@@ -2107,7 +2124,7 @@ def test_watcher_does_not_overwrite_answered_prefix_question_after_next_prompt(m
     beeQuestion(queue, 7)
     channel = BeeChannel()
     runMessageLoop(prefix, monkeypatch, channel)
-    allowTaskInterrupts(monkeypatch, "")
+    allowTaskInterrupts(monkeypatch, "2")
 
     typeCommand(prefix.bot, "bee", 2, action="reroll", question=7)
     channel.message.edit.assert_awaited_once_with(content="Rerolling.")
@@ -2136,7 +2153,7 @@ def test_failed_edit_recovers_with_reroll_text_even_after_next_prompt_started(mo
             is_done=lambda: False,
         ),
     )
-    allowTaskInterrupts(monkeypatch, "")
+    allowTaskInterrupts(monkeypatch, "2")
 
     async def run():
         await reroll.callback(interaction)
@@ -2157,6 +2174,7 @@ def test_start_is_refused_while_bee_question_is_open(monkeypatch, bee_state, com
     bots = []
     monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class=None: None)
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    monkeypatch.setattr(discordBot, "get_cached_settings", lambda: {"discord_permission_macro_control_ids": "1"})
     run = AppRun(states=[1, 2], initial=3)
     bee = beeSlot(bee_state)
     discordBot.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None,
@@ -2216,6 +2234,7 @@ def test_stop_while_bee_question_is_open_stops_that_question(profile, monkeypatc
     bots = []
     monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class: None)
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
+    monkeypatch.setattr(discordBot, "get_cached_settings", lambda: {"discord_permission_macro_control_ids": "1"})
     discordBot.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None,
                           command_style=command_style, standby_command_queue=queue, bee_command=bee)
     bot = bots[0]
@@ -2299,6 +2318,7 @@ def startReply(monkeypatch, states, command_style="slash", remote_state=None, in
     monkeypatch.setattr(discordBot, "_patch_discord_response_footers", lambda _response_class=None: None)
     monkeypatch.setattr(discordBot.commands.Bot, "run", lambda bot, token: bots.append(bot))
     monkeypatch.setattr(discordBot, "START_OUTCOME_POLL", 0.01, raising=False)
+    monkeypatch.setattr(discordBot, "get_cached_settings", lambda: {"discord_permission_macro_control_ids": "1"})
     run = AppRun(states, initial)
     shared = {"remote_state": remote_state} if remote_state is not None else {}  # main has no such argument
     discordBot.discordBot("offline", run=run, status=SimpleNamespace(value=""), skipTask=None,
@@ -2615,7 +2635,7 @@ def test_start_again_does_what_the_start_command_does(stopAlertBots, monkeypatch
     bot.run.value = state
 
     view = bot.post(stopAlertMessage({"_stopAlert": True}))["view"]
-    pressed = pressStopAlertButton(monkeypatch, view, 0, user_id=1, allowed="", started=bot.run if state == 3 else None)
+    pressed = pressStopAlertButton(monkeypatch, view, 0, user_id=1, allowed="1", started=bot.run if state == 3 else None)
     pressed.response.edit_message.assert_awaited_once_with(content=reply, view=None)
     pressed.response.send_message.assert_not_awaited()
     assert (reply, bot.run.value) == (commandReply, afterCommand), "the button and /start disagree"
@@ -2625,7 +2645,7 @@ def test_dismiss_only_takes_the_buttons_off(stopAlertBots, monkeypatch):
     bot = stopAlertBots.make()
     view = bot.post(stopAlertMessage({"_stopAlert": True}))["view"]
 
-    pressed = pressStopAlertButton(monkeypatch, view, 1, user_id=1, allowed="")
+    pressed = pressStopAlertButton(monkeypatch, view, 1, user_id=1, allowed="1")
     pressed.response.edit_message.assert_awaited_once_with(view=None)
     assert bot.run.value == 3
 
@@ -2633,12 +2653,12 @@ def test_dismiss_only_takes_the_buttons_off(stopAlertBots, monkeypatch):
 def test_a_second_press_on_the_same_alert_is_ignored(stopAlertBots, monkeypatch):
     bot = stopAlertBots.make()
     view = bot.post(stopAlertMessage({"_stopAlert": True}))["view"]
-    pressStopAlertButton(monkeypatch, view, 0, user_id=1, allowed="", started=bot.run)  # Start again
+    pressStopAlertButton(monkeypatch, view, 0, user_id=1, allowed="1", started=bot.run)  # Start again
     assert bot.run.value == 2
     bot.run.value = 3  # the macro stopped again meanwhile
 
     for index in (0, 1):
-        again = pressStopAlertButton(monkeypatch, view, index, user_id=1, allowed="")
+        again = pressStopAlertButton(monkeypatch, view, index, user_id=1, allowed="1")
         again.response.edit_message.assert_not_awaited()
         assert "already used" in again.response.send_message.await_args.args[0]
         assert bot.run.value == 3, "a second press started the macro"

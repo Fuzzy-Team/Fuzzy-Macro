@@ -54,11 +54,14 @@ try:
         globals()[name] = getattr(_bitmap_matcher, name)
 
 except ImportError as e:
-    terminal.warn(f"The image matching extension could not load: {e}")
+    _problem = f"The image matching extension could not load: {e}"
+    if sys.platform == "win32":
+        _problem += " (if your antivirus blocked or removed it, check its quarantine or notifications)"
+    terminal.warn(_problem)
 
     # keep imports working and fail with a clear error when a function is used
     def _unavailable(*args, **kwargs):
-        raise RuntimeError("bitmap_matcher extension is not loaded")
+        raise RuntimeError(_problem)
 
     __all__ = ["find_bitmap_cython", "find_all_bitmap_cython", "create_bitmap_from_base64"]
     for name in __all__:

@@ -81,30 +81,28 @@ class NavigationMixin:
                 return False
             #HIVE HUB PATH
             self.enableShiftLock()
-            for key, seconds in (
-                ("w", 6),
-                ("d", 0.5),
-                ("w", 1.25),
-                ("a", 0.5),
-            ):
+            try:
+                for key, seconds in (
+                    ("w", 6),
+                    ("d", 0.5),
+                    ("w", 1.25),
+                    ("a", 0.5),
+                ):
+                    if is_stopped():
+                        return False
+                    self.keyboard.press(key, seconds)
+                for key in (".", ".", "o", "o", "o", "o"):
+                    if is_stopped():
+                        return False
+                    self.keyboard.press(key)
+                for key, seconds in hiveHubStartLocationOffsets[startLocation]:
+                    if is_stopped():
+                        return False
+                    self.keyboard.press(key, seconds)
                 if is_stopped():
-                    self.releaseShiftLock()
                     return False
-                self.keyboard.press(key, seconds)
-            for key in (".", ".", "o", "o", "o", "o"):
-                if is_stopped():
-                    self.releaseShiftLock()
-                    return False
-                self.keyboard.press(key)
-            for key, seconds in hiveHubStartLocationOffsets[startLocation]:
-                if is_stopped():
-                    self.releaseShiftLock()
-                    return False
-                self.keyboard.press(key, seconds)
-            if is_stopped():
+            finally:
                 self.releaseShiftLock()
-                return False
-            self.releaseShiftLock()
             return True
         #walked fields start at the foot of the ramp (see travelToField) instead of at the cannon
         if self.runPath(f"{'ramp' if self.walksToField(normalized_field) else 'cannon'}_to_field/{normalized_field}") is False:
@@ -144,25 +142,21 @@ class NavigationMixin:
             mouse.moveTo(self.robloxWindow.mx+370, self.robloxWindow.my+10)
         mouse.moveTo(self.robloxWindow.mx+370, self.robloxWindow.my+self.robloxWindow.yOffset+110)
 
-    def setCameraPitch(self, target_pitch, current_pitch=0):
-        """
-        Adjust camera pitch with PageUp/PageDown.
-        Higher pitch = look up. Practical range: about -6..3.
-        """
+    def _stepCamera(self, target, current, low, high, upKey, downKey):
         try:
-            target_pitch = int(target_pitch)
+            target = int(target)
         except (TypeError, ValueError):
-            target_pitch = 0
-        target_pitch = max(-6, min(3, target_pitch))
+            target = 0
+        target = max(low, min(high, target))
         try:
-            current_pitch = int(current_pitch)
+            current = int(current)
         except (TypeError, ValueError):
-            current_pitch = 0
+            current = 0
 
-        delta = target_pitch - current_pitch
+        delta = target - current
         if delta == 0:
-            return target_pitch
-        key = "pageup" if delta > 0 else "pagedown"
+            return target
+        key = upKey if delta > 0 else downKey
         for _ in range(abs(delta)):
             try:
                 self.keyboard.keyDown(key, False)
@@ -170,35 +164,21 @@ class NavigationMixin:
             finally:
                 self.keyboard.keyUp(key, False)
             time.sleep(0.01)
-        return target_pitch
+        return target
+
+    def setCameraPitch(self, target_pitch, current_pitch=0):
+        """
+        Adjust camera pitch with PageUp/PageDown.
+        Higher pitch = look up. Practical range: about -6..3.
+        """
+        return self._stepCamera(target_pitch, current_pitch, -6, 3, "pageup", "pagedown")
 
     def setCameraZoom(self, target_zoom, current_zoom=0):
         """
         Adjust camera zoom with I/O. Higher zoom = more zoomed out (O).
         Range 0..5.
         """
-        try:
-            target_zoom = int(target_zoom)
-        except (TypeError, ValueError):
-            target_zoom = 0
-        target_zoom = max(0, min(5, target_zoom))
-        try:
-            current_zoom = int(current_zoom)
-        except (TypeError, ValueError):
-            current_zoom = 0
-
-        delta = target_zoom - current_zoom
-        if delta == 0:
-            return target_zoom
-        key = "o" if delta > 0 else "i"
-        for _ in range(abs(delta)):
-            try:
-                self.keyboard.keyDown(key, False)
-                time.sleep(0.01)
-            finally:
-                self.keyboard.keyUp(key, False)
-            time.sleep(0.01)
-        return target_zoom
+        return self._stepCamera(target_zoom, current_zoom, 0, 5, "o", "i")
 
     #Mushroom is reached on foot from the ramp. The cannon lands in the wrong place.
     #Other fields walk too when Walk to Fields is on and they have a ramp path.
@@ -357,7 +337,6 @@ class NavigationMixin:
             if allowRejoin and self.rejoin():
                 return self.cannon(allowHiveResync=False, allowRejoin=False)
             return False
-        return False
 
     def travelViaCannon(self, context="Travel", resetIfAway=True, convertOnReset=False):
         if resetIfAway and self.location != "spawn":

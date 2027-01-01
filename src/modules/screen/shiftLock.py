@@ -8,6 +8,7 @@ import numpy as np
 from modules.logging import terminal
 from modules.screen.screenshot import mssScreenshotNP
 from modules.screen import virtual_display
+from modules.screen.template_loader import read_image
 
 _template_cache = None
 _resized_template_cache = {}
@@ -22,7 +23,7 @@ def _load_templates():
 
     def load_variant(filename):
         template_path = os.path.join(src_dir, "images", "menu", filename)
-        template = cv2.imread(template_path, cv2.IMREAD_UNCHANGED)
+        template = read_image(template_path)
         if template is None:
             raise FileNotFoundError(f"Shift lock template not found: {template_path}")
 

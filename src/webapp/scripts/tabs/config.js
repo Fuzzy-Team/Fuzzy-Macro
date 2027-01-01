@@ -12,7 +12,11 @@ async function switchConfigTab(target) {
   if (target.id === "config-profiles") await loadProfiles();
 }
 
+// The profile the Config pages show. script.js reloads a hidden page only when it changes
+let configProfile = "";
+
 async function loadConfig() {
+  configProfile = await eel.getCurrentProfile()();
   const settings = await loadAllSettings();
   setDropdownData("hidden_patterns", await eel.getPatterns()());
   // only macOS can list installed fonts, so the Font row is hidden (and not searchable) elsewhere

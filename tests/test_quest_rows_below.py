@@ -211,3 +211,17 @@ def test_a_running_petal_total_is_read(monkeypatch, macro, offsets):
     assert found == ["gatherpetal_pine tree", "gatherpetal_clover", "petaltotal"]
     assert [(row["action"], row["remaining"]) for row in macro.questObservations["bucko bee"]] == [
         ("gatherpetal_pine tree", 40), ("gatherpetal_clover", 50), ("petaltotal", 440)]
+
+
+@pytest.mark.parametrize("title", ["Polar Beor: Petal Tabbouleh", "Petal Tabbouleh", "PolarBear:PetalTabbouleh"])
+def test_polar_bear_title_survives_missing_or_misread_giver(monkeypatch, macro, title):
+    offsets = (0, 44, 98, 152)
+    read = fakeOcr(offsets)
+
+    def misread(*args, **kwargs):
+        return [(box, (text.replace("Polar Bear: Petal Tabbouleh", title), confidence))
+                for box, (text, confidence) in read(*args, **kwargs)]
+
+    monkeypatch.setattr(quests.ocr, "ocrRead", misread)
+    assert macro.findQuest("polar bear", questScreens=[screenAt(offset) for offset in offsets],
+                           logDetection=False) == ["gatherpetal_clover"]

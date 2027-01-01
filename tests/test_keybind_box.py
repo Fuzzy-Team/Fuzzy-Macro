@@ -69,6 +69,24 @@ def test_keybind_validation_accounts_for_stop_priority(binding, setting, saved, 
         assert run.stdout.strip() == ""
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+@pytest.mark.parametrize("event,name", [
+    ({"code": "KeyG", "key": "g"}, "G"),
+    ({"code": "KeyG", "key": "\u00a9"}, "G"),  # Option+G on a Mac
+    ({"code": "Digit1", "key": "!"}, "1"),
+    ({"code": "Numpad1", "key": "1"}, "Numpad1"),
+    ({"code": "AltRight", "key": "AltGraph"}, "Alt"),
+])
+def test_recorded_keys_get_the_names_the_listener_uses(event, name):
+    page = """
+const source = require("fs").readFileSync(process.argv[1], "utf8");
+console.log(eval(source.slice(source.indexOf("const keybindModifierOrder"), source.indexOf("function sortKeybindKeys"))
+  + "keybindKeyFromEvent(JSON.parse(process.argv[2]))"));
+"""
+    run = subprocess.run(["node", "-e", page, str(SCRIPT), json.dumps(event)], capture_output=True, text=True, check=True)
+    assert run.stdout.strip() == name
+
+
 RECORDING = """
 const source = require("fs").readFileSync(process.argv[1], "utf8");
 const part = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));

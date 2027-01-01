@@ -1,3 +1,4 @@
+import itertools
 import math
 import random
 
@@ -880,7 +881,7 @@ def test_the_pattern_scans_and_walks_without_failing(monkeypatch, color):
         keyboard=SimpleNamespace(currentSpeed=lambda: 28, keyDown=lambda key, _pause: held.append(key),
                                  keyUp=lambda _key, _pause: None, tileWait=lambda _tiles, until: not until(),
                                  multiWalk=lambda *_args: pytest.fail("the pattern failed and used its fallback")),
-        buffDetector=SimpleNamespace(screenshotBuffArea=lambda: np.zeros((60, 800, 4), np.uint8)),
+        buffDetector=SimpleNamespace(screenshotBuffArea=lambda: np.zeros((45, 800, 4), np.uint8), _stripScale=lambda _strip: 1),
         robloxWindow=SimpleNamespace(multi=1), getBackpack=lambda: 0, checkPauseAndWait=lambda: next(pauses))
     delays = []
     for _gather in range(2):
@@ -1178,8 +1179,9 @@ def pattern(monkeypatch):
                    red_path=deque([(now - 60, 2.0, 0.0)]), red_delay=SimpleNamespace(seconds=0.0),
                    red_pace=red_ai.WalkPace(),
                    red_sprinkler=red_ai.SprinklerWatch())
-    looks = []
-    monkeypatch.setattr(agc, "get_latest_frame", lambda _runtime, copy: (np.zeros((1, 1, 3), np.uint8), 1, time.monotonic()))
+    looks, frame_ids = [], itertools.count(1)
+    monkeypatch.setattr(agc, "get_latest_frame",
+                        lambda _runtime, copy: (np.zeros((1, 1, 3), np.uint8), next(frame_ids), time.monotonic()))
 
     def find_sprinkler(_runtime, _frame, **_settings):
         spot = looks.pop(0) if looks else None
@@ -1213,6 +1215,65 @@ def test_a_confirmed_sprinkler_corrects_the_player_and_the_plan(pattern):
     # a scan that started before this must be able to tell
     assert runtime["red_path"] is not path and runtime["red_path"][0][1:] == pytest.approx((6.1, -5.0))
     assert runtime["movement_count"] == 0
+
+
+@pytest.mark.parametrize("age, frame_id", [(20.0, None), (0.0, 7)], ids=["expired", "the-same-one-twice"])
+def test_an_old_or_repeated_picture_does_not_move_the_player(pattern, monkeypatch, age, frame_id):
+    import time
+    ids = itertools.count(1)
+    monkeypatch.setattr(agc, "get_latest_frame", lambda _runtime, copy: (
+        np.zeros((1, 1, 3), np.uint8), frame_id or next(ids), time.monotonic() - age))
+    runtime = pattern.runtime
+    runtime["red_sprinkler"].looked(0, True, True)
+    for _ in range(8):
+        runtime["last_idle_return_time"] = 0.0
+        if runtime["red_sprinkler"].missing_since is not None:
+            runtime["red_sprinkler"].missing_since -= 1.5
+        pattern.looks[:] = [(-6.0, 5.0, 0.9)] * 4
+        pattern.run()
+    assert (runtime["current_x"], runtime["current_y"]) == (2.0, 0.0)
+    if age:     # a stalled capture doesn't make the sprinkler missing
+        assert runtime["red_brain"].search is None
+
+
+def _ring_pictures(pattern, monkeypatch, spot):
+    """Scans get a picture of one target, taken whenever the test says."""
+    frame = np.full((732, 1364, 4), 90, np.uint8)
+    _ring(frame, spot, VIOLET)
+    taken = [0.0]
+
+    def scan_token_frame(runtime, *_args):
+        runtime["token_frame_time"] = taken[0]
+        return frame, [], (0, 0, 0, 0)
+    monkeypatch.setattr(agc, "scan_token_frame", scan_token_frame)
+    pattern.runtime.update(token_labels=agc.LABELS_TOKENS, red_delay=red_ai.FrameDelay())
+    return taken
+
+
+def test_the_same_picture_is_not_a_second_sighting(pattern, monkeypatch):
+    import time
+    taken = _ring_pictures(pattern, monkeypatch, (3.0, 2.0))
+    brain = pattern.runtime["red_brain"]
+    taken[0] = time.monotonic()
+    pattern.scan()
+    pattern.scan()
+    assert [t["sightings"] for t in brain.targets] == [1]
+    taken[0] += 0.04      # the next one counts
+    pattern.scan()
+    assert [t["sightings"] for t in brain.targets] == [2]
+
+
+def test_a_stalled_capture_stops_the_walking(pattern, monkeypatch):
+    import time
+    taken = _ring_pictures(pattern, monkeypatch, (3.0, 2.0))
+    brain = pattern.runtime["red_brain"]
+    brain.observe([("Token Link", 1, 1), ("Precise Mark Station", 3, 3)], time.monotonic())
+    brain.search_back((0, 0))
+    version = brain.version
+    taken[0] = time.monotonic() - 20
+    pattern.scan()
+    assert (brain.targets, brain.tokens, brain.marks, brain.search) == ([], [], [], None)
+    assert brain.version > version      # so a walk under way is planned again
 
 
 def test_a_correction_allows_for_the_age_of_the_picture(pattern):
@@ -1369,7 +1430,8 @@ def test_the_precision_number_is_not_read_while_a_target_waits(pattern, monkeypa
     runtime["red_brain"] = brain(precision=False, now=time.monotonic())
     owner = pattern.variables["self"]
     owner.robloxWindow = SimpleNamespace(multi=2)
-    owner.buffDetector = SimpleNamespace(getBuffQuantityFromDetectedRect=lambda *_args, **_kwargs: reads.append(1) or "5")
+    owner.buffDetector = SimpleNamespace(getBuffQuantityFromDetectedRect=lambda *_args, **_kwargs: reads.append(1) or "5",
+                                         _stripScale=lambda _strip: 2)
     monkeypatch.setattr(red_ai, "find_precision", lambda *_args: (0, 0.5))
     runtime["red_brain"].observe([(NEAR, 4, 0)], time.monotonic())
     assert pattern.variables["_read_precision"](runtime, None) == (0, 30.0) and not reads
@@ -1433,13 +1495,14 @@ def test_a_spot_follows_the_tracked_position_when_that_drifts():
     assert abs(b.targets[0]["x"] - 6.76) < .15
 
 
-@pytest.mark.parametrize("scale", (1, 2))
-def test_precision_stacks_are_read_with_the_real_buff_reader(pattern, monkeypatch, scale):
+@pytest.mark.parametrize("scale, display", [(1, 1), (2, 2), (1, 2), (2, 1)])
+def test_precision_stacks_are_read_with_the_real_buff_reader(pattern, monkeypatch, scale, display):
     """The reader is given what it needs. A stand-in for it once hid that it wasn't, and Red AI crashed at its first Precision."""
     import time
     from types import SimpleNamespace
     from modules.reports.buffs import BuffDetector
-    window = SimpleNamespace(isRetina=scale == 2, multi=scale, display_type="retina")
+    # the game can be on a screen with another scale than the main one
+    window = SimpleNamespace(isRetina=display == 2, multi=display, display_type="retina")
     detector = BuffDetector(window)
     crops = []
     monkeypatch.setattr(detector, "getBuffQuantityFromImgOcrRobust", lambda image, *_args, **_kwargs: crops.append(image) or "6")
