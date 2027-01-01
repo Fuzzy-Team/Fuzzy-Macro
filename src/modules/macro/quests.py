@@ -16,6 +16,7 @@ import modules.screen.ocr as ocr
 from modules import bitmap_matcher
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep, wait_while_paused
 from modules.macro.game_data import HAND_IN_DECLINED, quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
+from modules.macro.navigation import PLACE_WALKS
 from modules.quest_planning import (BEESMAS_QUESTS, GATHER_LABELS, QUEST_GIVERS, make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
                                     quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS, beesmas_task_off, manual_objective_name, quest_title_label)
 from modules.screen.imageSearch import locateImageOnScreen
@@ -2395,7 +2396,11 @@ class QuestMixin:
         # With Beesmas quests left alone, the giver still has them, and one can take up the talk
         settled = not self.beesmasOn() or self.talkUntilQuestsSettled(questGiver)
         if settled and is_stopped(): return
-        resetAfterTalking()
+        if settled and self.setdat.get("walk_between_fields", False) and questGiver in PLACE_WALKS and self.canWalkOn():
+            self.talkingToQuestGiver = False
+            self.location = f"place {questGiver}"
+        else:
+            resetAfterTalking()
         if not settled:
             return HAND_IN_DECLINED
         # Asked only once per run for a Beesmas quest, so one just read is remembered in case this read misses it

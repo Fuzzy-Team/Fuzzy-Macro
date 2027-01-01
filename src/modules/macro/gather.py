@@ -428,13 +428,23 @@ class GatherMixin:
         time.sleep(0.3)
         return max(backpack, self.getBackpack())
 
+    def _walkOnConversionDue(self, backpack):
+        """True when explicit conversion rules say it is time to convert."""
+        try:
+            maxBackpack = float(self.setdat.get("convert_max_backpack", 0) or 0)
+        except (TypeError, ValueError):
+            return False
+        return maxBackpack > 0 and convert_due(self.setdat, backpack, (time.time() - self.lastConvertTime) / 60)
+
     def canWalkOn(self):
         """Whether the player may stay where a task ended, for the next gather to go on from there."""
         if not self.setdat.get("walk_between_fields", False) or is_stopped():
             return False
         balloonSetting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
-        return (balloonSetting not in ("every_gather", "balloon_blessing") and not self.isBalloonEveryDue()
-                and self.backpackTwice() <= WALK_ON_MAX_BACKPACK)
+        if balloonSetting in ("every_gather", "balloon_blessing") or self.isBalloonEveryDue():
+            return False
+        backpack = self.backpackTwice()
+        return backpack <= WALK_ON_MAX_BACKPACK and not self._walkOnConversionDue(backpack)
 
     #nextField() gives the field the next gather is in, or None. With Walk to the Next Field on, the player can then stay
     #at this field's center for the next gather() to walk on from
@@ -547,7 +557,7 @@ class GatherMixin:
                     walkedFrom = self.awayForWalk()
                     pausedBefore = paused_seconds()
                     self.logger.webhook("", f"Walking on: {walkedFrom.title()} to {field.title()}", "light blue")
-                    if fieldWalk and self.location.startswith("center "):
+                    if len(fieldWalk) == 1 and self.location.startswith("center "): #not for a glide
                         walkCheck = self.newWalkCheck(f"field_to_field/{walkedFrom}/{normalized_field}")
                 else:
                     if not isHiveHubField and not self.travelToField(field, "Gathering", resetIfAway=False):
@@ -1402,6 +1412,8 @@ class GatherMixin:
                         ai_gather_common.return_to_sprinkler(runtime, self.keyboard, *keys, is_stopped=is_stopped)
                     if is_stopped():
                         return False
+                elif stopAtCenter:
+                    return False
             #face correct direction (towards hive), undoing the pattern's own turn first
             for _ in range(abs(patternYawTurn)):
                 self.keyboard.press("," if patternYawTurn > 0 else ".")
@@ -1581,7 +1593,11 @@ class GatherMixin:
                     or isHiveHubField or isSproutGather or balloonNeedsHive()):
                 return False
             backpack = self.backpackTwice()
-            if backpack > WALK_ON_MAX_BACKPACK:
+            #a gather leaves something in the backpack, so 0 means that it couldn't be read
+            if not 0 < backpack <= WALK_ON_MAX_BACKPACK:
+                return False
+            #without a maximum every gather converts, which this setting is there to skip
+            if self._walkOnConversionDue(backpack):
                 return False
             following = nextField()
             if self.blueTextImageSearch("died"):

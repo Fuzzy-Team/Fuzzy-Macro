@@ -236,6 +236,8 @@ def test_a_backed_off_dispenser_gets_one_try_until_it_is_reached(monkeypatch):
 
 @pytest.mark.parametrize("walking, arrives, objective, location", [
     (True, True, "treat_dispenser", "place treat dispenser"),
+    (True, True, "mountain_booster", "place mountain booster"),
+    (True, True, "blueberry_dispenser", "place blueberry dispenser"),
     (False, True, "treat_dispenser", "collect"),
     (True, False, "treat_dispenser", "collect"),
     (True, True, "coconut_dispenser", "collect"),

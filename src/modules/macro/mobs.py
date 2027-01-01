@@ -183,6 +183,7 @@ class MobMixin:
                 if not self.isMondoHopOn():
                     self.saveTiming("mondo")
                 #loot
+                lootPaused = paused_seconds()
                 mondo_loot_times = self.setdat["mondo_loot_times"] #how many loops based on what the user inputted
                 time.sleep(0.1)
                 self.keyboard.walk("d",1,False)
@@ -205,7 +206,7 @@ class MobMixin:
                         self.keyboard.walk("d",2.65)
                         self.keyboard.walk(step,0.20)
                         self.keyboard.walk("a",2.65)
-                knowsPlace = True
+                knowsPlace = paused_seconds() == lootPaused
             else:
                 self.disableShiftLock()
                 self.logger.webhook("", "Mondo: the fight ended without a confirmed defeat, skipping the loot", "red", "screen")

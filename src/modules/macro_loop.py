@@ -500,11 +500,108 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if countedRuns[taskId] != countedBefore:
                 recordRuleRun(taskId)
 
+    def planterPlacementReady():
+        """Whether an empty planter slot can be placed right now."""
+        plantersMode = macro.setdat.get("planters_mode", 0)
+        if not plantersMode or macro.setdat.get("macro_mode", "normal") not in ("normal", "quest"):
+            return False
+        if plantersMode == 1:
+            try:
+                manual = normalizeManualPlanterData(settingsManager.loadUserLiteral("manualplanters.txt"))
+            except Exception:
+                manual = emptyManualPlanterData()
+            for i in range(3):
+                if manual["planters"][i]:
+                    continue
+                nextCycle = goToNextCycle(manual["cycles"][i], i)
+                if not nextCycle:
+                    continue
+                planterToPlace = macro.setdat.get(f"cycle{nextCycle}_{i+1}_planter")
+                fieldToPlace = macro.setdat.get(f"cycle{nextCycle}_{i+1}_field")
+                otherPlanters = manual["planters"][:i] + manual["planters"][i+1:]
+                otherFields = manual["fields"][:i] + manual["fields"][i+1:]
+                if planterToPlace in otherPlanters or fieldToPlace in otherFields:
+                    continue
+                if slotMayAct(i, fieldToPlace, placing=True):
+                    return True
+            return False
+        if plantersMode == 2:
+            try:
+                data = settingsManager.loadUserJson("auto_planters.json")
+            except Exception:
+                data = {}
+            rows = data.get("planters", []) if isinstance(data, dict) else []
+            if not isinstance(rows, list):
+                rows = []
+            maxPlanters = int(macro.setdat.get("auto_max_planters", 3) or 3)
+            planted = sum(1 for row in rows if isinstance(row, dict) and row.get("planter"))
+            if planted >= maxPlanters:
+                return False
+            return any(
+                (i >= len(rows) or not (isinstance(rows[i], dict) and rows[i].get("planter")))
+                and planterWaitUntil.get(i, 0) <= time.time()
+                for i in range(min(3, maxPlanters))
+            )
+        return False
+
+    def beforeGatherDue():
+        """Whether any task set to run before_gather is actually enabled, unblocked, and due now."""
+        if macro.setdat.get("macro_mode", "normal") != "normal":
+            return False
+        for task in get_task_list_order(macro.setdat):
+            if not waitsForGather(task) or ruleBlocked(task) or not taskIsOn(task, macro.setdat, macro.fieldSettings):
+                continue
+            if task.startswith("collect_"):
+                item = task[8:]
+                if item == "sprouts":
+                    if macro.sproutBeansReady():
+                        return True
+                elif item == "sticker_sprout":
+                    if macro.stickerSproutReady():
+                        return True
+                elif item == "sticker_stack":
+                    if macro.hasStickerStackRespawned():
+                        return True
+                elif item in macro.collectCooldowns:
+                    if (macro.hasRespawned(item, macro.collectCooldowns[item])
+                            and (item not in macroModule.fieldBoosterData
+                                 or macro.hasRespawned("last_booster", macro.setdat["boost_seperate"] * 60))
+                            and (item != "wreath" or isBackpackReadyForWreath())):
+                        return True
+                else:
+                    return True
+            elif task == "blender":
+                if blenderDue(macro.setdat):
+                    return True
+            elif task == "planters":
+                if planterPlacementReady() or cooldownTaskReady():
+                    return True
+            elif task.startswith("quest_"):
+                giver = task[6:].replace("_", " ")
+                if not questGiverSkipped(giver) and giver in quest_giver_order(macro.setdat) and canVisitQuestGiver(giver):
+                    return True
+            elif task.startswith("kill_"):
+                mob = task[5:]
+                if mob in regularMobData:
+                    if any(macro.bugRunAllows(mob, field) and macro.hasMobRespawned(mob, field) for field in regularMobData[mob]):
+                        return True
+                elif mob == "stump_snail":
+                    if not macro.stumpSnailHeld():
+                        return True
+                elif mob in bossCooldowns:
+                    if not macro.bossHeld(mob) and macro.hasRespawned(mob, bossCooldowns[mob], applyMobRespawnBonus=True):
+                        return True
+                else:
+                    return True
+            else:
+                return True
+        return False
+
     def tripBeforeNextGather():
         """Whether something that starts at the hive comes before the next gather. runTask() does most of these right after a gather."""
         mode = macro.setdat.get("macro_mode", "normal")
         return bool(
-            any(waitsForGather(task) for task in get_task_list_order(macro.setdat))
+            beforeGatherDue()
             or viciousAttackAnnounced() or macro.stingerHuntDue() or macro.stumpTapDue() or macro.mondoHopped or macro.hasScheduledRejoinArrived()
             or ((mode != "quest" or macro.questTaskWatchers.get("mondo_buff")) and modeRuns("mondo_buff")
                 and macro.setdat.get("mondo_buff") and macro.hasMondoRespawned())
@@ -523,9 +620,16 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             taskId = gather_task_id(other, macro.setdat)
             if other in finished or ruleBlocked(taskId):
                 continue
-            # The check above doesn't know these two
-            if taskId == "ant_challenge" and macro.setdat.get(taskId) or taskId.startswith("badge_") and taskIsOn(taskId, macro.setdat, macro.fieldSettings):
+            # The check above doesn't know these
+            if (taskId == "ant_challenge" and macro.setdat.get(taskId)
+                    or taskId == "planters" and planterPlacementReady()
+                    or taskId == "collect_sticker_sprout" and macro.stickerSproutReady()
+                    or taskId.startswith("badge_") and taskIsOn(taskId, macro.setdat, macro.fieldSettings)):
                 return None
+            if taskId.startswith("quest_"):
+                giver = taskId[6:].replace("_", " ")
+                if not questGiverSkipped(giver) and giver in quest_giver_order(macro.setdat) and canVisitQuestGiver(giver):
+                    return None
             if not taskId.startswith("gather_"):
                 continue
             field = taskId[7:].replace("_", " ")
@@ -949,7 +1053,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             # another server, and no game may be open to look at yet.
             if func is not None and getattr(func, "__name__", "") != "nightHop":
                 macro.clearBlockingPopups()
-            if func is not None and getattr(func, "__name__", "") not in STARTS_ANYWHERE and macro.location.startswith("place "):
+            if func is not None and getattr(func, "__name__", "") not in STARTS_ANYWHERE and macro.location.startswith(("center ", "place ")):
                 macro.reset(convert=True)
             # A task can change quest progress, so no read is reused past it.
             freshQuestReads.clear()
@@ -1021,7 +1125,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 macro.reset(convert=convertAfter)
             
             def goHomeForTrip():
-                if not is_stopped() and macro.location.startswith("place ") and tripBeforeNextGather():
+                if not is_stopped() and macro.location.startswith(("center ", "place ")) and tripBeforeNextGather():
                     macro.reset(convert=True)
             goHomeForTrip() # a gather that Mondo interrupted can end on mountain top too
             
@@ -1241,7 +1345,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             submitting = objectives == []
             taskCompleted = True
             freshQuestReads.clear()
-            if macro.location.startswith("place "):
+            if macro.location.startswith(("center ", "place ")):
                 macro.reset(convert=True)
             objectives = macro.getNewQuest(questGiver, submitting)
             questScanScreens = None  # the talk changed the log
@@ -2031,7 +2135,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     executedTasks.add(taskId)
 
             if not executedTasks and not taskCompleted:
-                if macro.location.startswith("place "):
+                if macro.location.startswith(("center ", "place ")):
                     runTask(macro.reset, resetAfter=False, allowAFB=False)
                 clickWhileIdle(requireFocus=True)
                 idle_wait(1.0, run)

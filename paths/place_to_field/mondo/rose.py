@@ -1,3 +1,3 @@
 # Starts where waitWhereGlidesStart() ends and lands in Rose, facing north.
-# The jump and the first turn already cover about 17 studs south, which these legs leave out.
-self.glide(("sw", 339), ("w", 139))
+# The legs make up for the wide turns and the drop at the end, so they are not the map's distances.
+self.glide(("s", 97), ("sw", 159), ("w", 258))

@@ -18,24 +18,43 @@ from modules.screen.color_check import get_sample_colors, percent_pixels_similar
 from modules.screen.screenshot import mssScreenshotNP
 
 FAST_PLANTER_PATHS = False
-#the paths/field_to_field routes that a gather may use to walk on to the next field. Not listed: the routes that missed
-#their field when they were tried in the game
+#the paths/field_to_field routes that a gather may use to walk on to the next field, with their length in tiles. They go
+#along stretches that other paths already walk. Not listed: Coconut and Pepper, and fields more than about 115 tiles apart
 FIELD_WALKS = {
-    "pine tree": ("pumpkin", "rose", "strawberry"),
-    "rose": ("pine tree",),
-    "spider": ("bamboo", "mushroom", "strawberry"),
-    "strawberry": ("bamboo", "spider"),
-    "bamboo": ("blue flower", "spider"),
-    "blue flower": ("bamboo",),
+    "pine tree": {"pumpkin": 35.5, "rose": 79.2, "strawberry": 102.5, "cactus": 44.8},
+    "rose": {"pine tree": 79.2, "cactus": 109.5, "pumpkin": 114.8, "sunflower": 88},
+    "spider": {"strawberry": 36, "mushroom": 67, "cactus": 109.5, "bamboo": 62.5, "blue flower": 90.9, "dandelion": 86.9},
+    "strawberry": {"spider": 36, "cactus": 82.2, "pumpkin": 98.2, "pine tree": 102.5, "bamboo": 96, "mushroom": 98.5},
+    "cactus": {"pumpkin": 20.9, "pine tree": 44.5, "strawberry": 81.8, "rose": 109.2},
+    "pumpkin": {"cactus": 20.9, "pine tree": 35.5, "strawberry": 97.2, "rose": 114.8},
+    "pineapple": {"stump": 48},
+    "stump": {"pineapple": 47.5},
+    "bamboo": {"strawberry": 96, "spider": 62.5, "blue flower": 112.4, "mushroom": 92.5, "dandelion": 107.4},
+    "blue flower": {"bamboo": 112.4, "spider": 90.9, "mushroom": 69.9, "dandelion": 86.5},
+    "mushroom": {"bamboo": 92.5, "spider": 67, "strawberry": 98.5, "blue flower": 68.9, "dandelion": 48, "sunflower": 111.2},
+    "dandelion": {"mushroom": 48.2, "blue flower": 87.5, "spider": 88.9, "bamboo": 109.4, "clover": 80.2, "sunflower": 98.8},
+    "clover": {"dandelion": 80.5},
+    "sunflower": {"dandelion": 96.8, "mushroom": 111.2},
 }
 #the same for paths/place_to_field, from where the player stands after a task that isn't a gather
 PLACE_WALKS = {
-    "mondo": ("bamboo", "blue flower", "cactus", "clover", "dandelion", "mushroom", "pine tree", "pumpkin", "rose", "spider",
-              "strawberry", "sunflower"),
-    "red booster": ("rose",),
-    "treat dispenser": ("pineapple",),
+    "red booster": {"rose": 29.5},
+    "treat dispenser": {"pineapple": 42},
+    "blueberry dispenser": {"blue flower": 40},
+    "mother bear": {"sunflower": 29.5},
+    "black bear": {"sunflower": 41.5, "dandelion": 78, "mushroom": 92.5},
+    "panda bear": {"blue flower": 20.5},
+    "mondo": {"mountain top": 19.5},
+    "mountain booster": {"mountain top": 32.5},
 }
-GLIDE_SPEED = 68 #studs/s. It doesn't change with movespeed
+#the fields that paths/place_to_field/mondo glides to, and where else those glides can start from
+GLIDES = ("bamboo", "blue flower", "cactus", "clover", "dandelion", "mushroom", "pine tree", "pineapple", "pumpkin", "rose",
+          "spider", "strawberry", "sunflower")
+GLIDE_STARTS = {"mondo": [], "mountain top": ["field_to_field/mountain top/glide start"],
+                "mountain booster": ["place_to_field/mountain booster/glide start"]}
+#a reset takes about 8 seconds and the cannon and its flight about 10 more, so a longer walk isn't worth it
+LONGEST_WALK_SECONDS = 15
+GLIDE_SPEED = 75 #studs/s. It doesn't change with movespeed
 GLIDE_HEADINGS = ("s", "sw", "w", "nw", "n", "ne", "e", "se") #one "." apart
 
 
@@ -164,21 +183,24 @@ class NavigationMixin:
         return start if kind in ("center", "place") else None
 
     def fieldWalk(self, field):
-        """The routes that lead to a field from where the last task ended, at a place or the center of a field: one, two
-        through the field between them, or none for the same field. None when the player has to go home first."""
+        """The routes to run one after the other to a field from where the last task ended, at a place or the center of a
+        field. Empty for the same field. None when going home first is faster or the only way."""
         start = self.awayForWalk()
         if start is None or (start, field) in self.failedFieldWalks:
             return None
-        if self.location.startswith("place "):
-            return [f"place_to_field/{start}/{field}"] if field in PLACE_WALKS.get(start, ()) else None
         if start == field:
             return []
-        if field in FIELD_WALKS.get(start, ()):
-            return [f"field_to_field/{start}/{field}"]
-        for between in FIELD_WALKS.get(start, ()):
-            if field in FIELD_WALKS.get(between, ()) and not {(start, between), (between, field)} & self.failedFieldWalks:
-                return [f"field_to_field/{start}/{between}", f"field_to_field/{between}/{field}"]
-        return None
+        if start in GLIDE_STARTS and field in GLIDES:
+            return [*GLIDE_STARTS[start], f"place_to_field/mondo/{field}"]
+        atPlace = self.location.startswith("place ")
+        tiles = (PLACE_WALKS if atPlace else FIELD_WALKS).get(start, {}).get(field)
+        try:
+            speed = float(self.setdat.get("movespeed", 28) or 28)
+        except (TypeError, ValueError):
+            speed = 28.0
+        if tiles is None or speed <= 0 or tiles * 4 / speed > LONGEST_WALK_SECONDS:
+            return None
+        return [f"{'place' if atPlace else 'field'}_to_field/{start}/{field}"]
 
     def glide(self, *legs):
         """Jump off a ledge facing south and fly legs of (heading, studs), then drop. Ends facing north."""
@@ -204,7 +226,11 @@ class NavigationMixin:
             self.keyboard.slowPress("space")
         finally:
             self.keyboard.keyUp("w", False)
+        if is_stopped():
+            return
         sleep(1.5)
+        if is_stopped():
+            return
         turnTo("n")
 
     def walkToNextField(self, routes, field):

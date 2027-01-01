@@ -1,3 +1,3 @@
 # Starts where waitWhereGlidesStart() ends and lands in Cactus, facing north.
-# The jump and the first turn already cover about 17 studs south, which these legs leave out.
-self.glide(("sw", 13), ("w", 242))
+# The legs make up for the wide turns and the drop at the end, so they are not the map's distances.
+self.glide(("w", 208), ("nw", 31))
