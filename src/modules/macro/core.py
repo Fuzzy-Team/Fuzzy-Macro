@@ -460,19 +460,21 @@ class macro(
     #returns true if the cooldown is up
     #note that cooldown is in seconds
     def hasRespawned(self, name, cooldown, applyMobRespawnBonus = False, timing = None):
-        # Not due while its gumdrop slot is used up, and its cooldown is left alone
-        if name == "glue_dispenser":
-            # the slot paths/collect/glue_dispenser.py presses
-            slot = (self.setdat.get("goo_slot", 2) if self.setdat.get("glue_dispenser_use_gumdrop_slot")
-                    else hotbar_slot_for(self.setdat, "gumdrops"))
-            if not hotbar_limit.available(self.setdat, slot):
-                return False
         if timing is None: timing = self.getTiming(name)
         if not isinstance(timing, float) and not isinstance(timing, int):
             terminal.warn(f"The saved time for {name} is not a number: {timing}")
             timing = 0 #treat a corrupted entry as never done
         mobRespawnBonus = mobRespawnFactor(self.setdat) if applyMobRespawnBonus else 1
-        return time.time() - timing >= cooldown*mobRespawnBonus
+        if time.time() - timing < cooldown*mobRespawnBonus:
+            return False
+        # Not due while its gumdrop slot is used up, and its cooldown is left alone
+        if name == "glue_dispenser" and any(not hotbar_limit.available(self.setdat, i) for i in range(1, 8)):
+            # the slot paths/collect/glue_dispenser.py presses
+            slot = (self.gumdropSlot() if self.setdat.get("glue_dispenser_use_gumdrop_slot")
+                    else hotbar_slot_for(self.setdat, "gumdrops"))
+            if not hotbar_limit.available(self.setdat, slot):
+                return False
+        return True
 
     def getCurrentMinute(self):
         return datetime.now(timezone.utc).minute

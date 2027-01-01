@@ -43,6 +43,7 @@ def _make_host(settings=None, inventory_coords=None, fail_on_lair_walk=False, to
             keyUp=lambda key: events.append(("keyUp", key)),
             walk=walk,
         ),
+        gumdropSlot=lambda: 2,
         pressHotbarSlot=lambda slot: events.append(("pressHotbarSlot", slot)),
         findItemInInventory=lambda name: (events.append(("findItem", name)), inventory_coords)[1],
         toggleInventory=lambda state: events.append(("toggleInventory", state)),

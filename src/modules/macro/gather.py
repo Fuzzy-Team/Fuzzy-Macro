@@ -242,6 +242,7 @@ class GatherMixin:
     BEE_DEATH_STALE_SECS = 30
     beesRestingAfterDeath = False
     lastBeeRestTime = 0
+    gumdropsMissingLogged = False # said once per run
 
     def notePlayerDied(self):
         """Record an in-game death so the next combat departure waits for bees to recover.
@@ -638,7 +639,7 @@ class GatherMixin:
             if sproutBeansUsedThisGather >= sproutGatherBeanLimit:
                 return "gather_limit"
             sproutSlotUsedUp = not hotbar_limit.available(self.setdat, sproutSlot)
-            if sproutSlotUsedUp or not self.canUseSproutBeanSlot(sproutSlot):
+            if sproutSlotUsedUp or self.sproutBeansUsed >= self._sproutBeanLimit():
                 return "limit"
             lastSproutPlantAttempt = time.time()
             previousSproutRarity = currentSproutRarity
@@ -818,7 +819,11 @@ class GatherMixin:
 
         self.robloxWindow.questMenuVisibleForAI = questMenuKeptOpen or badgeMenuKeptOpen
 
-        useGoo = bool(fieldSetting.get("goo", False))
+        gooSlot = self.gumdropSlot() if fieldSetting.get("goo", False) else 0
+        useGoo = bool(gooSlot)
+        if fieldSetting.get("goo", False) and not useGoo and not self.gumdropsMissingLogged:
+            self.gumdropsMissingLogged = True
+            self.logger.webhook("", "Gathering without goo: could not tell which hotbar slot has Gumdrops. Pick the Gumdrop Slot in the settings, even if the right one already shows", "orange", "screen", route_category="gathering")
         lastGooTime = 0  # Track when goo was last used
         gooTimerActive = True  # Flag to control goo timer thread
         honeyWreathReturnEnabled = shouldUseHoneyWreathReturn()
@@ -847,8 +852,7 @@ class GatherMixin:
             while gooTimerActive:
                 currentTime = time.time()
                 if not is_stopped() and not isGatherPaused() and (currentTime - lastGooTime) >= gooInterval \
-                        and hotbar_limit.press(self.setdat, self.setdat["goo_slot"],
-                                               lambda: self.keyboard.press(str(self.setdat["goo_slot"]))):
+                        and hotbar_limit.press(self.setdat, gooSlot, lambda: self.keyboard.press(str(gooSlot))):
                     time.sleep(0.05)
                     lastGooTime = currentTime
                 time.sleep(0.5)
