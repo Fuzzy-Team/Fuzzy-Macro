@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from PIL import Image
 
 from modules.macro import hive, rejoin
 from test_rejoin_offline import rejoining
@@ -157,3 +158,22 @@ def test_spawn_detection_requires_repeat_sightings(monkeypatch, frames, expected
     host.detectOpenHiveSlotsFromSpawn = MagicMock(side_effect=frames)
     monkeypatch.setattr(hive.time, "sleep", lambda seconds: None)
     assert host.confirmOpenHiveSlots() == expected
+
+
+YELLOW, SNOW = (200, 160, 20), (190, 215, 235)
+
+
+@pytest.mark.parametrize("left, right, turns", [
+    (YELLOW, YELLOW, []),
+    (YELLOW, SNOW, [",", ","]),
+    (SNOW, YELLOW, [".", "."]),
+    (SNOW, SNOW, []),  # can't tell, such as at night, so the view stays
+])
+def test_a_sideways_respawn_turns_to_face_the_hive(macro, monkeypatch, left, right, turns):
+    """The pad is at the bottom of the screen from every side, so it can't tell a sideways view from the right one."""
+    monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: Image.new("RGB", (w, h), left if x < 720 else right))
+    macro.spinToFaceHive.return_value = True
+    macro.reset(convert=False)
+    pressed = [call.args[0] for call in macro.keyboard.press.call_args_list]
+    assert [key for key in pressed if key in ",."] == turns
+    assert pressed[-8:] == ["o"] * 8  # the walls are read before zooming out

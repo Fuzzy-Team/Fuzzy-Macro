@@ -7,7 +7,7 @@ import modules.misc.settingsManager as settingsManager
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time
 from modules.hive_acquisition import confirm_claim, DetectionAfterWalkError
 from modules.logging import terminal
-from modules.macro.game_data import resetKernel, resetLower1, resetLower2, resetUpper1, resetUpper2
+from modules.macro.game_data import hiveWallLower, hiveWallUpper, resetKernel, resetLower1, resetLower2, resetUpper1, resetUpper2
 from modules.misc.imageManipulation import pillowToCv2
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
@@ -586,6 +586,8 @@ class HiveMixin:
             self.lastResetTime = time.time()
             #detect if player is at hive. Spin a max of 4 times
             atHive = self.spinToFaceHive()
+            if atHive:
+                self.turnFromHiveSide()
 
             self.keyboard.releaseMovement()
             if is_stopped():
@@ -674,6 +676,26 @@ class HiveMixin:
             # looks like a miss and the next spin undoes it.
             time.sleep(0.35)
         return False
+
+    def turnFromHiveSide(self):
+        """Face the hive when the player respawned sideways to it. The pad looks the same from every side, and half
+        turns never fix this view. Facing the hive shows its yellow walls on both sides, sideways only on one."""
+        window = self.robloxWindow
+        # The game sizes its view by the window's height, so measure from the middle of the window in heights
+        width, height, top = int(window.mh*0.15), int(window.mh*0.35), int(window.my+window.mh*0.1)
+        middle, offset = window.mx+window.mw/2, window.mh*0.33
+        walls = []
+        for x in (middle-offset-width, middle+offset):
+            hsv = cv2.cvtColor(pillowToCv2(mssScreenshot(int(x), top, width, height)), cv2.COLOR_BGR2HSV)
+            walls.append(cv2.inRange(hsv, hiveWallLower, hiveWallUpper).mean()/255)
+        left, right = walls
+        terminal.debug(f"Hive walls beside the player: {left:.0%} left, {right:.0%} right")
+        if max(walls) < 0.3 or min(walls) > 0.1:
+            return
+        terminal.info("Respawned sideways to the hive, turning to face it")
+        for _ in range(2):
+            self.keyboard.press("," if left > right else ".")
+        time.sleep(0.35)
 
     def walkHiveSlots(self, direction, slots):
         for _ in range(max(0, int(slots))):
