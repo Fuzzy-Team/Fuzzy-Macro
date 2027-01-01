@@ -76,3 +76,11 @@ def test_the_routes_only_walk_and_turn(giver):
     assert host.keyboard.method_calls
     for name, args, _ in host.keyboard.method_calls:
         assert (name == "press" and args[0] in (",", ".")) or (name in ("tileWalk", "multiTileWalk") and args[1] > 0)
+
+
+def test_it_lines_up_with_the_ramp_before_a_walking_route():
+    """Haste that runs out on the way leaves the player short of the ramp, and the routes measure from its side."""
+    host = Host(True)
+    host.keyboard.tileWalk.side_effect = lambda *step: host.trip.append(step)
+    assert host.travelToField("", "Polar Bear", walk=True)
+    assert host.trip == ["ramp", ("d", 5)]
