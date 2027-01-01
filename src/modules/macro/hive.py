@@ -149,7 +149,7 @@ class HiveMixin:
             # Right after a claim the player can be just off the front of the pad, where there is no prompt and E
             # does nothing. With pollen left, honey still trickles in, so nothing below notices until the time
             # limit. Step forward until a honey prompt shows. Resetting instead would throw the pollen away.
-            if bypass and sys.platform == "win32":
+            if bypass and not alreadyEmpty and sys.platform == "win32":
                 for step in range(5):
                     prompt = self.getTextBesideE()
                     if any(word in prompt for word in ("mak", "stop", "pollen", "flower", "field")):

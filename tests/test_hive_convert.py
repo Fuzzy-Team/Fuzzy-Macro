@@ -115,6 +115,7 @@ def _join(monkeypatch, prompts, honeyAtClaim=100, honey=100):
     host.readHoney = lambda: honey
     assert host.convert(bypass=True, honeyAtClaim=honeyAtClaim) is True
     assert host.conversions == 1
+    assert all(key == "e" for key, _ in presses)
     return now[0] - 1000, len(presses)
 
 
@@ -122,10 +123,19 @@ def test_a_join_with_nothing_to_convert_does_not_wait(monkeypatch):
     assert _join(monkeypatch, [EMPTY]) == (0, 0)
 
 
+def test_a_missed_read_after_an_empty_join_does_not_walk_off_the_pad_on_windows(monkeypatch):
+    from modules.macro import hive
+    steps = []
+    monkeypatch.setattr(hive.sys, "platform", "win32")
+    monkeypatch.setattr(hive.HiveMixin, "walkStuds", lambda self, key, studs: steps.append(key), raising=False)
+    _join(monkeypatch, [EMPTY, "", EMPTY])
+    assert not steps
+
+
 @pytest.mark.parametrize("honeyAtClaim, honey", [(100, 130), (100, None), (None, None)])
 def test_a_join_waits_when_honey_still_comes_in_or_cannot_be_read(monkeypatch, honeyAtClaim, honey):
     # Seen in the game: 378,669 honey came in while the prompt already asked for pollen
-    assert _join(monkeypatch, [EMPTY], honeyAtClaim, honey)[0] >= 5
+    assert 5 <= _join(monkeypatch, [EMPTY], honeyAtClaim, honey)[0] <= 8
 
 
 @pytest.mark.parametrize("prompts", [
@@ -138,7 +148,7 @@ def test_a_join_waits_when_honey_still_comes_in_or_cannot_be_read(monkeypatch, h
 ])
 def test_a_join_that_converts_still_waits_for_the_last_pollen(monkeypatch, prompts):
     seconds, presses = _join(monkeypatch, prompts)
-    assert seconds >= 6 and presses
+    assert 6 <= seconds <= 20 and presses
 
 
 def test_a_normal_convert_still_waits_when_the_prompt_is_already_done(monkeypatch):
