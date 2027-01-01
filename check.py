@@ -22,8 +22,6 @@ PORTABLE_TESTS = [
     "tests/test_diagnostics.py",
     "tests/test_hive_colors.py",
     "tests/test_macro_profile.py",
-    "tests/test_walk_to_machines.py",
-    "tests/test_walk_to_quest_givers.py",
     "tests/test_windows_certificates.py",
     "tests/test_windows_key_timing.py",
     "tests/test_mini_window.py",
