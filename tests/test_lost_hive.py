@@ -64,7 +64,7 @@ def test_a_reset_that_ends_at_the_hive_starts_the_count_again(macro):
 def test_no_rejoin_when_the_walk_back_finds_the_hive(macro, convert, prompt):
     """Missing the respawn pad alone isn't enough: a Make Honey prompt at the player's slot shows the hive is theirs."""
     if convert:  # stands in for a conversion: the real one reports the hive when it sees the prompt
-        macro._tryConvert = lambda bypass=False, forced=None: macro.noteHiveSeen() or True
+        macro._tryConvert = lambda bypass=False, forced=None, honeyAtClaim=None: macro.noteHiveSeen() or True
     getattr(macro, prompt).return_value = True
     for _ in range(9):
         macro.reset(convert=convert)
@@ -101,7 +101,7 @@ def test_a_rejoin_says_whether_this_server_should_have_a_hive(monkeypatch, claim
 def test_the_text_check_stops_a_converting_reset_from_rejoining(macro):
     """convert() only looks for the Make Honey image, so the text check gets a say before the rejoin."""
     converted = []
-    macro._tryConvert = lambda bypass=False, forced=None: converted.append(bypass) or (True if bypass else None)
+    macro._tryConvert = lambda bypass=False, forced=None, honeyAtClaim=None: converted.append(bypass) or (True if bypass else None)
     macro.isMakeHoneyPrompt.return_value = True
     results = [macro.reset(convert=True) for _ in range(3)]
     assert not macro.rejoin.called and macro.resetsWithoutHive == 0

@@ -909,6 +909,7 @@ class macro(
         
         # Night Hop and Server Hop do their own joining and never claim a hive.
         hopping = self.setdat.get("macro_mode", "normal") == "night"
+        conversions = self.conversions
         # Rejoin at startup unless Roblox is already open and the user has
         # explicitly disabled Always Rejoin.
         if not hopping:
@@ -943,7 +944,12 @@ class macro(
         if is_stopped():
             return False
         if not hopping:
-            self.reset(convert=True)
+            # A rejoin that finished converting has just seen the hive's prompt, so the player stands on its pad.
+            # Otherwise they can be anywhere, or still have pollen. Auto Field Boost can end the convert in a field.
+            if self.conversions > conversions and self.location == "spawn":
+                self.checkStartHoney()
+            else:
+                self.reset(convert=True)
             self.startHoneyUnchecked = False
             if is_stopped():
                 return False
