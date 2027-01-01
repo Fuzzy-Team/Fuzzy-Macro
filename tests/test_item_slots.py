@@ -123,3 +123,36 @@ def test_goo_presses_the_gumdrops_slot_or_nothing(monkeypatch, slot):
         gather.GatherMixin.gather(host, "pine tree", {"skip_travel": True, "goo": True}, stopWhen=lambda: len(cycles) > 4)
     assert set(sent) - {"1"} == ({"2"} if slot else set())
     assert sum("without goo" in str(text) for text in messages) == (0 if slot else 1)
+
+
+def test_detected_gumdrops_in_sprinkler_slot_are_not_pressed(hotbar):
+    hotbar.setdat = settings(sprinkler_slot=2, goo_slot=4)
+    assert hotbar.gumdropSlot() == 0
+
+
+def test_sprouts_use_available_detected_beans_even_when_configured_slot_is_exhausted(monkeypatch):
+    from modules.misc import hotbar_limit
+    host = SproutMixin()
+    host.setdat = settings(sprouts_enable=True, sprouts_magic_bean_slot=2, hotbar2_daily_limit=1)
+    host.sproutBeansUsed, host.location, slots = 0, "clover", []
+    host.logger = types.SimpleNamespace(webhook=lambda *args, **kwargs: None)
+    host.gather = lambda field, options: slots.append(options["sprout_magic_bean_slot"])
+    monkeypatch.setattr(hotbar_limit, "available", lambda cfg, slot: int(slot) != 2)
+    host.findHotbarSlot = lambda item: 4
+    assert host.sproutBeansReady() > 0
+    assert host.collectSprouts()
+    assert slots == [4]
+    # When the detected slot itself is exhausted, sprouts are not ready
+    monkeypatch.setattr(hotbar_limit, "available", lambda cfg, slot: int(slot) != 4)
+    assert host.sproutBeansReady() == 0
+
+
+def test_glue_dispenser_cooldown_checks_the_detected_gumdrop_slot(monkeypatch):
+    from modules.misc import hotbar_limit
+    from test_hotbar import makeMacro
+    host = makeMacro(glue_dispenser_use_gumdrop_slot=True, goo_slot=4, hotbar4_daily_limit=1, hotbar2_daily_limit=1)
+    host.findHotbarSlot = lambda item: 2
+    monkeypatch.setattr(hotbar_limit, "available", lambda cfg, slot: int(slot) != 4)
+    assert host.hasRespawned("glue_dispenser", 10, timing=0)
+    monkeypatch.setattr(hotbar_limit, "available", lambda cfg, slot: int(slot) != 2)
+    assert not host.hasRespawned("glue_dispenser", 10, timing=0)

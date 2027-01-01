@@ -695,8 +695,8 @@ class InventoryMixin(InventorySearchMixin):
     def findHotbarSlot(self, item):
         """The one hotbar slot that shows this item (a picture in images/memorymatch/normal) with some left, or None.
         Only the part of the picture above the quantity is compared."""
-        window = self.robloxWindow
-        if window.mw < 525 or window.mh < 100:
+        window = getattr(self, "robloxWindow", None)
+        if not window or window.mw < 525 or window.mh < 100:
             return None
         bar = mssScreenshotNP(window.mx + window.mw // 2 - 262, window.my + window.mh - 100, 525, 100)
         bar = cv2.resize(bar[:, :, :3], (525, 100))
@@ -714,7 +714,10 @@ class InventoryMixin(InventorySearchMixin):
     def gumdropSlot(self):
         """The hotbar slot to press for Gumdrops: where the hotbar shows them, else where they are set. 0 when
         neither says, so nothing is pressed that could be another item."""
-        return self.findHotbarSlot("gumdrops") or gumdrop_slot(self.setdat)
+        shown = self.findHotbarSlot("gumdrops")
+        if shown:
+            return 0 if str(shown) == str(self.setdat.get("sprinkler_slot")) else shown
+        return gumdrop_slot(self.setdat)
 
     def pressHotbarSlot(self, slot):
         """Press a slot because the macro needs its item. False if the macro was stopped first, or a limited slot was not pressed.
