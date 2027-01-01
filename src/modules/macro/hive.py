@@ -1,4 +1,6 @@
+import re
 import sys
+from difflib import SequenceMatcher
 import cv2
 import numpy as np
 import modules.controls.mouse as mouse
@@ -9,6 +11,7 @@ from modules.hive_acquisition import confirm_claim, DetectionAfterWalkError
 from modules.logging import terminal
 from modules.macro.game_data import resetKernel, resetLower1, resetLower2, resetUpper1, resetUpper2
 from modules.misc.imageManipulation import pillowToCv2
+from modules.screen import ocr
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.screen import virtual_display
@@ -16,6 +19,10 @@ from modules.screen.virtual_display import DisplayError
 from mss.exception import ScreenShotError
 
 _PROMPT_CAPTURE_ERRORS = (cv2.error, OSError, RuntimeError, ValueError, ScreenShotError)
+
+
+# How long a slow Esc menu gets to show the respawn box
+RESPAWN_BOX_WAIT = 4
 
 
 def formatHoney(n):
@@ -94,7 +101,6 @@ RESETS_WITHOUT_HIVE_LIMIT = 3 #resets in a row that don't end at the player's hi
 
 
 class HiveMixin:
-    slowResetKeys = False  # set once a reset's keys seem to have been missed
     #None on a server joined without claiming a hive, where missing it is expected
     resetsWithoutHive = 0
     conversions = 0 #finished conversions, for the "after converting" task rule
@@ -401,6 +407,42 @@ class HiveMixin:
             self.converting = False
             self.convertingBalloon = False
 
+    # set when a reset worked although the respawn box was never read, as in a Roblox that isn't in English
+    respawnButtonUnreadable = False
+
+    def _respawnButton(self):
+        """Screen position of Respawn in Roblox's "Are you sure you want to respawn your character?" box, or None."""
+        window = self.robloxWindow
+        x, y = window.mx + window.mw // 2 - 350, window.my + window.mh // 2 - 220
+        try:
+            lines = ocr.ocrRead(mssScreenshot(x, y, 700, 440))
+        except InterruptRequested:
+            raise
+        except Exception:
+            return None
+        words = [(re.sub("[^a-z]", "", line[1][0].lower()), line[0]) for line in lines]
+        if not any("areyousure" in word for word, _ in words):
+            return None
+        for word, box in words:
+            # Windows reads the small button text loosely ("Rcspown"); "Don't Respawn" is the one with "don"
+            if len(word) <= 9 and "don" not in word and SequenceMatcher(None, word, "respawn").ratio() >= 0.6:
+                xs, ys = [point[0] for point in box], [point[1] for point in box]
+                return (int(x + (min(xs) + max(xs)) / 2 / window.multi),
+                        int(y + (min(ys) + max(ys)) / 2 / window.multi))
+        return None
+
+    def _waitForRespawnButton(self):
+        start = pressed = time.time()
+        while not is_stopped():
+            button = self._respawnButton()
+            if button or time.time() - start >= RESPAWN_BOX_WAIT:
+                return button
+            if time.time() - pressed >= 1: # the Esc menu ignores R until it has loaded
+                self.keyboard.press('r')
+                pressed = time.time()
+            time.sleep(0.1)
+        return None
+
     @_restore_reset_state_on_interrupt
     def reset(self, hiveCheck = False, convert = True, AFB = False, forced_convert_balloon = False):
         def _finish_reset(result):
@@ -487,23 +529,29 @@ class HiveMixin:
                 mouse.click()
 
             popupSeconds = time.time() - st
-            slowKeys = self.slowResetKeys
-            delayScale = 3 if slowKeys else 1
 
             # ensure movement is released immediately before pressing reset keys
             if is_stopped():
                 return _finish_reset(False)
             self.keyboard.releaseMovement()
             time.sleep(0.15)
+            clickedRespawn = False
             for _ in range(2):
                 self.keyboard.press('esc')
-                time.sleep(0.3 * delayScale)
+                time.sleep(0.3)
                 self.keyboard.press('r')
-                time.sleep(0.25 * delayScale)
+                time.sleep(0.25)
+                # Which button Roblox highlights varies, so click Respawn when the box can be read
+                button = None if self.respawnButtonUnreadable else self._waitForRespawnButton()
+                if button:
+                    clickedRespawn = True
+                    self._clickNoAt(button)
+                    time.sleep(0.4)
+                    break
                 self.keyboard.press('w')
-                time.sleep(0.25 * delayScale)
+                time.sleep(0.25)
                 self.keyboard.press('enter')
-                time.sleep(0.4 * delayScale)
+                time.sleep(0.4)
             # If an earlier death's rest window already elapsed before this unrelated reset,
             # clear the flag so a non-death reset isn't treated as a fresh post-death wait.
             if getattr(self, "beesRestingAfterDeath", False) is True:
@@ -532,8 +580,8 @@ class HiveMixin:
                     time.sleep(0.05)
             else:
                 time.sleep(8-3)
-                #a slow menu can miss the keys, so give it longer from now on
-                self.slowResetKeys = True
+            if healthBar and not clickedRespawn:
+                self.respawnButtonUnreadable = True
 
             terminal.info(f"Reset: checked for open menus in {terminal.duration(popupSeconds)}"
                           f"{'' if healthBar else ', empty health bar not seen'}")
@@ -561,9 +609,6 @@ class HiveMixin:
             self.keyboard.releaseMovement()
             if is_stopped():
                 return _finish_reset(False)
-            if not atHive and not healthBar and not slowKeys:
-                self.logger.webhook("", "The reset may not have gone through, trying again with slower key presses", "orange", "screen")
-                continue
             for _ in range(8):
                 if is_stopped():
                     return _finish_reset(False)

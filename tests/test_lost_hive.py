@@ -37,18 +37,45 @@ def macro(monkeypatch):
     host.spinToFaceHive = MagicMock(return_value=False)  # the respawn isn't at a hive
     host.isBesideEImage.return_value = False
     host.isMakeHoneyPrompt.return_value = False
+    host._respawnButton = MagicMock(return_value=None)  # never read the real screen
     return host
 
 
-def test_a_reset_the_menu_missed_is_retried_once_with_slower_keys(macro, monkeypatch):
-    waits = []
-    sleep = hive.time.sleep
-    monkeypatch.setattr(hive.time, "sleep", lambda seconds: (waits.append(seconds), sleep(seconds)))
+def test_the_respawn_button_is_clicked_once_the_box_shows(macro):
+    macro._respawnButton.side_effect = [None] * 12 + [(600, 450)]  # a slow Esc menu
     macro.reset(convert=False)
-    assert macro.spinToFaceHive.call_count == 2
-    assert 0.3 in waits and 0.3 * 3 in waits
+    macro._clickNoAt.assert_called_once_with((600, 450))
+    pressed = [call.args[0] for call in macro.keyboard.press.call_args_list]
+    assert pressed.count("r") > 1 and "enter" not in pressed
+
+
+def test_a_box_that_cannot_be_read_is_answered_with_keys(macro, monkeypatch):
+    monkeypatch.setattr(hive, "locateImageOnScreen", lambda image, x, y, w, h, threshold, **options:
+                        (1, (0, 0)) if image == "empty health" and threshold == 0.8 else None)
+    macro.adjustImage = lambda folder, name: "empty health" if name == "emptyhealth_new" else name
     macro.reset(convert=False)
-    assert macro.spinToFaceHive.call_count == 3  # already slow, so no second retry
+    pressed = [call.args[0] for call in macro.keyboard.press.call_args_list]
+    assert pressed.count("enter") == 2
+    assert macro.respawnButtonUnreadable  # the reset worked, so don't wait for the box again
+    macro._respawnButton.reset_mock()
+    macro.reset(convert=False)
+    assert not macro._respawnButton.called
+
+
+@pytest.mark.parametrize("texts, found", [
+    (["Are you sure you want to respawn your character?", "Respawn", "Don't Respawn"], True),
+    # what the Windows reader made of the same box
+    (["Are you sure you want to respawn your character?", "Rcspown", 'Don"t Rcspown'], True),
+    (["Are you sure you want to leave the experience?", "Leave", "Don't Leave"], False),
+    (["Respawn (R)", "Resume"], False),
+    (["Respawn"], False),
+])
+def test_only_the_confirm_box_counts(macro, monkeypatch, texts, found):
+    box = [(100, 200), (180, 200), (180, 220), (100, 220)]
+    monkeypatch.setattr(hive, "mssScreenshot", lambda *args: None)
+    monkeypatch.setattr(hive.ocr, "ocrRead", lambda image: [[box, (text, 1.0)] for text in texts])
+    position = hive.HiveMixin._respawnButton(macro)
+    assert position == ((720 - 350 + 70, 450 - 220 + 105) if found else None)
 
 
 @pytest.mark.parametrize("convert", [True, False])

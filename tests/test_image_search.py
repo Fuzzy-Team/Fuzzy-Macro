@@ -129,6 +129,7 @@ def test_reset_prescreens_every_popup_but_not_the_health_bar(monkeypatch):
         robloxWindow = type("Window", (), {"mx": 0, "my": 0, "mw": 1440, "mh": 900, "multi": 2})()
         adjustImage = set_task_status = clear_task_status = moveMouseToDefault = lambda self, *args, **kwargs: args[-1] if args else None
         clickOK = lambda self: searches.setdefault("ok", True)
+        _waitForRespawnButton = lambda self: None
 
     with pytest.raises(Stop):
         Macro().reset()
