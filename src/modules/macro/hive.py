@@ -684,7 +684,7 @@ class HiveMixin:
         if key is None:
             return
         time.sleep(0.3)
-        if self.hiveSideTurn() != key: # bees flying past can hide a wall for a moment
+        if is_stopped() or self.hiveSideTurn() != key: # bees flying past can hide a wall for a moment
             return
         terminal.info("Respawned sideways to the hive, turning to face it")
         for _ in range(2):

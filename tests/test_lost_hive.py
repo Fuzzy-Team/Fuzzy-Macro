@@ -214,3 +214,11 @@ def test_a_wall_hidden_for_a_moment_does_not_turn_the_camera(macro, monkeypatch)
     monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: Image.new("RGB", (w, h), next(views)))
     macro.turnFromHiveSide()
     assert next(views, None) is None and not macro.keyboard.press.called
+
+
+def test_a_stop_between_the_two_looks_takes_no_more_screenshots(macro, monkeypatch):
+    capture = MagicMock(side_effect=lambda x, y, w, h: Image.new("RGB", (w, h), YELLOW if x < 720 else SNOW))
+    monkeypatch.setattr(hive, "mssScreenshot", capture)
+    monkeypatch.setattr(hive, "is_stopped", lambda: capture.call_count >= 2)
+    macro.turnFromHiveSide()
+    assert capture.call_count == 2 and not macro.keyboard.press.called
