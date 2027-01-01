@@ -841,7 +841,7 @@ def _merge_patterns(src_patterns, dst_patterns, overwrite_exceptions=None):
 # Create a zip backup of `destination`, excluding protected folders/files.
 # The new zip is written beside the old one and swapped in only once complete,
 # so a failed attempt keeps the previous backup and raises.
-# An unreadable file in a folder that updates never touch is left out instead.
+# An unreadable file that updates never change is left out instead.
 def _create_backup(destination, backup_path, protected_folders, protected_files):
     # Recordings are generated artifacts and can be many gigabytes. Including
     # them makes the updater appear stuck at 30% while it compresses videos.
@@ -888,22 +888,27 @@ _PRECOMPRESSED_EXTENSIONS = frozenset({
 })
 
 
+def _backup_can_skip(relative_path):
+    """Whether an update never changes this file, so going back to the old version doesn't need it."""
+    name = relative_path.rsplit("/", 1)[-1]
+    return name.endswith(".lock") or (
+        relative_path.startswith(("src/data/user/", "settings/profiles/", "settings/patterns/"))
+        and name not in PATTERN_OVERWRITE_EXCEPTIONS
+    )
+
+
 def _write_backup_zip(destination, zip_path, excluded_folders, protected_files, skip_abs):
     excluded_set = set(excluded_folders)
     excluded_prefixes = tuple(p + os.sep for p in excluded_set)
 
-    def skip_or_raise(error, path):
-        relative_path = os.path.relpath(path, destination).replace(os.sep, "/")
-        if isinstance(error, FileNotFoundError):
-            return  # a temporary file that was removed since the folder was listed
-        kept = _is_protected_path(relative_path, _UPDATE_PROTECTED_FOLDERS) and os.path.basename(path) not in PATTERN_OVERWRITE_EXCEPTIONS
-        if not kept or not isinstance(error, PermissionError):
+    def raise_unless_gone(error):
+        if not isinstance(error, FileNotFoundError):  # a temporary folder can be removed while this runs
             raise error
-        terminal.warn(f"Left {relative_path} out of the backup, updates don't change it: {error}", "updater")
 
-    # Zip files can't hold dates before 1980 or after 2107. strict_timestamps=False uses the nearest one instead.
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1, strict_timestamps=False) as zf:
-        for root, dirs, files in os.walk(destination, onerror=lambda error: skip_or_raise(error, error.filename)):
+    # Zip files can't hold dates before 1980 or after 2107. This uses the nearest one instead (Python 3.8 and newer).
+    dates = {"strict_timestamps": False} if sys.version_info >= (3, 8) else {}
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1, **dates) as zf:
+        for root, dirs, files in os.walk(destination, onerror=raise_unless_gone):
             rel_root = os.path.relpath(root, destination)
             rl = "" if rel_root == "." else rel_root
             if excluded_set:
@@ -932,10 +937,24 @@ def _write_backup_zip(destination, zip_path, excluded_folders, protected_files, 
                     continue
                 ext = os.path.splitext(f)[1].lower()
                 compress_type = zipfile.ZIP_STORED if ext in _PRECOMPRESSED_EXTENSIONS else zipfile.ZIP_DEFLATED
+                relative_path = arcname.replace(os.sep, "/")
+                try:
+                    # Windows opens a file another program has locked, and only refuses to read it.
+                    with open(absf, "rb") as source:
+                        source.read(1)
+                except FileNotFoundError:
+                    continue  # a temporary file that was removed since the folder was listed
+                except OSError as error:
+                    if not _backup_can_skip(relative_path):
+                        raise OSError(f"{relative_path}: {error}") from error
+                    terminal.warn(f"Left {relative_path} out of the backup: {error}", "updater")
+                    continue
                 try:
                     zf.write(absf, arcname, compress_type=compress_type)
-                except OSError as error:
-                    skip_or_raise(error, absf)
+                except FileNotFoundError:
+                    continue
+                except Exception as error:
+                    raise OSError(f"{relative_path}: {error}") from error
 
 
 # Mark that a backup exists and should be deleted after one full macro launch.

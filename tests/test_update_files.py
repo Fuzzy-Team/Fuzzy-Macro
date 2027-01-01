@@ -6,6 +6,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -223,16 +224,33 @@ def backed_up(installed, backup):
         return {name.replace(os.sep, "/") for name in archive.namelist()}
 
 
-def refuse(monkeypatch, name, error):
-    """Make one file fail while the backup reads it, which is how Windows treats a file another program has locked."""
-    original = zipfile.ZipFile.write
-    def write_entry(self, filename, *args, **kwargs):
-        if filename.endswith(name):
-            raise error
-        return original(self, filename, *args, **kwargs)
-    monkeypatch.setattr(zipfile.ZipFile, "write", write_entry)
+def refuse(monkeypatch, name, error, reads=0):
+    """Make one file fail once it has been read a few times. Windows opens a file another program locked but won't read it."""
+    def open_file(path, mode="r", *args, **kwargs):
+        file = open(path, mode, *args, **kwargs)
+        if str(path).endswith(name) and "r" in mode:
+            if isinstance(error, FileNotFoundError):
+                raise error
+            original, done = file.read, []
+            def read(*size):
+                done.append(size)
+                if len(done) > reads:
+                    raise error
+                return original(*size)
+            return SimpleNamespace(read=read, close=file.close)
+        return file
+    class Opened:
+        def __init__(self, *args, **kwargs):
+            self.file = open_file(*args, **kwargs)
+        def __enter__(self):
+            return self.file
+        def __exit__(self, *args):
+            self.file.close()
+    monkeypatch.setattr(update, "open", Opened, raising=False)
+    monkeypatch.setattr(zipfile, "open", Opened, raising=False)
 
 
+@pytest.mark.skipif(sys.version_info < (3, 8), reason="needs strict_timestamps")
 @pytest.mark.parametrize("date", [0, 4420000000])
 def test_the_backup_accepts_dates_a_zip_cannot_hold(tmp_path, date):
     installed = tmp_path / "installed"
@@ -241,32 +259,64 @@ def test_the_backup_accepts_dates_a_zip_cannot_hold(tmp_path, date):
     assert backed_up(installed, tmp_path / "backup.zip") == {"src/main.py"}
 
 
+def test_the_backup_works_on_python_3_7(tmp_path, monkeypatch):
+    """Its ZipFile doesn't know strict_timestamps, and every install downloads this updater."""
+    installed = tmp_path / "installed"
+    write(installed, {"src/main.py": "a"})
+    class OldZipFile(zipfile.ZipFile):
+        def __init__(self, file, mode="r", compression=zipfile.ZIP_STORED, allowZip64=True, compresslevel=None):
+            super().__init__(file, mode, compression, allowZip64, compresslevel)
+    monkeypatch.setattr(update.sys, "version_info", (3, 7, 9))
+    monkeypatch.setattr(update.zipfile, "ZipFile", OldZipFile)
+    assert backed_up(installed, tmp_path / "backup.zip") == {"src/main.py"}
+
+
+FILES = {"src/main.py": "a", "src/data/user/statistics.json": "a", "src/data/models/bee.onnx": "a",
+         "src/data/models/.download.lock": "", "settings/patterns/mine.py": "a", "settings/patterns/blooms_ai.py": "a"}
+
+
 @pytest.mark.parametrize("name, error", [
-    ("statistics.json.lock", PermissionError(13, "locked")),
+    ("statistics.json", PermissionError(13, "locked")),
+    (".download.lock", PermissionError(13, "locked")),
+    ("mine.py", PermissionError(13, "locked")),
     ("main.py", FileNotFoundError(2, "gone")),
 ])
 def test_the_backup_goes_on_without_a_file_it_does_not_need(tmp_path, monkeypatch, name, error):
     installed = tmp_path / "installed"
-    files = {"src/main.py": "a", "src/gui.py": "a", "src/data/user/statistics.json.lock": ""}
-    write(installed, files)
+    write(installed, FILES)
     refuse(monkeypatch, name, error)
-    assert backed_up(installed, tmp_path / "backup.zip") == {file for file in files if not file.endswith(name)}
+    assert backed_up(installed, tmp_path / "backup.zip") == {file for file in FILES if not file.endswith(name)}
 
 
-@pytest.mark.parametrize("name, error", [
-    ("main.py", PermissionError(13, "locked")),
-    ("blooms_ai.py", PermissionError(13, "locked")),  # updates replace this pattern
-    ("statistics.json.lock", OSError(28, "No space left on device")),
+@pytest.mark.parametrize("name, reads", [
+    ("main.py", 0),
+    ("blooms_ai.py", 0),  # updates replace this pattern
+    ("bee.onnx", 0),      # and can replace or remove a model
+    ("statistics.json", 1),  # a cut-off copy must not pass for the file
 ])
-def test_a_backup_that_cannot_be_trusted_keeps_the_old_one(tmp_path, monkeypatch, name, error):
+def test_a_backup_that_misses_something_keeps_the_old_one_and_names_the_file(tmp_path, monkeypatch, name, reads):
     installed, backup = tmp_path / "installed", tmp_path / "backup.zip"
-    write(installed, {"src/main.py": "a", "src/data/user/statistics.json.lock": "", "settings/patterns/blooms_ai.py": "a"})
+    write(installed, FILES)
     backup.write_text("old backup")
-    refuse(monkeypatch, name, error)
-    with pytest.raises(OSError, match=error.strerror):
+    refuse(monkeypatch, name, PermissionError(13, "locked"), reads)
+    with pytest.raises(OSError, match=f"{name}: .*locked"):
         backed_up(installed, backup)
     assert backup.read_text() == "old backup"
     assert [path.name for path in tmp_path.iterdir() if path.is_file()] == ["backup.zip"]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs folder permissions")
+@pytest.mark.parametrize("folder", ["", "src/data/user", "settings/patterns"])
+def test_a_folder_that_cannot_be_listed_stops_the_backup(tmp_path, folder):
+    installed, backup = tmp_path / "installed", tmp_path / "backup.zip"
+    write(installed, FILES)
+    (installed / folder).chmod(0o300)
+    try:
+        with pytest.raises(PermissionError):
+            backed_up(installed, backup)
+    finally:
+        (installed / folder).chmod(0o700)
+    assert not backup.exists()
 
 
 def test_the_backup_waits_for_antivirus_to_let_go_of_it(tmp_path, monkeypatch):
