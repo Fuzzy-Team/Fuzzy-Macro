@@ -1,6 +1,9 @@
 import ast
+import base64
+import io
 import os
 import time
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -44,6 +47,12 @@ def save(recorder):
     ("Died to Coconut Crab", "died"),
     ("Died fighting the Vicious Bee", "died"),
     ("Failed to reach Blender", "place not reached"),
+    ("Couldn't confirm Heat-Treated was harvested", "planter not confirmed"),
+    ("Sticker Printer: couldn't confirm the question, answered No and left it on", None),
+    ("Sticker Stack: couldn't confirm the question, answered No and left it on", None),
+    ("Not in a field, couldn't place Heat-Treated", "missed the field"),
+    ("Planter Paper still not found in inventory after 3 attempts. Keeping planter state and retrying later.", "planter not found"),
+    ("Couldn't find the quest", None),
     ("Gathering: Pine Tree", None),
 ])
 def test_only_failures_are_recorded(message, name):
@@ -112,16 +121,32 @@ def test_links_are_not_saved(recorder):
     assert "secret" not in open(failure_recorder.saved()[0], encoding="utf-8").read()
 
 
-@pytest.mark.parametrize("on", [True, False])
-def test_the_setting_decides_whether_the_macro_records(on):
+def test_every_started_macro_records():
     source = Path(core.__file__).read_text(encoding="utf-8")
     start = next(node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.FunctionDef) and node.name == "start")
-    block = next(node for node in start.body if isinstance(node, ast.If) and "failure_recorder" in ast.unparse(node.test))
-    macro = SimpleNamespace(setdat={"failure_recorder": on}, robloxWindow=WINDOW, logger=SimpleNamespace(failureRecorder=None))
+    line = next(node for node in start.body if "FailureRecorder" in ast.dump(node))
+    rejoin = next(node for node in start.body if ".rejoin(" in ast.unparse(node))
+    assert line.lineno < rejoin.lineno  # so a failure to join is recorded too
+    macro = SimpleNamespace(robloxWindow=WINDOW, setdat={}, logger=SimpleNamespace(failureRecorder=None))
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(FailureRecorder, "start", lambda self: self)
-        exec(ast.unparse(block), {"self": macro})
-    assert isinstance(macro.logger.failureRecorder, FailureRecorder) is on
+        patch.setattr(FailureRecorder, "start", lambda self: ("started", self.window))
+        exec(compile(ast.Module([line], []), "core", "exec"), {"self": macro, "FailureRecorder": core.FailureRecorder})
+    assert macro.logger.failureRecorder == ("started", WINDOW)
+
+
+def test_export_debug_includes_the_recordings(recorder, monkeypatch):
+    import gui
+    monkeypatch.setattr(gui.settingsManager, "exportProfile", lambda name: (True, "{}", "profile.json"))
+    monkeypatch.setattr(gui.diagnostics, "savedReport", lambda: "")
+    recorder._takeFrame()
+    recorder.noteMessage("", "Player died")
+    save(recorder)
+    done, content, _ = gui.exportDebugZip("a")
+    assert done is True
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(content))) as archive:
+        kept = sorted(name for name in archive.namelist() if name.startswith("failures/"))
+        assert [name.rsplit(" ", 1)[1] for name in kept] == ["died.jpg", "died.txt"]
+        assert archive.read(kept[1]).startswith(b"Player died")
 
 
 @pytest.mark.parametrize("change", ["other window", "paused", "slow capture"])
@@ -154,11 +179,58 @@ def test_a_repeating_failure_is_saved_once_and_old_recordings_go(recorder, monke
     assert len(names) == 20 and names[0].startswith("2026-01-13") and names[-1].endswith("cannon not found.txt")
 
 
+def test_the_export_stays_small_enough_to_send(recorder, monkeypatch, tmp_path):
+    folder = tmp_path / "failures"
+    folder.mkdir()
+    for hour in range(4):
+        (folder / f"2026-01-10_{hour:02}-00-00 died.jpg").write_bytes(b"0" * 100)
+    monkeypatch.setattr(failure_recorder, "EXPORT_BYTES", 250)
+    assert [os.path.basename(path)[11:13] for path in failure_recorder.forExport()] == ["03", "02"]
+    gone = failure_recorder.saved() + [str(folder / "2026-01-11_00-00-00 died.jpg")]
+    monkeypatch.setattr(failure_recorder, "saved", lambda: gone)
+    assert len(failure_recorder.forExport()) == 2  # one that is gone doesn't stop the export
+
+
+def test_the_recording_just_saved_stays_when_the_clock_was_set_back(recorder, monkeypatch, tmp_path):
+    folder = tmp_path / "failures"
+    folder.mkdir()
+    for hour in range(10):
+        (folder / f"2099-01-10_{hour:02}-00-00 died.txt").write_text("old")
+    (folder / "2099-01-10_00-00-00 died.jpg.part").write_text("half")
+    def locked(path):
+        if path.endswith(".txt"):
+            raise PermissionError(path)  # open in another program
+    remove = os.remove
+    with monkeypatch.context() as patch:
+        patch.setattr(failure_recorder.os, "remove", lambda path: locked(path) or remove(path))
+        recorder.noteMessage("", "Player died")
+        save(recorder)
+    assert len(failure_recorder.saved()) == 11 and not list(folder.glob("*.part"))
+    recorder._savedAt.clear()
+    recorder.noteMessage("", "Failed to land in field")
+    save(recorder)
+    names = [os.path.basename(path) for path in failure_recorder.saved()]
+    assert len(names) == 10 and any(name.endswith("missed the field.txt") for name in names)
+
+
+def test_a_night_of_deaths_leaves_the_other_failures(recorder, monkeypatch, tmp_path):
+    folder = tmp_path / "log files" / "failures"  # the folder's name can have spaces
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(failure_recorder, "getLogDir", lambda: str(folder.parent))
+    for hour, name in enumerate(["hive not found", *["died"] * 9]):
+        for end in ("jpg", "txt"):
+            (folder / f"2026-01-10_{hour:02}-00-00 {name}.{end}").write_text("old")
+    recorder.noteMessage("", "Player died")
+    save(recorder)
+    names = [os.path.basename(path) for path in failure_recorder.saved() if path.endswith(".txt")]
+    assert len(names) == 10 and names[0].endswith("hive not found.txt") and names[1].startswith("2026-01-10_02")
+
+
 def test_the_macros_messages_reach_a_running_recorder(recorder, monkeypatch):
     monkeypatch.setattr(failure_recorder.keyboard, "watchKeys", lambda note: None)
     monkeypatch.setattr(failure_recorder, "FRAME_SECONDS", 0.01)
     logger = logModule.log(SimpleNamespace(put=lambda entry: None), False, "", False)
-    logger.webhook("", "Player died", "red")  # turned off
+    logger.webhook("", "Player died", "red")  # not started yet
     logger.failureRecorder = recorder.start()
     logger.webhook("", "Failed to land in field", "red")
     deadline = time.monotonic() + 5

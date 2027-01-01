@@ -1,10 +1,11 @@
 """Keeps the last seconds of play in memory, and saves them when the macro reports that something went wrong.
 
 A saved recording is a sheet of small game pictures and a text file with the keys and messages of the same
-seconds. Both stay on this computer, in the folder Open Log Folder shows.
+seconds. Both stay on this computer until the user makes an Export Debug zip, which includes them.
 """
 import os
 import re
+import sys
 import threading
 import time
 from collections import deque
@@ -26,11 +27,12 @@ SLOW_FRAME = 0.3  # a capture that takes longer is followed by a longer wait
 LONGEST_WAIT = 5
 SAME_FAILURE_SECONDS = 300  # a failure that keeps repeating must not push the others out
 KEEP = 10
+EXPORT_BYTES = 8_000_000  # Discord takes files of up to 10 MB
 TILE_WIDTH = 480
 COLUMNS = 6
 LABEL_HEIGHT = 24
 
-# What the macro says when it is lost or stuck. The name is used for the files.
+# What the macro says when it is lost or stuck. The name is used for the files, the text is a regular expression.
 FAILURES = (
     ("missed the field", "failed to land"),
     ("hive not found", "can't find hive"),
@@ -44,8 +46,10 @@ FAILURES = (
     ("respawn not seen", "unable to detect that player respawned"),
     ("hive not claimed", "failed to claim hive"),
     ("planter not found", "unable to find planter"),
-    ("planter not placed", "couldn't find"),
-    ("planter not confirmed", "couldn't confirm"),
+    ("planter not found", "still not found in inventory"),
+    ("missed the field", "not in a field, couldn't place"),
+    ("planter not placed", r"couldn't find .+ in inventory"),
+    ("planter not confirmed", r"couldn't confirm .+ was (placed|harvested)"),
     ("place not reached", "failed to reach"),
     ("place not reached", "could not reach"),
 )
@@ -53,7 +57,7 @@ FAILURES = (
 
 def failureName(message):
     message = message.lower()
-    return next((name for name, text in FAILURES if text in message), None)
+    return next((name for name, text in FAILURES if re.search(text, message)), None)
 
 
 def folder():
@@ -66,6 +70,20 @@ def saved():
         return [os.path.join(folder(), name) for name in sorted(os.listdir(folder())) if name.endswith((".jpg", ".txt"))]
     except OSError:
         return []
+
+
+def forExport():
+    """The newest recordings that fit in an Export Debug zip."""
+    files, size = [], 0
+    for path in reversed(saved()):
+        try:
+            size += os.path.getsize(path)
+        except OSError:
+            continue  # a new recording replaced it
+        if size > EXPORT_BYTES:
+            break
+        files.append(path)
+    return files
 
 
 def heldKeys(keys, moment):
@@ -111,8 +129,9 @@ class FailureRecorder:
     def __init__(self, window):
         self.window = window
         self.frames = deque()
-        self.keys = deque()
-        self.messages = deque()
+        # Only the recorder's thread forgets old ones, and a capture that hangs stops it
+        self.keys = deque(maxlen=5000)
+        self.messages = deque(maxlen=5000)
         self._savedAt = {}
         self._failures = deque()
         self._wake = threading.Event()
@@ -165,7 +184,7 @@ class FailureRecorder:
         if screenshot.usePillow or is_paused() or not (virtual_display.active() or appManager.robloxInFront()):
             return
         window = self.window
-        image = np.asarray(screenshot.mssScreenshot(window.mx, window.my, window.mw, window.mh, hide_notifications=True))
+        image = np.asarray(screenshot.mssScreenshot(window.mx, window.my, window.mw, window.mh, hide_notifications=sys.platform == "darwin"))
         height = max(1, round(image.shape[0] * TILE_WIDTH / image.shape[1]))
         small = cv2.resize(image, (TILE_WIDTH, height), interpolation=cv2.INTER_AREA)
         self.frames.append((time.monotonic(), cv2.cvtColor(small, cv2.COLOR_RGB2BGR)))
@@ -190,15 +209,26 @@ class FailureRecorder:
         if frames:
             _, picture = cv2.imencode(".jpg", contactSheet(frames, keys, end), [cv2.IMWRITE_JPEG_QUALITY, 80])
             self._write(path + ".jpg", picture.tobytes())
-        recordings = sorted({os.path.splitext(file)[0] for file in saved()})
-        for file in saved():
-            if os.path.splitext(file)[0] in recordings[:-KEEP]:
-                try:
-                    os.remove(file)
-                except OSError:
-                    pass  # open in another program. The next recording tries again
+        self._removeOld(path)
         app_log.tell("Failure Recorder", f"Saved the last {SECONDS} seconds{'' if frames else ' without pictures'}. "
-                                         "Config > Updates & Support > Open Log Folder shows it")
+                                         "Config > Updates & Support > Export Debug includes it")
+
+    @staticmethod
+    def _removeOld(newest):
+        """Of the failure that was saved most often the oldest goes first, so a night of deaths leaves the others."""
+        for name in os.listdir(folder()):
+            if name.endswith(".part"):  # a Stop came while it was written
+                os.remove(os.path.join(folder(), name))
+        # The newest stays even when the clock was set back
+        recordings = sorted({os.path.splitext(file)[0] for file in saved()} - {newest})
+        while len(recordings) >= KEEP:
+            names = [os.path.basename(recording).split(" ", 1)[-1] for recording in recordings]
+            oldest = recordings.pop(names.index(max(names, key=names.count)))
+            for end in (".jpg", ".txt"):
+                try:
+                    os.remove(oldest + end)
+                except OSError:
+                    pass  # not there, or open in another program. The next recording tries again
 
     @staticmethod
     def _write(path, content):

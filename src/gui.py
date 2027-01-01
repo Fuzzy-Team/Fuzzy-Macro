@@ -1393,7 +1393,7 @@ def exportDebugZip(profile_name=None):
             except Exception as e:
                 zf.writestr("performance_diagnostics.txt", f"Failed to include diagnostics: {e}".encode("utf-8"))
 
-            for path in failure_recorder.saved():
+            for path in failure_recorder.forExport():
                 try:
                     zf.write(path, f"failures/{os.path.basename(path)}")
                 except OSError:

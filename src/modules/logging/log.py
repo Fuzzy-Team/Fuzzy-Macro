@@ -479,7 +479,7 @@ class log:
         self.webhookTimeFormat = webhookTimeFormat
 
         self.webhookQueue = webhookQueue()
-        self.failureRecorder = None # set by the macro when the user turned it on
+        self.failureRecorder = None # set when the macro starts
 
     def _capture_image(self, ss=None, imagePath=None):
         if not self.sendScreenshots:
