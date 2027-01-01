@@ -55,6 +55,28 @@ def dml_compatible_model(data):
     return data if at < 0 else data[:at + 3] + b"\x15" + data[at + 4:]
 
 
+def graphics_cards():
+    """The names of the graphics cards with a driver on this Windows PC. Empty elsewhere."""
+    names = []
+    if sys.platform != "win32":
+        return names
+    import winreg
+    display_class = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, display_class) as cards:
+        for i in range(winreg.QueryInfoKey(cards)[0]):
+            number = winreg.EnumKey(cards, i)
+            if not number.isdigit():  # the other subkeys aren't cards, and can't be opened
+                continue
+            try:
+                with winreg.OpenKey(cards, number) as card:
+                    name = winreg.QueryValueEx(card, "DriverDesc")[0]
+            except OSError:
+                continue
+            if name not in names:
+                names.append(name)
+    return names
+
+
 def _opencv_net(path):
     # Given the path, OpenCV can't open a file in a folder with letters like é or 中 in its name on Windows.
     return cv2.dnn.readNetFromONNX(np.fromfile(path, dtype=np.uint8))

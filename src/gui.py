@@ -1472,6 +1472,14 @@ def exportDebugZip(profile_name=None):
             except Exception as e:
                 zf.writestr("logs.txt", f"Failed to collect logs: {e}".encode("utf-8"))
 
+            # The terminal says whether each AI model runs on the graphics card or the CPU
+            try:
+                output = gevent.get_hub().threadpool.apply(terminal_log.read)
+                if output:
+                    zf.writestr("terminal.log", output.encode("utf-8", "replace"))
+            except Exception as e:
+                zf.writestr("terminal.log", f"Failed to include the terminal log: {e}".encode("utf-8"))
+
             try:
                 performance = diagnostics.savedReport()
                 if performance:
@@ -1509,6 +1517,12 @@ def exportDebugZip(profile_name=None):
                     f"python_executable={py_exec}\n"
                     f"macro_version={macrov}\n"
                 )
+                if sys.platform == "win32":
+                    try:
+                        from modules.misc import ort_backend
+                        sysinfo += f"graphics_cards={', '.join(ort_backend.graphics_cards()) or 'unknown'}\n"
+                    except Exception as e:
+                        sysinfo += f"graphics_cards=unknown ({e})\n"
                 zf.writestr("system_info.txt", sysinfo.encode("utf-8"))
             except Exception as e:
                 zf.writestr("system_info.txt", f"Failed to gather system info: {e}".encode("utf-8"))

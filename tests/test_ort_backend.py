@@ -49,6 +49,32 @@ def end2end_rows():
     return rows
 
 
+def test_graphics_cards_are_read_from_the_display_drivers(monkeypatch):
+    class Key(str):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+    cards = {"0000": "Built-in", "0001": "Fast card", "0002": "Fast card", "Properties": None}
+
+    def open_key(parent, name):
+        if name == "Properties":
+            raise PermissionError
+        return Key(name)
+
+    winreg = SimpleNamespace(HKEY_LOCAL_MACHINE=0, OpenKey=open_key,
+                             QueryInfoKey=lambda key: (len(cards), 0, 0),
+                             EnumKey=lambda key, i: list(cards)[i],
+                             QueryValueEx=lambda key, name: (cards[key], 1))
+    monkeypatch.setitem(sys.modules, "winreg", winreg)
+    monkeypatch.setattr(ort_backend.sys, "platform", "win32")
+    assert ort_backend.graphics_cards() == ["Built-in", "Fast card"]
+    monkeypatch.setattr(ort_backend.sys, "platform", "darwin")
+    assert ort_backend.graphics_cards() == []
+
+
 def test_end2end_models_decode_like_the_coreml_path():
     rows = end2end_rows()
     net = make_net(rows)

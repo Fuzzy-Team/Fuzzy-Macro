@@ -154,6 +154,21 @@ def test_export_debug_includes_the_recordings(recorder, monkeypatch):
         assert archive.read(kept[1]).startswith(b"Player died")
 
 
+def test_export_debug_says_what_the_ai_runs_on(recorder, monkeypatch):
+    import gui
+    from modules.misc import ort_backend
+    monkeypatch.setattr(gui.settingsManager, "exportProfile", lambda name: (True, "{}", "profile.json"))
+    monkeypatch.setattr(gui.diagnostics, "savedReport", lambda: "")
+    monkeypatch.setattr(gui.terminal_log, "read", lambda: "model.onnx runs on the CPU")
+    monkeypatch.setattr(ort_backend, "graphics_cards", lambda: ["Card A", "Card B"])
+    monkeypatch.setattr(gui.sys, "platform", "win32")
+    done, content, _ = gui.exportDebugZip("a")
+    assert done is True
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(content))) as archive:
+        assert archive.read("terminal.log") == b"model.onnx runs on the CPU"
+        assert b"graphics_cards=Card A, Card B\n" in archive.read("system_info.txt")
+
+
 @pytest.mark.parametrize("change", ["other window", "paused", "slow capture"])
 def test_no_picture_is_taken(recorder, monkeypatch, change):
     if change == "other window":
