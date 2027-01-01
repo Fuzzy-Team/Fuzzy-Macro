@@ -32,7 +32,7 @@ class Host(collectibles.CollectiblesMixin, NavigationMixin):
     def walkToRamp(self):
         self.trip.append("ramp")
 
-    def cannon(self):
+    def cannon(self, **_kwargs):
         self.trip.append("cannon")
         return True
 
