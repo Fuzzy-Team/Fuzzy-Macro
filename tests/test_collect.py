@@ -80,18 +80,16 @@ def test_another_prompt_saying_already_is_not_a_full_stock():
     assert not any(word in "you have already claimed this" for word in words)
 
 
-@pytest.mark.parametrize("prompt, arrived", [
-    ("Use Blue Field Booster", True),
-    ("Use Blue Field Booster (34:12)", True),
-    ("Use Blue Field Boosler", True),  # one letter misread
-    ("Use Blue Field 8ooster", True),
-    ("Use the Instant Converter (1 Ticket)", False),
-])
-def test_only_a_booster_prompt_counts_as_reaching_a_field_booster(prompt, arrived):
+def test_only_a_booster_prompt_counts_as_reaching_a_field_booster():
     """The Instant Converter's prompt also says "Use", and pressing E there can spend a Ticket."""
-    macro = SimpleNamespace(getTextBesideE=lambda: prompt.lower())
-    for booster, data in game_data.fieldBoosterData.items():
-        assert bool(ScreenMixin.isBesideE(macro, data[0])) is arrived, booster
+    def arrived(prompt, words):
+        return bool(ScreenMixin.isBesideE(SimpleNamespace(getTextBesideE=lambda: prompt), words))
+
+    misread = ["booster"[:i] + "#" + "booster"[i + 1:] for i in range(len("booster"))]
+    for words, *_ in game_data.fieldBoosterData.values():
+        for booster in ["booster", *misread]:
+            assert arrived(f"use blue field {booster} (34:12)", words), booster
+        assert not arrived("use the instant converter (1 ticket)", words)
 
 
 def test_the_coconut_dispenser_waits_an_hour_after_three_failed_trips(monkeypatch):
