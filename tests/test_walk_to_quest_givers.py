@@ -69,8 +69,18 @@ def test_a_missed_quest_giver_is_walked_to_again():
 @pytest.mark.parametrize("giver", WALKED)
 def test_the_routes_only_walk_and_turn(giver):
     """No jumps or gliders, so a new player can use them."""
-    keyboard = mock.Mock()
-    exec((ROOT / f"paths/ramp_to_quest/{giver}.py").read_text(encoding="utf-8"), {"self": SimpleNamespace(keyboard=keyboard)})
-    assert keyboard.method_calls
-    for name, args, _ in keyboard.method_calls:
+    host = Host(True)
+    host.setdat["movespeed"] = 28
+    host.runPath = lambda path: NavigationMixin.runPath(host, path)
+    host.runPath(f"ramp_to_quest/{giver}")
+    assert host.keyboard.method_calls
+    for name, args, _ in host.keyboard.method_calls:
         assert (name == "press" and args[0] in (",", ".")) or (name in ("tileWalk", "multiTileWalk") and args[1] > 0)
+
+
+def test_it_lines_up_with_the_ramp_before_a_walking_route():
+    """Haste that runs out on the way leaves the player short of the ramp, and the routes measure from its side."""
+    host = Host(True)
+    host.keyboard.tileWalk.side_effect = lambda *step: host.trip.append(step)
+    assert host.travelToField("", "Polar Bear", walk=True)
+    assert host.trip == ["ramp", ("d", 5)]
