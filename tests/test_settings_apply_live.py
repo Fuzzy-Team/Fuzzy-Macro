@@ -314,7 +314,7 @@ def test_the_second_entry_of_a_field_moved_during_the_first_runs_once(discord_ap
     assert _gathered(calls) == ["pine tree", "clover", "pine tree"]
 
 
-def _auto_planters(monkeypatch, tmp_path, change):
+def _auto_planters(monkeypatch, tmp_path, change, **stubs):
     _save(task_priority_order=["planters"], fields=["sunflower"], fields_enabled=[False], planters_mode=2,
           auto_max_planters=3, auto_planter_candy=True, auto_planter_paper=True, auto_planter_plastic=True,
           auto_field_stump=True, auto_field_sunflower=True, auto_field_dandelion=True)
@@ -327,7 +327,7 @@ def _auto_planters(monkeypatch, tmp_path, change):
     calls = _live_macro(monkeypatch, tmp_path, _once(change), stubs={
         "buffDetector": detector, "placePlanter": lambda self, *_args: placed.append(True) or True,
         "collectPlanter": lambda self, *_args: True, "directPath": lambda self, *_args: False,
-        "questCollectBackoff": {}})
+        "questCollectBackoff": {}, **stubs})
     return placed, calls
 
 
@@ -397,7 +397,7 @@ def test_entries_moved_in_the_gather_tab_during_a_gather_each_run_once(discord_a
 def test_entries_of_one_field_are_told_apart_by_their_settings():
     settings = {"fields": ["pine tree", "pine tree"], "fields_enabled": [True, True],
                 "fields_settings": [{"mins": 2}, {"mins": 1}]}  # swapped after the 1 minute entry ran
-    assert gather_session.waiting_entries(settings, [("pine tree", {"mins": 1})]) == {0}
+    assert gather_session.waiting_entries(settings, [(0, ("pine tree", {"mins": 1}))]) == {0}
 
 
 def test_a_quest_giver_turned_off_during_its_support_work_stops_the_rest(discord_app, monkeypatch, tmp_path):  # noqa: F811
@@ -458,3 +458,60 @@ def test_a_fireflies_field_does_not_bring_a_slot_back(discord_app, monkeypatch, 
     calls = _live_macro(monkeypatch, tmp_path, lambda *_args: None, stubs={
         "fireflyField": lambda self, field: asked.append(field) or ("clover" if field == "sunflower" else None)})
     assert _gathered(calls) == ["clover"] and asked.count("sunflower") == 1, (calls, asked)
+
+
+def test_a_set_time_harvest_replaced_while_planters_are_turned_off_stays_with_auto(discord_app, monkeypatch, tmp_path):  # noqa: F811
+    (tmp_path / planter_plan.SCHEDULE_FILE).write_text(json.dumps({"set2_0": 1000.0}))
+    _save(planter_slot1_schedule="clock", planter_slot1_times="11:00")
+
+    def change():
+        raise AssertionError("placement should be the only thing that runs")
+
+    def place(self, *_args):
+        discord_app.command("disabletask", "planters")
+        return True
+
+    _auto_planters(monkeypatch, tmp_path, change, placePlanter=place)
+    schedule = json.loads((tmp_path / planter_plan.SCHEDULE_FILE).read_text())
+    assert set(schedule) == {"set2_0"} and schedule["set2_0"] > 1000, schedule
+
+
+def test_a_quest_giver_turned_off_no_longer_interrupts_gathers(discord_app, monkeypatch, tmp_path):  # noqa: F811
+    _two_gathers(polar_bear_quest=True, planters_mode=0, rhino_beetle=False)
+    rows = make_quest_objectives("polar bear", "spooky stew", ["kill_1_rhino_beetle"], ["incomplete"])
+    watched = []
+
+    def gather(macro, *_args):
+        watched.append(sorted(macro.questGatherInterruptMobs))
+        _save(polar_bear_quest=False)
+        return True
+
+    _live_macro(monkeypatch, tmp_path, None, stubs=_quest_stubs(rows), hooks={"gather": gather})
+    assert watched == [["polar bear"], []]
+
+
+def test_identical_entries_keep_their_places(discord_app, monkeypatch, tmp_path):  # noqa: F811
+    _save(task_priority_order=["slot:2", "gather_clover", "gather_pine_tree"], fields=["pine tree", "clover", "pine tree"],
+          fields_enabled=[True] * 3, fields_settings=[{}] * 3)
+    calls = _live_macro(monkeypatch, tmp_path, lambda *_args: None)
+    assert _gathered(calls) == ["pine tree", "clover", "pine tree"]
+
+
+def test_switching_off_the_running_copy_leaves_its_twin(discord_app, monkeypatch, tmp_path):  # noqa: F811
+    _two_gathers(task_priority_order=["gather_pine_tree"], fields=["pine tree", "pine tree"], fields_settings=[{}] * 2)
+    calls = _live_macro(monkeypatch, tmp_path, _once(lambda: _save(fields_enabled=[False, True])))
+    assert _gathered(calls) == ["pine tree", "pine tree"]
+
+
+def test_a_slot_swapped_for_fireflies_does_not_run_after_a_reorder(discord_app, monkeypatch, tmp_path):  # noqa: F811
+    _two_gathers(task_priority_order=["slot:0", "slot:1", "slot:2"], fields=["sunflower", "dandelion", "rose"],
+                 fields_enabled=[True] * 3)
+    night = [True]
+
+    def dawn():
+        night.clear()
+        _save(task_priority_order=["slot:1", "slot:0", "slot:2"])
+
+    calls = _live_macro(monkeypatch, tmp_path, _once(dawn), stubs={
+        "fireflyField": lambda self, field: "rose" if night and field == "sunflower" else None})
+    assert _gathered(calls) == ["rose", "dandelion"]

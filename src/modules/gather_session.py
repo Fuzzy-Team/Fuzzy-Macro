@@ -154,13 +154,18 @@ def entry_identity(settings, index):
 
 
 def waiting_entries(settings, gathered):
-    """Numbers of the gather-list entries still to run, given the identities of those gathered already."""
+    """Numbers of the gather-list entries still to run, given the (number, identity) of those gathered already."""
     enabled = list(settings.get("fields_enabled", []))
     # switched on first, so a gather is not counted against a switched off twin
     left = {index: entry_identity(settings, index) for index in sorted(
         range(len(settings.get("fields", []))), key=lambda i: not (i < len(enabled) and enabled[i]))}
-    edited = []
-    for entry in gathered:
+    moved, edited = [], []
+    for number, entry in gathered:
+        if left.get(number) == entry:  # still in its place, which tells it from an identical twin
+            del left[number]
+        else:
+            moved.append(entry)
+    for entry in moved:
         index = next((index for index, other in left.items() if other == entry), None)
         if index is None:
             edited.append(entry)

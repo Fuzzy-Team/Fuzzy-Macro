@@ -422,8 +422,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     macro.setdat[task] = saved[task]
                 else:
                     macro.setdat.pop(task, None)
-            for task, watchers in macro.questTaskWatchers.items():
-                macro.questTaskWatchers[task] = [watcher for watcher in watchers if watcher[0] != giver]
+        # a scan registers these too, without switching anything on
+        for task, watchers in macro.questTaskWatchers.items():
+            macro.questTaskWatchers[task] = [watcher for watcher in watchers if watcher[0] in givers]
+        for giver in [giver for giver in macro.questGatherInterruptMobs if giver not in givers]:
+            del macro.questGatherInterruptMobs[giver]
 
     def isQuestRequired(taskId):
         questWantsCollect = getattr(macro, "questWantsCollect", None)
@@ -682,7 +685,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     and macro.setdat["gather_boosted"] and not passEnded():
                 runTask(macro.gather, args=(boostedField,), resetAfter=False)
 
-    gatheredEntries = []  # identity of each gather-list entry this pass has run
+    gatheredEntries = []  # (number, identity) of each gather-list entry this pass has run
 
     def gatherEntriesInTurn(field, queueKey=None):
         """Gather the field's entries, each with its own settings, looking them up again after each one."""
@@ -695,7 +698,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if not waiting:
                 break
             number, entryField, entrySettings = waiting[0]
-            gatheredEntries.append(entry_identity(macro.setdat, number))
+            gatheredEntries.append((number, entry_identity(macro.setdat, number)))
             # A field alt gathers in the main's field while the main has one, using that field's settings.
             mainField = main_field_for_alt(settingsManager.loadSettings(), time.time()) if is_field_alt(macro.setdat) else None
             if mainField:
@@ -2450,6 +2453,12 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if entries:
                     runBeforeGather()
                     if fireflyField:
+                        # the entries the field stands in for have had their turn
+                        unrun = waiting_entries(macro.setdat, gatheredEntries)
+                        gatheredEntries.extend(
+                            (number, entry_identity(macro.setdat, number)) for number, *_ in numbered_gather_entries(
+                                macro.setdat, macro.fieldSettings, fieldName, queue_key=taskId, order=priorityOrder)
+                            if number in unrun)
                         gatherEntriesInTurn(fireflyField)
                     else:
                         gatherEntriesInTurn(fieldName, taskId)
@@ -3231,8 +3240,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                                 now=placedAt,
                                 alignedHarvestTime=placementPlan.get("aligned_harvest_time")
                             )
+                            # planters may have been turned off during the placement; it is still Auto's
                             scheduled = planterPlan.scheduledHarvest(
-                                macro.setdat, slot, getattr(macro, "lastTaskCompletedAt", None))
+                                {**macro.setdat, "planters_mode": 2}, slot, getattr(macro, "lastTaskCompletedAt", None))
                             if scheduled is not None:
                                 growSeconds = max(0, scheduled - placedAt)
                                 placementPlan.update(
