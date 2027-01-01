@@ -6,6 +6,7 @@ import shutil
 import json
 import tempfile
 import threading
+import uuid
 from datetime import datetime
 import re
 
@@ -1641,7 +1642,10 @@ def _importProfileData(import_data, new_profile_name=None):
 
         # Write into a hidden temp folder, then rename it into place so a
         # failure never leaves a partial profile behind.
-        temp_path = tempfile.mkdtemp(prefix=".import_", dir=getProfilesDir())
+        # Not tempfile.mkdtemp: on Windows a profile imported while the macro runs as
+        # administrator would keep its permissions and not open in a normal run.
+        temp_path = os.path.join(getProfilesDir(), ".import_" + uuid.uuid4().hex)
+        os.mkdir(temp_path)
         try:
             # the store writes UTF-8, which is how it reads; the Windows default encoding is not
             store = _getMacroProfileStore()

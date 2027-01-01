@@ -7,6 +7,7 @@ from contextlib import ExitStack, contextmanager
 import tempfile
 import threading
 import time
+import uuid
 import zipfile
 
 import requests
@@ -290,6 +291,57 @@ def cleanup_unused_models():
     return deleted
 
 
+def isLocked(path, tries=1):
+    """Whether the user has no permission to open a model that is there. An antivirus can also hold a new file for a
+    moment, so try more than once before replacing it."""
+    for attempt in range(tries):
+        if attempt:
+            time.sleep(0.5)
+        try:
+            if not os.path.isdir(path):
+                with open(path, "rb"):
+                    pass
+            return False
+        except PermissionError:
+            continue
+        except OSError:
+            return False
+    return True
+
+
+def _installed(path):
+    return os.path.exists(path) and not isLocked(path, tries=1 if path in _lockedForGood else 3)
+
+
+class ModelLocked(Exception):
+    """A model can't be opened, and the user isn't allowed to replace it either."""
+
+
+_lockedForGood = {}  # path: what the user has to do, so the same model isn't downloaded for nothing at every gather
+
+
+def _replaceModel(new, destination):
+    """Move a complete download into place. The old model stays until then, in case the download fails."""
+    try:
+        if os.path.isdir(destination):
+            shutil.rmtree(destination)
+        elif os.path.exists(destination):
+            os.remove(destination)
+    except PermissionError as exc:
+        if not isLocked(destination):
+            raise
+        _lockedForGood[destination] = (f"{os.path.basename(destination)} can't be opened or replaced. Delete it from "
+                                       f"{MODEL_DIR} as administrator, then start the macro normally.")
+        terminal.warn(f"{_lockedForGood[destination]} ({exc})", "models")
+        raise ModelLocked(_lockedForGood[destination]) from exc
+    os.replace(new, destination)
+
+
+def _checkReplaceable(path):
+    if os.path.exists(path) and path in _lockedForGood:
+        raise ModelLocked(_lockedForGood[path])
+
+
 def _git_blob_sha(path):
     """Return the Git blob SHA-1 that GitHub reports for the file at ``path``."""
     # Kept separate from update.py, which is replaced from main mid-update.
@@ -407,20 +459,24 @@ def _continue_download(url, fh):
         raise requests.ConnectionError(f"The connection closed after {fh.tell()} of {end} bytes")
 
 
+def _tempFolder(destination):
+    """A new folder beside destination, with the same permissions. On Windows, tempfile.mkdtemp (Python 3.12.4 and
+    newer) gives access only to administrators and the owner, which a file moved out of it keeps. For a macro run as
+    administrator the owner is the administrators group too, so a normal run couldn't open the model."""
+    path = os.path.join(os.path.dirname(destination), "fuzzy-model-" + uuid.uuid4().hex)
+    os.mkdir(path)
+    return path
+
+
 def _download_remote_tree(remote_files, remote_root_path, destination_root):
-    tmp_root = tempfile.mkdtemp(prefix="fuzzy-model-", dir=os.path.dirname(destination_root))
+    tmp_root = _tempFolder(destination_root)
     try:
         if len(remote_files) == 1 and remote_files[0].get("path") == remote_root_path:
             tmp_file = os.path.join(tmp_root, remote_root_path)
             _download_file(remote_files[0]["download_url"], tmp_file)
             if not _local_matches_remote(tmp_file, remote_files, remote_root_path):
                 raise ValueError(f"Downloaded model failed hash check: {remote_root_path}")
-            if os.path.exists(destination_root):
-                if os.path.isdir(destination_root):
-                    shutil.rmtree(destination_root)
-                else:
-                    os.remove(destination_root)
-            os.replace(tmp_file, destination_root)
+            _replaceModel(tmp_file, destination_root)
             shutil.rmtree(tmp_root, ignore_errors=True)
             return
         for remote_file in remote_files:
@@ -428,12 +484,7 @@ def _download_remote_tree(remote_files, remote_root_path, destination_root):
             _download_file(remote_file["download_url"], os.path.join(tmp_root, rel_path))
         if not _local_matches_remote(tmp_root, remote_files, remote_root_path):
             raise ValueError(f"Downloaded model failed hash check: {remote_root_path}")
-        if os.path.exists(destination_root):
-            if os.path.isdir(destination_root):
-                shutil.rmtree(destination_root)
-            else:
-                os.remove(destination_root)
-        os.replace(tmp_root, destination_root)
+        _replaceModel(tmp_root, destination_root)
     except Exception:
         shutil.rmtree(tmp_root, ignore_errors=True)
         raise
@@ -469,7 +520,7 @@ def _repo_zip_cache():
 
 
 def _extract_model_from_archive(archive, model_name, destination_root):
-    tmp_root = tempfile.mkdtemp(prefix="fuzzy-model-", dir=os.path.dirname(destination_root))
+    tmp_root = _tempFolder(destination_root)
     try:
         package_tmp = os.path.join(tmp_root, model_name)
         for member in archive.infolist():
@@ -489,12 +540,7 @@ def _extract_model_from_archive(archive, model_name, destination_root):
                 shutil.copyfileobj(src, dst)
         if not os.path.exists(package_tmp):
             raise FileNotFoundError(f"{model_name} was not found in the model repository zip.")
-        if os.path.exists(destination_root):
-            if os.path.isdir(destination_root):
-                shutil.rmtree(destination_root)
-            else:
-                os.remove(destination_root)
-        os.replace(package_tmp, destination_root)
+        _replaceModel(package_tmp, destination_root)
     finally:
         shutil.rmtree(tmp_root, ignore_errors=True)
 
@@ -556,27 +602,34 @@ def _model_download_progress(total):
 def ensure_missing_supported_models():
     os.makedirs(MODEL_DIR, exist_ok=True)
     downloaded = []
+    failures = {}
     model_names = _supported_model_names()
-    skipped = [name for name in model_names if os.path.exists(os.path.join(MODEL_DIR, name))]
+    skipped = [name for name in model_names if _installed(os.path.join(MODEL_DIR, name))]
     missing = [name for name in model_names if name not in skipped]
     with _model_download_progress(len(missing)) as progress, _repo_zip_cache() as get_repo_zip:
         for index, model_name in enumerate(missing):
             local_path = os.path.join(MODEL_DIR, model_name)
             progress(index, f"Downloading {model_name}...")
             with _download_lock():
-                if os.path.exists(local_path):
+                if _installed(local_path):
                     skipped.append(model_name)  # the macro fetched it first
                 else:
                     try:
-                        remote_files = _remote_tree(f"{MODELS_API_URL}/{model_name}")
-                        _download_remote_tree(remote_files, model_name, local_path)
-                    except Exception:
-                        progress(index, f"Downloading {model_name} from repository zip...")
-                        _extract_model_from_archive(get_repo_zip(), model_name, local_path)
-                    downloaded.append(model_name)
+                        _checkReplaceable(local_path)
+                        try:
+                            remote_files = _remote_tree(f"{MODELS_API_URL}/{model_name}")
+                            _download_remote_tree(remote_files, model_name, local_path)
+                        except ModelLocked:
+                            raise
+                        except Exception:
+                            progress(index, f"Downloading {model_name} from repository zip...")
+                            _extract_model_from_archive(get_repo_zip(), model_name, local_path)
+                        downloaded.append(model_name)
+                    except ModelLocked as exc:
+                        failures[model_name] = str(exc)
             progress(index + 1, "Models downloaded" if index + 1 == len(missing) else f"Downloaded {model_name}")
     cleanup_unused_models()
-    return {"downloaded": downloaded, "skipped": skipped, "model_dir": MODEL_DIR}
+    return {"downloaded": downloaded, "skipped": skipped, "failures": failures, "model_dir": MODEL_DIR}
 
 
 def ensure_missing_models(model_names):
@@ -591,27 +644,32 @@ def ensure_missing_models(model_names):
                 failures[model_name] = "unknown model name"
                 continue
             local_path = os.path.join(MODEL_DIR, model_name)
-            if os.path.exists(local_path):
+            if _installed(local_path):
                 skipped.append(model_name)
                 continue
             # a large download on a slow connection can take minutes, as can waiting for the app's own download
             pause_hang_watchdog()
             try:
                 with _download_lock():
-                    if os.path.exists(local_path):
+                    if _installed(local_path):
                         skipped.append(model_name)  # the app's background download just finished it
                         continue
                     try:
+                        _checkReplaceable(local_path)
                         remote_files = _remote_tree(f"{MODELS_API_URL}/{model_name}")
                         terminal.info(f"Downloading missing {model_name}...", "models")
                         _download_remote_tree(remote_files, model_name, local_path)
                         downloaded.append(model_name)
+                    except ModelLocked as exc:
+                        failures[model_name] = str(exc)
                     except Exception as exc:
                         terminal.warn(f"Remote check failed for {model_name}: {exc}", "models")
                         try:
                             terminal.info(f"Checking repository zip for {model_name}...", "models")
                             _extract_model_from_archive(get_repo_zip(), model_name, local_path)
                             downloaded.append(model_name)
+                        except ModelLocked as locked:
+                            failures[model_name] = str(locked)
                         except Exception as zip_exc:
                             missing_remote.append(model_name)
                             failures[model_name] = (
