@@ -85,7 +85,9 @@ class MobMixin:
         finally:
             self.atMondo = False
 
-    def collectMondoBuff(self, deathRetries = 0):
+    #mayStay: with Walk to the Next Field on, the player can stay on mountain top for the next gather to glide on from
+    def collectMondoBuff(self, deathRetries = 0, mayStay = False):
+        knowsPlace = False
         self.set_task_status("mondo_buff", activity="mondo")
         self.logger.webhook("","Travelling: Mondo Buff","light blue")
         if getattr(self, "beesRestingAfterDeath", False) is True and hasattr(self, "waitForBeesAtHive"):
@@ -120,6 +122,7 @@ class MobMixin:
                 self.clear_task_status()
                 return False
             self.saveTiming("mondo")
+            knowsPlace = result in ("defeated", "time")
             if result == "died":
                 self.died = True
                 if hasattr(self, "notePlayerDied"):
@@ -158,7 +161,7 @@ class MobMixin:
                     self.saveTiming("mondo") # otherwise it is still due, and the tries start over
                     self.clear_task_status()
                     return
-                self.collectMondoBuff(deathRetries=deathRetries + 1)
+                self.collectMondoBuff(deathRetries=deathRetries + 1, mayStay=mayStay)
                 return
             if result == "time": #mondo despawns after 15 minutes if not defeated in time
                 self.keyboard.walk("s",1, False)
@@ -202,6 +205,7 @@ class MobMixin:
                         self.keyboard.walk("d",2.65)
                         self.keyboard.walk(step,0.20)
                         self.keyboard.walk("a",2.65)
+                knowsPlace = True
             else:
                 self.disableShiftLock()
                 self.logger.webhook("", "Mondo: the fight ended without a confirmed defeat, skipping the loot", "red", "screen")
@@ -241,14 +245,22 @@ class MobMixin:
                         raise
                     self.disableShiftLock()
                 else:
-                    time.sleep(mondo_buff_wait * 60)
+                    knowsPlace = mayStay and self.setdat.get("walk_between_fields", False)
+                    pausedBefore = paused_seconds()
+                    while knowsPlace and time.perf_counter() < end_time and not is_stopped():
+                        time.sleep(1)
+                        knowsPlace = not self.blueTextImageSearch("died")
+                    time.sleep(max(0, end_time - time.perf_counter()))
+                    knowsPlace = knowsPlace and paused_seconds() == pausedBefore # the player may have been moved
             if is_stopped():
                 self.clear_task_status()
                 return False
             self.saveTiming("mondo") 
             self.logger.webhook("","Collected: Mondo Buff","light green", ping_category="ping_mondo_buff")
         #done
-        self.reset(convert=True)
+        fought = self.setdat["mondo_buff_damage"] or self.setdat["mondo_buff_loot"]
+        if not (mayStay and knowsPlace and self.canWalkOn() and self.waitWhereGlidesStart(fought)):
+            self.reset(convert=True)
         if is_stopped():
             self.clear_task_status()
             return False

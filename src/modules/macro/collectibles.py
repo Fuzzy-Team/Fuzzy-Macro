@@ -25,6 +25,7 @@ from modules.macro.game_data import (
     stickerNames,
     windShrineDonationItems,
 )
+from modules.macro.navigation import PLACE_WALKS
 from modules.screen.imageSearch import captureRegionBGR, locateImageInScreen, locateImageOnScreen, locateTransparentImageOnScreen, locateTransparentImagesOnScreen
 from modules.screen.screenshot import mssScreenshot
 
@@ -742,6 +743,8 @@ class CollectiblesMixin:
                 self.leaveUnreached(objective)
             updateHourlyTime()
             return
+        if self.setdat.get("walk_between_fields", False) and objective.replace("_", " ") in PLACE_WALKS:
+            self.location = f"place {objective.replace('_', ' ')}"
         # Only a trip that arrives clears this: a Reset runs collect again within the same task, and that try can fail too.
         self.collectBackedOff = None
         if getattr(self, "unreachedDispenser", None) == objective:

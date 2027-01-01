@@ -28,6 +28,15 @@ FIELD_WALKS = {
     "bamboo": ("blue flower", "spider"),
     "blue flower": ("bamboo",),
 }
+#the same for paths/place_to_field, from where the player stands after a task that isn't a gather
+PLACE_WALKS = {
+    "mondo": ("bamboo", "blue flower", "cactus", "clover", "dandelion", "mushroom", "pine tree", "pumpkin", "rose", "spider",
+              "strawberry", "sunflower"),
+    "red booster": ("rose",),
+    "treat dispenser": ("pineapple",),
+}
+GLIDE_SPEED = 68 #studs/s. It doesn't change with movespeed
+GLIDE_HEADINGS = ("s", "sw", "w", "nw", "n", "ne", "e", "se") #one "." apart
 
 
 class NavigationMixin:
@@ -149,14 +158,19 @@ class NavigationMixin:
     #(start, field) walks that didn't end in the field, so each is only tried once per run
     failedFieldWalks = frozenset()
 
+    def awayForWalk(self):
+        """The place or field the player stayed at to walk on from, or None."""
+        kind, _, start = self.location.partition(" ")
+        return start if kind in ("center", "place") else None
+
     def fieldWalk(self, field):
-        """The routes that lead to a field from the center of the one the last gather ended in: one, two through the
-        field between them, or none for the same field. None when the player has to go home first."""
-        if not self.location.startswith("center "):
+        """The routes that lead to a field from where the last task ended, at a place or the center of a field: one, two
+        through the field between them, or none for the same field. None when the player has to go home first."""
+        start = self.awayForWalk()
+        if start is None or (start, field) in self.failedFieldWalks:
             return None
-        start = self.location[len("center "):]
-        if (start, field) in self.failedFieldWalks:
-            return None
+        if self.location.startswith("place "):
+            return [f"place_to_field/{start}/{field}"] if field in PLACE_WALKS.get(start, ()) else None
         if start == field:
             return []
         if field in FIELD_WALKS.get(start, ()):
@@ -165,6 +179,33 @@ class NavigationMixin:
             if field in FIELD_WALKS.get(between, ()) and not {(start, between), (between, field)} & self.failedFieldWalks:
                 return [f"field_to_field/{start}/{between}", f"field_to_field/{between}/{field}"]
         return None
+
+    def glide(self, *legs):
+        """Jump off a ledge facing south and fly legs of (heading, studs), then drop. Ends facing north."""
+        facing = 0
+        def turnTo(heading):
+            nonlocal facing
+            turn = (GLIDE_HEADINGS.index(heading) - facing + 4) % 8 - 4
+            for _ in range(abs(turn)):
+                self.keyboard.press("." if turn > 0 else ",")
+            facing += turn
+        try:
+            self.keyboard.keyDown("w", False)
+            self.keyboard.slowPress("space")
+            sleep(0.3)
+            self.keyboard.slowPress("space")
+            end = time.time()
+            for heading, studs in legs:
+                turnTo(heading)
+                end += studs / GLIDE_SPEED #the turns count too, as the glider flies on
+                sleep(end - time.time())
+                if is_stopped():
+                    return
+            self.keyboard.slowPress("space")
+        finally:
+            self.keyboard.keyUp("w", False)
+        sleep(1.5)
+        turnTo("n")
 
     def walkToNextField(self, routes, field):
         """Walk routes from fieldWalk(). Ends like goToField(). False when stopped."""

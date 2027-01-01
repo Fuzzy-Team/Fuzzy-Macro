@@ -45,7 +45,7 @@ sprinklerCount = {
 #studs a field dimension covers per millisecond (the dimensions are walk times at 18 studs/s), and studs per tile
 STUDS_PER_MS = 18/1000
 STUDS_PER_TILE = 4
-#Walk Between Fields goes home first when the backpack is fuller than this (%), so there is room left to gather
+#Walk to the Next Field goes home first when the backpack is fuller than this (%), so there is room left to gather
 WALK_ON_MAX_BACKPACK = 50
 #the sprinkler offset setting is in flowers
 STUDS_PER_FLOWER = 3.908
@@ -422,7 +422,21 @@ class GatherMixin:
         if fought and not is_stopped():
             self.reset(convert=False)
 
-    #nextField() gives the field the next gather is in, or None. With Walk Between Fields on, the player can then stay
+    def backpackTwice(self):
+        """How full the backpack is. An unreadable one reads as 0, so this reads it twice."""
+        backpack = self.getBackpack()
+        time.sleep(0.3)
+        return max(backpack, self.getBackpack())
+
+    def canWalkOn(self):
+        """Whether the player may stay where a task ended, for the next gather to go on from there."""
+        if not self.setdat.get("walk_between_fields", False) or is_stopped():
+            return False
+        balloonSetting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
+        return (balloonSetting not in ("every_gather", "balloon_blessing") and not self.isBalloonEveryDue()
+                and self.backpackTwice() <= WALK_ON_MAX_BACKPACK)
+
+    #nextField() gives the field the next gather is in, or None. With Walk to the Next Field on, the player can then stay
     #at this field's center for the next gather() to walk on from
     def gather(self, field, settingsOverride = {}, questObjective=None, stopWhen=None, badgeName=None, fromGatherList=False, nextField=None):
         if fromGatherList and self.setdat.get("macro_mode", "normal") != "alt":
@@ -503,9 +517,11 @@ class GatherMixin:
                 pattern = patternRunner.active_pattern
 
         fieldWalk = self.fieldWalk(normalized_field)
-        if fieldWalk is None and self.location.startswith("center "):
-            #something else came up since the last gather stayed in its field
-            if not self.reset(convert=False):
+        if fieldWalk is None and self.location.startswith(("center ", "place ")):
+            #no way there from where the last task ended, or something else came up since
+            fromPlace = self.location.startswith("place ")
+            #False can also mean that there was nothing to convert
+            if not self.reset(convert=fromPlace) and (not fromPlace or is_stopped()):
                 return
 
         landedInField = False
@@ -528,9 +544,10 @@ class GatherMixin:
                 walkedFrom = None
                 walkCheck = None
                 if i == 0 and fieldWalk is not None:
-                    walkedFrom = self.location[len("center "):]
+                    walkedFrom = self.awayForWalk()
+                    pausedBefore = paused_seconds()
                     self.logger.webhook("", f"Walking on: {walkedFrom.title()} to {field.title()}", "light blue")
-                    if fieldWalk:
+                    if fieldWalk and self.location.startswith("center "):
                         walkCheck = self.newWalkCheck(f"field_to_field/{walkedFrom}/{normalized_field}")
                 else:
                     if not isHiveHubField and not self.travelToField(field, "Gathering", resetIfAway=False):
@@ -594,7 +611,7 @@ class GatherMixin:
                     break
                 if is_stopped():
                     return
-                if walkedFrom:
+                if walkedFrom and paused_seconds() == pausedBefore: #a pause in the middle of a glide ruins it
                     self.failedFieldWalks = self.failedFieldWalks | {(walkedFrom, normalized_field)}
                 self.logger.webhook("", "Failed to land in field", "red", "screen", ping_category="ping_critical_errors")
                 self.reset()
@@ -1234,7 +1251,7 @@ class GatherMixin:
                     stopGather()
                     self.logger.webhook("Gathering: interrupted","Mondo Buff","orange")
                     self.reset(convert=False)
-                    self.collectMondoBuff()
+                    self.collectMondoBuff(mayStay=True)
                     break
                 elif normalized_field != "stump" and self.stumpTapDue():
                     #rely on the post-task check in main to do the tap
@@ -1563,10 +1580,7 @@ class GatherMixin:
                     or self.gatherStartTiles is None or readyQuestMobs or honeyWreathPending or endedForFullBag
                     or isHiveHubField or isSproutGather or balloonNeedsHive()):
                 return False
-            # an unreadable backpack reads as 0, so read it twice
-            backpack = self.getBackpack()
-            time.sleep(0.3)
-            backpack = max(backpack, self.getBackpack())
+            backpack = self.backpackTwice()
             if backpack > WALK_ON_MAX_BACKPACK:
                 return False
             following = nextField()

@@ -234,6 +234,20 @@ def test_a_backed_off_dispenser_gets_one_try_until_it_is_reached(monkeypatch):
     assert visit() == (3, 2)
 
 
+@pytest.mark.parametrize("walking, arrives, objective, location", [
+    (True, True, "treat_dispenser", "place treat dispenser"),
+    (False, True, "treat_dispenser", "collect"),
+    (True, False, "treat_dispenser", "collect"),
+    (True, True, "coconut_dispenser", "collect"),
+])
+def test_the_next_gather_may_start_where_there_is_a_walk(monkeypatch, walking, arrives, objective, location):
+    macro, visit = _walker(monkeypatch)
+    macro.setdat = {"walk_between_fields": walking}
+    macro.location = "spawn"
+    visit(objective, arrives=arrives)
+    assert macro.location == location
+
+
 def test_other_dispensers_keep_three_tries(monkeypatch):
     macro, visit = _walker(monkeypatch)
     visit()

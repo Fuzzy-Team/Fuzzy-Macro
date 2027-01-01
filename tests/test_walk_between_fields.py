@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from modules import macro_loop
-from modules.macro import gather, navigation
-from modules.macro.game_data import fieldFaceNorthKeys, startLocationDimensions
+from modules.macro import gather, mobs, mondo, navigation
+from modules.macro.game_data import fieldFaceNorthKeys, fieldFlowerSizes, startLocationDimensions
 
 ROOT = Path(__file__).resolve().parents[1]
 WALKS = [(start, field) for start, fields in navigation.FIELD_WALKS.items() for field in fields]
@@ -71,6 +71,8 @@ def test_the_player_faces_the_same_way_as_after_the_walk_from_the_hive(field):
     ("center mushroom", "spider", None),
     ("pine tree", "rose", None),
     ("spawn", "rose", None),
+    ("place mondo", "stump", None),
+    ("place red booster", "strawberry", None),
 ])
 def test_only_known_routes_are_used_from_a_fields_center(location, field, routes):
     owner = navigation.NavigationMixin()
@@ -303,3 +305,214 @@ def test_a_trip_that_follows_the_gather_is_noticed(due):
                  "waitsForGather": lambda task: due == "task", "viciousAttackAnnounced": lambda: due == "viciousAttackAnnounced"}
     exec(ast.unparse(function), namespace)
     assert namespace["tripBeforeNextGather"]() is (due is not None)
+
+
+# The middle of each field as studs on the map (east, south). Checked against the walks from the hive below
+MAP = {"pine tree": (-318, -150), "pumpkin": (-194, -182), "cactus": (-194, -107), "rose": (-322, 124), "strawberry": (-169, -3),
+       "spider": (-57, -5), "bamboo": (93, -25), "mushroom": (-94, 116), "blue flower": (113, 101), "clover": (174, 189),
+       "sunflower": (-208, 185), "dandelion": (-30, 225), "pineapple": (262, -201)}
+STARTS = {"mondo": ((55, -133), 4), "red booster": ((-332, 244), 4), "treat dispenser": ((194, -123), 0)}
+
+
+def inside(field, x, z):
+    """Whether this spot is in the field with 12 studs to spare. Length is the way the player faces after landing."""
+    length, width = (size * 3.908 - 24 for size in fieldFlowerSizes[field])
+    sideways = len(fieldFaceNorthKeys[field] or []) == 2
+    eastWest, northSouth = (length, width) if sideways else (width, length)
+    return abs(x - MAP[field][0]) < eastWest / 2 and abs(z - MAP[field][1]) < northSouth / 2
+
+
+@pytest.mark.parametrize("field", sorted(MAP))
+def test_the_map_agrees_with_the_walks_from_the_hive(field):
+    end = center(field)
+    assert math.hypot(4 * end.x - 203 - MAP[field][0], 333 - 4 * end.y - MAP[field][1]) < 50
+
+
+class Pilot(Track, navigation.NavigationMixin):
+    """A Track that can also fly, with the clock that glide() goes by."""
+
+    def __init__(self, x, z, turned, monkeypatch):
+        super().__init__(x / 4, -z / 4, turned)
+        self.keyboard, self.held, self.jumps, self.now = self, set(), 0, 0.0
+        monkeypatch.setattr(navigation, "is_stopped", lambda: False)
+        monkeypatch.setattr(navigation, "sleep", self.wait)
+        monkeypatch.setattr(navigation, "time", SimpleNamespace(time=lambda: self.now))
+
+    def wait(self, seconds):
+        self.now += max(0, seconds)
+        if self.jumps in (1, 2) and "w" in self.held:
+            self.multiTileWalk(["w"], max(1e-9, seconds) * (68 if self.jumps == 2 else 28) / 4)
+
+    def keyDown(self, key, pause=True):
+        self.held.add(key)
+
+    def keyUp(self, key, pause=True):
+        self.held.discard(key)
+
+    def press(self, key):
+        self.wait(0.12)
+        super().press(key)
+
+    def slowPress(self, key):
+        self.wait(0.08)
+        self.jumps += key == "space"
+
+
+@pytest.mark.parametrize("start, field", [(start, field) for start, fields in navigation.PLACE_WALKS.items() for field in fields])
+def test_each_walk_from_a_place_ends_in_its_field_facing_north(start, field, monkeypatch):
+    (x, z), turned = STARTS[start]
+    pilot = Pilot(x, z, turned, monkeypatch)
+    exec((ROOT / "paths" / "place_to_field" / start / f"{field}.py").read_text(), {"self": pilot})
+    assert inside(field, pilot.x * 4, -pilot.y * 4), (pilot.x * 4 - MAP[field][0], -pilot.y * 4 - MAP[field][1])
+    assert pilot.turned % 8 == 0 and not pilot.held
+    assert pilot.jumps == (3 if start == "mondo" else 0)
+
+
+def test_a_stop_during_a_glide_lets_go_of_the_key(monkeypatch):
+    pilot = Pilot(55, -133, 4, monkeypatch)
+    monkeypatch.setattr(navigation, "is_stopped", lambda: pilot.now > 2)
+    pilot.glide(("sw", 34), ("w", 308), ("nw", 58))
+    assert not pilot.held and pilot.jumps == 2
+
+
+def test_a_gather_still_runs_when_the_reset_from_a_place_converts_nothing(monkeypatch):
+    owner = player(monkeypatch, "place mondo")
+    converted = []
+    owner.reset = lambda convert: converted.append(convert)
+    start_gather(owner, "stump", [True])
+    assert owner.events == ["cannon", "fly", "sprinkler"] and converted == [True]
+
+
+def test_a_glide_that_was_paused_is_tried_again_next_time(monkeypatch):
+    owner = player(monkeypatch, "place mondo")
+    paused = iter(range(10))
+    monkeypatch.setattr(gather, "paused_seconds", lambda: next(paused))
+    start_gather(owner, "pine tree", [False, True])
+    assert "reset" in owner.events and not owner.failedFieldWalks
+
+
+@pytest.mark.parametrize("field, lands, events", [
+    ("pine tree", [True], ["place_to_field/mondo/pine tree", "sprinkler"]),
+    ("pine tree", [False, True], ["place_to_field/mondo/pine tree", "sprinkler", "reset", "cannon", "fly", "sprinkler"]),
+    ("stump", [True], ["reset", "cannon", "fly", "sprinkler"]),
+])
+def test_a_gather_after_mondo_glides_when_it_can(monkeypatch, field, lands, events):
+    owner = player(monkeypatch, "place mondo")
+    start_gather(owner, field, lands)
+    assert owner.events == events
+    assert owner.failedFieldWalks == ({("mondo", field)} if not lands[0] else frozenset())
+
+
+@pytest.mark.parametrize("settings, backpack, due, allowed", [
+    ({"walk_between_fields": True}, (0, 40), False, True),
+    ({}, (0, 40), False, False),
+    ({"walk_between_fields": True}, (0, 80), False, False),
+    ({"walk_between_fields": True}, (0, 40), True, False),
+    ({"walk_between_fields": True, "convert_balloon": "Every Gather"}, (0, 40), False, False),
+])
+def test_when_the_player_may_stay_where_a_task_ended(monkeypatch, settings, backpack, due, allowed):
+    owner = player(monkeypatch, "place mondo", **settings)
+    readings = iter(backpack)
+    owner.getBackpack, owner.isBalloonEveryDue = lambda: next(readings), lambda: due
+    assert owner.canWalkOn() is allowed
+
+
+@pytest.mark.parametrize("died", [False, True])
+@pytest.mark.parametrize("left, sprinkler, fought, walks", [
+    (0, (10, 20), True, [("a", 12.5), ("w", 5)]),
+    (16.1, (10, 20), True, [("d", 3.6), ("w", 5)]),
+    (None, (10, 20), True, None),
+    (0, None, True, None),
+    (None, None, False, [("a", 12.5), ("w", 5)]),
+])
+def test_the_glides_start_from_the_same_spot(monkeypatch, left, sprinkler, fought, walks, died):
+    monkeypatch.setattr(mondo, "is_stopped", lambda: False)
+    class Host(mondo.MondoMixin):
+        location = "spawn"
+        mondoSprinklerLeft = left
+        mondoSprinkler = lambda self: sprinkler
+        mondoGoTo = lambda self, x, y: went.append((x, y))
+        blueTextImageSearch = lambda self, name: died
+    walked, went, host = [], [], Host()
+    host.keyboard = SimpleNamespace(tileWalk=lambda key, tiles: walked.append((key, round(tiles, 3))))
+    stays = walks is not None and not died
+    assert host.waitWhereGlidesStart(fought) is stays
+    assert walked == (walks or []) and host.location == ("place mondo" if stays else "spawn")
+    assert went == ([sprinkler] if fought and walks else [])
+
+
+@pytest.mark.parametrize("may_stay, settings, result, stays", [
+    (True, {"mondo_buff_loot": False, "paused": True}, None, False),
+    (True, {}, "defeated", True),
+    (False, {}, "defeated", False),
+    (True, {}, "lost", False),
+    (True, {"mondo_buff_damage": True}, "time", True),
+    (True, {"mondo_buff_damage": True}, "died", False),
+    (True, {"mondo_buff_damage": True}, "lost", False),
+    (True, {"mondo_buff_loot": False}, None, True),
+    (True, {"mondo_buff_loot": False, "mondo_collect_token": True}, None, False),
+    (True, {"mondo_buff_loot": False}, "died", False),
+    (True, {"mondo_buff_loot": False, "walk_between_fields": False}, None, False),
+    (True, {"no_room": True}, "defeated", False),
+])
+def test_mondo_ends_on_mountain_top_only_when_its_place_is_known(monkeypatch, may_stay, settings, result, stays):
+    nothing = lambda *args, **kwargs: None
+    clock = iter(range(0, 100000, 20))
+    seconds = iter(range(10))
+    monkeypatch.setattr(mobs, "paused_seconds", lambda: next(seconds) if settings.get("paused") else 0)
+    monkeypatch.setattr(mobs, "is_stopped", lambda: False)
+    monkeypatch.setattr(mobs, "sleep", nothing)
+    monkeypatch.setattr(mobs, "time", SimpleNamespace(sleep=nothing, time=lambda: 0, perf_counter=lambda: next(clock)))
+    events = []
+    class Host(mobs.MobMixin):
+        location, atMondo, died, mondoSeen, mondoHopped = "mountain top", False, False, True, False
+        setdat = {"mondo_buff_damage": False, "mondo_buff_loot": True, "mondo_collect_token": False, "mondo_buff_wait": 1, "mondo_loot_times": 1, "walk_between_fields": True, **settings}
+        keyboard = SimpleNamespace(press=nothing, walk=nothing)
+        logger = SimpleNamespace(webhook=nothing)
+        hourlyReport = SimpleNamespace(addHourlyStat=nothing)
+        set_task_status = clear_task_status = saveTiming = enableShiftLock = disableShiftLock = releaseShiftLock = nothing
+        travelViaCannon = lambda self, *args: True
+        isMondoPrepWindow = isMondoHopOn = lambda self: False
+        mondoFight = lambda self, *args: result
+        blueTextImageSearch = lambda self, name: result == "died"
+        canWalkOn = lambda self: not settings.get("no_room")
+        waitWhereGlidesStart = lambda self, fought: events.append(("stay", fought)) or True
+        reset = lambda self, **kwargs: events.append("reset")
+    assert Host().collectMondoBuff(mayStay=may_stay) is True
+    assert events == [("stay", "mondo_buff_loot" not in settings) if stays else "reset"]
+
+
+@pytest.mark.parametrize("placed, left", [([True], 0), ([False, True], 2.3 * 7), ([False, False], None), ([None], None)])
+def test_mondo_remembers_where_its_sprinkler_is(monkeypatch, placed, left):
+    monkeypatch.setattr(mondo, "is_stopped", lambda: False)
+    moves = []
+    monkeypatch.setattr(mondo, "mouse", SimpleNamespace(moveTo=lambda *args: moves.append(args), mouseDown=lambda: None, mouseUp=lambda: None))
+    class Host(mondo.MondoMixin):
+        setdat, _shiftLockSent = {"walk_between_fields": True}, False
+        robloxWindow = SimpleNamespace(mx=0, my=0)
+        keyboard = SimpleNamespace(walk=lambda *args: None)
+        placeSprinkler = lambda self: next(results)
+        checkPauseAndWait = lambda self: True
+    for shiftLock in (False, True):
+        results, host, moves[:] = iter(placed), Host(), []
+        host._shiftLockSent = shiftLock
+        host.mondoFight()
+        assert host.mondoSprinklerLeft == left
+        assert bool(moves) is not shiftLock  # it would turn the camera, and the glides need it to face south
+
+
+def test_no_glide_after_a_pause_in_the_mondo_fight(monkeypatch):
+    monkeypatch.setattr(mondo, "is_stopped", lambda: False)
+    paused, moves = iter([0, 5, 5, 5]), []
+    monkeypatch.setattr(mondo, "paused_seconds", lambda: next(paused))
+    monkeypatch.setattr(mondo, "mouse", SimpleNamespace(moveTo=lambda *args: moves.append("move"), mouseDown=lambda: moves.append("down"), mouseUp=lambda: None))
+    class Host(mondo.MondoMixin):
+        setdat, _shiftLockSent = {"walk_between_fields": True}, True
+        robloxWindow = SimpleNamespace(mx=0, my=0)
+        placeSprinkler = lambda self: True
+        checkPauseAndWait = lambda self: False
+        blueTextScreen = lambda self: None
+        blueTextImageSearch = lambda self, name, screen=None: name == "died"
+    host = Host()
+    assert host.mondoFight() == "died" and host.mondoSprinklerLeft is None
+    assert moves == ["down", "move", "down"]  # the pointer can be anywhere after a pause

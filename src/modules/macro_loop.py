@@ -55,6 +55,9 @@ HARDCODED_PETAL_IGNORE_TITLES = {"petal tabbouleh", "petals", "mashed blooms"}
 QUEST_COLLECTS = ("wind_shrine", "memory_match", "mega_memory_match", "extreme_memory_match")
 # How long a quest read is reused while nothing else runs, so tasks done by hand are seen
 QUEST_REREAD_SECONDS = 10 * 60
+# Tasks that don't need to start at the hive: a gather may walk on from where the last task ended, the others only look
+# at the screen or go to the hive themselves
+STARTS_ANYWHERE = ("gather", "scanQuestProgress", "refreshQuestProgress", "closeQuestMenu", "scanAndClaim", "reset")
 
 
 def loadBlenderData():
@@ -946,6 +949,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             # another server, and no game may be open to look at yet.
             if func is not None and getattr(func, "__name__", "") != "nightHop":
                 macro.clearBlockingPopups()
+            if func is not None and getattr(func, "__name__", "") not in STARTS_ANYWHERE and macro.location.startswith("place "):
+                macro.reset(convert=True)
             # A task can change quest progress, so no read is reused past it.
             freshQuestReads.clear()
             if func:
@@ -1009,8 +1014,16 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 if macro.finishQuestTaskWatch(questWatchContext):
                     macro.markQuestTaskWatchCompleted(questWatchContext)
                 questWatchContext = None
-            if not is_stopped() and resetAfter:
+            # After a place with a walk to a field, the player stays there and the next task decides whether to go home first
+            staysForWalk = (not is_stopped() and convertAfter and getattr(func, "__name__", "") == "collect"
+                            and macro.location.startswith("place ") and not tripBeforeNextGather() and macro.canWalkOn())
+            if not is_stopped() and resetAfter and not staysForWalk:
                 macro.reset(convert=convertAfter)
+            
+            def goHomeForTrip():
+                if not is_stopped() and macro.location.startswith("place ") and tripBeforeNextGather():
+                    macro.reset(convert=True)
+            goHomeForTrip() # a gather that Mondo interrupted can end on mountain top too
             
             #do priority tasks
             # Quest and Alt modes stay isolated from priority tasks, except a Stinger Hunt or Mondo a quest needs.
@@ -1026,7 +1039,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 and macro.hasMondoRespawned()
             ):
                 macro.closeQuestMenu()
-                macro.collectMondoBuff()
+                macro.collectMondoBuff(mayStay=True)
+                goHomeForTrip()
                 taskCompleted = True
             #hopped to find mondos and none is left this hour: go back to the private server
             if not is_stopped() and macro.mondoHopped and not macro.hasMondoRespawned():
@@ -1227,6 +1241,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             submitting = objectives == []
             taskCompleted = True
             freshQuestReads.clear()
+            if macro.location.startswith("place "):
+                macro.reset(convert=True)
             objectives = macro.getNewQuest(questGiver, submitting)
             questScanScreens = None  # the talk changed the log
             if objectives is False:
@@ -2015,6 +2031,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                     executedTasks.add(taskId)
 
             if not executedTasks and not taskCompleted:
+                if macro.location.startswith("place "):
+                    runTask(macro.reset, resetAfter=False, allowAFB=False)
                 clickWhileIdle(requireFocus=True)
                 idle_wait(1.0, run)
             continue
