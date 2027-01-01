@@ -460,7 +460,7 @@ class BuffDetector():
             return (np.abs(image[:, :, :3].astype(int) - bgr) <= variation).all(axis=2)
 
         background, picture, share = TILE_UPTIME_BUFFS[key]
-        scale = self.robloxWindow.multi
+        scale = self._stripScale(screen)
         size = BUFF_TILE_WIDTH * scale
         height = screen.shape[0]
         filled = near(screen[height - 6 * scale:], background, 10).any(axis=0)
@@ -488,13 +488,14 @@ class BuffDetector():
             return round(1 + filled, 2)
         if BUFF_RENDER_CONFIG[key][0] == "binary":
             return 1
-        size = BUFF_TILE_WIDTH * self.robloxWindow.multi
+        scale = self._stripScale(screen)
+        size = BUFF_TILE_WIDTH * scale
         try:
             count = float(self.getBuffQuantityFromDetectedRect(screen, (left, 0, size, size), xOffset=0, buff=key)) or 1
         except ValueError:
             return 1
         # At standard scale the dark flame can merge with the count. Keep only the white lettering.
-        if key == "dark_heat" and count == 1 and self.robloxWindow.multi == 1:
+        if key == "dark_heat" and count == 1 and scale == 1:
             bottom = screen[26:44, left:left + size, :3]
             mask = (bottom.min(axis=2) < 200).astype(np.uint8) * 255
             mask = cv2.resize(mask, None, fx=4, fy=4)
@@ -647,9 +648,9 @@ class BuffDetector():
         icon then reads as extra digits (Blessing x29 read as 62). It is cut at the tile's edge only
         where that edge shows in the image: a tile whose stack just changed is briefly drawn larger,
         with its number running past the usual edge."""
-        scale = self.robloxWindow.multi
+        scale = self._stripScale(screen)
         width = BUFF_TILE_WIDTH * scale
-        right = cropX + self.buffSize + 5
+        right = cropX + (39 if scale == 1 else width) + 5
         edge = (int(iconX) // width + 1) * width
         if buff not in DECIMAL_STACK_BUFFS and edge < min(right, screen.shape[1]):
             sides = screen[-41 * scale:-3 * scale, edge - 1:edge + 1, :3].astype(int)
@@ -804,7 +805,8 @@ class BuffDetector():
             return "0"
 
         height, width = bgrScreen.shape[:2]
-        scale = self.robloxWindow.multi
+        scale = self._stripScale(bgrScreen)
+        size = 39 if scale == 1 else BUFF_TILE_WIDTH * scale    # self.buffSize for the strip's own scale
         x = int(buffRect[0])
         if xOffset is None:
             xOffset = -16 * scale
@@ -815,11 +817,11 @@ class BuffDetector():
             count = self._readDigits(bgrScreen, tileLeft)
             if count:
                 return str(count)
-        cropX = int(np.clip(max(x + xOffset, tileLeft), 0, max(0, width - self.buffSize - 5)))
+        cropX = int(np.clip(max(x + xOffset, tileLeft), 0, max(0, width - size - 5)))
         # Tiles sit on the bottom row of the strip, so the stack count is drawn in its last rows
-        cropY = max(0, height - self.buffSize - 2)
+        cropY = max(0, height - size - 2)
         right = self._tileCropRight(bgrScreen, cropX, iconX, buff)
-        tile = bgrScreen[cropY:cropY+self.buffSize+2, cropX:right]
+        tile = bgrScreen[cropY:cropY+size+2, cropX:right]
         if tile.size == 0:
             return "0"
         return self.getBuffQuantityFromImgOcrRobust(tile, transform, buff=buff)

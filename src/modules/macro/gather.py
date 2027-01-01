@@ -28,6 +28,7 @@ from modules.macro.game_data import (
     fieldFlowerSizes,
     startLocationDimensions,
     turnedFieldSize,
+    turnedSpots,
 )
 
 
@@ -724,6 +725,10 @@ class GatherMixin:
             aiPatternVariables["pattern_field_size"] = turnedFieldSize(
                 aiPatternVariables.get("pattern_field_size"), startingPatternYaw
             )
+            # the sprinklers too, or a walk to one goes the wrong way
+            aiPatternVariables["pattern_sprinkler_spots"] = turnedSpots(
+                aiPatternVariables.get("pattern_sprinkler_spots") or [], startingPatternYaw
+            )
         # Before the gather timer starts, so inventory time isn't counted as gathering, and before
         # the quest watch opens the menu, since using an item closes it. The Hive Hub has no field
         # to use them in, and a sprout gather has already planted its bean.
@@ -1370,7 +1375,7 @@ class GatherMixin:
                 if isinstance(runtime, dict):
                     keys = (gatherNameSpace["tcfbkey"], gatherNameSpace["afcfbkey"],
                             gatherNameSpace["tclrkey"], gatherNameSpace["afclrkey"])
-                    # Vision uses physical axes, not inverted commands, and spread spots predate the camera turn.
+                    # Vision uses physical axes, not inverted commands. Turned gathers with spread spots stay put too.
                     # Fuzzy AI can also recalibrate from the model without recording a passive anchor.
                     turned = fieldSetting["turn"] in ("left", "right") and fieldSetting["turn_times"] % 8 != 0
                     if runtime.get("sprinkler_session") is not None and (

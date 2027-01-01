@@ -65,6 +65,23 @@ def _number(text):
         return None
 
 
+def _takes_cannon_to_pepper(setdat, field_settings, mode, quests):
+    """Whether something switched on goes to Pepper by cannon. Fields picked while running aren't counted."""
+    if setdat.get("walk_to_fields"):
+        return False
+    fields = []
+    if mode in ("normal", "field", "boost"):
+        fields += [name for name, _ in gather_entries(setdat, field_settings)]
+    if mode == "alt" and setdat.get("alt_mode_field_pending"):
+        fields.append(str(setdat.get("alt_mode_field") or "").strip().lower())
+    if mode not in ("alt", "field"):
+        fields.append(setdat.get("cooldown_field"))
+    if (mode == "normal" or quests) and setdat.get("planters_mode") == 1:
+        fields += [setdat.get(f"cycle{cycle}_{slot}_field") for cycle in range(1, 6) for slot in range(1, 4)
+                   if setdat.get(f"cycle{cycle}_{slot}_planter", "none") != "none"]
+    return "pepper" in fields or (mode == "normal" and bool(setdat.get("wind_shrine")))
+
+
 def _camera_features(setdat, field_settings, hop_only):
     """Whether this run can hunt Vicious Bees, and whether it can use Shift Lock."""
     mode = str(setdat.get("macro_mode", "normal") or "normal").strip().lower()
@@ -82,7 +99,8 @@ def _camera_features(setdat, field_settings, hop_only):
         fields.append(field_settings.get(str(setdat.get("alt_mode_field") or "").strip().lower(), {}))
     if mode not in ("alt", "field"):
         fields.append(field_settings.get(setdat.get("cooldown_field"), {}))
-    shift_lock = vic or any(field.get("shift_lock") for field in fields)
+    shift_lock = (vic or any(field.get("shift_lock") for field in fields)
+                  or _takes_cannon_to_pepper(setdat, field_settings, mode, quests)) # its path uses Shift Lock
     if quests and not shift_lock:
         # the quest log picks the field later; AI patterns gather without Shift Lock
         shift_lock = (any(field.get("shift_lock") and field.get("shape") not in AI_PATTERNS

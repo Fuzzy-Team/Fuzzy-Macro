@@ -1290,6 +1290,29 @@ def test_a_diagonal_camera_leaves_the_field_size_unknown():
     assert turnedFieldSize([43, 17], 1) is turnedFieldSize([43, 17], -3) is turnedFieldSize(None, 2) is None
 
 
+@pytest.mark.parametrize("turn,times,seen", [
+    ("none", 4, (3.0, 10.0)), ("right", 2, (-10.0, 3.0)), ("left", 2, (10.0, -3.0)), ("right", 4, (-3.0, -10.0)),
+    ("left", 1, (13 / math.sqrt(2), 7 / math.sqrt(2))),
+])
+def test_sprinkler_spots_turn_with_the_camera(monkeypatch, turn, times, seen):
+    """The recovery walk after losing the sprinkler went the way it was before the camera turned, off the field."""
+    from modules.macro import gather
+    from test_hotbar import _gatherHost
+
+    host = _gatherHost(monkeypatch, [])
+    host.fieldSettings["pine tree"].update(turn=turn, turn_times=times)
+    host.aiGatherPatternVariables.return_value = {"pattern_sprinkler_spots": [(3.0, 10.0)]}
+    spots = []
+
+    def run_cycle(_session, namespace, *_args, **_kwargs):
+        spots.extend(namespace["pattern_sprinkler_spots"])
+        return "e_lol"
+
+    monkeypatch.setattr(gather.GatherSession, "run_cycle", run_cycle)
+    gather.GatherMixin.gather(host, "pine tree", {"skip_travel": True}, stopWhen=lambda: bool(spots))
+    assert spots[0] == pytest.approx(seen)
+
+
 def _bloom(ns, runtime, x, y, **extra):
     here = (runtime["current_x"], runtime["current_y"])
     return dict(name=ns["BLOOM_LABEL"], tx=x - here[0], ty=y - here[1], future_x=x, future_y=y,

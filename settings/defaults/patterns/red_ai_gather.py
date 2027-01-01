@@ -34,6 +34,7 @@ MOVES_BEFORE_RECALIBRATION = 10
 RECALIBRATION_INTERVAL = 1.5
 SPRINKLER_SEEN_CONFIDENCE = 0.3     # enough to know the sprinkler is where it should be
 SPRINKLER_LOOK_WAIT = 0.15
+MAX_FRAME_AGE = 1.0     # seconds; an older picture doesn't show where the player is
 PATH_POINTS = 2000      # about 20 seconds of walking
 # Start emptying the bag this many percent before the gather's backpack limit ends the gather.
 CONVERT_BEFORE_LIMIT = 10
@@ -186,7 +187,8 @@ def _target_waiting(runtime):
 
 def _read_precision(runtime, strip):
     """The (stacks, seconds left) of Precision on the buff bar, or None."""
-    found = red_ai.find_precision(strip, self.robloxWindow.multi)
+    scale = self.buffDetector._stripScale(strip)
+    found = red_ai.find_precision(strip, scale)
     if found is None:
         return None
     left, share = found
@@ -196,7 +198,7 @@ def _read_precision(runtime, strip):
             and not _target_waiting(runtime)):
         runtime["stacks_read_at"] = time.monotonic()
         try:
-            icon = red_ai.BUFF_TILE * self.robloxWindow.multi
+            icon = red_ai.BUFF_TILE * scale
             stacks = float(self.buffDetector.getBuffQuantityFromDetectedRect(strip, (left, 0, icon, icon), xOffset=0))
         except ValueError:
             stacks = 0
@@ -207,7 +209,7 @@ def _read_precision(runtime, strip):
 def _read_buffs(runtime):
     strip = cv2.cvtColor(self.buffDetector.screenshotBuffArea(), cv2.COLOR_BGRA2BGR)
     precision = _read_precision(runtime, strip)
-    star = red_ai.star_running(strip, self.robloxWindow.multi)
+    star = red_ai.star_running(strip, self.buffDetector._stripScale(strip))
     convert_at = BACKPACK_LIMIT if BACKPACK_LIMIT <= CONVERT_BEFORE_LIMIT else BACKPACK_LIMIT - CONVERT_BEFORE_LIMIT
     bag_full = self.getBackpack() >= convert_at
     with agc.scan_lock_for(runtime):
@@ -279,10 +281,15 @@ def _walk(runtime, end, should_stop):
         runtime["movement_active"] = False
 
 
-def _position_error(runtime):
+def _position_error(runtime, looked_at):
     """How far the tracked position is off as (x, y), measured from the sprinkler, or None when it isn't found. Also whether
-    any sign of it was seen: effects often cover it, and a weak detection is too vague to measure from."""
-    frame, _frame_id, taken_at = agc.get_latest_frame(runtime, copy=False)
+    any sign of it was seen: effects often cover it, and a weak detection is too vague to measure from. That is None without
+    a new picture to look at. looked_at: the ids of the pictures already used, which can't confirm themselves."""
+    frame, frame_id, taken_at = agc.get_latest_frame(runtime, copy=False)
+    if frame is not None:
+        if frame_id in looked_at or time.monotonic() - taken_at > MAX_FRAME_AGE:
+            return None, None
+        looked_at.add(frame_id)
     found = agc.find_sprinkler(runtime, frame, **{**_sprinkler_kwargs(), "soft_confidence_threshold": SPRINKLER_SEEN_CONFIDENCE,
                                              "recover_outside": True})
     if not found:
@@ -311,15 +318,19 @@ def _recalibrate(runtime):
         return
     runtime["last_idle_return_time"] = now
     time.sleep(0.06)  # let a frame from after the last step arrive
-    seen = False
+    seen = looked = False
+    looked_at = set()
 
     def look():
-        nonlocal seen
-        error, sign = _position_error(runtime)
-        seen = seen or (sign and error is None)
+        nonlocal seen, looked
+        error, sign = _position_error(runtime, looked_at)
+        looked = looked or sign is not None
+        seen = seen or bool(sign and error is None)
         return error
 
     shift = red_ai.confirmed_shift(look, lambda: time.sleep(SPRINKLER_LOOK_WAIT), lambda: _target_waiting(runtime))
+    if not looked:
+        return      # the capture has stalled, so the sprinkler isn't missing
     x, y = _position(runtime)
     spot = agc.nearest_sprinkler_spot(runtime, -x, -y)
     seen = seen or shift is not None

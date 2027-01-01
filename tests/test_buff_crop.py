@@ -189,6 +189,22 @@ def test_red_hive_stacks_are_read_from_their_own_tile(monkeypatch, key, crop_slo
     np.testing.assert_array_equal(crops[0][:, :76], screen[90 - 78:, left:left + 76])
 
 
+@pytest.mark.parametrize("scale, display", [(1, 2), (2, 1)])
+@pytest.mark.parametrize("key", list(buffs.TILE_UPTIME_BUFFS))
+def test_red_hive_buffs_are_read_on_a_screen_with_another_scale(monkeypatch, scale, display, key):
+    detector, crops = reader(display), []
+    monkeypatch.setattr(detector, "getBuffQuantityFromImgOcrRobust", lambda img, *args, **kwargs: crops.append(img) or "6")
+    monkeypatch.setattr(detector, "_readDigits", lambda *args: 0)
+    screen, _ = red_bar(scale)
+    found = detector.findBuffTile(screen, key)
+    assert found and found[0] == (2 + RED_TILES[key]) * 38 * scale
+    expected = 2.0 if key == "flame_heat" else 1 if buffs.BUFF_RENDER_CONFIG[key][0] == "binary" else 6
+    assert detector.readBuffTile(screen, key) == pytest.approx(expected, abs=0.04)
+    if crops:  # the count is read from its own tile, all of it
+        left = found[0]
+        np.testing.assert_array_equal(crops[0][:, :38 * scale], screen[-crops[0].shape[0]:, left:left + 38 * scale])
+
+
 @pytest.mark.parametrize("scale", [1, 2])
 def test_scorching_star_is_found_behind_its_count_and_flame_heat_is_not_it(scale):
     detector = reader(scale)

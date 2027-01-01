@@ -61,6 +61,32 @@ def test_shift_lock_switch_only_matters_when_shift_lock_is_used():
     assert "Shift Lock" in problems(off, {**SETDAT, "stinger_hunt": True})[0]
 
 
+@pytest.mark.parametrize("setdat", [
+    {"macro_mode": "normal", "fields": ["pepper"], "fields_enabled": [True]},
+    {"macro_mode": "field", "fields": ["pepper"], "fields_enabled": [True]},
+    {"macro_mode": "bug", "cooldown_field": "pepper"},
+    {"macro_mode": "alt", "alt_mode_field_pending": True, "alt_mode_field": "Pepper"},
+    {"macro_mode": "normal", "wind_shrine": True},
+    {"macro_mode": "normal", "planters_mode": 1, "cycle2_3_planter": "paper", "cycle2_3_field": "pepper"},
+])
+def test_the_cannon_route_to_pepper_needs_shift_lock(setdat):
+    off = {**GOOD, "ControlMode": "0"}
+    assert "Shift Lock" in problems(off, setdat, {})[0]
+    assert problems(off, {**setdat, "walk_to_fields": True}, {}) == []  # the ramp path doesn't use it
+
+
+@pytest.mark.parametrize("setdat", [
+    {"macro_mode": "normal", "fields": ["pepper"], "fields_enabled": [False]},
+    {"macro_mode": "bug", "fields": ["pepper"], "fields_enabled": [True]},
+    {"macro_mode": "field", "wind_shrine": True},
+    {"macro_mode": "quest", "wind_shrine": True},
+    {"macro_mode": "normal", "planters_mode": 0, "cycle1_1_planter": "paper", "cycle1_1_field": "pepper"},
+    {"macro_mode": "normal", "planters_mode": 1, "cycle1_1_planter": "none", "cycle1_1_field": "pepper"},
+])
+def test_no_pepper_warning_when_nothing_goes_there(setdat):
+    assert problems({**GOOD, "ControlMode": "0"}, setdat, {}) == []
+
+
 def test_sensitivity_only_matters_when_hunting_vicious_bee():
     fast = {**GOOD, "MouseSensitivity": "2"}
     assert problems(fast) == []

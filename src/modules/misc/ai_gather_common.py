@@ -2068,6 +2068,7 @@ def shutdown_runtime(runtime, debug_log_fn):
             "petal_orbit_deadline": 0.0,
             "petal_orbit_index": None,
             "movement_count": 0,
+            "tiles_walked": 0.0,
             "last_anchor_time": 0.0,
             "last_move_end": 0.0,
             "movement_active": False,
