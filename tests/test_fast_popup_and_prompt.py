@@ -11,6 +11,7 @@ def _make_screen_host(multi=1):
     host.robloxWindow = SimpleNamespace(mx=10, my=20, mw=1000, mh=800, yOffset=0, multi=multi)
     host.adjustImage = lambda *args: np.zeros((10, 10, 3), dtype=np.uint8)
     host.logger = SimpleNamespace(webhook=lambda *args, **kwargs: None)
+    host._okButton = lambda: None
     return host
 
 
