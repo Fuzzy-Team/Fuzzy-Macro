@@ -9,7 +9,7 @@ from PIL import Image
 
 from modules.controls import keyboard as keyboard_module
 from modules.controls import sleep as sleep_module
-from modules.macro import inventory, inventory_search, shift_lock
+from modules.macro import inventory, inventory_search, planters, shift_lock
 from modules.macro.planters import PlanterMixin
 from modules.macro.shift_lock import ShiftLockMixin
 
@@ -324,10 +324,10 @@ def test_logs_what_the_box_read_when_a_missing_planter_was_not_confirmed(game, m
     logged = []
     monkeypatch.setattr(inventory_search.terminal, "info", logged.append)
     host = Host()
-    host._gameFindsNothing = lambda text=None, lines=None: text is None
+    host._gameFindsNothing = lambda text=None, lines=None, lastLetterErased=False: text is None
     host.findItemInInventory("petalplanter")
     line = next(line for line in logged if "did not show" in line)
-    assert line.count("petal planter") == 1 + inventory_search.NO_MATCH_READS and "no items match" in line
+    assert line.count("petal plante") == 1 + inventory_search.NO_MATCH_READS and "no items match" in line
 
 
 def test_asks_for_the_front_app_before_every_key(game):
@@ -545,6 +545,80 @@ def test_no_match_is_read_again_before_scrolling(game, monkeypatch, frames, noth
     monkeypatch.setattr(inventory_search.ocr, "ocrRead",
                         lambda image: seen.append(1) or [(None, (line, 1)) for line in frames[len(seen) - 1]])
     assert Host()._noItemHas("pesticide") is nothing and len(seen) == reads
+
+
+def cursorReadsAs(monkeypatch, letters):
+    """The text reader takes the cursor behind the typed text for these letters."""
+    read = inventory_search.ocr.ocrRead
+    monkeypatch.setattr(inventory_search.ocr, "ocrRead", lambda image: [
+        (bbox, (text + letters if bbox[0][0] == 7 and text[:1].islower() else text, conf)) for bbox, (text, conf) in read(image)])
+
+
+@pytest.mark.parametrize("letters", ["f", "t", "k", "f x", "fx"])
+def test_a_cursor_read_as_a_letter_does_not_hide_that_there_is_no_planter(game, monkeypatch, letters):
+    cursorReadsAs(monkeypatch, letters)
+    host = Host()
+    assert host.findItemInInventory("petalplanter") is None
+    assert host.inventoryHasNoMatch and game.scrolls == 0 and left(game)
+
+
+@pytest.mark.parametrize("letters", ["", "f"])
+@pytest.mark.parametrize("before, extra", [(0, "f"), (0, "ff"), (0, None), (1, "w"), (1, None), (2, "w"), (2, None)])
+def test_a_planter_the_player_has_is_found_after_a_key_too_many(game, monkeypatch, letters, before, extra):
+    """extra lands this many letters before the end. None repeats the letter in front of it."""
+    cursorReadsAs(monkeypatch, letters)
+    tap = keyboard_module.keyboard.tapKeys
+    for item in sorted(inventory_search._CERTAIN_NAMES):
+        text = inventory_search.searchText(item)
+        monkeypatch.setitem(globals(), "ITEMS", ["Glitter", text.replace(" planter", "").title() + " Planter", "Treat"])
+        typed = text[:len(text) - before]
+        typed += (extra or typed[-1]) + text[len(text) - before:]
+
+        def tapKeys(names, *args, **kwargs):
+            sent = tap(names, *args, **kwargs)
+            if game.text == text and names[-1] != "backspace":
+                game.text = typed
+            return sent
+
+        monkeypatch.setattr(inventory_search.keyboard, "tapKeys", tapKeys)
+        host = Host()
+        assert host.findItemInInventory(item) == rowOf(game, ITEMS[1]), typed
+        assert not host.inventoryHasNoMatch and left(game)
+
+
+def test_a_lost_backspace_does_not_confirm_a_wrong_name():
+    host = Host()
+    nothing = lambda line: host._gameFindsNothing("petal planter", [line, "no items match"], lastLetterErased=True)
+    assert nothing("petal plante") and nothing("petal plantef") and nothing("petal planter")
+    assert not any(map(nothing, ("petal planterf", "petal planterf x", "petal plant", "ppetal plante", "petalplante")))
+
+
+@pytest.mark.parametrize("has, searches, messages", [
+    (False, 1, ["Could not find petalplanter in inventory"] * 2),
+    (None, 2, ["Could not find petalplanter in inventory", "Could not find petalplanter in inventory (attempt 1) - retrying",
+               "Could not find petalplanter in inventory", "Could not find petalplanter in inventory"])])
+def test_a_planter_is_only_looked_for_again_when_the_game_gave_no_answer(game, monkeypatch, has, searches, messages):
+    monkeypatch.setattr(planters, "is_stopped", lambda: False)
+    if has is None:
+        monkeypatch.setattr(inventory_search, "_CERTAIN_NAMES", set())
+    host, logged, typed = Host(), [], []
+    host.logger = SimpleNamespace(webhook=lambda title, text, *args, **kwargs: logged.append(text.split("\n")[0]))
+    jump = host._jumpToItem
+    host._jumpToItem = lambda item: typed.append(item) or jump(item)
+    host.findPlanterInInventory("petal")
+    assert host.planterCoords is None and len(typed) == searches and logged == messages
+
+
+def test_an_earlier_answer_does_not_stop_the_search_for_another_planter(game, monkeypatch):
+    monkeypatch.setattr(planters, "is_stopped", lambda: False)
+    host = Host()
+    host.findPlanterInInventory("petal")
+    assert host.inventoryHasNoMatch
+    answers = iter([None, (40, 300)])
+    host._visibleItemPosition = lambda *args: next(answers)
+    monkeypatch.setattr(host, "_clickInventoryAndScrollToTop", lambda *args, **kwargs: False)
+    host.findPlanterInInventory("ticket")
+    assert host.planterCoords == (40, 300)
 
 
 @pytest.mark.parametrize("parts, query, found", [

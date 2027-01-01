@@ -365,7 +365,7 @@ def test_a_planter_is_only_missing_when_the_search_could_look_for_it(monkeypatch
     host.goToPlanter = lambda planter, field, method, *args: method == "place"
     host.toggleInventory = lambda mode: None
     host.isBesideEImage = host.isBesideE = lambda *args, **kwargs: False
-    host.inventorySearchCancelled = cancelled
+    host.inventorySearchCancelled, host.inventoryHasNoMatch = cancelled, False
     searches = []
     host.findItemInInventory = host._findItemInInventoryByText = lambda *args, **kwargs: searches.append(1)
     monkeypatch.setattr(planters, "is_stopped", lambda: False)
