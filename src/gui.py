@@ -13,6 +13,7 @@ import modules.macro.planter_bonus_loot as planterBonusLoot
 import modules.misc.planter_clock as planterClock
 import modules.macro.planter_plan as planterPlan
 import modules.server_list as serverList
+import modules.private_servers as privateServers
 from modules.misc.docs import docsUrl
 from modules.macro.game_data import MAIN_GAME_PLACE_ID, MOB_LOOT_IGNORED_TOKENS, MOB_LOOT_TOKEN_PRIORITY, stickerNames
 import os
@@ -854,6 +855,91 @@ def takeServerHopRequest():
     _server_hop_run, _server_hop_request = _server_hop_request, None
     _server_hop_active = bool(_server_hop_run)
     return _server_hop_run
+
+_server_finder = privateServers.ServerFinder()
+_finder_join = None
+
+def isFinderJoining():
+    return _finder_join is not None and _finder_join.is_alive()
+
+@eel.expose
+def refreshServerFinder():
+    _server_finder.refresh()
+    return getServerFinderState()
+
+@eel.expose
+def getServerFinderState(version=None):
+    state = _server_finder.state(version)
+    state["joining"] = isFinderJoining()
+    state["busy"] = run.value != 3 or isAnyToolRunning() or state["joining"]
+    settings = settingsManager.loadAllSettings()
+    state["saved"] = [privateServers.savedLinkTarget(settings.get(key)) for key in privateServers.LINK_SETTINGS]
+    return state
+
+@eel.expose
+def saveFinderLink(serverId, backup=False, confirmed=None):
+    """Save a listed server for rejoining. Replacing another main server first answers with a `confirm`,
+    which the page sends back as `confirmed` once the user agrees."""
+    server = _server_finder.find(serverId)
+    if not server:
+        return {"ok": False, "message": "That server is no longer listed."}
+    result = {"ok": True, "message": ""}
+    # one profile for the question and the save, so a switch at any moment can't move the answer to another
+    if confirmed:
+        profile = confirmed.get("profile")
+    else:
+        settingsManager.loadCurrentProfile()
+        profile = settingsManager.getCurrentProfile()
+
+    def choose(settings):
+        # runs under the settings lock, so a link saved from Config or Discord meanwhile is seen
+        if backup:
+            changes = privateServers.backupLinkChanges(settings, server["link"])
+            if changes is None:
+                result.update(ok=False, full=True, message="All three backup slots are full. Clear one in Config, under Rejoin.")
+            elif changes:
+                result["message"] = "Added to your backup servers."
+        else:
+            changes = privateServers.useLinkChanges(settings, server["link"])
+            current = settings.get("private_server_link")
+            if changes and current and current != (confirmed or {}).get("link"):
+                result.update(ok=False, confirm={"link": current, "profile": profile})
+                return {}
+            if changes:
+                result["message"] = "Saved. The macro rejoins this server from now on."
+        result["changes"] = changes or {}
+        return result["changes"]
+
+    try:
+        settingsManager.saveDictProfileSettings(choose, profile, "general")
+    except settingsManager.MacroProfileError as exc:
+        return {"ok": False, "message": f"The link was not saved: {exc}"}
+    return result
+
+@eel.expose
+def joinFinderServer(serverId):
+    server = _server_finder.find(serverId)
+    if not server:
+        return {"ok": False, "message": "That server is no longer listed."}
+    from modules.misc import appManager
+    link = privateServers.deeplink(server["link"])
+    def join():
+        global _finder_join
+        # checked in here so a hotkey can't start a tool between the check and the join
+        if run.value != 3 or isAnyToolRunning():
+            return {"ok": False, "message": "Stop the macro and any running tool before joining."}
+        # opening retries for a while, so another join waits until this one is done, and a macro start ends it
+        _finder_join = threading.Thread(target=appManager.openDeeplink, args=(link, _toolStopWatch()), daemon=True)
+        _finder_join.start()
+        return {"ok": True, "message": "Opening Roblox"}
+    result = _startToolBesideNoMacro(join)
+    return dict(result, busy=not result["ok"])
+
+# Reporting and submitting need a Discord sign-in, so they happen on the website.
+@eel.expose
+def openFinderPage(serverId=None):
+    query = f"/?server={serverId}" if serverId and _server_finder.find(serverId) else "/"
+    webbrowser.open(privateServers.SITE + query, new=2)
 
 def cancelHopRequests():
     global _night_hop_requested, _server_hop_request
@@ -1853,7 +1939,7 @@ def waitForToolsToStop(timeout=TOOL_STOP_WAIT_SECONDS, service=None):
     between polls so a command that must not wait behind this one can be handled, answered False.
     Either way the caller must not take over Roblox."""
     deadline = time.monotonic() + timeout
-    while isAnyToolRunning():
+    while isAnyToolRunning() or isFinderJoining():
         if time.monotonic() >= deadline:
             return False
         if service is not None and service() is False:
@@ -1888,6 +1974,8 @@ def _startToolBesideNoMacro(start):
     if not _tool_start_claim.acquire(blocking=False):
         return {"ok": False, "message": "Stop the macro before starting this tool."}
     try:
+        if isFinderJoining():
+            return {"ok": False, "message": "Roblox is still opening.", "joining": True}
         return start()
     finally:
         _tool_start_claim.release()
