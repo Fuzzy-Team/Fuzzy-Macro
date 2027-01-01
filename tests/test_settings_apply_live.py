@@ -9,6 +9,7 @@ import pytest
 
 import modules.macro_loop as macro_loop
 from modules.macro import core, planter_plan
+from modules import gather_session
 from modules.misc import settingsManager
 from modules.quest_planning import make_quest_objectives
 from test_blender_quantity import craft
@@ -313,7 +314,7 @@ def test_the_second_entry_of_a_field_moved_during_the_first_runs_once(discord_ap
     assert _gathered(calls) == ["pine tree", "clover", "pine tree"]
 
 
-def test_auto_planters_turned_off_during_their_gather_place_nothing_more(discord_app, monkeypatch, tmp_path):  # noqa: F811
+def _auto_planters(monkeypatch, tmp_path, change):
     _save(task_priority_order=["planters"], fields=["sunflower"], fields_enabled=[False], planters_mode=2,
           auto_max_planters=3, auto_planter_candy=True, auto_planter_paper=True, auto_planter_plastic=True,
           auto_field_stump=True, auto_field_sunflower=True, auto_field_dandelion=True)
@@ -323,10 +324,15 @@ def test_auto_planters_turned_off_during_their_gather_place_nothing_more(discord
     detector = mock.Mock(nectars=list(planter_plan.nectarNames))
     detector.getNectar.return_value = 0.0
     detector.getNectars.return_value = [0.0] * 5
-    calls = _live_macro(monkeypatch, tmp_path, _once(lambda: discord_app.command("disabletask", "planters")), stubs={
+    calls = _live_macro(monkeypatch, tmp_path, _once(change), stubs={
         "buffDetector": detector, "placePlanter": lambda self, *_args: placed.append(True) or True,
         "collectPlanter": lambda self, *_args: True, "directPath": lambda self, *_args: False,
         "questCollectBackoff": {}})
+    return placed, calls
+
+
+def test_auto_planters_turned_off_during_their_gather_place_nothing_more(discord_app, monkeypatch, tmp_path):  # noqa: F811
+    placed, calls = _auto_planters(monkeypatch, tmp_path, lambda: discord_app.command("disabletask", "planters"))
     assert len(placed) == 1 and len(_gathered(calls)) == 1, (placed, calls)
 
 
@@ -374,3 +380,81 @@ def test_a_blender_repeat_count_leaves_the_running_settings_alone(monkeypatch):
     host, _ = craft(monkeypatch, "3", "unused", setdat={"blender_repeat_inf_1": False, "blender_repeat_1": 2,
                                                           "macro_mode": "normal", "wealth_clock": True})
     assert (host.setdat["blender_repeat_1"], host.setdat["macro_mode"], host.setdat["wealth_clock"]) == (1, "normal", True)
+
+
+@pytest.mark.parametrize("mode, order", [
+    ("normal", ["gather_sunflower", "gather_clover"]),
+    ("field", ["gather_sunflower", "gather_clover"]),
+    ("normal", ["slot:0", "slot:1"]),
+    ("field", ["slot:0", "slot:1"]),
+], ids=["normal", "field", "normal-slots", "field-slots"])
+def test_entries_moved_in_the_gather_tab_during_a_gather_each_run_once(discord_app, monkeypatch, tmp_path, mode, order):  # noqa: F811
+    _two_gathers(macro_mode=mode, task_priority_order=order)
+    calls = _live_macro(monkeypatch, tmp_path, _once(lambda: settingsManager.moveGatherEntry(1, "clover", 0)))
+    assert _gathered(calls) == ["sunflower", "clover"]
+
+
+def test_entries_of_one_field_are_told_apart_by_their_settings():
+    settings = {"fields": ["pine tree", "pine tree"], "fields_enabled": [True, True],
+                "fields_settings": [{"mins": 2}, {"mins": 1}]}  # swapped after the 1 minute entry ran
+    assert gather_session.waiting_entries(settings, [("pine tree", {"mins": 1})]) == {0}
+
+
+def test_a_quest_giver_turned_off_during_its_support_work_stops_the_rest(discord_app, monkeypatch, tmp_path):  # noqa: F811
+    _save(macro_mode="quest", task_priority_order=["quest_polar_bear"], polar_bear_quest=True, planters_mode=0,
+          fields_enabled=[False])
+    rows = make_quest_objectives("polar bear", "spooky stew", ["collect_wealth_clock", "collect_honey_dispenser"],
+                                 ["incomplete", "incomplete"])
+    collected = []
+
+    def collect(_macro, name, *_args):
+        collected.append(name)
+        _save(polar_bear_quest=False)
+
+    stubs = _quest_stubs(rows, collectCooldowns={"wealth_clock": 0, "honey_dispenser": 0})
+    _live_macro(monkeypatch, tmp_path, lambda *_args: None, stubs=stubs, hooks={"collect": collect})
+    assert collected == ["wealth_clock"]
+
+
+def test_a_mode_change_still_closes_the_quest_menu(discord_app, monkeypatch, tmp_path):  # noqa: F811
+    _save(macro_mode="quest", task_priority_order=["quest_polar_bear"], polar_bear_quest=True, planters_mode=0,
+          fields_enabled=[False])
+    rows = make_quest_objectives("polar bear", "spooky stew", ["pollen_1000_sunflower"], ["incomplete"])
+    closed = []
+    stubs = _quest_stubs(rows, questMenuOpen=True, closeQuestMenu=lambda self: closed.append(True))
+    calls = _live_macro(monkeypatch, tmp_path, _once(lambda: _save(macro_mode="field")), stubs=stubs)
+    assert len(_gathered(calls)) == 1 and closed, (calls, closed)
+
+
+def test_a_mode_change_during_planter_work_still_resets(discord_app, monkeypatch, tmp_path):  # noqa: F811
+    _save(task_priority_order=["planters"], fields_enabled=[False], planters_mode=1,
+          cycle1_1_planter="paper", cycle1_1_field="clover")
+    log = []
+
+    def place(_self, *_args):
+        log.append("place")
+        _save(macro_mode="field")
+
+    _live_macro(monkeypatch, tmp_path, lambda *_args: None, stubs={
+        "location": "clover", "placePlanterInCycle": place, "reset": lambda self, **_kwargs: log.append("reset")})
+    assert log == ["place", "reset"], log
+
+
+def test_planters_turned_off_in_the_app_are_turned_back_on_in_the_same_mode(discord_app):  # noqa: F811
+    _save(planters_mode=2, planters_mode_before_off=1)
+    assert settingsManager.applyMacroProfileChange("profile", "planters_mode", 0) == {"ok": True}
+    discord_app.command("enabletask", "planters")
+    assert settingsManager.loadAllSettings()["planters_mode"] == 2
+
+
+def test_an_auto_planter_maximum_lowered_during_a_gather_applies_at_once(discord_app, monkeypatch, tmp_path):  # noqa: F811
+    placed, calls = _auto_planters(monkeypatch, tmp_path, lambda: _save(auto_max_planters=1))
+    assert len(placed) == 1, (placed, calls)
+
+
+def test_a_fireflies_field_does_not_bring_a_slot_back(discord_app, monkeypatch, tmp_path):  # noqa: F811
+    _two_gathers(task_priority_order=["slot:0", "slot:1"])
+    asked = []
+    calls = _live_macro(monkeypatch, tmp_path, lambda *_args: None, stubs={
+        "fireflyField": lambda self, field: asked.append(field) or ("clover" if field == "sunflower" else None)})
+    assert _gathered(calls) == ["clover"] and asked.count("sunflower") == 1, (calls, asked)

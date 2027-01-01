@@ -146,6 +146,32 @@ def numbered_gather_entries(settings, field_settings, field=None, *, queue_key=N
     return entries
 
 
+def entry_identity(settings, index):
+    """What tells a gather-list entry from the others wherever it is moved to: its field and own settings."""
+    saved = settings.get("fields_settings") or []
+    own = saved[index] if index < len(saved) and isinstance(saved[index], dict) else {}
+    return str(settings.get("fields", [])[index]).replace("_", " "), dict(own)
+
+
+def waiting_entries(settings, gathered):
+    """Numbers of the gather-list entries still to run, given the identities of those gathered already."""
+    enabled = list(settings.get("fields_enabled", []))
+    # switched on first, so a gather is not counted against a switched off twin
+    left = {index: entry_identity(settings, index) for index in sorted(
+        range(len(settings.get("fields", []))), key=lambda i: not (i < len(enabled) and enabled[i]))}
+    edited = []
+    for entry in gathered:
+        index = next((index for index, other in left.items() if other == entry), None)
+        if index is None:
+            edited.append(entry)
+        else:
+            del left[index]
+    for field, _own in edited:  # its settings were changed since, so any entry of the field will do
+        index = next((index for index, other in left.items() if other[0] == field), None)
+        left.pop(index, None)
+    return set(left)
+
+
 def _number(value, default=0.0):
     try:
         return float(value)

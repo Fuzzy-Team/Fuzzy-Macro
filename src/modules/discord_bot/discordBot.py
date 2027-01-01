@@ -1539,7 +1539,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             current_mode = settings.get("planters_mode", 0)
             if enabled:
                 return {"planters_mode": current_mode or settings.get("planters_mode_before_off") or 1}
-            return {"planters_mode": 0, **({"planters_mode_before_off": current_mode} if current_mode else {})}
+            return {"planters_mode": 0}
         if task_id == "ant_challenge":
             return {"ant_challenge": enabled}
         if task_id == "stinger_hunt":
