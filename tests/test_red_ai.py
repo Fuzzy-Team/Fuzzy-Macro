@@ -438,10 +438,24 @@ def test_red_ai_uses_the_red_order_whatever_the_hive_color_setting_is(monkeypatc
 def test_tokens():
     b = brain()
     b.observe([("Focus", 1, 0), ("Red Boost", 5, 0), ("Token Link", 0, 6)], 1)
-    assert b.choose((0, 0), 1).name == "Token Link"     # Focus is ignored, Red Boost isn't worth the walk
+    assert b.choose((0, 0), 1).name == "Token Link"     # Focus is ignored, and Red Boost only beats standing still
     b.arrived(Goal("token", "Token Link", 0, 6), 1)
     b.observe([("Token Link", 0, 6)], 1.2)               # still in a frame taken before it was picked up
-    assert b.choose((0, 0), 1.2) is None
+    assert b.choose((0, 0), 1.2).name == "Red Boost"
+    b.observe([("Token Link", 0, 6)], 1.6)
+    assert b.choose((0, 0), 1.6) is None
+
+
+def test_a_low_token_far_off_does_not_beat_a_mark():
+    b = brain()
+    b.observe([("Precise Mark Station", 0, 5), ("Red Boost", 5, 0)], 0)
+    assert b.choose((0, 0), 0).kind == "stay"
+    assert b.choose((0, 4), 0) is None
+    b = brain()
+    b.observe([("Red Boost", 5, 0), ("Honey Token", 0, 5)], 0)
+    assert b.choose((0, 0), 0).name == "Red Boost"      # one that isn't on the list is still left
+    b.observe([("Red Boost", 5, 0), (FAR, 0, 5)], 0.1)
+    assert b.choose((1, 0), 0.1, b.choose((0, 0), 0)).kind == "target"
 
 
 def test_token_on_a_target_left_for_red_boost_is_skipped():
@@ -979,6 +993,31 @@ def test_the_route_reaches_as_many_targets_as_it_can():
     red.observe([("Unactivated Target", 0, 9), ("Unactivated Target", 0, -4)], 1.5)
     # the close one is still there after the far one, but not the other way round
     assert red.choose((0, 0), 1.5)[2:] == (0, 9)
+
+
+def test_the_player_waits_for_the_rest_of_a_set_instead_of_turning_around():
+    def after_a_hit(now, precision=None, kind=NEAR, at=(2, 0), others=()):
+        b = field_brain(precision)
+        for look in range(5):
+            b.observe([(kind, *at), *others, ("Haste Token", 0, 0)], look * 0.1)
+        b.arrived(Goal("target", "far" if kind == FAR else "near", *at), 0.4)
+        while look * 0.1 < now:
+            look += 1
+            b.observe([(HIT, *at), ("Haste Token", 0, 0)], look * 0.1)
+        return b, b.choose(at, now)
+
+    b, goal = after_a_hit(0.8)
+    assert goal is None
+    b.observe([(HIT, 2, 0), (NEAR, 5, 0)], 0.9)
+    assert b.choose((2, 0), 0.9).kind == "target"
+    assert after_a_hit(1.3)[1].kind == "token"      # it isn't coming
+    assert after_a_hit(0.8, at=(7, 0))[1] is not None     # from the edge the next one can be too far
+    # all three were seen, or only the far one was wanted
+    b, _ = after_a_hit(0.5, others=[(NEAR, 4, 3), (FAR, 0, 3)])
+    b.arrived(Goal("target", "near", 4, 3), 0.6)
+    b.arrived(Goal("target", "far", 0, 3), 0.7)
+    assert b.choose((0, 3), 0.8).kind == "token"
+    assert after_a_hit(0.8, precision=(10, 60), kind=FAR)[1].kind == "token"
 
 
 def test_targets_come_before_the_next_target_practice_token():

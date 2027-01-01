@@ -71,6 +71,8 @@ PRACTICE_SLACK = 2.0        # far tokens look up to a seventh further away than 
 PRACTICE_EDGE = 1.0         # it is walked to this much closer to the edge than other tokens
 PRACTICE_WAIT = 1.2         # after taking one, wait for its targets near the middle of the field this long
 MIDDLE_SLACK = 3.0
+SET_WAIT = 0.7              # after hitting a target, wait this long for one of its set that flames cover or that isn't up yet
+SET_WAIT_REACH = 6.0        # but only this close to the middle: from the edge the last one is often too far to reach in time
 HIT_REACH = 2.0             # a target can only have been hit if the player came this close, with room for position error
 HIT_CONFIRM = 0.5           # a target still shown as not hit this long after being walked over was missed
 SURE_SIGHTINGS = 2          # flames look like a target, or a hit one like a missed one, for a single frame
@@ -897,11 +899,26 @@ class RedBrain:
             if goal:
                 return goal
         goal = self._target_goal(position, now, mode, current) or self._last_shot_goal(position, now, mode)
-        if goal or self._standing_under(position, now):
+        if goal or self._set_unfinished(position, now) or self._standing_under(position, now):
             return goal
         return (self.search and Goal("search", "", *self.search)) \
             or self._practice_goal(position, now) \
             or self._token_goal(position, now, mode, current) or self._stay_goal(position, now, current)
+
+    def _set_unfinished(self, position, now):
+        """Whether a target was just hit and others of its set are wanted but not seen yet. Leaving for a token or a place to
+        stand would only make the player turn around when the next one shows up."""
+        walked = [t for t in self.targets if t["walked"] is not None and self._sure(t)]
+        last = max(walked, key=lambda t: t["walked"], default=None)
+        if (last is None or now - last["walked"] > SET_WAIT or now > last["born"] + TARGET_SECONDS
+                or last["alone"] or (self.mode(now) == "marks" and not last["started"])
+                or distance(position, self._middle()) > SET_WAIT_REACH):
+            return False
+        return sum(self._sure(t) and abs(t["born"] - last["born"]) <= SET_SPREAD for t in self.targets) < 3
+
+    def _middle(self):
+        left, bottom, right, top = self.field or (0.0, 0.0, 0.0, 0.0)
+        return (left + right) / 2, (bottom + top) / 2
 
     def _practice_goal(self, position, now):
         """While Precision needs a set, the closest Target Practice token anywhere on the field: without one no targets show up.
@@ -909,8 +926,7 @@ class RedBrain:
         if self.precision_safe(now) or PRACTICE_TOKEN in self.ignored:
             return None
         if now < self.practice_until and self.field:
-            left, bottom, right, top = self.field
-            middle = (left + right) / 2, (bottom + top) / 2
+            middle = self._middle()
             return Goal("stay", "", *middle) if distance(position, middle) > MIDDLE_SLACK else None
         tokens = [t for t in self.tokens if t["name"] == PRACTICE_TOKEN and self._practice_in_reach(t)]
         spot = min(map(self._token_spot, tokens), key=lambda spot: distance(spot, position), default=None)
@@ -977,7 +993,7 @@ class RedBrain:
         dangers = self.obstacles(now)
         mark = self._mark(position, now)
         inside = mark and distance((mark["x"], mark["y"]), position) <= MARK_REACH[mark["name"]]
-        best, best_cost = None, math.inf
+        best, best_cost = None, (True, math.inf)
         for token in self.tokens:
             spot = token["x"], token["y"]
             # a mark can lie past the leash, and the tokens in it are close by while the player stands there
@@ -988,19 +1004,23 @@ class RedBrain:
                 continue
             rank = self.token_order.get(token["name"], len(self.token_order))
             away = distance(spot, position)
+            spare = False
             if mode == "star":
                 # leaving the marks or the flames costs more than any token is worth
                 centre, reach = ((mark["x"], mark["y"]), MARK_REACH[mark["name"]]) if inside else ((0.0, 0.0), STAR_REACH)
                 if distance(spot, centre) > reach:
                     continue
             elif rank >= len(self.token_order) / 2 and away > NEAR_TOKEN:
-                continue
+                # not worth passing up a mark or a better token for, but better than standing still
+                if mark or rank >= len(self.token_order):
+                    continue
+                spare = True
             cost = away + 0.1 * rank
             if current and current.kind == "token" and current.name == token["name"] \
                     and distance(spot, (current.x, current.y)) < SAME_TOKEN:
                 cost -= 0.75
-            if cost < best_cost:
-                best, best_cost = token, cost
+            if (spare, cost) < best_cost:
+                best, best_cost = token, (spare, cost)
         return Goal("token", best["name"], best["x"], best["y"]) if best else None
 
     def _mark(self, position, now):
