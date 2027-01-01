@@ -26,6 +26,7 @@ from modules.controls.sleep import (
     set_run_state,
 )
 from modules.logging import terminal
+from modules.logging.failure_recorder import FailureRecorder
 from modules.macro.game_data import mergedCollectData, mobRespawnFactor, PING_SETTING_KEYS
 from modules.misc import messageBox
 from modules.task_rules import needs_night_detection
@@ -882,6 +883,8 @@ class macro(
         # after a crash the loaded stats can be from an hour before this one; stats without an hour are from an older version
         if not self.hourlyReport.reportHour:
             self.hourlyReport.reportHour = hourStart(self.hourlyReport.snapshotSavedAt or time.time())
+
+        self.logger.failureRecorder = FailureRecorder(self.robloxWindow).start()
 
         backgroundThread = threading.Thread(target=self.background, daemon=True)
         backgroundThread.start()
