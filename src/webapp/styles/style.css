@@ -2888,12 +2888,6 @@ select:focus {
   gap: 0.35rem;
 }
 
-.modal-dialog .server-finder-filters .server-finder-check,
-.standard-container .server-finder-filters .server-finder-check {
-  flex-direction: row;
-  align-items: center;
-}
-
 .server-finder-filters .textbox {
   box-sizing: border-box;
   height: 2.2rem;

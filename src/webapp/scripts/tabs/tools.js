@@ -1650,7 +1650,8 @@ function finderCheck(server, profile) {
   }
   for (const rule of server.beeRules) {
     const name = rule.name.replace(/ Bee$/, "");
-    const have = profile.beeCounts[name.toLowerCase()] || { count: null, gifted: null };
+    const key = name.toLowerCase(); // from the website, so it must not match a built-in name
+    const have = Object.prototype.hasOwnProperty.call(profile.beeCounts, key) ? profile.beeCounts[key] : { count: null, gifted: null };
     if (rule.banned) {
       const total = have.count === null ? have.gifted || null : have.count;
       if (total === null) unknown.push(`no ${name}`);
@@ -1783,8 +1784,9 @@ function finderFieldCell(field) {
 
 function finderHiveCell(color) {
   const cell = finderElement("span", "server-finder-cell", color === "Any" ? "Any hive" : color);
-  const icon = finderElement(FINDER_HIVE_ICONS[color] ? "img" : "span", FINDER_HIVE_ICONS[color] ? "item-icon" : "quest-color any server-finder-colour");
-  if (FINDER_HIVE_ICONS[color]) Object.assign(icon, { src: `assets/${FINDER_HIVE_ICONS[color]}.png`, alt: "", draggable: false });
+  const image = Object.prototype.hasOwnProperty.call(FINDER_HIVE_ICONS, color) ? FINDER_HIVE_ICONS[color] : "";
+  const icon = finderElement(image ? "img" : "span", image ? "item-icon" : "quest-color any server-finder-colour");
+  if (image) Object.assign(icon, { src: `assets/${image}.png`, alt: "", draggable: false });
   else icon.setAttribute("aria-hidden", "true");
   cell.prepend(icon);
   return cell;

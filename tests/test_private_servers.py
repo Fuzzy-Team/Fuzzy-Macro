@@ -436,6 +436,7 @@ def test_a_gifted_bee_is_named_once():
         "1x Fuzzy Bee (1 gifted)", "2x Vector Bee (1 gifted)"]
     assert bees([("Fuzzy Bee", 1, 0)], {"fuzzy": 1}) == ["1x Fuzzy Bee", "1x gifted Fuzzy Bee"]
     assert bees([("Fuzzy Bee", 3, 1)], {"fuzzy": 2}) == ["3x Fuzzy Bee (1 gifted)", "2x gifted Fuzzy Bee"]
+    assert bees([], {"fuzzy": 10 ** 9}) == ["1000000x gifted Fuzzy Bee"]
 
 
 @pytest.mark.parametrize("link", [

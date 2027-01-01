@@ -169,7 +169,7 @@ def _bees(requirements):
     gifted = _dict(requirements.get("gifted_bees"))
     for kind in ("fuzzy", "tadpole", "buoyant"):
         if _count(gifted.get(kind)) > named.get(f"{kind.title()} Bee", 0):
-            phrases.append(f"{gifted[kind]}x gifted {kind.title()} Bee")
+            phrases.append(f"{_count(gifted.get(kind))}x gifted {kind.title()} Bee")
     phrases += [f"Gifted {name}" for name in _texts(gifted.get("other")) if name not in named]
     return phrases
 
