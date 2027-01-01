@@ -185,12 +185,17 @@ class Capture:
 
     def __init__(self, Gst, source, writer):
         self.Gst, self.writer = Gst, writer
-        self.pipeline = Gst.parse_launch(
-            f"{source} ! videoconvert ! video/x-raw,format=BGRx ! appsink name=frames max-buffers=1 drop=true sync=false")
+        self.pipeline = Gst.parse_launch(f"{source} ! appsink name=frames caps=video/x-raw max-buffers=1 drop=true sync=false")
         self.sink = self.pipeline.get_by_name("frames")
+        # Converting costs far more than receiving, so only the frames that are kept get converted, not all of a
+        # fast screen's.
+        self.converter = Gst.parse_launch(
+            "appsrc name=raw format=time ! videoconvert ! video/x-raw,format=BGRx ! appsink name=converted sync=false")
+        self.raw, self.converted = self.converter.get_by_name("raw"), self.converter.get_by_name("converted")
 
     def run(self, on_first_frame):
         Gst = self.Gst
+        self.converter.set_state(Gst.State.PLAYING)
         self.pipeline.set_state(Gst.State.PLAYING)
         bus, first = self.pipeline.get_bus(), True
         try:
@@ -213,9 +218,14 @@ class Capture:
                 time.sleep(max(0, FRAME_SECONDS - (time.monotonic() - started)))
         finally:
             self.pipeline.set_state(Gst.State.NULL)
+            self.converter.set_state(Gst.State.NULL)
 
     def copy(self, sample):
         Gst = self.Gst
+        self.raw.emit("push-sample", sample)
+        sample = self.converted.emit("try-pull-sample", 5 * Gst.SECOND)
+        if sample is None:
+            raise ShareFailed("error", "The screen share failed: a frame could not be converted")
         shape = sample.get_caps().get_structure(0)
         width, height = shape.get_value("width"), shape.get_value("height")
         frame = sample.get_buffer()
@@ -252,7 +262,7 @@ def main():
         except (ImportError, ValueError) as error:
             raise ShareFailed("libraries", str(error))
         Gst.init(None)
-        missing = [name for name in ("pipewiresrc", "videoconvert", "appsink") if not Gst.ElementFactory.find(name)]
+        missing = [name for name in ("pipewiresrc", "videoconvert", "appsrc", "appsink") if not Gst.ElementFactory.find(name)]
         if missing:
             raise ShareFailed("libraries", "GStreamer is missing " + ", ".join(missing))
         portal = Portal(Gio, GLib)
