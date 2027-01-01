@@ -96,6 +96,8 @@ class LiveGatherReport:
     def _publish_current(self, field, gather_time_limit, elapsed_seconds, activity="Gathering"):
         embed = self._build_embed(field, gather_time_limit, elapsed_seconds, activity)
         image_bytes = self._capture_honey_pollen()
+        if self.stop_event.is_set():
+            return
         if self.route_kind == "bot":
             create_url = f"https://discord.com/api/channels/{self.channel_id}/messages"
             edit_url = f"{create_url}/{self.message_id}" if self.message_id else None

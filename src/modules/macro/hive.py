@@ -166,6 +166,7 @@ class HiveMixin:
         self.convertingBalloon = False #a night check can start this conversion inside another one
         liveGatherReport = None
         liveBalloonReport = None
+        boosting = False #Auto Field Boost can take the player away from the balloon
         try:
             # Honey only rises while converting, so the balance here is a floor for every later
             # read: a balloon start that lost digits sits below it and cannot report more than the
@@ -310,7 +311,9 @@ class HiveMixin:
                             self.convertingBalloon = True
                             if liveGatherReport:
                                 liveBalloonReport = self.createLiveBalloonReport("conversion_events")
-                                liveBalloonReport.start("converting balloon", "", lambda: time.time() - st, activity="Converting Balloon")
+                                liveBalloonReport.start("converting balloon", "", lambda: time.time() - st,
+                                                        is_paused=lambda: boosting or (self.run is not None and self.run.value == 6),
+                                                        activity="Converting Balloon")
                 max_convert_time = self.setdat.get("max_convert_time", 5)
                 if time.time()-st > max_convert_time*60:
                     timeout_msg = f"Converting timeout ({max_convert_time}mins max)"
@@ -348,8 +351,10 @@ class HiveMixin:
                     if self.AFBDiceReady() and not self.AFBglitter and not self.failed:
                         self.cAFBDice = True
                         self.logger.webhook("Rebuffing","AFB", "brown")
+                        boosting = True
                         time.sleep(1)
                         self.AFB()
+                        boosting = False
                         self.cAFBDice = False
                         self.logger.webhook("", "Still converting", "brown")
                     #glitter is up, g
@@ -357,8 +362,10 @@ class HiveMixin:
                         self.clear_task_status()
                         self.cAFBglitter = True
                         self.logger.webhook("Converting: interrupted","AFB", "orange")
+                        boosting = True
                         time.sleep(1)
                         self.AFB()
+                        boosting = False
                         self.AFBglitter = False
                         self.cAFBglitter = False
                         self.logger.webhook("", "Continuing conversion", "brown")
