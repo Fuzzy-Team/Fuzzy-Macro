@@ -407,7 +407,6 @@ class Element {
 const box = new Element("div");
 globalThis.document = { getElementById: () => box, createElement: tag => new Element(tag) };
 globalThis.getInputValue = () => "dandelion";
-globalThis.window = { addEventListener: () => {} };
 globalThis.loadAllSettings = async () => ({});
 globalThis.setDropdownValue = () => {};
 let choices;
@@ -420,7 +419,7 @@ globalThis.eel = {
   getPatterns: () => async () => [{value: "skillet", label: "Skillet", type: "py"},
     {value: "unconverted", label: "Unconverted", type: "ahk"}],
 };
-eval(source.slice(source.indexOf("let patternResultsKey"), source.indexOf("function switchToolsTab")) + `
+eval(source.slice(source.indexOf("let patternResultsKey"), source.indexOf("const FINDER_PAGE_SIZE")) + `
 (async () => {
   await loadComparePatternChoices();
   assert.deepStrictEqual(choices.map(pattern => pattern.value), ["skillet"]);
