@@ -1579,7 +1579,7 @@ def getModelStatus():
     models = []
     for model_name in modelManager._supported_model_names():
         model_path = os.path.join(modelManager.MODEL_DIR, model_name)
-        installed = os.path.exists(model_path)
+        installed = os.path.exists(model_path) and not modelManager.isLocked(model_path)
         size_bytes = 0
         if installed:
             try:
@@ -1630,9 +1630,12 @@ def _download_missing_models_worker(model_names):
         downloaded = result.get("downloaded", [])
         skipped = result.get("skipped", [])
         if failures:
+            messages = [reason for reason in failures.values() if "as administrator" in reason]
+            if len(messages) < len(failures):
+                messages.append("Some models could not be downloaded. Check your internet connection and try again.")
             _model_download_result = {
                 "ok": False,
-                "message": "Some models could not be downloaded.",
+                "message": " ".join(messages),
                 "downloaded": downloaded,
                 "skipped": skipped,
                 "failures": failures,
