@@ -696,6 +696,8 @@ class HiveMixin:
             return
         terminal.info("Respawned sideways to the hive, turning to face it")
         for _ in range(2):
+            if is_stopped():
+                return
             self.keyboard.press("," if left > right else ".")
         time.sleep(0.35)
 

@@ -200,3 +200,10 @@ def test_a_window_too_narrow_for_the_walls_is_not_judged(macro, monkeypatch):
     monkeypatch.setattr(hive, "mssScreenshot", capture)
     macro.turnFromHiveSide()
     assert not capture.called and not macro.keyboard.press.called
+
+
+def test_a_stop_during_the_first_turn_skips_the_second(macro, monkeypatch):
+    monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: Image.new("RGB", (w, h), YELLOW if x < 720 else SNOW))
+    monkeypatch.setattr(hive, "is_stopped", lambda: macro.keyboard.press.called)
+    macro.turnFromHiveSide()
+    assert macro.keyboard.press.call_count == 1
