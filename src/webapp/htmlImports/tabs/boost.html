@@ -171,7 +171,7 @@
         },
       ]);
 
-      const tadAltSyncParent = splitPanel("boost-tad-alt-sync", { docs: "using-the-macro/multiple-accounts", sections: ["Alts", "Send To Field", ["Boost Field Alt Patterns", "Boost", "Boost Patterns"], ["Default Alt Gather Pattern", "Default", "Default Pattern"], ["Timing & Glitter Extending", "Timing", "Timing & Glitter"]] });
+      const tadAltSyncParent = splitPanel("boost-tad-alt-sync", { docs: "using-the-macro/alt-sync", sections: ["Alts", "Send To Field", ["Boost Field Alt Patterns", "Boost", "Boost Patterns"], ["Default Alt Gather Pattern", "Default", "Default Pattern"], ["Timing & Glitter Extending", "Timing", "Timing & Glitter"]] });
       buildTaskPage(tadAltSyncParent, "Alts", settingSwitch("tad_alt_sync_enabled", "Alt Sync", "Start up to three Alt Mode accounts in the default field, then move the ones that are on to the field detected after collecting a booster"), [
         ...[1, 2, 3].map((number) => settingTextbox(`tad_alt_${number}_webhook`, `Alt ${number}`, "Remote-control webhook, in a channel this alt's Fuzzy Discord bot can see. The switch turns the alt on", "string", undefined, saveProfileTriggerFunction, { length: 24 })),
         settingDropdown("tad_alt_default_field", "Default Alt Field", "Field the alts go back to when the boost ends", hotbarFields),
