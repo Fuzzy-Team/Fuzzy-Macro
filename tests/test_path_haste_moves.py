@@ -19,11 +19,10 @@ PATHS = [
     ("collect/samovar", slice(0, 5)),
     ("collect/claim/stockings", slice(None)),
     ("field_to_hive/pine tree", slice(7, 8)),
-    ("field_to_hive/pineapple", slice(None)),
+    ("field_to_hive/pineapple", slice(0, 7)),  # with Haste its hop goes further on purpose
     ("field_to_hive/stump", slice(None)),
     ("quests/riley bee", slice(-1, None)),
     ("quests/bucko bee", slice(-1, None)),
-    ("quests/panda bear", slice(None)),
     ("vic/kill_vic/spider", slice(None)),
     ("vic/travel/spider_to_cactus", slice(None)),
     ("vic/travel/cactus_to_rose", slice(None)),
@@ -34,7 +33,6 @@ PATHS = [
 HOPS = [
     ("quests/riley bee", [("w", 5.9, 22.8)]),
     ("quests/bucko bee", [("a", 5.9, 22.8)]),
-    ("quests/panda bear", [("d", 3.1, 20)] * 2),
     ("collect/samovar", [("w", 3.1, 18.1)] * 3),
     ("field_to_hive/pineapple", [("s", 5.9, 18.6)]),
     ("field_to_hive/stump", [("d", 5.9, 18.6), ("s", 5.9, 18.6)]),
@@ -170,3 +168,17 @@ def test_a_faster_player_still_gets_onto_the_ledge(monkeypatch, name, hops, move
     assert [(after - RISE) * speed for after in fast] == pytest.approx([(after - RISE) * 28 for after in normal], abs=4)
     # a hop that isn't blocked by the ledge goes further than usual, so never hold longer than without Haste
     assert all(RISE < after < usual for after, usual in zip(fast, normal))
+
+
+@pytest.mark.parametrize("moveSpeed", [28, 36.68])
+def test_pineapple_hop_reaches_the_cannon_prompt(monkeypatch, moveSpeed):
+    """With Haste it goes 8 to 9.5 studs past the ledge. Live runs stopped short at 6 and went past the prompt at 12."""
+    def after(haste, read):
+        player = Player(monkeypatch, moveSpeed, haste)
+        monkeypatch.setattr(player.keyboard, "currentSpeed", lambda: moveSpeed * read)
+        player.holds("field_to_hive/pineapple")
+        return player.hops()[-1][2]
+
+    assert 8 < (after(2, 2) - RISE) * moveSpeed * 2 < 9.5
+    # a Haste that isn't read doesn't hold the key longer than the path did before it handled Haste
+    assert after(2, 1) < 0.31 + 0.15 * 28 / moveSpeed

@@ -9,7 +9,9 @@ self.keyboard.keyDown("s", False)
 self.keyboard.tileWait(1.5)
 self.keyboard.press("space", 0.05)
 self.keyboard.hold(0.18) #rise past the ledge first, Haste doesn't make a jump faster
-self.keyboard.tileWait(1.4)
+#With Haste the player often stopped short of the prompt, so go a little further. The time limit is how long this takes
+#without Haste, so a Haste that is read too low doesn't carry the player past it
+self.keyboard.tileWait(2.1, until=lambda end=time.time() + 0.19*28/ws: time.time() >= end)
 self.keyboard.keyUp("s", False)
 self.keyboard.walk("s",0.05)
 time.sleep(2)
