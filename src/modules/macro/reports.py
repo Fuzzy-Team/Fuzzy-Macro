@@ -16,7 +16,7 @@ from modules.macro.events import BUFF_BAND_HEIGHT
 from modules.misc.formatting import millify
 from modules.reports import statistics
 from modules.reports.buffs import BUFF_RENDER_CONFIG, BUFF_TILE_WIDTH, FIELD_BOOST_BUFFS, ICON_UPTIME_BUFFS, TILE_FILL_COLORS, TILE_UPTIME_BUFFS
-from modules.reports.live_gather import LiveGatherReport, LiveQuestProgressReport, LiveBadgeProgressReport
+from modules.reports.live_gather import LiveGatherReport, LiveBalloonReport, LiveQuestProgressReport, LiveBadgeProgressReport
 
 # The 70px field icons are about 38px on the buff bar. In a real buff bar the Pine Tree tile scored 0.03 against its icon, the other two icons scored 0.12 or more.
 FIELD_BOOST_ICON_SCALES = (0.5, 0.55, 0.6)
@@ -60,6 +60,9 @@ class ReportMixin:
 
     def createLiveGatherReport(self, route_category="gathering"):
         return LiveGatherReport(*self._live_report_args(route_category))
+
+    def createLiveBalloonReport(self, route_category="conversion_events"):
+        return LiveBalloonReport(*self._live_report_args(route_category))
 
     def createLiveQuestProgressReport(self):
         return LiveQuestProgressReport(

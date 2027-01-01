@@ -165,6 +165,8 @@ class HiveMixin:
         self.converting = True
         self.convertingBalloon = False #a night check can start this conversion inside another one
         liveGatherReport = None
+        liveBalloonReport = None
+        boosting = False #Auto Field Boost can take the player away from the balloon, until the hive is converting again
         try:
             # Honey only rises while converting, so the balance here is a floor for every later
             # read: a balloon start that lost digits sits below it and cannot report more than the
@@ -211,6 +213,8 @@ class HiveMixin:
                     return False
             
                 text = self.getTextBesideE()
+                if "stop" in text or "making" in text:
+                    boosting = False #back at the hive and converting
                 if nothingToConvert(text):
                     break
                 alreadyEmpty = False
@@ -229,6 +233,9 @@ class HiveMixin:
                             if liveGatherReport:
                                 liveGatherReport.stop()
                                 liveGatherReport = None
+                            if liveBalloonReport:
+                                liveBalloonReport.stop()
+                                liveBalloonReport = None
                             if watchNight:
                                 self.keyboard.press(".")
                             self.converting = False
@@ -251,6 +258,9 @@ class HiveMixin:
                     if liveGatherReport:
                         liveGatherReport.stop()
                         liveGatherReport = None
+                    if liveBalloonReport:
+                        liveBalloonReport.stop()
+                        liveBalloonReport = None
                     self.keyboard.press(".")
                     self.converting = False
                     if self.confirmNight():
@@ -301,7 +311,11 @@ class HiveMixin:
                             balloonStartHoney = sorted(startReadings)[(len(startReadings) - 1) // 2] if startReadings else 0
                             self.logger.webhook("", "Converting Balloon", "light blue")
                             self.convertingBalloon = True
-
+                            if liveGatherReport:
+                                liveBalloonReport = self.createLiveBalloonReport("conversion_events")
+                                liveBalloonReport.start("converting balloon", "", lambda: time.time() - st,
+                                                        is_paused=lambda: boosting or (self.run is not None and self.run.value == 6),
+                                                        activity="Converting Balloon")
                 max_convert_time = self.setdat.get("max_convert_time", 5)
                 if time.time()-st > max_convert_time*60:
                     timeout_msg = f"Converting timeout ({max_convert_time}mins max)"
@@ -309,6 +323,12 @@ class HiveMixin:
 
                     behavior = self.setdat.get("convert_timeout_behavior", "move on").lower()
                     if behavior == "rejoin":
+                        if liveGatherReport:
+                            liveGatherReport.stop()
+                            liveGatherReport = None
+                        if liveBalloonReport:
+                            liveBalloonReport.stop()
+                            liveBalloonReport = None
                         rejoined = False
                         try:
                             rejoined = self.rejoin(rejoinMsg=timeout_msg)
@@ -333,6 +353,7 @@ class HiveMixin:
                     if self.AFBDiceReady() and not self.AFBglitter and not self.failed:
                         self.cAFBDice = True
                         self.logger.webhook("Rebuffing","AFB", "brown")
+                        boosting = True
                         time.sleep(1)
                         self.AFB()
                         self.cAFBDice = False
@@ -342,6 +363,7 @@ class HiveMixin:
                         self.clear_task_status()
                         self.cAFBglitter = True
                         self.logger.webhook("Converting: interrupted","AFB", "orange")
+                        boosting = True
                         time.sleep(1)
                         self.AFB()
                         self.AFBglitter = False
@@ -358,6 +380,9 @@ class HiveMixin:
             if liveGatherReport:
                 liveGatherReport.stop()
                 liveGatherReport = None
+            if liveBalloonReport:
+                liveBalloonReport.stop()
+                liveBalloonReport = None
             endHoney = balloonBlessing = 0
             if convertBalloon and convertedBackpack:
                 # One read can gain a digit (a spike) or lose one, and either lands in the balloon
@@ -404,6 +429,8 @@ class HiveMixin:
         finally:
             if liveGatherReport:
                 liveGatherReport.stop()
+            if liveBalloonReport:
+                liveBalloonReport.stop()
             self.converting = False
             self.convertingBalloon = False
 
