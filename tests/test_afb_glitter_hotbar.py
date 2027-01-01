@@ -1048,12 +1048,12 @@ def runGlitterTask(host, slot):
 
     tree = ast.parse(inspect.getsource(macro_loop))
     task, = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "runTask"]
-    factory = ast.parse("def factory():\n    taskCompleted = lastNectarRead = runningTask = None\n    return runTask")
+    factory = ast.parse("def factory():\n    taskCompleted = lastNectarRead = runningTask = None\n    taskDepth = 0\n    return runTask")
     factory.body[0].body.insert(1, task)
     scope = dict(vars(macro_loop), macro=host, skipTask=slot, status=types.SimpleNamespace(value="afb"),
                  mouse=types.SimpleNamespace(mouseUp=lambda: None), freshQuestReads=set(), skippedCalls=[],
                  planterCommandQueue=None, processPlanterCommandQueue=lambda: None, activeRequests=[], gatherRequests=0, REQUEST_INTERRUPTS=(),
-                 servePlayerList=lambda: None, viciousBeeIsOut=lambda: False, modeRuns=lambda mode: mode == "auto_field_boost")
+                 servePlayerList=lambda: None, passEnded=lambda: False, takeSavedSettings=lambda: None, viciousBeeIsOut=lambda: False, modeRuns=lambda mode: mode == "auto_field_boost")
     exec(compile(factory, macro_loop.__file__, "exec"), scope)
     host.questTaskWatchers = {}
     host.mondoHopped = False
@@ -1175,6 +1175,9 @@ def test_a_request_that_ends_the_wait_does_not_stop_the_hive_reset(tmp_path, mon
                 slot.value = INTERRUPT_RESET if case == "runner-replace" else request
             if case.startswith("second"):
                 slot.value = INTERRUPT_RESET if case == "second" else request
+
+        def clickOK(self):
+            pass
 
         def clickNo(self):
             pass

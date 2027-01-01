@@ -114,6 +114,12 @@ def test_shutdown_runtime_handles_missing_coords():
     assert runtime["current_y"] == 0.0
 
 
+def test_shutdown_runtime_forgets_the_distance_walked():
+    runtime = {"tiles_walked": 40.0, "movement_count": 5}
+    agc.shutdown_runtime(runtime, lambda *args, **kwargs: None)
+    assert (runtime["tiles_walked"], runtime["movement_count"]) == (0.0, 0)
+
+
 def test_start_runtime_clears_stale_gather_end_offset():
     runtime = {"gather_end_offset": (4.0, -3.0), "stale_key": True}
     agc.start_runtime(
@@ -312,6 +318,7 @@ def _make_walk_to_hive_harness(
         "aiPatternLabels": {
             "fuzzy_ai_gather": "Fuzzy AI Gather",
             "blooms_ai": "BloomsAI",
+            "red_ai_gather": "Red AI",
         },
         "gatherNameSpace": gather_ns,
         "fieldSetting": {"turn": turn, "turn_times": turn_times},
