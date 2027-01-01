@@ -74,8 +74,9 @@ class ScreenMixin:
 
     def getTextBesideE(self):
         img = mssScreenshot(*self._besideEPromptRect(scaleTop=True))
-        textRaw = ''.join([x[1][0] for x in ocr.ocrRead(img)]).lower()
-        return self.convertCyrillic(textRaw)
+        lines = [self.convertCyrillic(x[1][0].lower()) for x in ocr.ocrRead(img)]
+        #the ONNX reader can put the big "E" key between the two lines of a long prompt, in the middle of a planter's name
+        return ''.join([line for line in lines if line.strip() != "e"])
 
     def isBesideE(self, includeList = [], excludeList = [], log=False):
         text = self.getTextBesideE()
@@ -139,6 +140,8 @@ class ScreenMixin:
         if not harvest:
             return False
         remainder = compactPrompt[harvest[1]:]
+        if remainder.startswith("the"):
+            remainder = remainder[3:]
         #words can sit between the verb and the name ("Harvest the Plastic Planter"), but the
         #name must start there: an extra leading letter would turn "sticker" into "ticket"
         position = remainder.find(target)
