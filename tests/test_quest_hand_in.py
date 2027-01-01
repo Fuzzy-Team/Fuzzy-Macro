@@ -182,7 +182,8 @@ def collectible(monkeypatch, lines, **setdat):
 def runPrinter(macro, monkeypatch):
     monkeypatch.setattr(collectibles.mouse, "click", lambda: None)
     macro.set_task_status = lambda *args, **kwargs: None
-    macro.travelViaCannon = lambda name: True
+    macro.walkPath = lambda folder, place: None
+    macro.travelToField = lambda *args, **kwargs: True
     macro.runPath = lambda path: None
     macro.isBesideE = lambda words: True
     macro.collectStickerPrinter()
@@ -244,6 +245,7 @@ def test_the_reset_after_a_visit_may_use_items_again(monkeypatch):
         monkeypatch.setattr(quests, "time", SimpleNamespace(sleep=lambda seconds: None, time=lambda: 0.0))
         macro.travelToField = macro.isBesideE = lambda *args, **kwargs: True
         macro.runPath = lambda path: None
+        macro.walkPath = lambda folder, place: None
         duringVisit, duringReset = [], []
         press, dialog = macro.keyboard.press, macro.clickdialog
         macro.keyboard.press = lambda key: (duringVisit.append(macro.talkingToQuestGiver), press(key))

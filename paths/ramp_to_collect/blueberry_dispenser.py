@@ -1,0 +1,13 @@
+# Starts at the foot of the hive ramp. Walk back and left around the fields, line up against the wall under Clover, then left through the Blue HQ to its far wall, then right, forward and left to the dispenser.
+self.keyboard.multiTileWalk(["s", "a"], 44.75)
+self.keyboard.tileWalk("a", 27)
+self.keyboard.tileWalk("s", 32)
+self.keyboard.tileWalk("a", 12)
+self.keyboard.tileWalk("w", 13)
+self.keyboard.tileWalk("s", 7.5)
+self.keyboard.tileWalk("a", 72)
+self.keyboard.tileWalk("d", 12)
+self.keyboard.tileWalk("w", 16)
+self.keyboard.tileWalk("s", 3)
+self.keyboard.tileWalk("a", 12)
+self.keyboard.tileWalk("d", 2.5)

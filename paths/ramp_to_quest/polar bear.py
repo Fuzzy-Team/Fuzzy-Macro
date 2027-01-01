@@ -1,10 +1,7 @@
-# Starts at the foot of the hive ramp. Walk back and left, turn around, weave past the fence, climb the mountain ramp, then right and back down to Polar Bear.
-self.keyboard.multiTileWalk(["s", "a"], 67.5)
-for _ in range(4):
-    self.keyboard.press(".")
-self.keyboard.tileWalk("w", 31.5)
-self.keyboard.tileWalk("a", 9)
-self.keyboard.tileWalk("s", 9)
+# Starts at the foot of the hive ramp. Go through the 5 Bee Gate, weave past the fence, climb the mountain ramp, then right and back down to Polar Bear.
+self.runPath("ramp_to_midway/5 bee gate")
+self.keyboard.tileWalk("a", 9.8)
+self.keyboard.tileWalk("s", 18)
 self.keyboard.tileWalk("a", 58.5)
 self.keyboard.tileWalk("w", 49.5)
 self.keyboard.tileWalk("a", 3.375)

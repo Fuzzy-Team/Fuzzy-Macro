@@ -775,7 +775,7 @@ class MobMixin:
                     if not self.waitForBeesAtHive(onlyAfterDeath=True):
                         return False
                 if self.walksToField("stump"):
-                    self.walkToRamp()
+                    self.lineUpWithRamp()
                 elif not self.cannon():
                     return False
                 self.logger.webhook("", "Travelling: Stump Snail", "light blue")

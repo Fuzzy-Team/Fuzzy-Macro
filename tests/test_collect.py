@@ -35,6 +35,7 @@ def test_ant_challenge_respects_free_dispenser_setting(monkeypatch, enabled, got
 def test_a_full_stock_of_passes_counts_as_arrived(objective, prompt, maxed, monkeypatch):
     monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
     macro = MagicMock()
+    macro.walkPath.return_value = None
     macro.setdat = {}
     macro.collectCooldowns = {objective: 100}
     macro.collectBackedOff = objective  # left by a failed try that a Reset cut short
@@ -83,6 +84,7 @@ def test_another_prompt_saying_already_is_not_a_full_stock():
 def test_the_coconut_dispenser_waits_an_hour_after_three_failed_trips(monkeypatch):
     monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
     macro = MagicMock()
+    macro.walkPath.return_value = None
     macro.collectCooldowns = {"coconut_dispenser": 4 * 60 * 60}
     macro.isBesideE.return_value = False
     collectibles.CollectiblesMixin.collect(macro, "coconut_dispenser")
@@ -99,6 +101,7 @@ def test_stockings_steps_back_onto_the_circle_after_passing_behind_it(monkeypatc
     monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
     monkeypatch.setattr(collectibles.time, "sleep", lambda seconds: None)
     macro = MagicMock()
+    macro.walkPath.return_value = None
     macro.collectCooldowns = {"stockings": 60 * 60}
     keys = []
     macro.keyboard.walk.side_effect = lambda key, *_a, **_k: keys.append(key)
@@ -116,6 +119,7 @@ def test_stockings_stops_as_soon_as_the_prompt_shows(prompt_after, expected, mon
     monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
     monkeypatch.setattr(collectibles.time, "sleep", lambda seconds: None)
     macro = MagicMock()
+    macro.walkPath.return_value = None
     macro.collectCooldowns = {"stockings": 60 * 60}
     keys = []
     macro.keyboard.walk.side_effect = lambda key, *_a, **_k: keys.append(key)
@@ -127,6 +131,7 @@ def test_stockings_stops_as_soon_as_the_prompt_shows(prompt_after, expected, mon
 def test_a_missed_wreath_is_not_tried_again(monkeypatch):
     monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
     macro = MagicMock()
+    macro.walkPath.return_value = None
     macro.collectCooldowns = {"wreath": 30 * 60}
     macro.isBesideE.return_value = False
     collectibles.CollectiblesMixin.collect(macro, "wreath")
@@ -150,6 +155,7 @@ def test_only_a_real_prompt_shows_the_e_key(fixture, shown):
 def test_a_locked_beesmas_item_is_not_reported_as_collected(monkeypatch):
     monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
     macro = MagicMock()
+    macro.walkPath.return_value = None
     macro.collectCooldowns = {"feast": 90 * 60}
     macro.isBesideE.return_value = "an empty plate... where's the beesmas feast, polar bear?"
     macro.isBesideEImage.return_value = None
@@ -164,6 +170,7 @@ def test_one_missed_look_at_the_e_key_is_not_a_locked_item(monkeypatch):
     monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
     monkeypatch.setattr(collectibles.time, "sleep", lambda seconds: None)
     macro = MagicMock()
+    macro.walkPath.return_value = None
     macro.collectCooldowns = {"feast": 90 * 60}
     macro.isBesideE.return_value = "dig in to the beesmas feast"
     macro.isBesideEImage.side_effect = [None] + [(1, 1)] * 20
@@ -175,6 +182,7 @@ def test_one_missed_look_at_the_e_key_is_not_a_locked_item(monkeypatch):
 def test_the_gummy_beacon_keeps_its_own_messages(monkeypatch):
     monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
     macro = MagicMock()
+    macro.walkPath.return_value = None
     macro.collectCooldowns = {"gummy_beacon": 8 * 60 * 60}
     macro.isBesideE.return_value = "gummy siege in progress"
     macro.isBesideEImage.return_value = None
@@ -209,6 +217,7 @@ def test_sticker_stack_only_runs_out_of_tickets_when_it_used_one(monkeypatch, st
 def _walker(monkeypatch):
     monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
     macro = MagicMock()
+    macro.walkPath.return_value = None
     macro.unreachedDispenser = None
     macro.collectCooldowns = dict.fromkeys(["coconut_dispenser", "treat_dispenser"], 4 * 60 * 60)
 

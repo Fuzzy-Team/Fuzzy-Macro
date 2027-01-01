@@ -189,6 +189,12 @@ class NavigationMixin:
             and os.path.isfile(f"../paths/ramp_to_field/{field}.py")
         )
 
+    #the walking route from the foot of the ramp to a place outside the fields, or None to take the cannon
+    #folder: ramp_to_collect or ramp_to_quest
+    def walkPath(self, folder, place):
+        path = f"{folder}/{place}"
+        return path if self.setdat.get("walk_to_fields", False) and os.path.isfile(f"../paths/{path}.py") else None
+
     #get ready for goToField: the cannon, or the foot of the ramp when the field is walked to
     #walk: go to the ramp whatever the field is, for places outside the fields that have their own ramp path
     def travelToField(self, field, context="Travel", resetIfAway=True, convertOnReset=False, walk=False):
@@ -198,7 +204,7 @@ class NavigationMixin:
             self.logger.webhook("", f"Returning to hive before {context.lower()}", "light blue")
             if not self.reset(convert=convertOnReset):
                 return False
-        self.walkToRamp()
+        self.lineUpWithRamp()
         return not is_stopped()
 
     #walk from the hive to the foot of the ramp (distances in tiles)
@@ -210,6 +216,12 @@ class NavigationMixin:
             #reset couldn't find the hive and left us in front of slot 3, already a little forward
             self.keyboard.tileWalk("w", 1.4)
             self.keyboard.tileWalk("d", 9.2 * 3 - 4)
+
+    #the walking routes start at the side of the ramp. Haste that runs out on the way stops the walk short of it,
+    #so keep walking against it
+    def lineUpWithRamp(self):
+        self.walkToRamp()
+        self.keyboard.tileWalk("d", 5)
 
     def cannon(self, allowHiveResync = True, allowRejoin = True):
         def detect_rejoin_mode_color():
