@@ -299,11 +299,11 @@ def quest_gathers(monkeypatch, *, finishes=False, before_gather=False, again=Fal
                             captureQuestScreenshots=lambda keepOpen=False: [], logger=SimpleNamespace(webhook=lambda *args, **kwargs: None))
     def done():
         return ["bucko bee"] if all(row["status"] == "complete" for row in rows) else []
-    namespace = {"macro": macro, "run": SimpleNamespace(value=2), "choose_quest_gather": choose, "allowed_fields": lambda row, *args: [row["field"]],
+    namespace = {"macro": macro, "run": SimpleNamespace(value=2), "passEnded": lambda: False, "choose_quest_gather": choose, "allowed_fields": lambda row, *args: [row["field"]],
                  "gatherObjectives": lambda: [row for row in rows if row["status"] != "complete"], "questGathersSkipped": lambda: False,
                  "questGivers": lambda: ["bucko bee"], "canVisitQuestGiver": lambda giver: False, "completedQuestGivers": done,
                  "questCache": {}, "freshQuestReads": set(), "runBeforeGather": lambda: None, "handleQuest": None,
-                 "rememberQuestTasks": lambda tasks: None, "get_task_list_order": lambda settings: ["blender"],
+                 "switchOnQuestTasks": lambda giver, tasks: None, "rememberQuestTasks": lambda giver, tasks: None, "get_task_list_order": lambda settings: ["blender"],
                  "tripBeforeNextGather": lambda: before_gather, "time": SimpleNamespace(time=lambda: len(events)),
                  "runTask": lambda func, args=(), **kwargs: ([], []) if func is None else func(*args)}
     source = "def outer():\n    questScanScreens = questScanOcrCache = taskCompleted = None\n"
@@ -326,6 +326,42 @@ def test_a_gather_repeated_after_a_reset_is_followed_by_another_read(monkeypatch
 
 def test_a_task_that_runs_before_each_gather_starts_from_the_hive(monkeypatch):
     assert quest_gathers(monkeypatch, before_gather=True) == [("pine tree", None), "read", ("rose", None), "read"]
+
+
+def test_each_entry_of_a_gather_task_is_told_the_entries_still_to_run():
+    tree = ast.parse(Path(macro_loop.__file__).read_text(encoding="utf-8"))
+    function = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "gatherEntriesInTurn")
+    entries = [(0, "rose", "first"), (1, "rose", "second")]
+    asked, named, over = [], [], []
+    def next_field(taskIds, key, rest, number, finished):
+        named.append((taskIds, key, [settings for _, settings in rest], number))
+        return "following"
+    namespace = {"macro": SimpleNamespace(setdat={}, fieldSettings={}, gather="gather"), "run": SimpleNamespace(value=2),
+                 "passEnded": lambda: bool(over), "get_task_list_order": lambda settings: ["gather_rose"], "gatheredEntries": [],
+                 "waiting_entries": lambda settings, gathered: {0, 1} - {number for number, _ in gathered},
+                 "numbered_gather_entries": lambda *args, **kwargs: entries, "entry_identity": lambda settings, number: number,
+                 "is_field_alt": lambda settings: False, "executedTasks": set(), "nextListField": next_field,
+                 "runTask": None}
+    exec(ast.unparse(function), namespace)
+    listed = (lambda: ["gather_rose", "gather_cactus"], "gather_rose")
+    namespace["runTask"] = lambda func, args, **kwargs: asked.append(args[6]())
+    assert namespace["gatherEntriesInTurn"]("rose", "gather_rose", listed)
+    assert asked == ["following", "following"]
+    assert named == [(["gather_rose", "gather_cactus"], "gather_rose", ["first", "second"], 0),
+                     (["gather_rose", "gather_cactus"], "gather_rose", ["second"], 0)]
+
+    # nothing is named without a gather list, for a task no longer in it, or once the mode or profile changed
+    for listed, ended in ((None, False), ((lambda: [], "gather_rose"), False), ((lambda: ["gather_rose"], "gather_rose"), True)):
+        namespace["gatheredEntries"].clear()
+        asked.clear()
+        over.clear()
+        def end(func, args, **kwargs):
+            if ended:
+                over.append(True)
+            asked.append(args[6]())
+        namespace["runTask"] = end
+        namespace["gatherEntriesInTurn"]("rose", "gather_rose", listed)
+        assert asked and not any(asked)
 
 
 @pytest.mark.parametrize("change, expected", [

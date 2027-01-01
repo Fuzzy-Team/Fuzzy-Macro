@@ -87,6 +87,7 @@ class InventorySearchMixin:
     _noItemReads = ()             # what the box showed when it was checked for "No items match"
     _searchTextLeft = False       # True from typing until the box has been seen empty
     inventorySearchCancelled = False  # True when the last search ended because Roblox wasn't in front, so the item may exist
+    inventoryHasNoMatch = False   # True when the game said at the last search that no item has the name
     _robloxAway = False           # True from seeing another app in front until Roblox is confirmed there again
     _gatherLostRoblox = False     # True when a gather's inventory use found Roblox gone, which ends the gather
     _searchServer = 0
@@ -129,8 +130,9 @@ class InventorySearchMixin:
         # The spaces stay, since a name typed without one matches nothing either
         return [re.sub(r"[^a-z0-9]+", " ", line.lower()).strip() for line in _inReadingOrder(ocr.ocrRead(image))]
 
-    def _gameFindsNothing(self, text=None, lines=None):
-        """True when the game says "No items match" below the box and, given a text, the box holds exactly that."""
+    def _gameFindsNothing(self, text=None, lines=None, lastLetterErased=False):
+        """True when the game says "No items match" below the box and, given a text, the box holds exactly that.
+        With lastLetterErased, one letter may follow the rest of the text."""
         lines = self._readTypedArea() if lines is None else lines
         # One line can be read in two or three parts. Joined parts have to be the message and nothing else.
         joined = [" ".join(lines[start:start + parts]) for parts in (2, 3) for start in range(len(lines) - parts + 1)]
@@ -139,13 +141,15 @@ class InventorySearchMixin:
             return False
         # The magnifying glass, the cursor and the clear button can read as letters. Without a space only letters shaped
         # like them count, since a letter typed twice matches nothing either.
-        around = "(?:[qo0] ?|. )?" + re.escape(text or "") + "(?: ?[il1]{0,2} ?x?| .{1,2})"
+        name = re.escape(text[:-1]) + "[a-z0-9]?" if lastLetterErased else re.escape(text or "")
+        around = "(?:[qo0] ?|. )?" + name + "(?: ?[il1]{0,2} ?x?| .{1,2})"
         return text is None or any(re.fullmatch(around, line) for line in lines + joined)
 
     def _noItemHas(self, text):
         """True when the game finds no item with this text. One frame can miss it, with the message still being
         drawn or the cursor on a letter, so look again unless the drop-down already shows an item."""
         self._noItemReads = []
+        erased = False
         for attempt in range(NO_MATCH_READS):
             if attempt:
                 raw_time.sleep(JUMP_SECONDS)
@@ -153,10 +157,18 @@ class InventorySearchMixin:
                 return False
             lines = self._readTypedArea(PINNED_MESSAGE_BOTTOM if attempt == 1 else MESSAGE_BOTTOM)
             self._noItemReads.append(lines)
-            if self._gameFindsNothing(text, lines):
+            if self._gameFindsNothing(text, lines, lastLetterErased=erased):
                 return True
             if sum(compactText(text) in compactText(line) for line in lines) > 1:
                 return False
+            # The cursor touching the last letter can read as one more letter, which looks like a typing mistake. Without
+            # its last letter the box holds the name or the start of it, and finding nothing for either means no such item.
+            if (not erased and attempt < NO_MATCH_READS - 1 and self._gameFindsNothing(lines=lines)
+                    and any(text in line for line in lines)):
+                if not keyboard.tapKeys(["backspace"], KEY_INTERVAL):
+                    return False
+                erased = True
+                self._waitForInventoryToSettle()
         return False
 
     def _boxTookText(self):
@@ -309,6 +321,7 @@ class InventorySearchMixin:
     def _searchInventoryBox(self, itemName, findRow):
         """Jump to the item and return findRow(), None to scroll instead, NO_MATCH when there is no such item, or
         CANCELLED."""
+        self.inventoryHasNoMatch = False
         # Held until the box is seen empty. If it couldn't be left, a key from another thread would land in it.
         with typing_text():
             jumped = self._jumpToItem(itemName)
@@ -334,6 +347,7 @@ class InventorySearchMixin:
             return None
         self._searchFailures = 0
         if jumped == NO_MATCH:
+            self.inventoryHasNoMatch = True
             terminal.info(f"Inventory search: no item matches \"{searchText(itemName)}\"")
             return NO_MATCH
         found = findRow()

@@ -125,6 +125,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'king_beetle_amulet': 'keep',
  'tunnel_bear': False,
  'planters_mode': 0,
+ 'planters_mode_before_off': 0,
  'manual_planters_collect_every': 1,
  'manual_planters_collect_full': False,
  'manual_planters_check': False,
@@ -656,6 +657,10 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'server_hop_keep_hopping': False,
  'server_hop_limit': 10,
  'server_hop_stop_at_night': False,
+ 'server_finder_hive_color': 'any',
+ 'server_finder_bees': 0,
+ 'server_finder_level': 0,
+ 'server_finder_gear': {},
  'ignore_petal_quests': False,
  # values below match the fallbacks the macro already used for these settings
  'max_cannon_attempts': 3,
@@ -792,6 +797,13 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
         ('goo', False),
         ('goo_interval', 3),
         ('pine_dupe_detection', 'Pixel'),
+        ('red_ai_stand_on_targets', False),
+        ('red_ai_precision_stacks', 8),
+        ('red_ai_precision_seconds', 30),
+        ('red_ai_purple_only', True),
+        ('red_ai_star_refresh', True),
+        ('red_ai_star_purple', '0'),
+        ('red_ai_star_marks', '1'),
         ('sprinkler_offset_x', 0),
         ('sprinkler_offset_y', 0),
         ('spread_sprinklers', True),
@@ -946,7 +958,7 @@ DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
 FIELD_PATTERN_PRESETS_KEY = "pattern_presets"
 DEFAULT_AI_PATTERN_PRESETS = {
     shape: {**DEFAULT_AI_PATTERN_GATHER_SETTINGS, "shape": shape}
-    for shape in ("fuzzy_ai_gather", "blooms_ai")
+    for shape in ("fuzzy_ai_gather", "red_ai_gather", "blooms_ai")
 }
 
 
@@ -961,13 +973,41 @@ def hotbar_slot_for(settings, item):
     return 0
 
 
+# Items the Hotbar tab can't name, so a slot set to "Other" can hold them
+UNLISTED_HOTBAR_ITEMS = ("smooth dice", "loaded dice", "magic beans")
+
+
+def item_slot(settings, slot, item):
+    """`slot`, which a setting outside the Hotbar tab names as the item's, or 0 when it can't be: the sprinkler
+    or another item is set in it. Pressing it anyway would use up that other item."""
+    try:
+        slot = int(slot)
+    except (TypeError, ValueError):
+        return 0
+    if not 1 <= slot <= 7 or str(settings.get("sprinkler_slot")) == str(slot):
+        return 0
+    item = str(item).lower()
+    there = "none" if settings.get(f"hotbar{slot}_from_inventory") else str(settings.get(f"hotbar{slot}_item") or "none").lower()
+    fits = there in ("none", item) or (there == "other" and item in UNLISTED_HOTBAR_ITEMS)
+    return slot if fits else 0
+
+
+def gumdrop_slot(settings):
+    """The hotbar slot the settings say Gumdrops are in, or 0. The default Gumdrop Slot only counts once Gumdrops
+    are set in it on the Hotbar tab, which picking it does, because until then anything can be in that slot."""
+    slot = item_slot(settings, settings.get("goo_slot"), "gumdrops")
+    return hotbar_slot_for(settings, "gumdrops") or (slot if slot != DEFAULT_GENERAL_SETTINGS["goo_slot"] else 0)
+
+
 def glitter_slot(settings, key="glitter_slot"):
     """Glitter's hotbar slot (1-7), or 0 for the hotbar slot Glitter is set in, else the inventory."""
     try:
         slot = int(settings.get(key, 1))
     except (TypeError, ValueError):
-        return 1
-    return slot if 0 <= slot <= 7 else 1
+        slot = 1
+    if slot == 0:
+        return 0
+    return item_slot(settings, slot if 1 <= slot <= 7 else 1, "glitter")
 
 
 def glitter_slot_label(slot):

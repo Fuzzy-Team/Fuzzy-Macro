@@ -408,7 +408,8 @@ def test_the_cooldown_field_runs_when_there_is_no_sprout_to_plant(monkeypatch, t
     settings = _settings(["collect_sprouts"], cooldown_field="rose", sprouts_enable=True, sprouts_max_beans=5,
                          moon_sprouts_enable=moon, moon_sprouts_count=2, sprouts_field="clover")
     _run(monkeypatch, tmp_path, settings, hooks={"gather": gather},
-         stubs={**real, "sproutBeansUsed": used, "moonSproutsStart": 0, "sproutLimitLoggedAt": 0, "checkAndReloadSettings": reload})
+         stubs={**real, "sproutBeansUsed": used, "moonSproutsStart": 0, "sproutLimitLoggedAt": 0, "checkAndReloadSettings": reload,
+                "findHotbarSlot": lambda self, item: None})
     assert gathered.count("clover") == planted
     assert ("rose" in gathered) == waited
 

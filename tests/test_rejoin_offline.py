@@ -1412,7 +1412,7 @@ def test_a_rejoin_passes_on_the_balloon_conversion(monkeypatch, asked):
     macro._rejoin = lambda *args: rejoin.RejoinMixin._rejoin(macro, *args)
 
     assert rejoin.RejoinMixin.rejoin(macro, claimHive=True, **asked)
-    macro.convert.assert_called_once_with(bypass=True, forced_convert_balloon=bool(asked))
+    macro.convert.assert_called_once_with(bypass=True, forced_convert_balloon=bool(asked), honeyAtClaim=macro.readHoney.return_value)
 
 
 def test_no_roblox_is_closed_once_the_last_usable_link_is_gone(monkeypatch):
