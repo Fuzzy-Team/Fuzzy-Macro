@@ -795,6 +795,13 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
         ('goo', False),
         ('goo_interval', 3),
         ('pine_dupe_detection', 'Pixel'),
+        ('red_ai_stand_on_targets', False),
+        ('red_ai_precision_stacks', 8),
+        ('red_ai_precision_seconds', 30),
+        ('red_ai_purple_only', True),
+        ('red_ai_star_refresh', True),
+        ('red_ai_star_purple', '0'),
+        ('red_ai_star_marks', '1'),
         ('sprinkler_offset_x', 0),
         ('sprinkler_offset_y', 0),
         ('spread_sprinklers', True),
@@ -949,7 +956,7 @@ DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
 FIELD_PATTERN_PRESETS_KEY = "pattern_presets"
 DEFAULT_AI_PATTERN_PRESETS = {
     shape: {**DEFAULT_AI_PATTERN_GATHER_SETTINGS, "shape": shape}
-    for shape in ("fuzzy_ai_gather", "blooms_ai")
+    for shape in ("fuzzy_ai_gather", "red_ai_gather", "blooms_ai")
 }
 
 

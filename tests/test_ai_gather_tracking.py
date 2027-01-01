@@ -158,7 +158,7 @@ def _find(runtime, *, frame_time=None, target_label=None):
     )
 
 
-def _load_fuzzy_pattern(monkeypatch):
+def _load_fuzzy_pattern(monkeypatch, **settings):
     """Execute fuzzy_ai_gather.py with runtime startup stubbed so helpers can be tested."""
     monkeypatch.setattr(agc, "start_runtime", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(agc, "start_scanners", lambda *_args, **_kwargs: None)
@@ -183,6 +183,7 @@ def _load_fuzzy_pattern(monkeypatch):
         "pattern_use_sprinkler_model_for_drift_compensation": True,
         "pattern_field_dimensions": BLUE_FLOWER_DIMS,
         "pattern_field_center": (0.0, 0.0),
+        **settings,
     }
     code = compile(PATTERN_PATH.read_text(encoding="utf-8"), str(PATTERN_PATH), "exec")
     exec(code, ns)
@@ -832,7 +833,7 @@ def test_capture_expires_during_inference_without_direct_grab(monkeypatch):
     monkeypatch.setattr(agc, 'grab_frame', failed_grab)
     monkeypatch.setattr(agc, 'ensure_video_writer', lambda *a, **kw: None)
     monkeypatch.setattr(agc, 'crop_rect', lambda frame, rect: frame)
-    ns['_preprocess_token_frame'] = lambda frame, *a, **kw: frame
+    monkeypatch.setattr(agc, 'preprocess_token_frame', lambda rt, frame: frame)
     monkeypatch.setattr(agc, 'run_model', lambda *a: clock.advance(0.05))
     monkeypatch.setattr(agc, 'decode_detections', lambda *a: [])
     assert ns['_scan_tokens_once'](runtime) == ([], None)
@@ -911,7 +912,7 @@ def test_stalled_capture_cannot_publish_positive_detections(monkeypatch):
     runtime.update(capture_thread=threading.current_thread(), token_crop=(0, 0, 1, 1),
                    token_labels={7: 'Blue Boost'}, locked_target={'name': 'Focus'})
     monkeypatch.setattr(agc, 'crop_rect', lambda frame, rect: frame)
-    ns['_preprocess_token_frame'] = lambda frame, *a, **kw: frame
+    monkeypatch.setattr(agc, 'preprocess_token_frame', lambda rt, frame: frame)
     monkeypatch.setattr(agc, 'model_point_to_capture', lambda rt, x, y: (x, y))
     monkeypatch.setattr(agc, 'run_model', lambda *a: clock.advance(0.05))
     agc.publish_frame(runtime, object())
@@ -1137,6 +1138,90 @@ def test_apply_anchor_reads_the_pose_under_the_scan_lock(monkeypatch):
     assert seen_held and all(seen_held)
 
 
+@pytest.mark.parametrize("drift_compensation", [True, False])
+def test_every_width_walks_further_in_every_field(drift_compensation):
+    from modules.macro.game_data import fieldFlowerSizes, startLocationDimensions
+    for field, flowers in fieldFlowerSizes.items():
+        area = agc.token_area(flowers, (0, 0))
+        reach = [agc.leash_metrics(width, 1, drift_compensation, startLocationDimensions[field], 2.0, area)["hard_leash"]
+                 for width in range(1, 9)]
+        assert all(near < far for near, far in zip(reach, reach[1:])), field
+        assert reach[-1] == pytest.approx(math.hypot(area[2], area[3])), field
+        # a sprout can be wider than that, and the field doesn't get bigger
+        assert agc.leash_metrics(10, 1, True, startLocationDimensions[field], 2.0, area)["hard_leash"] == reach[-1]
+
+
+def test_the_leash_is_the_same_as_before_without_the_field():
+    for width in (1, 5, 8):
+        metrics = agc.leash_metrics(width, 1, False, BLUE_FLOWER_DIMS, 2.0)
+        assert metrics["max_leash"] == metrics["view"] == pytest.approx(4.35 + 0.45 * (width - 1))
+        assert metrics["hard_leash"] == pytest.approx(metrics["max_leash"] + 2.0)
+        assert not metrics["field_bounded"]
+    assert agc.token_area(None, (0, 0)) is None and agc.token_area((31, 20), None) is None
+
+
+def test_the_token_area_stops_short_of_the_edge_and_has_the_start_in_it():
+    left, bottom, right, top = agc.field_bounds((31, 20), (0, -11.25), 0)
+    assert agc.token_area((31, 20), (0, -11.25)) == pytest.approx((left + 1.5, bottom + 1.5, right - 1.5, top - 1.5))
+    assert agc.in_area(agc.token_area((31, 20), (0, -30)), 0, 0)
+
+
+def _best_token(monkeypatch, spot, **settings):
+    ns, _ = _load_fuzzy_pattern(monkeypatch, pattern_field_flowers=(31, 20), **settings)
+    monkeypatch.setattr(agc, "relative_distance", lambda cx, cy, _h: (float(cx), float(cy)))
+    monkeypatch.setattr(agc, "model_point_to_capture", lambda _rt, x, y: (x, y))
+    runtime = {"current_x": spot[0] - 2.0, "current_y": spot[1], "movement_count": 0, "homography": None,
+               "token_labels": {7: "Blue Boost"}}
+    agc.enable_pose_tracking(runtime)
+    return ns["_find_best_token"](runtime, [((2.0, 0.0, 2.0, 0.0), 7, 0.9)])
+
+
+def test_a_wide_gather_takes_tokens_up_to_the_edge_and_none_past_it(monkeypatch):
+    # the last flowers are 9.8 tiles to the right and 15.1 to the top
+    inside, past_the_side = (8.0, 12.0), (9.5, 0.0)
+    known = {"width": 8, "pattern_field_axis_aligned": True}
+    assert _best_token(monkeypatch, inside, **known)
+    assert not _best_token(monkeypatch, past_the_side, **known)
+    assert not _best_token(monkeypatch, inside, **{**known, "width": 1})
+    # with a turned camera the field's sides are unknown, so it stays close
+    assert not _best_token(monkeypatch, inside, width=8, pattern_field_axis_aligned=False)
+
+
+def test_long_walks_bring_the_next_look_at_the_sprinkler_forward(monkeypatch):
+    ns, owner = _load_fuzzy_pattern(monkeypatch)
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: [])
+    runtime["last_token_time"] = time.time()
+    for _ in range(2):
+        assert not ns["_should_recalibrate"](runtime)
+        assert agc.walk_tracked(runtime, owner.keyboard, 12.0, 5.0, "w", "s", "a", "d")
+        assert agc.walk_tracked(runtime, owner.keyboard, -12.0, -5.0, "w", "s", "a", "d")
+    assert runtime["movement_count"] < ns["MOVEMENTS_BEFORE_RECALIBRATION"]
+    assert ns["_should_recalibrate"](runtime)
+
+
+def test_the_player_walks_back_to_a_sprinkler_too_far_off_to_find(monkeypatch):
+    ns, owner = _load_fuzzy_pattern(monkeypatch)
+    runtime = _make_sprinkler_runtime(monkeypatch, lambda: [], current_x=9.0)
+    runtime.update(movement_count=10, tiles_walked=50.0)
+    owner._fuzzy_ai_gather_state = runtime
+    # it had drifted by a tile, which shows once the sprinkler is in view
+    looks = [(None, 0.0), ((1.0, 0.0, 1.0, "Sprinkler", 0.9), 11)]
+    ns["_find_sprinkler_with_retry"] = lambda *_a, **_kw: looks.pop(0)
+    moves = []
+
+    def walk(tx, ty, **_kw):
+        moves.append((tx, ty))
+        runtime["current_x"] += tx
+        runtime["current_y"] += ty
+        return True
+
+    ns["_execute_movement"] = walk
+    assert ns["_recalibrate"](runtime)
+    assert moves[0] == (-9.0, 0.0)
+    assert not looks
+    assert runtime["movement_count"] == 0 and runtime["tiles_walked"] == 0.0
+
+
 def _load_blooms_pattern(monkeypatch, keyboard=None, **settings):
     monkeypatch.setattr(agc, "start_runtime", lambda *_args, **_kwargs: None)
     ns = dict(self=SimpleNamespace(keyboard=keyboard or _FakeKeyboard()), size=1, sizeword="m", width=1,
@@ -1203,6 +1288,29 @@ def test_a_diagonal_camera_leaves_the_field_size_unknown():
     from modules.macro.game_data import turnedFieldSize
 
     assert turnedFieldSize([43, 17], 1) is turnedFieldSize([43, 17], -3) is turnedFieldSize(None, 2) is None
+
+
+@pytest.mark.parametrize("turn,times,seen", [
+    ("none", 4, (3.0, 10.0)), ("right", 2, (-10.0, 3.0)), ("left", 2, (10.0, -3.0)), ("right", 4, (-3.0, -10.0)),
+    ("left", 1, (13 / math.sqrt(2), 7 / math.sqrt(2))),
+])
+def test_sprinkler_spots_turn_with_the_camera(monkeypatch, turn, times, seen):
+    """The recovery walk after losing the sprinkler went the way it was before the camera turned, off the field."""
+    from modules.macro import gather
+    from test_hotbar import _gatherHost
+
+    host = _gatherHost(monkeypatch, [])
+    host.fieldSettings["pine tree"].update(turn=turn, turn_times=times)
+    host.aiGatherPatternVariables.return_value = {"pattern_sprinkler_spots": [(3.0, 10.0)]}
+    spots = []
+
+    def run_cycle(_session, namespace, *_args, **_kwargs):
+        spots.extend(namespace["pattern_sprinkler_spots"])
+        return "e_lol"
+
+    monkeypatch.setattr(gather.GatherSession, "run_cycle", run_cycle)
+    gather.GatherMixin.gather(host, "pine tree", {"skip_travel": True}, stopWhen=lambda: bool(spots))
+    assert spots[0] == pytest.approx(seen)
 
 
 def _bloom(ns, runtime, x, y, **extra):

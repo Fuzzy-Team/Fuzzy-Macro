@@ -1,5 +1,6 @@
 """Static Bee Swarm Simulator data used by the macro."""
 import json
+import math
 from pathlib import Path
 from modules.misc import hive_colors
 from modules.quest_planning import load_quest_catalog
@@ -412,6 +413,12 @@ def turnedFieldSize(size, yaw):
     if size is None or yaw % 2:
         return None
     return size[::-1] if yaw % 4 else size
+
+def turnedSpots(spots, yaw):
+    """(right, up) tile offsets as the camera sees them after yaw 45 degree turns to the right."""
+    angle = math.radians(45 * yaw)
+    cos, sin = math.cos(angle), math.sin(angle)
+    return [(x * cos - y * sin, x * sin + y * cos) for x, y in spots]
 
 hiveHubStartLocationOffsets = {
     "center": [],
