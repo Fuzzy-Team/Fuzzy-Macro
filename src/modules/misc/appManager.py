@@ -672,6 +672,8 @@ def openAppWin(app="Roblox"):
 
 def openDeeplinkWin(link, cancelled=None):
     noteOpenRoblox()
+    if cancelled and cancelled():
+        return
     roblox_launcher.open_link(link)
 
 def noteOpenRoblox():

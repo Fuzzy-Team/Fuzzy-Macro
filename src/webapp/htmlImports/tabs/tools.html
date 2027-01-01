@@ -16,6 +16,7 @@
         ["auto-gifted-basic-bee", "items/royal_jelly.png", "Gifted Basic Bee"],
         ["ssa-roller", "items/star_shower.png", "SSA Roller"],
         ["server-hop", "icons/whirligig.png", "Server Hop"],
+        ["server-finder", "icons/night_bell.png", "Server Finder"],
         "Calculators",
         ["bond-calculator", "items/treat.png", "Bonds"],
         ["ticket-calculator", "items/ticket.png", "Ticket Prices"],
@@ -410,6 +411,121 @@
       <button type="button" id="server-hop-stop" class="purple-button" onclick="stopServerHopTool()" style="display:none;"><span>Stop</span></button>
     </div>
   </div>
+
+  <div id="tools-server-finder-tab" class="split-panel sub-tab-panel">
+    <div class="split-header">
+      <h2>Server Finder</h2>
+      <button type="button" class="bar-button" onclick="openFinderProfile()">Game profile</button>
+    </div>
+    <div class="split-settings">
+      <div class="poppins-medium standard-container">
+        <p>Private servers that players share on Fuzzy Servers. Open one to read its rules, then use it for rejoining or join it now.</p>
+      <div class="server-finder-filters">
+        <div class="server-finder-pick" data-pick="server_finder_hive_color">Hive colour</div>
+        <div class="server-finder-pick" data-pick="server-finder-field">Field</div>
+        <label>My bees
+          <input type="number" id="server_finder_bees" class="textbox" min="0" max="50" onchange="saveServerFinderFilter(this)" />
+        </label>
+        <label>My level
+          <input type="number" id="server_finder_level" class="textbox" min="0" max="30" onchange="saveServerFinderFilter(this)" />
+        </label>
+      </div>
+      <p class="server-finder-hint">Enter your bees and level to hide servers that ask for more. 0 shows everything.</p>
+        <details class="server-finder-more">
+          <summary>More filters</summary>
+          <form onsubmit="return false">
+            <div>
+              <label for="server-finder-region">Region</label>
+              <p>Only show servers listed in this region</p>
+            </div>
+            <select id="server-finder-region" class="textbox tool-select" onchange="renderServerFinder()">
+              <option value="">Any</option>
+            </select>
+          </form>
+          <form onsubmit="return false">
+            <div>
+              <label for="server-finder-no-ssa">No Supreme Star Amulet Needed</label>
+              <p>Hide servers that ask for one</p>
+            </div>
+            <label class="checkbox-container switch">
+              <input type="checkbox" role="switch" id="server-finder-no-ssa" aria-label="No Supreme Star Amulet Needed" onchange="renderServerFinder()">
+              <span class="checkmark"></span>
+            </label>
+          </form>
+          <form onsubmit="return false" id="server-finder-qualify-row" style="display:none;">
+            <div>
+              <label for="server-finder-qualify">Only Ones I Qualify For</label>
+              <p>Hide servers that ask for something your game profile lacks</p>
+            </div>
+            <label class="checkbox-container switch">
+              <input type="checkbox" role="switch" id="server-finder-qualify" aria-label="Only Ones I Qualify For" onchange="renderServerFinder()">
+              <span class="checkmark"></span>
+            </label>
+          </form>
+        </details>
+      </div>
+      <div class="poppins-medium standard-container">
+        <div class="server-list-toolbar">
+          <p id="server-finder-status" class="server-finder-status" role="status"></p>
+          <button type="button" id="server-finder-refresh" class="bar-button" onclick="refreshServerFinder()">Refresh</button>
+        </div>
+        <ul id="server-finder-list" class="server-list server-finder-list"></ul>
+        <div class="server-hop-actions">
+          <button type="button" id="server-finder-more" class="bar-button" onclick="showMoreFinderServers()" style="display:none;">Show more</button>
+          <button type="button" class="server-finder-link" onclick="eel.openFinderPage()">Add your server on the website</button>
+        </div>
+      </div>
+    </div>
+    <div id="server-finder-profile" class="modal-overlay" style="display:none;" onclick="if (event.target === this) closeFinderProfile()">
+        <div class="modal-dialog poppins-regular" role="dialog" aria-modal="true" aria-labelledby="server-finder-profile-title" tabindex="-1">
+          <h3 id="server-finder-profile-title">Game profile</h3>
+          <p>Each server is checked against this, so you can see which ones you qualify for. Leave anything blank to skip it.</p>
+          <div class="server-finder-filters">
+            <div class="server-finder-pick" data-pick="server-finder-profile-color">Hive colour</div>
+            <label>Bees
+              <input type="number" id="server-finder-profile-bees" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+            <label>Level
+              <input type="number" id="server-finder-profile-level" class="textbox" min="0" max="30" placeholder="?" />
+            </label>
+            <div class="server-finder-pick" data-pick="server-finder-sprinkler">Sprinkler</div>
+            <div class="server-finder-pick" data-pick="server-finder-ssa">Supreme Star Amulet</div>
+            <div class="server-finder-pick" data-pick="server-finder-passive-1">Passive</div>
+            <div class="server-finder-pick" data-pick="server-finder-passive-2">Second passive</div>
+          </div>
+          <div class="server-finder-filters server-finder-bees">
+            <label><span><img class="icon-img" src="assets/icons/buoyant_bee.png" alt="">Buoyant Bees</span>
+              <input type="number" id="server-finder-buoyant" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+            <label>of them gifted
+              <input type="number" id="server-finder-buoyant-gifted" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+            <label><span><img class="icon-img" src="assets/icons/tadpole_bee.png" alt="">Tadpole Bees</span>
+              <input type="number" id="server-finder-tadpole" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+            <label>of them gifted
+              <input type="number" id="server-finder-tadpole-gifted" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+            <label><span><img class="icon-img" src="assets/icons/fuzzy_bee.png" alt="">Fuzzy Bees</span>
+              <input type="number" id="server-finder-fuzzy" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+            <label>of them gifted
+              <input type="number" id="server-finder-fuzzy-gifted" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+            <label><span><img class="icon-img" src="assets/icons/windy_bee.png" alt="">Windy Bees</span>
+              <input type="number" id="server-finder-windy" class="textbox" min="0" max="50" placeholder="?" />
+            </label>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn-cancel" onclick="closeFinderProfile()">Cancel</button>
+            <button type="button" class="btn-confirm" onclick="saveFinderProfile()">Save profile</button>
+          </div>
+        </div>
+      </div>
+  </div>
+  <script>
+    buildFinderDropdowns();
+  </script>
 
   <div id="tools-bond-calculator-tab" class="split-panel sub-tab-panel">
     <div class="split-header">

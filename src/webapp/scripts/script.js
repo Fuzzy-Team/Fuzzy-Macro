@@ -616,9 +616,10 @@ function loadInputs(obj, save = "") {
       // loadInputs can receive a full new profile (gui.py updateGUI) while cachedSettings still
       // holds the old one. Refresh only the Memory Match lists present in obj so the sync and the
       // save filter see the profile being loaded; partial obj objects never wipe absent lists.
+      // Server Finder reads its gear from there too.
       if (
         v !== undefined &&
-        (k === "memory_match_disabled_rewards" || k.startsWith("memory_match_disabled_rewards_"))
+        (k === "memory_match_disabled_rewards" || k.startsWith("memory_match_disabled_rewards_") || k === "server_finder_gear")
       ) {
         cachedSettings[k] = v;
       }
@@ -648,6 +649,7 @@ function loadInputs(obj, save = "") {
   // Ensure the beta commit input is never pre-filled from saved settings
   const betaEl = document.getElementById("beta_commit_hash");
   if (betaEl) betaEl.value = "";
+  if (typeof renderServerFinder === "function" && document.getElementById("server-finder-list")) renderServerFinder();
 }
 
 let dependentFieldsBatchDepth = 0;

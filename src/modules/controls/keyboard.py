@@ -49,6 +49,34 @@ else:
     useSessionEventTap()
     keys = pag
 
+_keyWatcher = None
+_watchedKeys = None
+
+def watchKeys(note):
+    """Call note(key, down) for every key this process sends from now on."""
+    global _keyWatcher, _watchedKeys
+    _keyWatcher = note
+    if _watchedKeys is keys:
+        return
+    _watchedKeys = keys
+    def watched(send, downs):
+        def wrapper(*args, **kwargs):
+            result = send(*args, **kwargs)
+            watcher = _keyWatcher
+            key = args[0] if args else kwargs.get("key", kwargs.get("keys"))
+            if watcher is not None and result is not False and key is not None and key != "fn": #let go of before every key on a Mac
+                try:
+                    for down in downs:
+                        watcher(key, down)
+                except Exception:
+                    pass
+            return result
+        return wrapper
+    keys.keyDown = watched(keys.keyDown, (True,))
+    keys.keyUp = watched(keys.keyUp, (False,))
+    if sys.platform == "darwin": #pydirectinput's press goes through the two above; pyautogui calls _keyDown/_keyUp directly
+        keys.press = watched(keys.press, (True, False))
+
 class _Hold(str):
     """The name of a key and the thread that holds it. down is False while a pause has let go of it."""
     def __new__(cls, key, down=True):

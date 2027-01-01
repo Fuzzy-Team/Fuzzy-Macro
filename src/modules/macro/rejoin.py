@@ -1348,6 +1348,7 @@ class RejoinMixin:
             self.set_task_status("rejoining", activity="rejoining", state="At the hive", details="Joined the server")
             if is_stopped():
                 return self._finish_rejoin(False)
+            honeyAtClaim = self.readHoney()
             for _ in range(8):
                 self.keyboard.press("o")
             self.moveMouseToDefault()
@@ -1358,7 +1359,7 @@ class RejoinMixin:
             # this, Windows walked to the cannon as if the hive had never been found, and missed it.
             if sys.platform == "win32":
                 self.cannonFromHive = True
-            self.convert(bypass=True, forced_convert_balloon=forced_convert_balloon)
+            self.convert(bypass=True, forced_convert_balloon=forced_convert_balloon, honeyAtClaim=honeyAtClaim)
             self.cannonFromHive = True
             return self._finish_rejoin(True)
         # Server Hop picks its next server with this one's pop-up still open, and the app would restart the macro for it.

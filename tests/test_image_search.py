@@ -128,10 +128,11 @@ def test_reset_prescreens_every_popup_but_not_the_health_bar(monkeypatch):
         keyboard = logger = Nothing()
         robloxWindow = type("Window", (), {"mx": 0, "my": 0, "mw": 1440, "mh": 900, "multi": 2})()
         adjustImage = set_task_status = clear_task_status = moveMouseToDefault = lambda self, *args, **kwargs: args[-1] if args else None
+        clickOK = lambda self: searches.setdefault("ok", True)
 
     with pytest.raises(Stop):
         Macro().reset()
-    assert searches == {**dict.fromkeys(POPUPS, True), "emptyhealth_new": False}
+    assert searches == {**dict.fromkeys(POPUPS, True), "ok": True, "emptyhealth_new": False}
 
 
 def test_keep_old_check_prescreens(monkeypatch):
