@@ -106,8 +106,11 @@ class Player:
 
     def holds(self, name):
         """The movement keys a path holds down, with the studs each hold covers, without the climb in a hop."""
-        exec((ROOT / "paths" / (name + ".py")).read_text(encoding="utf-8"), {
-            "self": self, "time": self.clock, "sleep": self.sleep, "ws": self.setdat["movespeed"], "is_stopped": lambda: False})
+        exec(
+            (ROOT / "paths" / (name + ".py")).read_text(encoding="utf-8"),
+            {"time": self.clock, "sleep": self.sleep, "is_stopped": lambda: False},
+            {"self": self, "ws": self.setdat["movespeed"]},
+        )
         held, holds = {}, []
         for key, down, at in self.events:
             if key in "wasd" and down:
@@ -182,3 +185,40 @@ def test_pineapple_hop_reaches_the_cannon_prompt(monkeypatch, moveSpeed):
     assert 8 < (after(2, 2) - RISE) * moveSpeed * 2 < 9.5
     # a Haste that isn't read doesn't hold the key longer than the path did before it handled Haste
     assert after(2, 1) < 0.31 + 0.15 * 28 / moveSpeed
+
+
+def test_pineapple_hop_cap_ignores_paused_time(monkeypatch):
+    """A pause right before or during the bounded hop must not eat its active movement cap."""
+    player = Player(monkeypatch, 28, 2)
+    paused = [0.0]
+    monkeypatch.setattr(modules.controls.sleep, "paused_seconds", lambda: paused[0])
+    real_tile_wait = player.keyboard.tileWait
+    seen = [0]
+
+    def tile_wait_with_pause(tiles, until=None):
+        seen[0] += 1
+        if seen[0] == 2:
+            # Simulate a 2-second pause right as the capped hop begins: clock and paused_seconds advance together.
+            player.now += 2.0
+            paused[0] += 2.0
+        return real_tile_wait(tiles, until=until)
+
+    monkeypatch.setattr(player.keyboard, "tileWait", tile_wait_with_pause)
+    player.holds("field_to_hive/pineapple")
+    after_active = player.hops()[-1][2] - 2.0
+    assert 8 < (after_active - RISE) * 56 < 9.5
+
+
+@pytest.mark.parametrize("name", [
+    "collect/samovar", "field_to_hive/pineapple", "field_to_hive/stump", "quests/riley bee", "quests/bucko bee",
+])
+def test_hops_release_their_movement_key_when_tileWait_raises(monkeypatch, name):
+    player = Player(monkeypatch, 28, 1)
+    monkeypatch.setattr(player.keyboard, "tileWait", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("boom")))
+    with pytest.raises(RuntimeError):
+        player.holds(name)
+    held = set()
+    for key, down, _ in player.events:
+        if key in "wasd":
+            (held.add if down else held.discard)(key)
+    assert not held
