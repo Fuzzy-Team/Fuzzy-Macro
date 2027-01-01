@@ -71,9 +71,10 @@ def test_a_box_that_cannot_be_read_is_answered_with_keys(macro, monkeypatch):
     (["Respawn"], False),
 ])
 def test_only_the_confirm_box_counts(macro, monkeypatch, texts, found):
-    box = [(100, 200), (180, 200), (180, 220), (100, 220)]
+    # each text sits 50px below the one before, so only the Respawn button's own position matches
+    boxes = [[(100, y), (180, y), (180, y + 20), (100, y + 20)] for y in range(150, 150 + 50 * len(texts), 50)]
     monkeypatch.setattr(hive, "mssScreenshot", lambda *args: None)
-    monkeypatch.setattr(hive.ocr, "ocrRead", lambda image: [[box, (text, 1.0)] for text in texts])
+    monkeypatch.setattr(hive.ocr, "ocrRead", lambda image: [[box, (text, 1.0)] for box, text in zip(boxes, texts)])
     position = hive.HiveMixin._respawnButton(macro)
     assert position == ((720 - 350 + 70, 450 - 220 + 105) if found else None)
 
