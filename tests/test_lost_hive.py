@@ -40,6 +40,17 @@ def macro(monkeypatch):
     return host
 
 
+def test_a_reset_the_menu_missed_is_retried_once_with_slower_keys(macro, monkeypatch):
+    waits = []
+    sleep = hive.time.sleep
+    monkeypatch.setattr(hive.time, "sleep", lambda seconds: (waits.append(seconds), sleep(seconds)))
+    macro.reset(convert=False)
+    assert macro.spinToFaceHive.call_count == 2
+    assert 0.3 in waits and 0.3 * 3 in waits
+    macro.reset(convert=False)
+    assert macro.spinToFaceHive.call_count == 3  # already slow, so no second retry
+
+
 @pytest.mark.parametrize("convert", [True, False])
 def test_resets_that_keep_missing_the_hive_rejoin(macro, convert):
     """The game can move the player to another server with no disconnect message, where no hive is theirs."""

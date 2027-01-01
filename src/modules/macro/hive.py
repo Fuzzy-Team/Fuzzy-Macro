@@ -94,6 +94,7 @@ RESETS_WITHOUT_HIVE_LIMIT = 3 #resets in a row that don't end at the player's hi
 
 
 class HiveMixin:
+    slowResetKeys = False  # set once a reset's keys seem to have been missed
     #None on a server joined without claiming a hive, where missing it is expected
     resetsWithoutHive = 0
     conversions = 0 #finished conversions, for the "after converting" task rule
@@ -486,6 +487,8 @@ class HiveMixin:
                 mouse.click()
 
             popupSeconds = time.time() - st
+            slowKeys = self.slowResetKeys
+            delayScale = 3 if slowKeys else 1
 
             # ensure movement is released immediately before pressing reset keys
             if is_stopped():
@@ -494,13 +497,13 @@ class HiveMixin:
             time.sleep(0.15)
             for _ in range(2):
                 self.keyboard.press('esc')
-                time.sleep(0.3)
+                time.sleep(0.3 * delayScale)
                 self.keyboard.press('r')
-                time.sleep(0.25)
+                time.sleep(0.25 * delayScale)
                 self.keyboard.press('w')
-                time.sleep(0.25)
+                time.sleep(0.25 * delayScale)
                 self.keyboard.press('enter')
-                time.sleep(0.4)
+                time.sleep(0.4 * delayScale)
             # If an earlier death's rest window already elapsed before this unrelated reset,
             # clear the flag so a non-death reset isn't treated as a fresh post-death wait.
             if getattr(self, "beesRestingAfterDeath", False) is True:
@@ -529,6 +532,8 @@ class HiveMixin:
                     time.sleep(0.05)
             else:
                 time.sleep(8-3)
+                #a slow menu can miss the keys, so give it longer from now on
+                self.slowResetKeys = True
 
             terminal.info(f"Reset: checked for open menus in {terminal.duration(popupSeconds)}"
                           f"{'' if healthBar else ', empty health bar not seen'}")
@@ -556,6 +561,9 @@ class HiveMixin:
             self.keyboard.releaseMovement()
             if is_stopped():
                 return _finish_reset(False)
+            if not atHive and not healthBar and not slowKeys:
+                self.logger.webhook("", "The reset may not have gone through, trying again with slower key presses", "orange", "screen")
+                continue
             for _ in range(8):
                 if is_stopped():
                     return _finish_reset(False)
