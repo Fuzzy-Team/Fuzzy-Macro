@@ -77,10 +77,16 @@ def killProcess(proc):
 def installFastCapture():
     """Install the package fast screen captures need on macOS. Older installs don't have it."""
     from modules.screen import screen_stream
-    if not screen_stream.package_missing():
+    if not screen_stream.supported():
         return
-    terminal.warn("Installing pyobjc-framework-ScreenCaptureKit for faster screen capture")
-    error = screen_stream.install_package()
+    try:
+        with screen_stream.install_lock() as locked:
+            if not locked or not screen_stream.package_missing():
+                return
+            terminal.warn("Installing pyobjc-framework-ScreenCaptureKit for faster screen capture")
+            error = screen_stream.install_package()
+    except OSError as lockError:
+        error = str(lockError)
     if error:
         terminal.warn(f"Could not install fast screen capture, will try again next time: {error}")
     else:
