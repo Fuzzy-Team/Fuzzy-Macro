@@ -4,7 +4,7 @@ from unittest import mock
 
 import pytest
 
-from modules.macro import collectibles
+from modules.macro import collectibles, mobs, vicious
 from modules.macro.game_data import collectData, fieldBoosterData
 from modules.macro.navigation import NavigationMixin
 
@@ -113,3 +113,17 @@ def test_the_routes_only_walk_and_turn(route):
     assert host.keyboard.method_calls
     for name, args, _ in host.keyboard.method_calls:
         assert (name == "press" and args[0] in (",", ".")) or (name in ("tileWalk", "multiTileWalk") and args[1] > 0)
+
+
+def test_the_stump_snail_and_vicious_bee_walks_line_up_with_the_ramp():
+    class Hunter(mobs.MobMixin, vicious.ViciousMixin, Host):
+        goToField = placeSprinkler = mock.Mock(return_value=False)
+
+    for walk, start in ((True, ["ramp", ("d", 5)]), (False, ["cannon"])):
+        host = Hunter(walk)
+        host.keyboard.tileWalk.side_effect = lambda *step: host.trip.append(step)
+        assert host.viciousTravel("rose")
+        assert host.trip == start
+        host.trip.clear()
+        assert not host.stumpSnail()
+        assert host.trip == start * 3

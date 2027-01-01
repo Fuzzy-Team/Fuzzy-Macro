@@ -1,5 +1,5 @@
-# Starts at the foot of the hive ramp. Walk to the ledge beside Clover, then left to the wall, right and back to the Honey Storm pad.
+# Starts at the foot of the hive ramp. Walk to Clover, left to the wall, then right and back to the Honey Storm pad.
 self.runPath("ramp_to_midway/clover ledge")
 self.keyboard.tileWalk("a", 53)
 self.keyboard.tileWalk("d", 12)
-self.keyboard.tileWalk("s", 4.5)
+self.keyboard.tileWalk("s", 5)

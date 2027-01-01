@@ -1,5 +1,4 @@
-# Starts at the foot of the hive ramp. Walk to Mountain Top, then right around the edge to the booster.
+# Starts at the foot of the hive ramp. Walk to Mountain Top, then back and right across to the booster.
 self.runPath("ramp_to_field/mountain top")
-self.keyboard.tileWalk("d", 27)
-self.keyboard.tileWalk("s", 18)
-self.keyboard.tileWalk("d", 27)
+self.keyboard.tileWalk("s", 6.25)
+self.keyboard.tileWalk("d", 34)
