@@ -67,7 +67,7 @@ def test_spirit_bear_hops_use_haste_compensated_tile_walk_and_stop_on_prompt():
         ("isBesideE", ("talk", "spirit")),
         ("press", "space", 0.08),
         ("tileWalk", "d", 1.5),
-        ("sleep", 0.55),
+        ("sleep", 1.2),
     ]
     assert ledge == expected_hop * 3 + [("isBesideE", ("talk", "spirit"))]
 

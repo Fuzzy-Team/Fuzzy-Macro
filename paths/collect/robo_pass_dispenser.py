@@ -28,5 +28,8 @@ for _ in range(2):
 self.keyboard.press("space")
 self.keyboard.tileWalk("w", 2)
 self.keyboard.tileWalk("a", 2.5)
-self.keyboard.tileWalk("w", 24)
+self.keyboard.tileWalk("w", 12)
+# Line up with the machine, so the rest of the walk stops against it instead of going past it and off the edge.
+self.keyboard.tileWalk("d", 1.5)
+self.keyboard.tileWalk("w", 12)
 sleep(0.5)

@@ -477,8 +477,31 @@ def test_a_cancelled_check_does_nothing_more():
         assert sleepModule.walkCheck is None
 
 
+# A route that holds its keys over waits and jumps in between.
+HELD_KEYS = """
+self.keyboard.walk("s", 4)
+self.keyboard.walk("d", 7.8, False)
+self.keyboard.keyDown("w")
+self.keyboard.keyDown("a")
+time.sleep(5)
+self.keyboard.keyUp("w")
+self.keyboard.keyUp("a")
+self.keyboard.keyDown("d")
+time.sleep(3.5)
+self.keyboard.press("space")
+time.sleep(8)
+self.keyboard.keyUp("d")
+self.keyboard.keyDown("w")
+time.sleep(5.5)
+self.keyboard.keyUp("w")
+self.keyboard.slowPress("space")
+self.keyboard.slowPress("space")
+time.sleep(1)
+"""
+
+
 class Route:
-    """Walks a shipped path file with the real keyboard, sleep and check. Only the clock, keys and screen are pretend.
+    """Walks a shipped path file, or HELD_KEYS, with the real keyboard, sleep and check. Only the clock, keys and screen are pretend.
     The view changes while a movement key is held, until stuckAt seconds into the route."""
 
     def __init__(self, monkeypatch, name, stuckAt=None):
@@ -511,7 +534,9 @@ class Route:
 
     def walk(self):
         from modules.controls.sleep import pause_aware_time, sleep
-        source = (Path(__file__).parents[1] / "paths" / f"{self.name}.py").read_text(encoding="utf-8")
+        source = HELD_KEYS
+        if self.name != "held keys":
+            source = (Path(__file__).parents[1] / "paths" / f"{self.name}.py").read_text(encoding="utf-8")
         owner = types.SimpleNamespace(keyboard=keyboardModule.keyboard(28, False, None))
         with WalkCheck(self.name, None, look=lambda: view(self.moved)) as check:
             exec(source, {"self": owner, "time": pause_aware_time, "sleep": sleep})
@@ -521,8 +546,8 @@ class Route:
 @pytest.mark.parametrize("name, stuckAt", [
     ("field_to_hive/dandelion", 6.5),  # in tileWalk("d", 30)
     ("field_to_hive/dandelion", 11.5),  # in tileWalk("w", 45)
-    ("field_to_hive/blue flower", 13.0),  # in time.sleep(5) with W and A held
-    ("field_to_hive/blue flower", 22.0),  # in time.sleep(8) with D held
+    ("held keys", 13.0),  # in time.sleep(5) with W and A held
+    ("held keys", 22.0),  # in time.sleep(8) with D held
 ])
 def test_a_route_stops_soon_after_it_gets_stuck(monkeypatch, name, stuckAt):
     for _ in range(2):
@@ -535,14 +560,14 @@ def test_a_route_stops_soon_after_it_gets_stuck(monkeypatch, name, stuckAt):
 
 
 def test_route_steps_are_named_after_the_keys_that_were_held(monkeypatch, setup):
-    Route(monkeypatch, "field_to_hive/blue flower").walk()
-    steps = json.loads(setup.read_text())["routes"]["field_to_hive/blue flower"]["steps"]
+    Route(monkeypatch, "held keys").walk()
+    steps = json.loads(setup.read_text())["routes"]["held keys"]["steps"]
     assert {"s:4.0", "d:7.8", "aw:5.0", "d:3.5", "d:8.0", "w:5.5"} <= set(steps)
     assert all(max(times) < 0.5 for times in steps.values())
     assert not [step for step in steps if step.endswith(":0.0")]  # the jumps in between are not steps
 
 
-@pytest.mark.parametrize("name", ["field_to_hive/dandelion", "field_to_hive/blue flower"])
+@pytest.mark.parametrize("name", ["field_to_hive/dandelion", "field_to_hive/blue flower", "held keys"])
 def test_a_clear_route_runs_to_its_end(monkeypatch, name):
     for _ in range(4):
         Route(monkeypatch, name).walk()
