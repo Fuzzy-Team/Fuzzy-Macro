@@ -6,6 +6,7 @@ if sys.platform == "win32":
     import ctypes
     MB_OK, MB_OKCANCEL, MB_SETFOREGROUND, MB_TOPMOST = 0x0, 0x1, 0x10000, 0x40000
     IDOK, IDCANCEL = 1, 2
+    MB_YESNO, MB_DEFBUTTON2, IDYES = 0x4, 0x100, 6
 
     def _windowsBox(title, text, style):
         pause_hang_watchdog()
@@ -23,6 +24,10 @@ def msgBox(title, text):
     script = f'''display dialog "{_escapeAppleScript(text)}" with title "{_escapeAppleScript(title)}" buttons {{"OK"}} default button "OK"'''
     pause_hang_watchdog()
     subprocess.run(["osascript", "-e", script])
+
+def msgBoxYesNo(title, text):
+    """Windows only. True when Yes is pressed. No is the default, so a stray Enter doesn't agree."""
+    return _windowsBox(title, text, MB_YESNO | MB_DEFBUTTON2) == IDYES
 
 def msgBoxOkCancel(title, text):
     #OK/Cancel box; returns True when OK is pressed, False on Cancel, or None if the dialog could not be shown

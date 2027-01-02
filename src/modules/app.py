@@ -17,7 +17,7 @@ from modules.controls.sleep import HANG_FILE, summarize_hang
 from modules.discord_bot.richPresence import RichPresenceManager
 from modules.gather_session import gather_entries
 from modules.logging import app_log, terminal, terminal_log
-from modules.misc import messageBox, roblox_settings
+from modules.misc import hdr_warning, messageBox, roblox_settings
 from modules.misc.docs import docsUrl, guide
 from modules.misc.ColorProfile import DisplayColorProfile
 from modules.misc.appManager import getWindowSize, isRobloxPlayerRunningMac, missingPermissions, robloxRunsAsAdmin
@@ -653,6 +653,9 @@ def runApp(macroTarget):
             terminal.warn(f"Could not read Full Keyboard Access: {e}")
 
         Thread(target=installFastCapture, name="fast-capture-install", daemon=True).start()
+    elif sys.platform == "win32":
+        # On its own thread, so the dialog never holds up a start.
+        Thread(target=hdr_warning.warn_if_hdr_is_on, name="hdr-warning", daemon=True).start()
 
     discordBotProc = None
     prevDiscordBotToken = None

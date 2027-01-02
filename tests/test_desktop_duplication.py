@@ -228,6 +228,46 @@ def test_graphics_cards_can_be_read_on_windows():
     assert all(dd.graphics_cards())
 
 
+@pytest.mark.parametrize("colorSpaces, on", [((0,), False), ((0, 12), True), ((), False), ((None,), False)])
+def test_hdr_is_read_from_every_display(monkeypatch, colorSpaces, on):
+    def display(colorSpace):
+        def query(iid, out):
+            if colorSpace is None:  # Windows without IDXGIOutput6
+                return signed(0x80004002)
+            assert bytes((ctypes.c_ubyte * 16).from_address(iid)) == bytes(dd.IID_IDXGIOutput6)
+            return output.give(out)
+
+        output = FakeObject({dd.QUERY_INTERFACE: query,
+                             dd.OUTPUT_GET_DESC1: lambda out: write(out, dd.OUTPUT_DESC1(ColorSpace=colorSpace))})
+        return output
+
+    def listed(items):
+        return lambda index, out: items[index].give(out) if index < len(items) else signed(dd.DXGI_ERROR_NOT_FOUND)
+
+    outputs = [display(colorSpace) for colorSpace in colorSpaces]
+    adapter = FakeObject({dd.ADAPTER_ENUM_OUTPUTS: listed(outputs)})
+    factory = FakeObject({dd.FACTORY_ENUM_ADAPTERS1: listed([adapter])})
+
+    def create():
+        factory.references += 1
+        return dd._Com(ctypes.c_void_p(factory.pointer))
+
+    monkeypatch.setattr(dd, "_create_factory", create)
+    assert dd.hdr_is_on() is on
+    assert [com.references for com in [factory, adapter, *outputs]] == [1] * (2 + len(outputs))
+
+
+def test_the_hdr_description_has_the_windows_layout():
+    assert dd.OUTPUT_DESC1.ColorSpace.offset == dd.OUTPUT_DESC1.BitsPerColor.offset + 4
+    assert ctypes.sizeof(dd.OUTPUT_DESC1) == (152 if ctypes.sizeof(ctypes.c_void_p) == 8 else 144)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs DXGI")
+def test_hdr_can_be_read_on_windows():
+    """Runs the real calls. A wrong function position crashes here."""
+    assert dd.hdr_is_on() in (True, False)
+
+
 def test_a_successful_open_resets_the_retry_delays(desktop, monkeypatch):
     now = [100.0]
     monkeypatch.setattr(dd.time, "monotonic", lambda: now[0])
