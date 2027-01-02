@@ -19,6 +19,12 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(setup, "_installed", lambda package: package == setup.CPU)
     calls, fails = [], set()
 
+    class Now:  # the background download, run straight away
+        def __init__(self, target, args, daemon):
+            self.start = lambda: target(*args)
+
+    monkeypatch.setattr(setup.threading, "Thread", Now)
+
     def run(*args):
         calls.append(args)
         return not any(fail(args) for fail in fails)
@@ -28,16 +34,31 @@ def env(tmp_path, monkeypatch):
 
 
 def steps(calls):
-    return ["check" if args[0] == "-c" else args[2] for args in calls]
+    return ["check" if args[0] == "-c" else args[3] for args in calls]
 
 
-def test_switches_to_directml_and_clears_the_download(env):
-    path, calls, _ = env
+def open_twice(calls):
+    """The first open downloads, the second one switches."""
     setup.install()
-    assert steps(calls) == ["download", "download", "uninstall", "install", "check"]
-    assert setup.GPU in calls[3]
+    assert steps(calls) == ["download", "download"]
+    calls.clear()
+    setup.install()
+
+
+def test_downloads_on_one_open_and_switches_on_the_next(env):
+    path, calls, _ = env
+    open_twice(calls)
+    assert steps(calls) == ["uninstall", "install", "check"]
+    assert setup.GPU in calls[1]
     assert not (path / "onnx-download").exists()
+    assert not (path / "onnx-fetch").exists()
     assert not (path / "onnx-cpu-only.txt").exists()
+
+
+def test_pip_ignores_the_users_settings(env):
+    _, calls, _ = env
+    open_twice(calls)
+    assert all("--isolated" in args for args in calls if args[0] == "-m")
 
 
 def test_failed_download_leaves_the_cpu_package_alone(env):
@@ -46,12 +67,13 @@ def test_failed_download_leaves_the_cpu_package_alone(env):
     setup.install()
     assert steps(calls) == ["download"]
     assert not (path / "onnx-download").exists()
+    assert not (path / "onnx-fetch" / "ready").exists()
 
 
 def test_package_that_cannot_load_is_replaced_and_not_tried_again(env):
     path, calls, fails = env
     fails.add(lambda args: args[0] == "-c")
-    setup.install()
+    open_twice(calls)
     assert steps(calls)[-2:] == ["uninstall", "install"]
     assert setup.CPU in calls[-1]
     assert (path / "onnx-cpu-only.txt").exists()
@@ -61,11 +83,30 @@ def test_package_that_cannot_load_is_replaced_and_not_tried_again(env):
 
 
 def test_download_is_kept_when_no_package_could_be_installed(env):
-    path, _, fails = env
+    path, calls, fails = env
     fails.add(lambda args: "install" in args)
-    setup.install()
+    open_twice(calls)
     assert (path / "onnx-download").exists()
     assert not (path / "onnx-cpu-only.txt").exists()
+
+
+@pytest.mark.parametrize("error", [setup.subprocess.TimeoutExpired("pip", 600), OSError("gone")])
+def test_a_step_that_times_out_counts_as_failed(monkeypatch, error):
+    def run(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(setup.subprocess, "run", run)
+    assert setup._python("-V") is False
+
+
+def test_environment_left_without_either_package_is_repaired(env, monkeypatch):
+    path, calls, _ = env
+    (path / "onnx-download").mkdir()
+    monkeypatch.setattr(setup, "_installed", lambda package: False)
+    setup.install()
+    assert steps(calls) == ["install"]
+    assert setup.CPU in calls[0]
+    assert not (path / "onnx-download").exists()
 
 
 @pytest.mark.parametrize("change", [
