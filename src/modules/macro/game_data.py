@@ -12,6 +12,10 @@ import numpy as np
 # Kept here so the GUI, which imports macro_loop, does not load the OCR code.
 HAND_IN_DECLINED = "hand in declined"
 
+
+class QuestDialogStuck(Exception):
+    """Clicks don't close the quest dialog. A reset doesn't get out of it, so the macro rejoins."""
+
 SPROUT_RARITIES = (
     "legendary",
     "supreme",

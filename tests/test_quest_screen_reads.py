@@ -166,6 +166,41 @@ def test_a_choice_that_cannot_be_read_is_not_a_hand_in(monkeypatch):
     assert clicks == [] and resets == [{"convert": False}]
 
 
+@pytest.mark.parametrize("box_still_open", [True, False])
+def test_a_dialog_that_clicks_do_not_close_is_reported(monkeypatch, box_still_open):
+    macro, clicks = dialogMacro(monkeypatch, [[TALK]])
+    # only the confident search sees a box that is really there
+    monkeypatch.setattr(quests, "locateImageOnScreen",
+                        lambda img, x, y, w, h, threshold, **kwargs: (1, (0, 0)) if box_still_open and threshold == 0.8 else None)
+    nudges, messages = [], []
+    monkeypatch.setattr(quests.mouse, "moveBy", lambda *args: nudges.append(len(clicks)))
+    macro.logger = SimpleNamespace(webhook=lambda title, text, *args: messages.append(text))
+
+    if box_still_open:
+        with pytest.raises(quests.QuestDialogStuck):
+            macro.clickdialog()
+    else:
+        assert macro.clickdialog() is None
+    assert len(clicks) == 80 and nudges == [20, 40, 60]
+    assert bool(messages) is box_still_open
+
+
+def test_a_quest_visit_stuck_on_a_dialog_rejoins(monkeypatch):
+    macro, clicks = dialogMacro(monkeypatch, [[TALK]])
+    rejoins = []
+
+    def stuck():
+        raise quests.QuestDialogStuck
+
+    macro.goToQuestGiver = lambda *args: True
+    macro.clickdialog, macro.handInDeclined = stuck, lambda giver: False
+    macro.rejoin = lambda **kwargs: rejoins.append(macro.talkingToQuestGiver)
+    macro.reset = lambda **kwargs: pytest.fail("a reset can't close the dialog")
+
+    assert macro.getNewQuest("polar bear", True) is False
+    assert rejoins == [False]
+
+
 def test_quest_webhook_uses_player_facing_names():
     body = quests.formatQuestReport(["pollen_conversion", "donate_1_star jelly"],
                                     ["gathergoo_rose", "manual_let lobs bounce 400 times", "use_400_jellybean"],
