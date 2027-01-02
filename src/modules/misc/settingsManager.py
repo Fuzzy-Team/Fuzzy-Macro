@@ -1210,7 +1210,11 @@ def _mergeGatherImport(existing, settings, supplied):
         FIELD_PATTERN_PRESETS_KEY: presets,
     }
     _saveFieldPatternPreset(presets, shape, merged)
-    return _applyFieldPatternPresets(existing, merged)
+    result = _applyFieldPatternPresets(existing, merged)
+    # Switching pattern saved the slot's own settings for the old one over those in the JSON.
+    result[FIELD_PATTERN_PRESETS_KEY].update(
+        {pattern: preset for pattern, preset in presets.items() if pattern in supplied_presets and pattern != shape})
+    return result
 
 def importFieldSettings(field_name, json_settings, entry_index=None):
     """Import field settings (or one gather-list entry's) from JSON string with backward compatibility"""
@@ -1287,7 +1291,7 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
                 warnings.append("Missing sprinkler model: src/data/models/sprinkler_detection_standard.mlmodelc or src/data/models/sprinkler_detection_standard.onnx")
 
         if entry_index is None:
-            saveField(field_name, settings)
+            _getMacroProfileStore().save_field(profileName, field_name, _mergeGatherImport(existing, settings, supplied))
         else:
             loadCurrentProfile()
             _getMacroProfileStore().update_gather_entry(
