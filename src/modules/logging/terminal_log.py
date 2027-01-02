@@ -118,9 +118,9 @@ def read(limit=None):
                 if limit and os.fstat(f.fileno()).st_size > limit:
                     start = f.read(limit // 2).rpartition(b"\n")[0]
                     f.seek(-(limit // 2), os.SEEK_END)
-                    data = start + f"\n\n{SHORTENED}\n\n".encode() + f.read().partition(b"\n")[2]
+                    data = start + f"\n\n{SHORTENED}\n\n".encode() + f.read(limit // 2).partition(b"\n")[2]
                 else:
-                    data = f.read()
+                    data = f.read(limit or -1)
         text = data.decode("utf-8", "replace")
     except (KeyError, OSError):
         return ""
