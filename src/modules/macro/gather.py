@@ -48,6 +48,8 @@ STUDS_PER_MS = 18/1000
 STUDS_PER_TILE = 4
 #Walk to the Next Field goes home first when the backpack is fuller than this (%), so there is room left to gather
 WALK_ON_MAX_BACKPACK = 50
+#and after this many walks, because each one starts where the last one ended and small errors add up
+MAX_WALKS_IN_A_ROW = 3
 #the sprinkler offset setting is in flowers
 STUDS_PER_FLOWER = 3.908
 
@@ -544,7 +546,7 @@ class GatherMixin:
                 patternRunner.mark_failed(error)
                 pattern = patternRunner.active_pattern
 
-        fieldWalk = self.fieldWalk(normalized_field)
+        fieldWalk = None if self.movedSinceStay() else self.fieldWalk(normalized_field)
         if fieldWalk is None and self.location.startswith(("center ", "place ")):
             #no way there from where the last task ended, or something else came up since
             fromPlace = self.location.startswith("place ")
@@ -552,7 +554,13 @@ class GatherMixin:
             if not self.reset(convert=fromPlace) and (not fromPlace or is_stopped()):
                 return
 
+        def skipWalkFromNowOn():
+            """The walk missed on its own, and not because of a pause or a death on the way."""
+            if paused_seconds() == pausedBefore and not self.diedAwayFromHive():
+                self.failedFieldWalks = self.failedFieldWalks | {(walkedFrom, normalized_field)}
+
         landedInField = False
+        pausedAtArrival = None
         if skipTravel:
             landedInField = True
             if isSproutGather:
@@ -594,13 +602,13 @@ class GatherMixin:
                             )
                 except WalkBlocked as blocked:
                     if walkedFrom:
-                        self.failedFieldWalks = self.failedFieldWalks | {(walkedFrom, normalized_field)}
+                        skipWalkFromNowOn()
                     self.walkBlocked(blocked, field.title())
                     self.reset()
                     continue
                 if not reached:
                     if walkedFrom and not is_stopped(): #the player is somewhere along the route
-                        self.failedFieldWalks = self.failedFieldWalks | {(walkedFrom, normalized_field)}
+                        skipWalkFromNowOn()
                         self.reset()
                     continue
                 if isHiveHubField:
@@ -634,16 +642,18 @@ class GatherMixin:
                 #place sprinkler + check if in field. Sprinklers that place more than one are spread across the field
                 startTiles = (startRight*STUDS_PER_MS/STUDS_PER_TILE + sprinklerOffset[0], startUp*STUDS_PER_MS/STUDS_PER_TILE + sprinklerOffset[1])
                 self.gatherStartTiles = startTiles
+                pausedAtArrival = paused_seconds()
                 if self.placeSprinkler(startLocationDimensions[normalized_field], startTiles, sprinklerOffset,
                                        fieldSetting.get("spread_sprinklers", True), fieldSetting.get("sprinkler_spacing", 0)):
                     landedInField = True
+                    self.walksInARow = self.walksInARow + 1 if walkedFrom else 0
                     if walkCheck:
                         walkCheck.arrived()
                     break
                 if is_stopped():
                     return
-                if walkedFrom and paused_seconds() == pausedBefore: #a pause in the middle of a glide ruins it
-                    self.failedFieldWalks = self.failedFieldWalks | {(walkedFrom, normalized_field)}
+                if walkedFrom:
+                    skipWalkFromNowOn()
                 self.logger.webhook("", "Failed to land in field", "red", "screen", ping_category="ping_critical_errors")
                 self.reset()
         if not landedInField: #failed too many times
@@ -1625,7 +1635,7 @@ class GatherMixin:
             """True once the player is ready to walk to the next gather's field instead of going home."""
             if (nextField is None or not self.setdat.get("walk_between_fields", False) or is_stopped()
                     or self.gatherStartTiles is None or readyQuestMobs or honeyWreathPending or endedForFullBag
-                    or isHiveHubField or isSproutGather or balloonNeedsHive()):
+                    or isHiveHubField or isSproutGather or balloonNeedsHive() or self.walksInARow >= MAX_WALKS_IN_A_ROW):
                 return False
             backpack = self.backpackTwice()
             #a nearly empty backpack reads as 0, as in canWalkOn()
@@ -1635,10 +1645,10 @@ class GatherMixin:
             if self._walkOnConversionDue(backpack):
                 return False
             following = nextField()
-            if self.blueTextImageSearch("died"):
+            if paused_seconds() != pausedAtArrival or self.diedAwayFromHive(): #the player may have been moved
                 return False
             endedAt = self.location
-            self.location = f"center {normalized_field}"
+            self.stayAt(f"center {normalized_field}")
             if (following and not is_stopped() and self.fieldWalk(following.replace("_", " ")) is not None
                     and walkToHive(stopAtCenter=True)):
                 self.logger.webhook("", f"Backpack at {backpack}%, going on to {following.title()} without converting", "light blue")

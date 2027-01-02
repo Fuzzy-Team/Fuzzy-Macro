@@ -1,6 +1,6 @@
 # Starts where waitWhereGlidesStart() ends facing south and ends at the center of Mountain Top, facing north.
-# Back from the glide ledge to the center of Mountain Top.
-self.keyboard.tileWalk("a", 9)
-self.keyboard.tileWalk("s", 10.5)
+self.keyboard.tileWalk("s", 8)
+self.keyboard.multiTileWalk(["s", "a"], 14)
+self.keyboard.tileWalk("a", 5.5)
 for _ in range(4):
     self.keyboard.press(".")

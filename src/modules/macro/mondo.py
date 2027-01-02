@@ -9,7 +9,7 @@ from modules.screen.imageSearch import captureLogicalBGR
 HEALTH_RED = 0x6B131A
 HEALTH_GREEN = 0x1FE744
 SPRINKLER = 0x01D8FF
-GLIDES_START_LEFT = 12.5    # tiles left of where the player arrives
+BOULDER_LEFT = 6            # tiles from the wall where the player arrives to the boulder left of it
 LOST_AFTER = 60             # seconds without the health bar before giving up on this mondo
 # The search for a lost bar as (keys, tiles): a growing diamond that ends where it began. It stays within about
 # 6 tiles of there, and mountain top reaches 6.75 tiles each side of its middle. Every leg runs a little long or short, by
@@ -107,6 +107,7 @@ class MondoMixin:
 
     def waitWhereGlidesStart(self, fought=True):
         """Go to where the glides of paths/place_to_field/mondo start, facing south. False when the way there isn't known."""
+        pausedBefore = paused_seconds()
         left = 0
         if fought:
             sprinkler = None if self.mondoSprinklerLeft is None else self.mondoSprinkler()
@@ -114,12 +115,15 @@ class MondoMixin:
                 return False
             self.mondoGoTo(*sprinkler)
             left = self.mondoSprinklerLeft
-        tiles = GLIDES_START_LEFT - left
-        self.keyboard.tileWalk("a" if tiles > 0 else "d", abs(tiles))
-        self.keyboard.tileWalk("w", 5)
-        if is_stopped() or self.blueTextImageSearch("died"):
+        # line up against the boulder and the wall, then go out through the gap between them
+        tiles = BOULDER_LEFT - left
+        for key, distance in (("a" if tiles > 0 else "d", abs(tiles)), ("w", 15), ("s", 1), ("d", 8), ("w", 3.5)):
+            if is_stopped():
+                return False
+            self.keyboard.tileWalk(key, distance)
+        if is_stopped() or paused_seconds() != pausedBefore or self.blueTextImageSearch("died"):
             return False
-        self.location = "place mondo"
+        self.stayAt("place mondo")
         return True
 
     def mondoMouse(self, y):

@@ -1,6 +1,5 @@
-# Starts at the Blueberry Dispenser facing east and ends at the center of Blue Flower, facing north.
-# Back out through the Blue HQ doorway along collect/blueberry_dispenser.py, then west into Blue Flower.
-self.keyboard.multiTileWalk(["a", "s"], 13.5)
-self.keyboard.tileWalk("s", 26.5)
+# Starts at the Blueberry Dispenser facing east and ends in Blue Flower, facing north.
 for _ in range(2):
     self.keyboard.press(",")
+self.keyboard.multiTileWalk(["w", "a"], 12)
+self.keyboard.tileWalk("a", 26)

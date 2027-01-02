@@ -1,8 +1,6 @@
-# Starts at the center of Cactus facing north and ends at the center of Rose.
-self.keyboard.tileWalk("a", 11.5)
-self.keyboard.tileWalk("s", 2.75)
-self.keyboard.tileWalk("a", 14)
-self.keyboard.multiTileWalk(["s", "d"], 15)
-self.keyboard.tileWalk("w", 1)
-self.keyboard.tileWalk("a", 16)
-self.keyboard.tileWalk("s", 49)
+# Starts at the center of Cactus facing north and ends in Rose.
+self.keyboard.tileWalk("a", 21)
+self.keyboard.multiTileWalk(["w", "d"], 3)
+self.keyboard.multiTileWalk(["s", "a"], 30)
+self.keyboard.tileWalk("d", 1)
+self.keyboard.tileWalk("s", 40)

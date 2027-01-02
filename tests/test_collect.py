@@ -8,6 +8,7 @@ import cv2
 import pytest
 
 from modules.macro import collectibles, game_data
+from modules.macro.navigation import NavigationMixin
 from modules.macro.screen import ScreenMixin
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateTransparentImage
@@ -258,6 +259,7 @@ def test_the_next_gather_may_start_where_there_is_a_walk(monkeypatch, walking, a
     macro, visit = _walker(monkeypatch)
     macro.setdat = {"walk_between_fields": walking}
     macro.location = "spawn"
+    macro.stayAt = lambda place: NavigationMixin.stayAt(macro, place)
     visit(objective, arrives=arrives)
     assert macro.location == location
 

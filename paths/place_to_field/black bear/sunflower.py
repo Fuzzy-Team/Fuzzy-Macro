@@ -1,6 +1,5 @@
-# Starts at Black Bear facing south and ends at the center of Sunflower, facing north.
-# East past the Special Sprout Summoner, then north into Sunflower.
-self.keyboard.tileWalk("a", 10)
-self.keyboard.tileWalk("s", 31.5)
+# Starts at Black Bear facing south and ends in Sunflower, facing north.
 for _ in range(4):
     self.keyboard.press(".")
+self.keyboard.multiTileWalk(["w", "d"], 13)
+self.keyboard.tileWalk("w", 19)

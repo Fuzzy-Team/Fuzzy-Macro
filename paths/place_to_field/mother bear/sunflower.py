@@ -1,4 +1,3 @@
-# Starts at Mother Bear facing north and ends at the center of Sunflower, facing north.
-# Back along the last part of quests/mother bear.py.
-self.keyboard.tileWalk("a", 9.5)
-self.keyboard.tileWalk("s", 20)
+# Starts at Mother Bear facing north and ends in Sunflower, facing north.
+self.keyboard.tileWalk("s", 17)
+self.keyboard.multiTileWalk(["s", "a"], 3)

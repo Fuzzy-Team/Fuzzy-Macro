@@ -1,6 +1,4 @@
-# Starts at the center of Mushroom facing north and ends at the center of Sunflower.
-self.keyboard.tileWalk("s", 31.5)
-self.keyboard.multiTileWalk(["s", "a"], 36)
-self.keyboard.tileWalk("w", 9)
-self.keyboard.multiTileWalk(["w", "a"], 6.75)
-self.keyboard.tileWalk("w", 28)
+# Starts at the center of Mushroom facing north and ends in Sunflower.
+self.keyboard.tileWalk("a", 18)
+self.keyboard.multiTileWalk(["s", "a"], 27)
+self.keyboard.tileWalk("a", 5)

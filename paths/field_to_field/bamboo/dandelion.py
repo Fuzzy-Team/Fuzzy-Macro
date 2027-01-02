@@ -1,6 +1,5 @@
-# Starts at the center of Bamboo facing north and ends at the center of Dandelion.
-self.keyboard.tileWalk("a", 10)
-self.keyboard.multiTileWalk(["s", "a"], 31.5)
-self.keyboard.tileWalk("s", 23.5)
-self.keyboard.multiTileWalk(["s", "a"], 28.4)
-self.keyboard.tileWalk("d", 14)
+# Starts at the center of Bamboo facing north and ends in Dandelion.
+self.keyboard.multiTileWalk(["s", "a"], 34)
+self.keyboard.tileWalk("d", 13)
+self.keyboard.tileWalk("s", 16)
+self.keyboard.multiTileWalk(["s", "a"], 40)

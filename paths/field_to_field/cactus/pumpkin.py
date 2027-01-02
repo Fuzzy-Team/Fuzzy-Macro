@@ -1,2 +1,4 @@
-# Starts at the center of Cactus facing north and ends at the center of Pumpkin.
-self.keyboard.tileWalk("w", 20.9)
+# Starts at the center of Cactus facing north and ends in Pumpkin.
+self.keyboard.tileWalk("w", 24)
+self.keyboard.tileWalk("a", 1)
+self.keyboard.tileWalk("s", 3.5)

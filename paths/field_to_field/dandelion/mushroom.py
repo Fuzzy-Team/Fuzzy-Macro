@@ -1,4 +1,3 @@
-# Starts at the center of Dandelion facing north and ends at the center of Mushroom.
-self.keyboard.tileWalk("s", 3)
-self.keyboard.tileWalk("a", 15.5)
-self.keyboard.tileWalk("w", 29.7)
+# Starts at the center of Dandelion facing north and ends in Mushroom.
+self.keyboard.tileWalk("w", 12.5)
+self.keyboard.multiTileWalk(["w", "a"], 21)

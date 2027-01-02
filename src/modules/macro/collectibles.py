@@ -746,7 +746,7 @@ class CollectiblesMixin:
             updateHourlyTime()
             return
         if self.setdat.get("walk_between_fields", False) and objective.replace("_", " ") in SHORTCUT_PLACES:
-            self.location = f"place {objective.replace('_', ' ')}"
+            self.stayAt(f"place {objective.replace('_', ' ')}")
         # Only a trip that arrives clears this: a Reset runs collect again within the same task, and that try can fail too.
         self.collectBackedOff = None
         if getattr(self, "unreachedDispenser", None) == objective:

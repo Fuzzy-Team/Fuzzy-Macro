@@ -4,7 +4,7 @@ import numpy as np
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
 # path files run by runPath use time and sleep
-from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
+from modules.controls.sleep import is_stopped, pause_aware_time as time, paused_seconds, sleep  # noqa: F401
 from modules.misc.docs import guide
 from modules.macro.game_data import (
     fieldFaceNorthKeys,
@@ -18,38 +18,35 @@ from modules.screen.color_check import get_sample_colors, percent_pixels_similar
 from modules.screen.screenshot import mssScreenshotNP
 
 FAST_PLANTER_PATHS = False
-#the paths/field_to_field routes that a gather may use to walk on to the next field, with their length in tiles. They go
-#along stretches that other paths already walk. Not listed: Coconut and Pepper, and fields more than about 115 tiles apart
+#the paths/field_to_field routes that a gather may use to walk on to the next field, with their length in tiles.
+#Not listed: Coconut and Pepper, pairs too far apart to beat a reset, and pairs without a walk that arrives every time
 FIELD_WALKS = {
-    "pine tree": {"pumpkin": 35.5, "rose": 79.2, "strawberry": 102.5, "cactus": 44.8},
-    "rose": {"pine tree": 79.2, "cactus": 109.5, "pumpkin": 114.8, "sunflower": 46},
-    "spider": {"strawberry": 36, "mushroom": 67, "cactus": 109.5, "bamboo": 62.5, "blue flower": 90.9, "dandelion": 86.9},
-    "strawberry": {"spider": 36, "cactus": 83, "pumpkin": 98.2, "pine tree": 102.5, "bamboo": 96, "mushroom": 98.5},
-    "cactus": {"pumpkin": 20.9, "pine tree": 44.5, "strawberry": 81.8, "rose": 109.2},
-    "pumpkin": {"cactus": 20.9, "pine tree": 35.5, "strawberry": 97.2, "rose": 114.8},
-    "pineapple": {"stump": 48},
-    "stump": {"pineapple": 47.5},
-    "bamboo": {"strawberry": 96, "spider": 62.5, "blue flower": 112.4, "mushroom": 92.5, "dandelion": 107.4},
-    "blue flower": {"bamboo": 112.4, "spider": 90.9, "mushroom": 69.9, "dandelion": 86.5},
-    "mushroom": {"bamboo": 92.5, "spider": 67, "strawberry": 98.5, "blue flower": 68.9, "dandelion": 48, "sunflower": 111.2},
-    "dandelion": {"mushroom": 48.2, "blue flower": 87.5, "spider": 88.9, "bamboo": 109.4, "clover": 80.2, "sunflower": 98.8},
-    "clover": {"dandelion": 80.5},
-    "sunflower": {"dandelion": 96.8, "mushroom": 111.2},
+    "pine tree": {"rose": 100, "pumpkin": 38.5, "cactus": 44.5},
+    "rose": {"sunflower": 46},
+    "spider": {"mushroom": 36.5, "bamboo": 45.5, "strawberry": 64},
+    "strawberry": {"mushroom": 40, "spider": 45, "cactus": 83},
+    "cactus": {"pumpkin": 28.5, "pine tree": 45, "strawberry": 33.5, "rose": 95},
+    "pumpkin": {"cactus": 33, "pine tree": 34.5, "strawberry": 71},
+    "stump": {"pineapple": 46},
+    "bamboo": {"dandelion": 103, "strawberry": 105, "spider": 46.5, "blue flower": 42.5, "mushroom": 103},
+    "blue flower": {"dandelion": 58, "mushroom": 92},
+    "mushroom": {"dandelion": 33.5, "sunflower": 50, "blue flower": 90.5},
+    "dandelion": {"mushroom": 33.5, "blue flower": 58},
+    "clover": {"dandelion": 50},
+    "sunflower": {"dandelion": 59, "mushroom": 37.5},
 }
 #the same for paths/place_to_field, from where the player stands after a task that isn't a gather
 PLACE_WALKS = {
-    "red booster": {"rose": 29.5},
-    "treat dispenser": {"pineapple": 42},
-    "blueberry dispenser": {"blue flower": 40},
-    "mother bear": {"sunflower": 29.5},
-    "black bear": {"sunflower": 41.5, "dandelion": 78, "mushroom": 92.5},
-    "panda bear": {"blue flower": 20.5},
-    "mondo": {"mountain top": 19.5},
-    "mountain booster": {"mountain top": 32.5},
+    "treat dispenser": {"pineapple": 25},
+    "blueberry dispenser": {"blue flower": 38},
+    "mother bear": {"sunflower": 20},
+    "black bear": {"sunflower": 32, "dandelion": 61, "mushroom": 64},
+    "panda bear": {"blue flower": 14},
+    "mondo": {"mountain top": 27.5},
+    "mountain booster": {"mountain top": 34},
 }
 #the fields that paths/place_to_field/mondo glides to, and where else those glides can start from
-GLIDES = ("bamboo", "blue flower", "cactus", "clover", "dandelion", "mushroom", "pine tree", "pineapple", "pumpkin", "rose",
-          "spider", "strawberry", "sunflower")
+GLIDES = ("bamboo", "blue flower", "clover", "dandelion", "mushroom", "spider", "strawberry", "sunflower")
 GLIDE_STARTS = {"mondo": [], "mountain top": ["field_to_field/mountain top/glide start"],
                 "mountain booster": ["place_to_field/mountain booster/glide start"]}
 #places with a route to the Red Cannon through the Blue Portal, which takes about PORTAL_SECONDS to reach any field
@@ -59,7 +56,7 @@ PORTAL_SECONDS = 13
 SHORTCUT_PLACES = frozenset(PORTAL_STARTS) | frozenset(PLACE_WALKS)
 #a reset takes about 8 seconds and the cannon and its flight about 10 more, so a longer walk isn't worth it
 LONGEST_WALK_SECONDS = 15
-GLIDE_SPEED = 75 #studs/s. It doesn't change with movespeed
+GLIDE_SPEED = 70 #studs/s in the game's glider script. It doesn't change with movespeed
 GLIDE_HEADINGS = ("s", "sw", "w", "nw", "n", "ne", "e", "se") #one "." apart
 
 
@@ -159,7 +156,7 @@ class NavigationMixin:
         return True
 
     #after a planter is placed the player stands at its spot and location is "planter <field>".
-    #paths/field_to_field/<from>/<to>.py starts at the center of <from> and ends at the center of <to>, facing north all the way
+    #paths/field_to_field/<from>/<to>.py starts at the center of <from> and ends in <to>, facing north all the way
     #returns None unless fast planter paths are on, the player just placed a planter and a path exists for the pair
     #switched off (and hidden from settings) until the routes land reliably, so a saved setting is ignored
     def directPath(self, field, start=None):
@@ -181,7 +178,24 @@ class NavigationMixin:
 
     #(start, field) walks that didn't end in the field, so each is only tried once per run
     failedFieldWalks = frozenset()
+    walksInARow = 0 #gathers reached by walking on since the last trip from the hive
+    stayedAt = (None, 0) #the location stayAt() was called with, and how long the macro had been paused by then
     collectSteps = 0 #steps collect() took past the end of its path to find the prompt
+
+    def stayAt(self, location):
+        """Stay where a task ended, for the next gather to go on from there."""
+        self.location = location
+        self.stayedAt = (location, paused_seconds())
+
+    def movedSinceStay(self):
+        """Whether the player died, or may have been moved during a pause, after stayAt()."""
+        location, paused = self.stayedAt
+        return self.awayForWalk() is not None and bool(
+            (location == self.location and paused_seconds() > paused) or self.diedAwayFromHive())
+
+    def diedAwayFromHive(self):
+        """Whether the player just died. The message is only there for a few seconds, and after it the hive's prompt shows."""
+        return bool(self.blueTextImageSearch("died") or self.isMakeHoneyPrompt())
 
     def awayForWalk(self):
         """The place or field the player stayed at to walk on from, or None."""
@@ -224,7 +238,7 @@ class NavigationMixin:
         try:
             self.keyboard.keyDown("w", False)
             self.keyboard.slowPress("space")
-            sleep(0.3)
+            sleep(0.4) #the glider only opens once the player is falling
             self.keyboard.slowPress("space")
             end = time.time()
             for heading, studs in legs:

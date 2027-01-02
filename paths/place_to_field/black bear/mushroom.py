@@ -1,8 +1,6 @@
-# Starts at Black Bear facing south and ends at the center of Mushroom, facing north.
-# To the foot of the ramp, then along ramp_to_field/mushroom.py.
-self.keyboard.tileWalk("a", 14.5)
-self.keyboard.tileWalk("w", 10.5)
-self.keyboard.multiTileWalk(["s", "a"], 36)
-self.keyboard.tileWalk("s", 31.5)
+# Starts at Black Bear facing south and ends in Mushroom, facing north.
 for _ in range(4):
     self.keyboard.press(".")
+self.keyboard.multiTileWalk(["w", "d"], 31)
+self.keyboard.tileWalk("w", 8)
+self.keyboard.multiTileWalk(["w", "d"], 25)

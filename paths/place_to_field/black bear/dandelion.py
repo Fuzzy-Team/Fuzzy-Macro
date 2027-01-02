@@ -1,8 +1,6 @@
-# Starts at Black Bear facing south and ends at the center of Dandelion, facing north.
-# To the foot of the ramp, then along ramp_to_field/dandelion.py.
-self.keyboard.tileWalk("a", 14.5)
-self.keyboard.tileWalk("w", 10.5)
-self.keyboard.multiTileWalk(["s", "a"], 39)
-self.keyboard.tileWalk("a", 14)
+# Starts at Black Bear facing south and ends in Dandelion, facing north.
 for _ in range(4):
     self.keyboard.press(".")
+self.keyboard.tileWalk("d", 18)
+self.keyboard.multiTileWalk(["w", "d"], 24)
+self.keyboard.tileWalk("d", 19)

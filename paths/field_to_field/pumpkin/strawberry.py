@@ -1,7 +1,6 @@
-# Starts at the center of Pumpkin facing north and ends at the center of Strawberry.
-self.keyboard.tileWalk("s", 13)
-self.keyboard.multiTileWalk(["s", "a"], 14.5)
-self.keyboard.tileWalk("s", 35.75)
-self.keyboard.tileWalk("d", 17.25)
-self.keyboard.multiTileWalk(["w", "a"], 5.75)
-self.keyboard.tileWalk("w", 11)
+# Starts at the center of Pumpkin facing north and ends in Strawberry.
+self.keyboard.tileWalk("s", 34)
+self.keyboard.multiTileWalk(["w", "d"], 8)
+self.keyboard.tileWalk("a", 3)
+self.keyboard.multiTileWalk(["s", "d"], 14)
+self.keyboard.multiTileWalk(["s", "a"], 12)
