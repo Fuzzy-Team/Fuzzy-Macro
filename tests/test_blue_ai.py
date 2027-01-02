@@ -1,5 +1,7 @@
+import json
 import math
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +12,7 @@ import pytest
 
 from modules.misc import ai_gather_common as agc, balloons, bubbles
 from modules.reports.buffs import BuffDetector
+from modules.screen import overlay
 from test_ai_gather_tracking import _load_fuzzy_pattern
 
 EMPTY, FILLED, FULL, GRASS = (31, 109, 14), (134, 255, 65), (32, 23, 232), (70, 150, 50)
@@ -49,7 +52,7 @@ def test_the_camera_agrees_with_the_token_positions(right, forward):
 @pytest.mark.parametrize("size", [(1364, 732), (1920, 1080), (2560, 1440)])
 def test_balloons_are_found_where_they_are(size):
     spots = [(-6, 6), (0, 1), (5, -3), (4, 9)]
-    found = sorted(balloons.find_balloons(picture(spots, *size)))
+    found = sorted(balloons.find_balloons({}, picture(spots, *size)))
     assert len(found) == len(spots)
     for (x, y), spot in zip(found, sorted(spots)):
         assert math.dist((x, y), spot) < 1.2
@@ -58,14 +61,14 @@ def test_balloons_are_found_where_they_are(size):
 @pytest.mark.parametrize("filled", [0.02, 0.3, 0.45, 0.6, 0.75, 0.9])
 @pytest.mark.parametrize("size", [(1364, 732), (1920, 1080)])
 def test_balloons_are_found_however_full_they_are(size, filled):
-    found = sorted(balloons.find_balloons(picture([(-4, 5), (3, 0)], *size, filled=filled)))
+    found = sorted(balloons.find_balloons({}, picture([(-4, 5), (3, 0)], *size, filled=filled)))
     assert len(found) == 2
     assert math.dist(found[0], (-4, 5)) < 1.2 and math.dist(found[1], (3, 0)) < 1.2
 
 
 @pytest.mark.parametrize("options", [{"up": 0.0}, {"text": False}])
 def test_things_of_the_same_color_are_not_balloons(options):
-    assert balloons.find_balloons(picture([(0, 1), (3, 4)], **options)) == []
+    assert balloons.find_balloons({}, picture([(0, 1), (3, 4)], **options)) == []
 
 
 def test_the_best_spot_is_under_the_most_balloons_and_inside_the_limits():
@@ -87,7 +90,7 @@ def test_a_balloon_is_remembered_briefly_and_moves_with_position_corrections(mon
     clock = [100.0]
     monkeypatch.setattr(balloons, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     seen = [[(2.0, 1.0)]]
-    monkeypatch.setattr(balloons, "find_balloons", lambda _frame: seen[0])
+    monkeypatch.setattr(balloons, "find_balloons", lambda _runtime, _frame: seen[0])
     runtime = runtime_at(x=3.0)
     balloons.look(runtime, None)
     assert balloons.known(runtime) == [(5.0, 1.0)]
@@ -107,7 +110,7 @@ def test_a_balloon_is_remembered_briefly_and_moves_with_position_corrections(mon
 
 
 def test_the_next_gather_forgets_the_balloons(monkeypatch):
-    monkeypatch.setattr(balloons, "find_balloons", lambda _frame: [(2.0, 1.0)])
+    monkeypatch.setattr(balloons, "find_balloons", lambda _runtime, _frame: [(2.0, 1.0)])
     runtime = runtime_at()
     balloons.look(runtime, None)
     agc.shutdown_runtime(runtime, lambda *_a, **_k: None)
@@ -189,6 +192,31 @@ def bubble_model(*spots, width=1920, height=1080):
         output[0, 4 + gold, index] = 0.8
     net = SimpleNamespace(setInput=lambda _image: None, forward=lambda: output)
     return {"bubble_session": net, "bubble_model_kind": "opencv_onnx", "bubble_output": None}
+
+
+def test_the_overlay_shows_balloons_and_bubbles(monkeypatch, tmp_path):
+    size = 1920, 1080
+    runtime = runtime_at({**bubble_model((1, 1, True), (4, -3, False)), "scanner_stop_event": threading.Event(),
+                          "capture": {"backend": "mss", "monitor": {"left": 0, "top": 0}, "width": size[0], "height": size[1]}})
+    frame = picture([(-4, 5)], *size)
+    balloons.look(runtime, frame)
+    bubbles.look(runtime, frame)
+    monkeypatch.setattr(overlay, "STREAM_FILE", str(tmp_path / "stream_boxes.json"))
+    monkeypatch.setattr(overlay, "on_stream", True)
+    monkeypatch.setattr(agc, "is_stopped", lambda: False)
+    monkeypatch.setattr(agc, "is_paused", lambda: False)
+
+    def shown():
+        agc.publish_live_overlay(runtime, False, [], None, {}, set())
+        with open(overlay.STREAM_FILE) as handle:
+            return json.load(handle)["boxes"]
+    boxes = {text: (kind, (left + right) / 2, (top + bottom) / 2) for left, top, right, bottom, text, kind in shown()}
+    for text, kind, spot in (("Balloon", "balloon", (-4, 5, 5.5)), ("Gold Bubble", "bubble", (1, 1, 1.8)), ("Bubble", "bubble", (4, -3, 1.8))):
+        assert boxes.pop(text) == (kind, *(pytest.approx(edge, abs=3) for edge in pixel(*spot, *size)[:2]))
+    assert not boxes
+    assert len(agc.recording_overlay_base(runtime, None, "", False, False)["other_boxes"]) == 3
+    monkeypatch.setattr(overlay, "HOLD", -1)            # not looked for anymore
+    assert shown() == []
 
 
 @pytest.mark.parametrize("size", [(1364, 732), (1920, 1080), (2560, 1440)])

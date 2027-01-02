@@ -80,9 +80,13 @@ def _boxes(strips):
     return [(x, top, width, bottom - top + 1) for (x, width), (top, bottom) in bars.items()]
 
 
-def find_balloons(frame):
+def find_balloons(runtime, frame):
     """The points under the balloons in a frame, as tiles (right, forward) from the player."""
-    return [spot for spot, _bar in find_bars(frame)]
+    found = find_bars(frame)
+    agc.show_boxes(runtime, "balloon", [
+        (x - width / 2, y - width / _BAR_SHAPE / 2, x + width / 2, y + width / _BAR_SHAPE / 2, "Balloon")
+        for _spot, (x, y, width) in found])
+    return [spot for spot, _bar in found]
 
 
 def find_bars(frame):
@@ -133,7 +137,7 @@ def best_spot(balloons, x, y, allowed):
 
 def look(runtime, frame):
     """Update where the balloons are from a scanned frame."""
-    remember(runtime, "balloons", lambda: find_balloons(frame), KEEP_SECONDS)
+    remember(runtime, "balloons", lambda: find_balloons(runtime, frame), KEEP_SECONDS)
 
 
 def remember(runtime, key, find, keep_seconds):

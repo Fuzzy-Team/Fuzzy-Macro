@@ -2660,6 +2660,7 @@ def recording_overlay_base(runtime, target, target_sprinkler_label, field_drift_
         "last_timing_ms": dict(runtime.get("last_timing_ms", {})),
         "candidate_count": runtime.get("last_candidate_count", 0),
         "sprinkler": dict(runtime.get("last_sprinkler_detection", {})),
+        "other_boxes": other_boxes(runtime),
         "anchor": dict(runtime.get("last_anchor", {})),
         "sprinkler_status": runtime.get("last_sprinkler_status", ""),
         "target_sprinkler_label": target_sprinkler_label or "",
@@ -2711,9 +2712,24 @@ def sprinkler_detection_box(sprinkler, frame_w, frame_h):
     )
 
 
+def show_boxes(runtime, kind, boxes):
+    """Keep what a pattern found besides tokens, as (left, top, right, bottom, text) in the frame, for the overlay, the
+    stream and the debug recording."""
+    runtime.setdefault("shown_boxes", {})[kind] = (
+        time.time(), [(*(int(round(edge)) for edge in box[:4]), box[4], kind) for box in boxes])
+
+
+def other_boxes(runtime):
+    """The boxes from show_boxes that are recent enough to show, in the same form as detection_boxes."""
+    from modules.screen import overlay
+    now = time.time()
+    return [box for when, boxes in runtime.get("shown_boxes", {}).values() if now - when <= overlay.HOLD for box in boxes]
+
+
 # BGR, as cv2 draws them.
-BOX_COLORS = {"token": (80, 220, 80), "target": (0, 255, 255), "ignored": (120, 120, 120), "sprinkler": (255, 180, 0)}
-BOX_THICKNESS = {"token": 1, "target": 2, "ignored": 1, "sprinkler": 3}
+BOX_COLORS = {"token": (80, 220, 80), "target": (0, 255, 255), "ignored": (120, 120, 120), "sprinkler": (255, 180, 0),
+              "balloon": (196, 146, 255), "bubble": (214, 240, 120)}
+BOX_THICKNESS = {"token": 1, "target": 2, "ignored": 1, "sprinkler": 3, "balloon": 2, "bubble": 1}
 
 
 def draw_boxes(annotated, boxes):
@@ -2751,7 +2767,7 @@ def overlay_label(name):
 
 
 def publish_live_overlay(runtime, enabled, detections, target, labels, ignored_tokens):
-    """Show the current detections, target and sprinkler over the game when the overlay setting is on,
+    """Show the current detections, target, sprinkler, balloons and bubbles over the game when the overlay setting is on,
     and on the stream when its setting is on."""
     try:
         from modules.screen import overlay
@@ -2759,7 +2775,7 @@ def publish_live_overlay(runtime, enabled, detections, target, labels, ignored_t
             return
         capture = runtime["capture"]
         width, height = capture["width"], capture["height"]
-        boxes = [
+        boxes = other_boxes(runtime) + [
             (*box[:4], overlay_label(labels.get(class_id, f"class {class_id}")), box[5])
             for box, (_, class_id, _) in zip(detection_boxes(runtime, detections, target, labels, ignored_tokens, width, height), detections)
         ]
@@ -2963,6 +2979,7 @@ class AiPattern:
         """Draw the last recorded scan on a frame, with the lines status_lines_fn(overlay) returns."""
         annotated = bgr_frame(frame)
         overlay = runtime.get("latest_recording_overlay", {})
+        draw_boxes(annotated, overlay.get("other_boxes", []))
         draw_detection_boxes(
             annotated, runtime, overlay.get("detections", []), overlay.get("target"), labels, self.ignored_tokens)
         draw_sprinkler_box(annotated, overlay.get("sprinkler") or {})

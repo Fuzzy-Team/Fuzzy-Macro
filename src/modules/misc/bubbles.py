@@ -51,6 +51,7 @@ def find_bubbles(runtime, frame):
     height, width = frame.shape[:2]
     scale_x, scale_y = width / _INPUT_WIDTH, height / _INPUT_HEIGHT
     found = []
+    boxes = []
     bars = None
     for (x1, y1, x2, y2), class_id, _confidence in agc.postprocess(output, CONFIDENCE):
         box = x1 * scale_x, y1 * scale_y, x2 * scale_x, y2 * scale_y
@@ -62,6 +63,8 @@ def find_bubbles(runtime, frame):
         spot = agc.spot_at_height((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, width, height, _CENTER_HEIGHT)
         if spot:
             found.append((*spot, class_id == _GOLD))
+            boxes.append((*box, "Gold Bubble" if class_id == _GOLD else "Bubble"))
+    agc.show_boxes(runtime, "bubble", boxes)
     return found
 
 
