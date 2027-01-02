@@ -48,6 +48,8 @@ class Input:
 
     def mouse(self):
         return SimpleNamespace(
+            IS_WINDOWS=False,
+            teleport=lambda *a, **k: self.record("teleport"),
             moveTo=lambda *a, **k: self.record("moveTo"),
             moveBy=lambda *a, **k: self.record("moveBy"),
             click=lambda *a, **k: self.record("click"),
@@ -208,6 +210,58 @@ def test_the_gate_waits_for_every_tool(tools, monkeypatch, runner):
     assert time.monotonic() - started >= 0.1  # half the timeout it was given
 
 
+def test_a_macro_start_ends_a_server_finder_join_and_waits_for_it(tools, monkeypatch):
+    from modules.misc import appManager
+    gui = tools.gui
+    opening, step = threading.Event(), threading.Event()
+    seen = []
+
+    def openDeeplink(link, cancelled):
+        opening.set()
+        step.wait(20)
+        seen.append(cancelled())
+
+    link = "https://www.roblox.com/games/1537690962?privateServerLinkCode=1"
+    monkeypatch.setattr(appManager, "openDeeplink", openDeeplink)
+    monkeypatch.setattr(gui._server_finder, "find", lambda serverId: {"link": link})
+    monkeypatch.setattr(gui, "run", SimpleNamespace(value=3))
+    try:
+        assert gui.joinFinderServer("a")["ok"]
+        assert opening.wait(10)
+        assert not gui.joinFinderServer("a")["ok"]
+        assert gui.startAutoClickerTool()["message"] == "Roblox is still opening."
+        assert not gui.isAnyToolRunning()
+        gui.stopAllTools()  # what a macro start does, whether it came from the app, a hotkey or Discord
+        assert gui.waitForToolsToStop(timeout=0.2) is False
+    finally:
+        step.set()
+    assert gui.waitForToolsToStop(timeout=10) is True
+    assert seen == [True]
+
+
+@pytest.mark.parametrize("started", ["tool", "macro"])
+def test_a_server_finder_join_gives_way_to_a_start_just_before_it(tools, monkeypatch, started):
+    from modules.misc import appManager
+    gui = tools.gui
+    run = SimpleNamespace(value=3)
+    opened = []
+
+    def find(serverId):  # the last step before the join asks for its turn
+        if started == "tool":
+            patch.setattr(gui._hotbar_buff_runner, "is_active", lambda: True)
+        else:
+            run.value = 2
+        return {"link": "https://www.roblox.com/games/1537690962?privateServerLinkCode=1"}
+
+    with monkeypatch.context() as patch:  # undone before the fixture waits for every tool to stop
+        patch.setattr(appManager, "openDeeplink", lambda *args: opened.append(args))
+        patch.setattr(gui._server_finder, "find", find)
+        patch.setattr(gui, "run", run)
+        answer = gui.joinFinderServer("a")
+        assert not answer["ok"] and answer["busy"]
+        assert not gui.isFinderJoining() and opened == []
+
+
 def test_the_gate_is_free_when_no_tool_is_running(tools):
     started = time.monotonic()
     assert tools.gui.waitForToolsToStop() is True
@@ -268,9 +322,10 @@ def appLoop(monkeypatch, tmp_path, trackAppProcesses):
     monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {
         "blender_enable": False, "blender_slots": 0, "discord_rich_presence": False})
     for name in ("release_inputs", "atexit", "signal", "subprocess", "mouse", "messageBox", "host_sync", "watch_for_hotkeys",
-                 "DisplayColorProfile", "offerFastCapture", "RichPresenceManager", "adjustImage"):
+                 "DisplayColorProfile", "installFastCapture", "RichPresenceManager", "adjustImage"):
         monkeypatch.setattr(app, name, MagicMock())
     monkeypatch.setattr(app, "missingPermissions", lambda: [])
+    monkeypatch.setattr(app, "robloxRunsAsAdmin", lambda: False)
     monkeypatch.setattr(app, "gather_entries", lambda *a: [])
     monkeypatch.setattr(app, "getWindowSize", lambda name: (0, 0, 800, 600))
     monkeypatch.setattr(app, "isRobloxPlayerRunningMac", lambda: True)
@@ -1208,7 +1263,7 @@ def test_reroll_from_discord_rolls_again_and_asks_again(rollingBee, monkeypatch)
     shared.value = f"keep:{prompt_id + 1}"
     waitUntil(lambda: not bee.gui.isAnyToolRunning())
     status = bee.runner.get_status()
-    assert (status["rolls"], status["royal_jellies_used"], status["basic_eggs_used"]) == (3, 2, 1), "jelly, egg, jelly"
+    assert (status["rolls"], status["royal_jellies_used"], status["basic_eggs_used"]) == (2, 1, 1), "jelly, egg"
     assert status["result"] == "stopped"
 
 
@@ -1482,6 +1537,25 @@ def test_a_pending_sign_in_is_shared_with_the_discord_bot(appLoop):
 
     appLoop.runUntil(finished, signInMacro)
     assert seen["signInPending"] is True
+
+
+def test_when_the_task_and_the_session_began_is_shared_with_the_discord_bot(appLoop, monkeypatch):
+    """Rich Presence shows "paused" as the task, which does not start the task again."""
+    from modules import app
+    import modules.misc.settingsManager as settingsManager
+    monkeypatch.setattr(settingsManager, "loadAllSettings", lambda: {"blender_enable": False, "blender_slots": 0, "discord_rich_presence": True})
+    monkeypatch.setattr(app, "RichPresenceManager", lambda *_args, **_kwargs: SimpleNamespace(start=lambda: None, set_enabled=lambda _on: None))
+    seen = []
+
+    def finished(run, macroStarted):
+        times = remoteState().startedAt, remoteState().taskStart[1]
+        if seen or macroStarted and times[1] > times[0] > 0 and run.value == 2:
+            seen.append(times)
+            run.value = 6 if 10 < len(seen) < 20 else 2
+        return len(seen) == 40
+
+    appLoop.runUntil(finished)
+    assert len(set(seen[5:])) == 1  # the task sets its name just after it starts
 
 
 def test_a_standby_during_a_start_records_stopped(appLoop, monkeypatch):

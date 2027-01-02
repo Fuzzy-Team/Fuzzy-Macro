@@ -1,0 +1,23 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /tests
+    schedule:
+      interval: monthly
+    groups:
+      tests:
+        patterns: ["*"]
+    # Pinned to match the installers, so raise these together with install_dependencies.*
+    ignore:
+      - dependency-name: numpy
+      - dependency-name: opencv-python-headless
+      - dependency-name: aiohttp
+      - dependency-name: mss
+      - dependency-name: pyobjc-framework-colorsync

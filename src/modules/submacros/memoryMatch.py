@@ -176,13 +176,12 @@ class MemoryMatch:
         if not self.reward_templates:
             return None
 
-        tile = cv2.cvtColor(np.array(tile_image.convert("RGBA")), cv2.COLOR_RGBA2BGRA)
-        tile_bgr = cv2.cvtColor(tile, cv2.COLOR_BGRA2BGR)
+        tile_gray = cv2.cvtColor(np.array(tile_image.convert("RGB")), cv2.COLOR_RGB2GRAY)
         best_reward = None
         best_score = 0.0
 
         for reward, variants in self.reward_templates.items():
-            score = self._template_score(tile_bgr, variants)
+            score = self._template_score(tile_gray, variants)
             if score > best_score:
                 best_reward = reward
                 best_score = score
@@ -203,15 +202,15 @@ class MemoryMatch:
         for target_h in (16, 20, 24, 28, 32):
             scale = target_h / template_gray.shape[0]
             target_w = int(template_gray.shape[1] * scale)
-            if target_w < 8 or target_h < 8:
+            if target_w < 8:
                 continue
             resized = cv2.resize(template_gray, (target_w, target_h), interpolation=cv2.INTER_AREA)
             variants.append((target_w, target_h, resized))
         return variants
 
     def _template_score(self, tile_bgr: np.ndarray, variants: List[Tuple[int, int, np.ndarray]]) -> float:
-        """Return the best template-match score for a template inside a tile."""
-        tile_gray = cv2.cvtColor(tile_bgr, cv2.COLOR_BGR2GRAY)
+        """Return the best template-match score for a template inside a tile (accepts 2D grayscale or 3D BGR)."""
+        tile_gray = tile_bgr if tile_bgr.ndim == 2 else cv2.cvtColor(tile_bgr, cv2.COLOR_BGR2GRAY)
         best = 0.0
         max_h, max_w = tile_gray.shape[:2]
         for target_w, target_h, resized in variants:
@@ -292,13 +291,19 @@ class MemoryMatch:
         confirmed closed), False when it was left open.
         """
         grid_coords, grid_size, (offset_x, offset_y) = self._get_grid_configuration(mm_type)
-        self.reward_templates = self._get_reward_templates(mm_type)
         self.faces = {}
-        preferred_rewards = set(self._normalize_reward_name(x) for x in (preferred_rewards or []))
-        preferred_rewards = preferred_rewards.intersection(self.reward_templates.keys())
-        disabled_rewards = set(self._normalize_reward_name(x) for x in (disabled_rewards or []))
-        disabled_rewards.intersection_update(self.reward_templates.keys())
-        preferred_rewards -= disabled_rewards
+        raw_preferred = set(self._normalize_reward_name(x) for x in (preferred_rewards or []))
+        raw_disabled = set(self._normalize_reward_name(x) for x in (disabled_rewards or []))
+        if raw_preferred or raw_disabled:
+            self.reward_templates = self._get_reward_templates(mm_type)
+            preferred_rewards = raw_preferred.intersection(self.reward_templates.keys())
+            disabled_rewards = raw_disabled.intersection(self.reward_templates.keys())
+            preferred_rewards -= disabled_rewards
+        else:
+            self.reward_templates = {}
+            preferred_rewards = set()
+            disabled_rewards = set()
+        classify_rewards = bool(preferred_rewards or disabled_rewards)
         
         opened: Set[int] = set()
         claimed: Set[int] = set()
@@ -329,7 +334,8 @@ class MemoryMatch:
             # A face that could not be read is not remembered, so it can't be taken for the mate of another one.
             if tile_image is not None:
                 self.faces[index] = self._face(tile_image)
-                tile_rewards[index] = self._classify_reward(tile_image)
+                if classify_rewards:
+                    tile_rewards[index] = self._classify_reward(tile_image)
             return did_open
 
         def is_last_chance() -> bool:

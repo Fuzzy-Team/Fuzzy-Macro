@@ -78,7 +78,7 @@ def load_keyboard(monkeypatch, system):
         monkeypatch.setitem(sys.modules, "pyautogui", backend("pyautogui", 0.01))
     monkeypatch.setitem(sys.modules, "pydirectinput", backend("pydirectinput", 0))
     monkeypatch.setitem(sys.modules, "modules.misc.appManager",
-                        SimpleNamespace(robloxWindowGone=lambda: False, useSessionEventTap=lambda: None))
+                        SimpleNamespace(robloxWindowGone=lambda: False, robloxTakesText=lambda: True, useSessionEventTap=lambda: None))
     monkeypatch.setattr(sys, "platform", {"mac": "darwin", "linux": "linux"}.get(system, "win32"))
     monkeypatch.setattr(sys, "version_info", (3, 10, 11) if system == "old windows" else (3, 11, 0))
     spec = importlib.util.spec_from_file_location("keyboard_under_test", ROOT / "src/modules/controls/keyboard.py")
@@ -91,11 +91,12 @@ def load_keyboard(monkeypatch, system):
     return module, clock, events
 
 
-def glider_delay(monkeypatch, system, path):
+def glider_delay(monkeypatch, system, path, speed=28):
     """Seconds from firing the cannon to the Space that opens the glider."""
     module, clock, events = load_keyboard(monkeypatch, system)
+    monkeypatch.setattr(module.keyboard, "getMoveSpeed", lambda self: speed)
     player = SimpleNamespace(keyboard=object.__new__(module.keyboard), setdat={})
-    exec((ROOT / "paths" / path).read_text(encoding="utf-8"), {"self": player, "time": clock, "sleep": clock.sleep})
+    exec((ROOT / "paths" / path).read_text(encoding="utf-8"), {"self": player, "time": clock, "sleep": clock.sleep, "is_stopped": lambda: False})
     fired = next(at for key, down, at in events if key == "e" and down)
     return [at - fired for key, down, at in events if key == "space" and down and at > fired][1]
 
@@ -117,6 +118,11 @@ def test_the_glider_opens_as_long_after_the_cannon_on_linux_as_on_a_mac(monkeypa
 @pytest.mark.parametrize("path", PATHS)
 def test_rounded_up_sleeps_do_not_open_the_glider_too_late(monkeypatch, path):
     assert glider_delay(monkeypatch, "old windows", path) <= glider_delay(monkeypatch, "mac", path)
+
+
+def test_a_fast_character_opens_the_glider_to_polar_bear_sooner(monkeypatch):
+    normal, haste = (glider_delay(monkeypatch, "mac", "quests/polar bear.py", speed) for speed in (36.68, 58.69))
+    assert normal - haste == pytest.approx(0.17, abs=0.01)
 
 
 def test_a_key_the_game_refuses_is_still_reported(monkeypatch):

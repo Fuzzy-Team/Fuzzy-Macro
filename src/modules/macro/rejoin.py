@@ -1228,14 +1228,46 @@ class RejoinMixin:
 
             if not detectStarted:
                 self.startDetect()
+            night = True
+            # A kick can open after the pop-up was read above, and it hides the sky like daytime does. Look again
+            # before leaving or keeping this server.
+            if nightOnly or serverId: # Night Hop and Server Hop
+                disconnected, joinError = False, None
+                while True:
+                    pausedBefore = paused_seconds()
+                    if nightOnly:
+                        if self.checkPauseAndWait():
+                            return self._finish_rejoin(False)
+                        night = self.viciousSkyIsNight()
+                    # This join already loaded, so a screen that can't be read must not end the hop.
+                    for _ in range(3):
+                        try:
+                            if _disconnectShowing(self, disconnectImage):
+                                disconnected = True
+                                joinError = self._joinErrorFromDialog(self._captureJoinDialog())
+                            break
+                        except InterruptRequested:
+                            raise
+                        except Exception:
+                            time.sleep(0.25)
+                    if self.checkPauseAndWait():
+                        return self._finish_rejoin(False)
+                    if paused_seconds() == pausedBefore: # a box can open during a pause
+                        break
+                if disconnected:
+                    self.lastJoinLoaded = False
+                    if not joinError:
+                        self.logger.webhook("", "Roblox disconnected after loading; retrying rejoin", "orange", _joinScreenshot(self))
+                    elif self._applyJoinError(joinError, joinPS, psLink, invalidServerLinks):
+                        return self._finish_rejoin(False)
+                    continue
             if nightOnly:
-                if self.checkPauseAndWait():
-                    return self._finish_rejoin(False)
-                if not self.viciousSkyIsNight():
+                if not night:
                     self.logger.webhook(self._hopTitle(), "Daytime, moving to the next server", "light blue", "screen")
                     return self._finish_rejoin(False)
             if not claimHive:
-                mouse.click()
+                if not is_stopped():
+                    mouse.click()
                 return self._finish_rejoin(True)
             # Every successful join lands at spawn. Always walk the hive route
             # from there — do not treat the player as already on a hive pad.
@@ -1319,6 +1351,7 @@ class RejoinMixin:
             self.set_task_status("rejoining", activity="rejoining", state="At the hive", details="Joined the server")
             if is_stopped():
                 return self._finish_rejoin(False)
+            honeyAtClaim = self.readHoney()
             for _ in range(8):
                 self.keyboard.press("o")
             self.moveMouseToDefault()
@@ -1329,7 +1362,7 @@ class RejoinMixin:
             # this, Windows walked to the cannon as if the hive had never been found, and missed it.
             if sys.platform != "darwin":
                 self.cannonFromHive = True
-            self.convert(bypass=True, forced_convert_balloon=forced_convert_balloon)
+            self.convert(bypass=True, forced_convert_balloon=forced_convert_balloon, honeyAtClaim=honeyAtClaim)
             self.cannonFromHive = True
             return self._finish_rejoin(True)
         # Server Hop picks its next server with this one's pop-up still open, and the app would restart the macro for it.

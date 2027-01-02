@@ -139,7 +139,8 @@ SINGLE_TOKENS = (
     "Unactivated Target",
 )
 
-_BEAR_MORPHS = tuple(f"{bear} Bear Morph" for bear in ("Black", "Brown", "Mother", "Panda", "Polar", "Science"))
+TARGETS = ("Activated Target", "Unactivated Target", "Fully Collected Target", "Precise Mark Target")
+BEAR_MORPHS = tuple(f"{bear} Bear Morph" for bear in ("Black", "Brown", "Mother", "Panda", "Polar", "Science"))
 _MARKS = ("Honey Mark Token", "Pollen Mark Token", "Festive Mark Token")
 _LOOT = ("Blueberry", "Coconut", "Jelly Bean", "Pineapple", "Snowflake", "Strawberry", "Sunflower Seed", "Treat")
 
@@ -147,23 +148,23 @@ _LOOT = ("Blueberry", "Coconut", "Jelly Bean", "Pineapple", "Snowflake", "Strawb
 HIVE_PRESETS = {
     "red": (
         "Token Link", "Unactivated Target", "Target Practice Token",
-        "Baby Love", "Melody", *_BEAR_MORPHS, "Inspire Token", "Haste", "Red Boost", "Mark Surge Token",
+        "Baby Love", "Melody", *BEAR_MORPHS, "Inspire Token", "Haste", "Red Boost", "Mark Surge Token",
         "Red Bomb Sync", "Inferno Token", "Flame Fuel", "Focus", "Triangulate Token", "Rage Token", "Pulse",
         "Festive Gift Token", *_MARKS,
     ),
     "blue": (
         "Token Link",
-        "Blue Boost", "Inflate Balloons", *_BEAR_MORPHS, "Summon Frog Token", "Tabby Love", "Surprise Party",
+        "Blue Boost", "Inflate Balloons", *BEAR_MORPHS, "Summon Frog Token", "Tabby Love", "Surprise Party",
         "Melody", "Inspire Token", "Haste", "Baby Love",
         "Bomb", "Blue Bomb Sync", "Festive Gift Token",
         *_MARKS, "Fuzz Bombs Token", *_LOOT,
     ),
     "white": (
         "Token Link",
-        "Unactivated Target", "Target Practice Token", *_BEAR_MORPHS,
+        "Unactivated Target", "Target Practice Token", "Glob", "Gumdrop Barrage", *BEAR_MORPHS,
         "Mark Surge Token", "Triangulate Token", *_MARKS,
         "Focus", "Melody", "Inspire Token", "Haste", "Baby Love", "Tabby Love",
-        "Gumdrop Barrage", "Scratch", "Bomb", "Fuzz Bombs Token", "Festive Gift Token",
+        "Scratch", "Bomb", "Fuzz Bombs Token", "Festive Gift Token",
     ),
 }
 

@@ -10,6 +10,7 @@ import requests
 import zipfile
 import shutil
 import tempfile
+import time
 from modules.misc.messageBox import msgBox, msgBoxOkCancel
 try:
     from modules.logging import terminal
@@ -737,14 +738,48 @@ def _merge_overwrite(src, dst, protected_files, old_manifest, new_manifest):
     # The version goes last: an update that stops partway must still be offered again.
     to_copy.sort(key=lambda pair: os.path.basename(pair[1]) == "version.txt")
     for src_file, dest_file in to_copy:
-        os.makedirs(os.path.dirname(dest_file), exist_ok=True)
-        if dest_file.endswith((".command", ".sh")):
-            # The shell that started the macro is still reading this file, so swap it instead of writing into it.
-            shutil.copy2(src_file, dest_file + ".new")
-            os.chmod(dest_file + ".new", 0o755)  # unzipping dropped this, and an update that stops here must still open
-            os.replace(dest_file + ".new", dest_file)
-            continue
+        _apply_shipped_files_copy(src_file, dest_file)
+
+
+def _copy_update_file(src_file, dest_file):
+    """Copy one updated file into place; on Windows rename a locked binary (.pyd/.dll) aside first."""
+    try:
         shutil.copy2(src_file, dest_file)
+    except PermissionError:
+        if sys.platform != "win32" or not os.path.exists(dest_file):
+            raise
+        old_file = dest_file + ".old"
+        try:
+            if os.path.exists(old_file):
+                os.remove(old_file)
+        except OSError:
+            old_file = f"{dest_file}.old.{os.getpid()}.{time.time_ns()}"
+        os.replace(dest_file, old_file)
+        try:
+            shutil.copy2(src_file, dest_file)
+        except BaseException as copy_err:
+            try:
+                os.replace(old_file, dest_file)
+            except OSError as restore_err:
+                recovery = (
+                    f"Could not restore {dest_file} after a failed update copy ({restore_err}). "
+                    f"The original file is preserved at {old_file}; close the macro and rename it "
+                    f"back to {dest_file} to recover."
+                )
+                terminal.error(recovery, "updater")
+                copy_err.rollback_recovery = recovery
+            raise
+
+
+def _apply_shipped_files_copy(src_file, dest_file):
+    os.makedirs(os.path.dirname(dest_file), exist_ok=True)
+    if dest_file.endswith((".command", ".sh")):
+        # The shell that started the macro is still reading this file, so swap it instead of writing into it.
+        shutil.copy2(src_file, dest_file + ".new")
+        os.chmod(dest_file + ".new", 0o755)  # unzipping dropped this, and an update that stops here must still open
+        os.replace(dest_file + ".new", dest_file)
+        return
+    _copy_update_file(src_file, dest_file)
 
 
 def _resolve_update_pattern_source(extracted):
@@ -758,6 +793,9 @@ def _resolve_update_pattern_source(extracted):
     return None
 
 
+_NEW_DUPLICATE = re.compile(r"^(?P<base>.+?)\.new\d+(?P<ext>\..+)?$")
+
+
 def _clean_new_duplicates(dst_patterns):
     """Resolve `.newN` files left by a pattern merge: drop the copy when the base
     file exists, otherwise rename it to the base name."""
@@ -765,7 +803,7 @@ def _clean_new_duplicates(dst_patterns):
         return
     for root, dirs, files in os.walk(dst_patterns):
         for f in files:
-            m = re.match(r"^(?P<base>.+?)\.new\d+(?P<ext>\..+)?$", f)
+            m = _NEW_DUPLICATE.match(f)
             if not m:
                 continue
             src_new = os.path.join(root, f)
@@ -818,6 +856,7 @@ def _merge_patterns(src_patterns, dst_patterns, overwrite_exceptions=None):
 # Create a zip backup of `destination`, excluding protected folders/files.
 # The new zip is written beside the old one and swapped in only once complete,
 # so a failed attempt keeps the previous backup and raises.
+# An unreadable file that updates never change is left out instead.
 def _create_backup(destination, backup_path, protected_folders, protected_files):
     # Recordings are generated artifacts and can be many gigabytes. Including
     # them makes the updater appear stuck at 30% while it compresses videos.
@@ -833,13 +872,24 @@ def _create_backup(destination, backup_path, protected_folders, protected_files)
         with tmp:
             skip_abs = {backup_abs, backup_abs + ".tmp", tmp.name}
             _write_backup_zip(destination, tmp, excluded_folders, protected_files, skip_abs)
-        os.replace(tmp.name, backup_path)
+        _replace_when_free(tmp.name, backup_path)
     except BaseException:
         try:
             os.remove(tmp.name)
         except OSError:
             pass
         raise
+
+
+def _replace_when_free(source, destination):
+    """os.replace that waits a few seconds on Windows while antivirus is still checking a new file."""
+    for attempt in range(20):
+        try:
+            return os.replace(source, destination)
+        except PermissionError:
+            if sys.platform != "win32" or attempt == 19:
+                raise
+            time.sleep(0.25)
 
 
 def _raise_walk_error(error):
@@ -853,11 +903,32 @@ _PRECOMPRESSED_EXTENSIONS = frozenset({
 })
 
 
+def _backup_can_skip(relative_path):
+    """Whether an update never changes this file, so going back to the old version doesn't need it."""
+    name = relative_path.rsplit("/", 1)[-1].lower()  # Windows and macOS ignore case
+    if relative_path.startswith("settings/patterns/"):
+        return name not in PATTERN_OVERWRITE_EXCEPTIONS and not _NEW_DUPLICATE.match(name)
+    if relative_path == INSTALLED_FILES_MANIFEST.replace(os.sep, "/"):
+        return False
+    return name.endswith(".lock") or relative_path.startswith(("src/data/user/", "settings/profiles/"))
+
+
 def _write_backup_zip(destination, zip_path, excluded_folders, protected_files, skip_abs):
     excluded_set = set(excluded_folders)
     excluded_prefixes = tuple(p + os.sep for p in excluded_set)
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
-        for root, dirs, files in os.walk(destination, onerror=_raise_walk_error):
+
+    def leave_out(path, error):
+        terminal.warn(f"Left {path} out of the backup: {error}", "updater")
+
+    def raise_unless_gone(error):
+        if not isinstance(error, FileNotFoundError):  # a temporary folder can be removed while this runs
+            raise error
+        leave_out(os.path.relpath(error.filename, destination), error)
+
+    # Zip files can't hold dates before 1980 or after 2107. This uses the nearest one instead (Python 3.8 and newer).
+    dates = {"strict_timestamps": False} if sys.version_info >= (3, 8) else {}
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1, **dates) as zf:
+        for root, dirs, files in os.walk(destination, onerror=raise_unless_gone):
             rel_root = os.path.relpath(root, destination)
             rl = "" if rel_root == "." else rel_root
             if excluded_set:
@@ -880,13 +951,28 @@ def _write_backup_zip(destination, zip_path, excluded_folders, protected_files, 
                 # Links can point outside the install or back into the backup itself.
                 try:
                     mode = os.lstat(absf).st_mode
-                except FileNotFoundError:
+                except FileNotFoundError as error:
+                    leave_out(arcname, error)
                     continue
                 if not stat.S_ISREG(mode):
                     continue
                 ext = os.path.splitext(f)[1].lower()
                 compress_type = zipfile.ZIP_STORED if ext in _PRECOMPRESSED_EXTENSIONS else zipfile.ZIP_DEFLATED
-                zf.write(absf, arcname, compress_type=compress_type)
+                relative_path = arcname.replace(os.sep, "/")
+                try:
+                    # Windows opens a file another program has locked, and only refuses to read it.
+                    with open(absf, "rb") as source:
+                        source.read(1)
+                except OSError as error:
+                    # A file that is gone was a temporary one, removed since the folder was listed.
+                    if not isinstance(error, FileNotFoundError) and not _backup_can_skip(relative_path):
+                        raise OSError(f"{relative_path}: {error}") from error
+                    leave_out(relative_path, error)
+                    continue
+                try:
+                    zf.write(absf, arcname, compress_type=compress_type)
+                except Exception as error:
+                    raise OSError(f"{relative_path}: {error}") from error
 
 
 # Mark that a backup exists and should be deleted after one full macro launch.
@@ -1016,9 +1102,13 @@ def _apply_downloaded_update(destination, extracted, temp_dir, progress_callback
             _apply_update_files(
                 extracted, destination, _UPDATE_PROTECTED_FOLDERS, _UPDATE_PROTECTED_FILES, progress_callback
             )
-        except Exception:
+        except Exception as err:
             _report_update_progress(progress_callback, 100, "Update failed: could not apply files")
-            msgBox("Update failed", "Error while applying update files.")
+            recovery = getattr(err, "rollback_recovery", None)
+            if recovery:
+                msgBox("Update failed", f"Error while applying update files.\n\n{recovery}")
+            else:
+                msgBox("Update failed", "Error while applying update files.")
             return False
 
         try:
@@ -1077,9 +1167,10 @@ def _run_install_script(destination):
         if sys.platform == "win32":
             script = os.path.join(destination, "install_dependencies.bat")
             if os.path.exists(script):
+                # CREATE_NO_WINDOW and DETACHED_PROCESS are mutually exclusive (DETACHED_PROCESS wins and flashes consoles).
                 subprocess.Popen(["cmd", "/c", "install_dependencies.bat", "--no-launch"], cwd=destination,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                                 creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS)
+                                 creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
             return
         linux = _is_linux()
         script = os.path.join(destination, "install_dependencies.sh" if linux else "install_dependencies.command")
@@ -1092,6 +1183,11 @@ def _run_install_script(destination):
                              start_new_session=True, close_fds=True)
     except Exception:
         pass  # Dependency setup is best-effort after the application files have been updated.
+
+
+def _short_error(error):
+    """The error without the long signed part of GitHub's download addresses."""
+    return re.sub(r"\?\S+", "", str(error))
 
 
 def update(t="main", update_channel="stable", progress_callback=None):
@@ -1120,18 +1216,19 @@ def update(t="main", update_channel="stable", progress_callback=None):
     backup_path = os.path.join(destination, "backup_macro.zip")
     local_version = _read_local_version(destination)
 
-    release = None
+    release, problem = None, "No release was found."
     try:
         _report_update_progress(progress_callback, 25, "Checking latest version")
         r = requests.get(GITHUB_RELEASES_API, timeout=10, headers=_GITHUB_HEADERS)
         r.raise_for_status()
         release = _select_release(r.json(), update_channel)
-    except Exception:
-        pass
+    except Exception as exc:
+        problem = _short_error(exc)
 
     if not release:
+        terminal.error(f"Could not fetch remote version: {problem}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: could not fetch remote version")
-        msgBox("Update failed", "Could not fetch remote version. Update aborted.")
+        msgBox("Update failed", f"Could not fetch remote version. Update aborted.\n\n{problem}")
         return False
 
     remote_version = release["tag_name"].lstrip("v")
@@ -1158,7 +1255,7 @@ def update(t="main", update_channel="stable", progress_callback=None):
     except Exception as exc:
         terminal.error(f"Backup failed: {exc}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: could not create backup")
-        msgBox("Update failed", "Could not create a backup. Update aborted.")
+        msgBox("Update failed", f"Could not create a backup. Update aborted.\n\n{exc}")
         return False
 
     zipf = None
@@ -1167,9 +1264,11 @@ def update(t="main", update_channel="stable", progress_callback=None):
         zipf = _download_update_zip(zip_link, progress_callback, 35, 65)
         _report_update_progress(progress_callback, 68, "Extracting update")
         temp_dir, extracted = _extract_update_zip(zipf)
-    except Exception:
+    except Exception as exc:
+        problem = _short_error(exc)
+        terminal.error(f"Could not download or extract the update: {problem}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: could not download or extract")
-        msgBox("Update failed", "Could not download or extract update zip.")
+        msgBox("Update failed", f"Could not download or extract update zip.\n\n{problem}")
         return False
     finally:
         _close_zip(zipf)
@@ -1229,7 +1328,7 @@ def _install_commit(destination, commit_hash, ref, progress_callback):
     except Exception as exc:
         terminal.error(f"Backup failed: {exc}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: could not create backup")
-        msgBox("Update failed", "Could not create a backup. Update aborted.")
+        msgBox("Update failed", f"Could not create a backup. Update aborted.\n\n{exc}")
         return False
 
     zipf = None
@@ -1240,9 +1339,11 @@ def _install_commit(destination, commit_hash, ref, progress_callback):
         _report_update_progress(progress_callback, 68, "Extracting update")
         temp_dir, extracted = _extract_update_zip(zipf)
         zip_comment = zipf.comment
-    except Exception:
+    except Exception as exc:
+        problem = _short_error(exc)
+        terminal.error(f"Could not download or extract the update: {problem}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: could not download or extract")
-        msgBox("Update failed", "Could not download or extract update zip for the specified commit.")
+        msgBox("Update failed", f"Could not download or extract update zip for the specified commit.\n\n{problem}")
         return False
     finally:
         _close_zip(zipf)

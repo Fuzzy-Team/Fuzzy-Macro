@@ -16,10 +16,8 @@ from modules.logging import terminal
 
 mw, mh = virtual_display.screen_size()
 multi = 2 if getScreenData()["display_type"] == "retina" else 1
-'''
-Theres an issue for a few people where the mss screenshot takes almost a minute to run in the macro process.
-This seems to affect any screenshots taken with quartz, but not those taken with filepath
-'''
+# There's an issue for a few people where the mss screenshot takes almost a minute to run in the macro process.
+# This seems to affect any screenshots taken with quartz, but not those taken with filepath.
 usePillow = False
 
 def pillowGrab(x,y,w,h):
@@ -52,33 +50,41 @@ def pillowGrab(x,y,w,h):
 
 pillowGrab = capture_timing.timed("screencapture", pillowGrab)
 
+
+def _grabPillow(x, y, w, h):
+    scale = 1 if virtual_display.active() else multi
+    return pillowGrab(int(x * scale), int(y * scale), int(w * scale), int(h * scale))
+
+
+def _grabMss(x, y, w, h):
+    sct = get_mss()
+    width, height = int(w), int(h)
+    monitor = {"left": int(x), "top": int(y), "width": width, "height": height}
+    sct_img = sct.grab(monitor)
+    if virtual_display.active() and sct_img.size != (width, height):
+        raise virtual_display.DisplayError("The virtual-display capture is not at 1x scale.")
+    return sct_img
+
+
 #returns an NP array, useful for cv2
 def mssScreenshotNP(x,y,w,h, save = False):
     heartbeat()
     x, y = virtual_display.to_global(x, y)
     if usePillow:
-        scale = 1 if virtual_display.active() else multi
-        screen = pillowGrab(int(x*scale), int(y*scale), int(w*scale), int(h*scale))
+        screen = _grabPillow(x, y, w, h)
         if save: screen.save(f"screen-{time.time()}.png")
         screen = np.array(screen)
         screen_bgra = cv2.cvtColor(screen, cv2.COLOR_RGB2BGRA)
         return screen_bgra
 
-    else:
-        if not save and not virtual_display.active():
-            screen = screen_stream.grab(x, y, w, h)
-            if screen is not None:
-                return screen
-        sct = get_mss()
-        # The screen part to capture
-        monitor = {"left": int(x), "top": int(y), "width": int(w), "height": int(h)}
-        # Grab the data and convert to opencv img
-        sct_img = sct.grab(monitor)
-        if virtual_display.active() and sct_img.size != (int(w), int(h)):
-            raise virtual_display.DisplayError("The virtual-display capture is not at 1x scale.")
-        if save: mss.tools.to_png(sct_img.rgb, sct_img.size, output=f"screen-{time.time()}.png")
-        # Keep the captured bytearray as the view base instead of copying every frame.
-        return np.asarray(sct_img)
+    if not save and not virtual_display.active():
+        screen = screen_stream.grab(x, y, w, h)
+        if screen is not None:
+            return screen
+    sct_img = _grabMss(x, y, w, h)
+    if save: mss.tools.to_png(sct_img.rgb, sct_img.size, output=f"screen-{time.time()}.png")
+    # Keep the captured bytearray as the view base instead of copying every frame.
+    return np.asarray(sct_img)
 
 
 def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None, hide_notifications=False):
@@ -89,44 +95,29 @@ def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None, hide_notif
     h = default_h if h is None else h
     x, y = virtual_display.to_global(x, y)
     if usePillow:
-        scale = 1 if virtual_display.active() else multi
-        img = pillowGrab(int(x*scale), int(y*scale), int(w*scale), int(h*scale))
+        img = _grabPillow(x, y, w, h).convert("RGB")  # as from the other captures, not screencapture's RGBA
         if save: img.save(filename if filename else f"screen-{time.time()}.png")
         return img
-    else:
-        if not virtual_display.active():
-            grab = screen_stream.grab_without_notifications if hide_notifications else screen_stream.grab
-            screen = grab(x, y, w, h)
-            if screen is not None:
-                img = Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGRA2RGB))
-                if save: img.save(filename if filename else f"screen-{time.time()}.png")
-                return img
-        sct = get_mss()
-        # The screen part to capture
-        monitor = {"left": int(x), "top": int(y), "width": int(w), "height": int(h)}
-        # Grab the data and convert to pillow img
-        sct_img = sct.grab(monitor)
-        if virtual_display.active() and sct_img.size != (int(w), int(h)):
-            raise virtual_display.DisplayError("The virtual-display capture is not at 1x scale.")
-        img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
-        if save: mss.tools.to_png(sct_img.rgb, sct_img.size, output=filename if filename else f"screen-{time.time()}.png")
-        return img
 
-def screenshotRobloxWindow(filename = None, regionMultipliers = None):
+    if not virtual_display.active():
+        grab = screen_stream.grab_without_notifications if hide_notifications else screen_stream.grab
+        screen = grab(x, y, w, h)
+        if screen is not None:
+            img = Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGRA2RGB))
+            if save: img.save(filename if filename else f"screen-{time.time()}.png")
+            return img
+    sct_img = _grabMss(x, y, w, h)
+    img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
+    if save: mss.tools.to_png(sct_img.rgb, sct_img.size, output=filename if filename else f"screen-{time.time()}.png")
+    return img
+
+def screenshotRobloxWindow(filename = None):
     res = getWindowSize("roblox roblox")
     if res:
-        x,y,w,h = res
+        x, y, w, h = res
     else:
-        x = 0
-        y = 0
-        w = mw
-        h = mh
-    if regionMultipliers:
-        x += w*regionMultipliers[0] if regionMultipliers[0] <= 1 else regionMultipliers[0]
-        y += h*regionMultipliers[1] if regionMultipliers[1] <= 1 else regionMultipliers[1]
-        w = w*regionMultipliers[2] if regionMultipliers[2] <= 1 else regionMultipliers[2]
-        h = h*regionMultipliers[3] if regionMultipliers[3] <= 1 else regionMultipliers[3]
-    return mssScreenshot(x,y,w,h, save=bool(filename), filename=filename, hide_notifications=True)
+        x, y, w, h = 0, 0, mw, mh
+    return mssScreenshot(x, y, w, h, save=bool(filename), filename=filename, hide_notifications=True)
 
 def benchmarkMSS():
     global usePillow
@@ -167,7 +158,6 @@ def mssScreenshotPillowRGBA(x=0,y=0,w=None,h=None):
     screen = screen_stream.grab(x, y, w, h)
     if screen is not None:
         return Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGRA2RGBA))
-    sct = get_mss()
-    monitor = {"left": int(x), "top": int(y), "width": w, "height": h}
-    shot = sct.grab(monitor)
-    return Image.frombytes("RGBA", shot.size, shot.bgra, "raw", "BGRA")
+    shot = _grabMss(x, y, w, h)
+    # The capture's alpha is undefined and often 0, which Pillow turns into black when it resizes the image.
+    return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX").convert("RGBA")

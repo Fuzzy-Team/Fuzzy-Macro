@@ -73,11 +73,11 @@ _down = False
 _refused = False
 
 #send a single press/release; posting through both pynput and pyautogui doubled every event
-def mouseDown():
+def mouseDown(kind="pointer"):
     """False when the press was held back."""
     global _down, _refused
     _refused = not _down # also covers a check that raises
-    if not virtual_display.input_allowed("pointer"):
+    if not virtual_display.input_allowed(kind):
         return False
     _down, _refused = True, False
     postLeftButton("down" if IS_WINDOWS or IS_LINUX else Quartz.kCGEventLeftMouseDown)
@@ -101,6 +101,8 @@ def rightDragBy(x, y):
     if not virtual_display.input_allowed("drag"):
         return False
     if IS_WINDOWS:
+        if robloxWindowGone():
+            return False
         #Roblox reads relative motion while the right button is held, so absolute moves don't turn the camera
         ctypes.windll.user32.mouse_event(MOUSEEVENTF_MOVE, int(x), int(y), 0, 0)
         return
@@ -117,12 +119,21 @@ def rightDragBy(x, y):
     Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
 
 
-def click():
+def click(kind="pointer"):
     try:
-        mouseDown()
+        mouseDown(kind)
         time.sleep(0.04)
     finally:
         mouseUp()
+
+def clickToLeaveText(x, y):
+    """Click here to leave a text box, which goes during Stop and Pause too."""
+    if virtual_display.input_allowed("leave"):
+        x, y = virtual_display.to_global(x, y)
+        pag.moveTo(x, y, 0.1)
+        pynputMouse.position = (x, y)
+        reportMove()
+        click("leave click")
 
 def fastClick():
     if not virtual_display.input_allowed("pointer"):

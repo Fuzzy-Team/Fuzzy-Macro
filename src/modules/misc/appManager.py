@@ -476,19 +476,40 @@ ROBLOX_EXES = ("RobloxPlayerBeta.exe", "Windows10Universal.exe")
 if IS_WINDOWS:
     import psutil
     import pydirectinput
+    pydirectinput.FAILSAFE = False #it has the same corner check as pyautogui, on every key
     from ctypes import wintypes
     user32 = ctypes.windll.user32
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi32.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
 
     HWND = wintypes.HWND
     user32.EnumWindows.argtypes = [ctypes.WINFUNCTYPE(wintypes.BOOL, HWND, wintypes.LPARAM), wintypes.LPARAM]
     user32.IsWindowVisible.argtypes = [HWND]
     user32.GetWindowThreadProcessId.argtypes = [HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
     user32.GetForegroundWindow.restype = HWND
     user32.ShowWindow.argtypes = [HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
     user32.SetForegroundWindow.argtypes = [HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+    user32.BringWindowToTop.argtypes = [HWND]
+    user32.BringWindowToTop.restype = wintypes.BOOL
+    user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+    user32.AttachThreadInput.restype = wintypes.BOOL
+    user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
+    user32.keybd_event.restype = None
+    kernel32.GetCurrentThreadId.argtypes = []
+    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
     user32.GetClientRect.argtypes = [HWND, ctypes.POINTER(wintypes.RECT)]
     user32.ClientToScreen.argtypes = [HWND, ctypes.POINTER(wintypes.POINT)]
     user32.IsIconic.argtypes = [HWND]
+    user32.IsIconic.restype = wintypes.BOOL
     user32.GetAncestor.argtypes = [HWND, wintypes.UINT]
     user32.GetAncestor.restype = HWND
     user32.GetClassNameW.argtypes = [HWND, wintypes.LPWSTR, ctypes.c_int]
@@ -587,19 +608,79 @@ def robloxInFrontWin():
         return True
     return False if hasRobloxWindow() else None
 
+def _focusWindowWin(hwnd):
+    """Bring hwnd to the foreground, even when another process (like the Eel browser window) owns focus."""
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9) #SW_RESTORE
+    if user32.GetForegroundWindow() == hwnd:
+        return True
+    if user32.SetForegroundWindow(hwnd) and user32.GetForegroundWindow() == hwnd:
+        return True
+
+    # Windows blocks SetForegroundWindow from background processes; attaching to the foreground thread transfers focus.
+    fg = user32.GetForegroundWindow()
+    cur_tid = kernel32.GetCurrentThreadId()
+    fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+    target_tid = user32.GetWindowThreadProcessId(hwnd, None)
+    attached_fg = False
+    attached_target = False
+    try:
+        attached_fg = bool(fg_tid and fg_tid != cur_tid and user32.AttachThreadInput(cur_tid, fg_tid, True))
+        attached_target = bool(
+            target_tid and target_tid != cur_tid and target_tid != fg_tid and user32.AttachThreadInput(cur_tid, target_tid, True)
+        )
+        user32.BringWindowToTop(hwnd)
+        user32.ShowWindow(hwnd, 5) #SW_SHOW preserves maximized state
+        user32.SetForegroundWindow(hwnd)
+    finally:
+        if attached_target:
+            user32.AttachThreadInput(cur_tid, target_tid, False)
+        if attached_fg:
+            user32.AttachThreadInput(cur_tid, fg_tid, False)
+    if user32.GetForegroundWindow() == hwnd:
+        return True
+
+    # Last resort when AttachThreadInput is refused (e.g. different elevation/sandbox): hold Alt across SetForegroundWindow.
+    user32.keybd_event(0x12, 0, 0x0001, 0) #VK_MENU, KEYEVENTF_EXTENDEDKEY
+    try:
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+    finally:
+        user32.keybd_event(0x12, 0, 0x0001 | 0x0002, 0) #KEYEVENTF_KEYUP
+    return user32.GetForegroundWindow() == hwnd
+
+def robloxTakesText():
+    """Whether typed text is sure to reach Roblox and no other app. False when that can't be told."""
+    if IS_LINUX:
+        window = linux_screen.roblox_window()
+        return bool(window and window["focused"])
+    if not IS_WINDOWS:
+        return isRobloxPlayerFocusedMac(assumeOnFailure=False)
+    if robloxWindowGone():
+        return False
+    window = _inputWindow #read once: another thread can clear it
+    if not window:
+        return False
+    foreground = user32.GetForegroundWindow()
+    if not foreground: #a window that just closed has no ancestor either, and the two would match
+        return False
+    # The window it just saw is cheap to compare, and Roblox can have another one
+    return foreground == user32.GetAncestor(window[0], 2) or isAppFocusedWin()
+
 def openAppWin(app="Roblox"):
     windows = _robloxWindows()
     if not windows:
         return False
-    hwnd = user32.GetAncestor(windows[0], 2) #GA_ROOT: the Store version's frame, not its content window
-    if user32.IsIconic(hwnd):
-        user32.ShowWindow(hwnd, 9) #SW_RESTORE
-    if user32.GetForegroundWindow() != hwnd and not user32.SetForegroundWindow(hwnd):
-        return False
-    return user32.GetForegroundWindow() == hwnd
+    target = mainRobloxWindowWin(windows)
+    if not target:
+        target = next((w for w in windows if user32.IsIconic(user32.GetAncestor(w, 2) or w)), windows[0])
+    hwnd = user32.GetAncestor(target, 2) or target #GA_ROOT: the Store version's frame, not its content window
+    return _focusWindowWin(hwnd)
 
 def openDeeplinkWin(link, cancelled=None):
     noteOpenRoblox()
+    if cancelled and cancelled():
+        return
     roblox_launcher.open_link(link)
 
 def noteOpenRoblox():
@@ -618,10 +699,10 @@ def closeAppWin(app):
     subprocess.call(["taskkill", "/F"] + [arg for exe in ROBLOX_EXES for arg in ("/IM", exe)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     creationflags=subprocess.CREATE_NO_WINDOW)
 
-def mainRobloxWindowWin():
+def mainRobloxWindowWin(windows=None):
     """The Roblox window the macro captures, the largest one, or None when none is open or all are minimised."""
     best, area = None, 0
-    for hwnd in _robloxWindows():
+    for hwnd in (_robloxWindows() if windows is None else windows):
         _, _, w, h = _clientBounds(hwnd)
         if w >= 200 and h >= 200 and w * h > area:
             best, area = hwnd, w * h
@@ -641,10 +722,10 @@ def enterRobloxFullscreenWin():
     """Press F11 for a windowed Roblox, which has a title bar. F11 only toggles, so it is never pressed
     for a window without a title bar or one it already pressed it for: a wrong guess would flip it back out."""
     global _fullscreenRequested
-    windows = _robloxWindows()
-    if not windows:
+    hwnd = mainRobloxWindowWin()
+    if not hwnd:
         return
-    root = user32.GetAncestor(windows[0], 2) #GA_ROOT: the Store version's frame, not its content window
+    root = user32.GetAncestor(hwnd, 2) or hwnd #GA_ROOT: the Store version's frame, not its content window
     if root == _fullscreenRequested or not user32.GetWindowLongW(root, -16) & 0xC00000: #GWL_STYLE, WS_CAPTION
         return
     if not openAppWin():
@@ -658,6 +739,30 @@ def enterRobloxFullscreenWin():
 
 def missingPermissionsWin():
     return []
+
+def robloxRunsAsAdmin():
+    """True when Windows ignores the macro's clicks and keys because only Roblox runs as administrator."""
+    if not IS_WINDOWS or ctypes.windll.shell32.IsUserAnAdmin():
+        return False
+    # A copy left in the tray only matters when no Roblox window is open.
+    pids = {_windowPid(hwnd) for hwnd in _robloxWindows()} or _robloxPids()
+    return any(_isElevated(pid) for pid in pids)
+
+def _isElevated(pid):
+    process = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process:
+        return False
+    token = wintypes.HANDLE()
+    try:
+        if not advapi32.OpenProcessToken(process, 0x8, ctypes.byref(token)):  # TOKEN_QUERY
+            return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED
+        elevated, size = wintypes.DWORD(), wintypes.DWORD()
+        read = advapi32.GetTokenInformation(token, 20, ctypes.byref(elevated), ctypes.sizeof(elevated), ctypes.byref(size))  # TokenElevation
+        return bool(read and elevated.value)
+    finally:
+        if token:
+            kernel32.CloseHandle(token)
+        kernel32.CloseHandle(process)
 
 # ---- Linux ----
 # Roblox runs in Sober, Cordial or Nightcap. The macro opens it on X, which Wayland desktops also provide, because

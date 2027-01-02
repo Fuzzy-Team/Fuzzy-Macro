@@ -26,7 +26,8 @@ from modules.controls.sleep import (
     set_run_state,
 )
 from modules.logging import terminal
-from modules.macro.game_data import mergedCollectData, PING_SETTING_KEYS
+from modules.logging.failure_recorder import FailureRecorder
+from modules.macro.game_data import mergedCollectData, mobRespawnFactor, PING_SETTING_KEYS
 from modules.misc import messageBox
 from modules.task_rules import needs_night_detection
 from modules.screen.robloxWindow import RobloxWindowBounds
@@ -227,6 +228,8 @@ class macro(
         self.converting = False
         self.convertingBalloon = False #the bag is empty and the bees are on the balloon
         self.alreadyConverted = False
+        self.beesRestingAfterDeath = False
+        self.lastBeeRestTime = 0
         self.cannonFromHive = False
         self._inactiveHoneyResetResumeBlockUntil = 0.0
 
@@ -314,6 +317,21 @@ class macro(
                     "blue",
                 )
         return settingsChanged
+
+    def applySavedSettings(self):
+        """Take up settings saved during a pass, between two of its tasks. What the pass changed in memory,
+        such as what a quest turned on, stays unless that setting was saved too.
+        Returns (something was saved, the mode or profile is another one now)."""
+        before = self._loadedProfile
+        saved = before["settings"]
+        mode = self.setdat.get("macro_mode", "normal")
+        passChanges = {key: value for key, value in self.setdat.items() if key not in saved or value != saved[key]}
+        changed = self.checkAndReloadSettings()
+        newProfile = self._loadedProfile["profile"] != before["profile"]
+        if not newProfile:
+            now = self._loadedProfile["settings"]
+            self.setdat.update({key: value for key, value in passChanges.items() if now.get(key) == saved.get(key)})
+        return changed, newProfile or self.setdat.get("macro_mode", "normal") != mode
 
     def _applySettingsState(self):
         """State derived from settings, rebuilt whenever settings reload."""
@@ -457,24 +475,21 @@ class macro(
     #returns true if the cooldown is up
     #note that cooldown is in seconds
     def hasRespawned(self, name, cooldown, applyMobRespawnBonus = False, timing = None):
-        # Not due while its gumdrop slot is used up, and its cooldown is left alone
-        if name == "glue_dispenser":
-            # the slot paths/collect/glue_dispenser.py presses
-            slot = (self.setdat.get("goo_slot", 2) if self.setdat.get("glue_dispenser_use_gumdrop_slot")
-                    else hotbar_slot_for(self.setdat, "gumdrops"))
-            if not hotbar_limit.available(self.setdat, slot):
-                return False
         if timing is None: timing = self.getTiming(name)
         if not isinstance(timing, float) and not isinstance(timing, int):
             terminal.warn(f"The saved time for {name} is not a number: {timing}")
             timing = 0 #treat a corrupted entry as never done
-        mobRespawnBonus = 1
-        if applyMobRespawnBonus:
-            mobRespawnBonus -= 0.15 if self.setdat["gifted_vicious"] else 0
-            mobRespawnBonus -= self.setdat["stick_bug_amulet"]/100 
-            mobRespawnBonus -= self.setdat["icicles_beequip"]/100 
-    
-        return time.time() - timing >= cooldown*mobRespawnBonus
+        mobRespawnBonus = mobRespawnFactor(self.setdat) if applyMobRespawnBonus else 1
+        if time.time() - timing < cooldown*mobRespawnBonus:
+            return False
+        # Not due while its gumdrop slot is used up, and its cooldown is left alone
+        if name == "glue_dispenser" and any(not hotbar_limit.available(self.setdat, i) for i in range(1, 8)):
+            # the slot paths/collect/glue_dispenser.py presses
+            slot = (self.gumdropSlot() if self.setdat.get("glue_dispenser_use_gumdrop_slot")
+                    else hotbar_slot_for(self.setdat, "gumdrops"))
+            if not hotbar_limit.available(self.setdat, slot):
+                return False
+        return True
 
     def getCurrentMinute(self):
         return datetime.now(timezone.utc).minute
@@ -736,6 +751,8 @@ class macro(
                     return
                 if paused_seconds() != pausedBefore:
                     continue  # a pause cut the search short; the item was not missing
+                if self.inventorySearchCancelled:
+                    return  # Roblox wasn't in front, so nothing is known about the item
                 self.inventoryRetryAt[item] = raw_time.monotonic() + INVENTORY_RETRY_SECS
                 continue
             if usesSproutBean:
@@ -882,6 +899,8 @@ class macro(
         if not self.hourlyReport.reportHour:
             self.hourlyReport.reportHour = hourStart(self.hourlyReport.snapshotSavedAt or time.time())
 
+        self.logger.failureRecorder = FailureRecorder(self.robloxWindow).start()
+
         backgroundThread = threading.Thread(target=self.background, daemon=True)
         backgroundThread.start()
 
@@ -890,6 +909,7 @@ class macro(
         
         # Night Hop and Server Hop do their own joining and never claim a hive.
         hopping = self.setdat.get("macro_mode", "normal") == "night"
+        conversions = self.conversions
         # Rejoin at startup unless Roblox is already open and the user has
         # explicitly disabled Always Rejoin.
         if not hopping:
@@ -924,7 +944,12 @@ class macro(
         if is_stopped():
             return False
         if not hopping:
-            self.reset(convert=True)
+            # A rejoin that finished converting has just seen the hive's prompt, so the player stands on its pad.
+            # Otherwise they can be anywhere, or still have pollen. Auto Field Boost can end the convert in a field.
+            if self.conversions > conversions and self.location == "spawn":
+                self.checkStartHoney()
+            else:
+                self.reset(convert=True)
             self.startHoneyUnchecked = False
             if is_stopped():
                 return False

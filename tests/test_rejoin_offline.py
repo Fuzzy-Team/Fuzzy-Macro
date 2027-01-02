@@ -44,6 +44,7 @@ def rejoining(monkeypatch, online, joins=None):
         stuckPlayers=set(),
         robloxWindow=SimpleNamespace(mx=0, my=0, mw=800, mh=600),
     )
+    macro.checkPauseAndWait.return_value = False
     rejoin.appManager.robloxPlayers.return_value = {(42, 1.0)}
     # Plain bools stop MagicMock from recording a child .__bool__() call on every loop tick.
     rejoin.appManager.isAppOpen.return_value = True
@@ -1244,7 +1245,7 @@ def test_the_macro_process_shares_its_sign_in_wait_with_the_app(monkeypatch):
     start.body = [node for node in start.body if not isinstance(node, ast.Nonlocal)]
     names = {node.id for node in ast.walk(start) if isinstance(node, ast.Name)} - {"str", "OSError"}
     scope = {name: getattr(env, name) for name in names}
-    scope.update(signInPending=pending, sys=SimpleNamespace(platform="win32"))
+    scope.update(signInPending=pending, quitRequested=[], sys=SimpleNamespace(platform="win32"))
     exec(compile(ast.Module(body=[start], type_ignores=[]), "app.py", "exec"), scope)
     scope["startMacroProcess"]()
     assert pending.value == 0
@@ -1411,7 +1412,7 @@ def test_a_rejoin_passes_on_the_balloon_conversion(monkeypatch, asked):
     macro._rejoin = lambda *args: rejoin.RejoinMixin._rejoin(macro, *args)
 
     assert rejoin.RejoinMixin.rejoin(macro, claimHive=True, **asked)
-    macro.convert.assert_called_once_with(bypass=True, forced_convert_balloon=bool(asked))
+    macro.convert.assert_called_once_with(bypass=True, forced_convert_balloon=bool(asked), honeyAtClaim=macro.readHoney.return_value)
 
 
 def test_no_roblox_is_closed_once_the_last_usable_link_is_gone(monkeypatch):
@@ -1884,3 +1885,115 @@ def test_stopping_during_the_save_error_wait_ends_the_wait_and_the_rejoin(monkey
     assert not rejoin_once(macro)
     assert not any("stopping rejoin attempts" in text for text in messages(macro))
     assert now[0] < 60 and rejoin.appManager.openDeeplink.call_count == 1
+
+
+@pytest.mark.parametrize("message", ["still saving on the previous server (Error Code: 267)", None])
+def test_a_kick_that_opens_late_is_not_taken_for_a_day_server(monkeypatch, message):
+    """The box opens while the sky is being checked, after the read that follows loading."""
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    opened = []
+    macro.viciousSkyIsNight.side_effect = lambda: opened.append(True) and False
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", lambda image, *a, **k: image == "disconnect" and bool(opened))
+    macro.adjustImage.side_effect = lambda folder, name: name
+    error = message and rejoin.RejoinMixin._joinErrorFromText(message)
+    macro._joinErrorFromDialog.side_effect = lambda dialog: error if opened else None
+    macro._applyJoinError.return_value = False
+    macro.checkPauseAndWait.return_value = False
+
+    assert not rejoin.RejoinMixin._rejoin(macro, "Server Hop", rejoin.MAIN_GAME_PLACE_ID, False, False, True, True, "server")
+    assert macro.lastJoinLoaded is False
+    assert macro._applyJoinError.call_count == (1 if message else 0)
+    assert not any("Daytime" in text for text in messages(macro))
+
+
+def hop(macro, night_only):
+    """One Night Hop or Server Hop join of a daytime or unchecked server."""
+    return rejoin.RejoinMixin._rejoin(macro, "Hop", rejoin.MAIN_GAME_PLACE_ID, False, False, night_only, True,
+                                      None if night_only else "server")
+
+
+@pytest.mark.parametrize("night_only", [True, False])
+def test_stop_during_the_late_search_does_not_click_or_succeed(monkeypatch, night_only):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    stopped = []
+    macro.viciousSkyIsNight.return_value = True
+    macro.checkPauseAndWait.side_effect = lambda: bool(stopped)
+    macro.adjustImage.side_effect = lambda folder, name: name
+    searched = []
+
+    def locate(image, *a, **k):
+        if image == "disconnect" and macro.startDetect.called:
+            searched.append(True)
+            stopped.append(True)
+
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", locate)
+    assert not hop(macro, night_only)
+    assert searched
+    rejoin.mouse.click.assert_not_called()
+
+
+@pytest.mark.parametrize("failing", ["search", "read"])
+@pytest.mark.parametrize("night_only", [True, False])
+def test_a_screen_the_late_search_cannot_read_does_not_abort_the_hop(monkeypatch, night_only, failing):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    macro.viciousSkyIsNight.return_value = True
+    macro.adjustImage.side_effect = lambda folder, name: name
+    failures = []
+
+    def fail(*a, **k):
+        failures.append(True)
+        raise OSError("no window")
+
+    def locate(image, *a, **k):
+        if image == "disconnect" and macro.startDetect.called:
+            return fail() if failing == "search" else True
+
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", locate)
+    if failing == "read":
+        macro._joinErrorFromDialog.side_effect = lambda dialog: fail() if macro.startDetect.called else None
+    # A box that was found is still a kick when its text can't be read.
+    assert hop(macro, night_only) is (failing == "search")
+    assert len(failures) >= 3
+    assert macro.lastJoinLoaded is (failing == "search")
+
+
+@pytest.mark.parametrize("night_only", [True, False])
+def test_the_late_search_runs_again_after_a_pause(monkeypatch, night_only):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    macro.adjustImage.side_effect = lambda folder, name: name
+    paused = [0]
+    monkeypatch.setattr(rejoin, "paused_seconds", lambda: paused[0])
+    searched = []
+
+    def locate(image, *a, **k):
+        if image == "disconnect" and macro.startDetect.called:
+            searched.append(True)
+            return bool(paused[0])  # the box opens during the pause
+
+    def pause_once():
+        if searched and not paused[0]:
+            paused[0] = 5
+        return False
+
+    monkeypatch.setattr(rejoin, "locateImageOnScreen", locate)
+    macro.checkPauseAndWait.side_effect = pause_once
+    assert not hop(macro, night_only)
+    assert len(searched) >= 2  # Night Hop has more tries, and the box is still up on them
+    assert macro.lastJoinLoaded is False
+    assert not any("Daytime" in text for text in messages(macro))
+
+
+def test_the_sky_is_read_again_after_a_pause(monkeypatch):
+    macro, _ = rejoining(monkeypatch, online=lambda t: True)
+    paused = [0]
+    monkeypatch.setattr(rejoin, "paused_seconds", lambda: paused[0])
+
+    def sky():
+        if paused[0]:
+            return True
+        paused[0] = 5  # paused while the first reading was taken
+        return False
+
+    macro.viciousSkyIsNight.side_effect = sky
+    assert hop(macro, True)
+    assert not any("Daytime" in text for text in messages(macro))

@@ -7,23 +7,28 @@ from modules.misc.macro_profile import MacroProfileStore
 
 
 QUEST_GIVERS = ("polar bear", "brown bear", "black bear", "honey bee", "bucko bee", "riley bee",
-                "panda bear", "science bear", "mother bear", "onett", "spirit bear")
+                "panda bear", "science bear", "mother bear", "onett", "spirit bear", "bee bear")
 # Givers with a fixed list of quests that ends: they are switched off after the last one.
-FIXED_LINE_GIVERS = ("panda bear", "science bear", "mother bear", "onett", "spirit bear")
+FIXED_LINE_GIVERS = ("panda bear", "science bear", "mother bear", "onett", "spirit bear", "bee bear")
+# Givers only there during Beesmas: their whole line is Beesmas quests, one at a time, with no normal quest.
+BEESMAS_GIVERS = ("bee bear",)
 # Listed beside a giver's normal quest, so finishing one says nothing about where their line is
 BEESMAS_QUESTS = (
     "onett's yard art on the lid", "panda bear's snowbear", "science bear's beesmas lights",
     "polar bear's beesmas feast", "brown bear's stockings", "black bear's honey wreath",
     "honey bee's honey wreath", "mother bear's gingerbread house", "bucko bee's snow machine",
     "riley bee's honeyday candles", "spirit bear's galentine's shrine",
+    "beesmas begins", "the basics of beesmas", "our first delivery", "beesmas is a business", "sticky season",
+    "snow swappers", "up on the bamboo top", "beesmas is beaming", "catching the festive feeling",
+    "hero of the honeydays",
 )
 
 
 def empty_hand_in_switch_off(title, last_title, submitting, empty_count):
     """After a visit that brought no quest: "off" saves the giver off, "skip" leaves them for this run, None waits."""
     if submitting and title == last_title:
-        return "off"
-    if (submitting and title in BEESMAS_QUESTS) or empty_count >= 3:
+        return "skip" if title in BEESMAS_QUESTS else "off"  # Beesmas comes back
+    if (submitting and title in BEESMAS_QUESTS and last_title not in BEESMAS_QUESTS) or empty_count >= 3:
         return "skip"
     return None
 # Hive bees needed before a giver talks to you; givers above the config's bee count stay locked.
@@ -54,23 +59,37 @@ FIELDS = ("sunflower", "dandelion", "mushroom", "blue flower", "clover", "strawb
           "rose", "mountain top", "pepper", "coconut")
 COLOR_FIELDS = {"blue": BLUE_FIELDS, "red": RED_FIELDS,
                 "white": tuple(field for field in FIELDS if field != "mountain top"), "any": FIELDS}
+# Where the AI patterns made for one hive color work. Mixed AI works in every field.
+AI_PATTERN_FIELDS = {
+    "red_ai_gather": RED_FIELDS,
+    "blue_ai_gather": (*BLUE_FIELDS, "clover", "cactus", "mountain top"),
+    "white_ai_gather": ("sunflower", "dandelion", "spider", "pineapple", "pumpkin", "coconut"),
+}
 # A petal colour on a mixed quest is a required row. Keep its name separate
 # from the field so the two colours on Bucko's card can share a Bamboo gather.
-PETAL_FIELDS = {"blue": "bamboo", "cyan": "bamboo", "white": "spider", "yellow": "sunflower", "any": None}
+PETAL_FIELDS = {"blue": "bamboo", "cyan": "bamboo", "white": "spider", "yellow": "sunflower", "black": "spider",
+                "violet": "cactus", "any": None}
 GATHER_LABELS = {
     "pollen_honey": "Make Honey", "pollen_conversion": "Complete Honey Conversion Links",
     "fieldtoken_hub": "Collect Honey Tokens in the Hub Field", "fieldtoken_sunflowerseed": "Collect Sunflower Seeds",
     "collect_gingerbread": "Collect Gingerbread Bears", "collect_sprouts": "Collect Tokens from Sprouts",
     "collect_moon-sprouts": "Collect Moon Charms", "collect_honeystorm": "Collect Tokens from Honeystorms",
     "gatherpetal_any": "Catch Bloom Petals", "nectar_satisfying": "Collect Satisfying Nectar",
-    **{f"gatherpetal_{color}": f"Catch {color.title()} Bloom Petals" for color in ("blue", "cyan", "white", "yellow")},
+    "nectar_invigorating": "Collect Invigorating Nectar", "collect_gingerbread-house": "Use the Gingerbread House",
+    "fieldtoken_clover": "Collect Tokens in Clover", "fieldtoken_mushroom": "Collect Tokens in Mushroom",
+    **{f"gatherpetal_{color}": f"Catch {color.title()} Bloom Petals" for color in PETAL_FIELDS if color != "any"},
 }
 # Rows told by these words, where the action's own name isn't in the text
 ROW_WORDS = {
     "pollen_honey": {"make", "honey"}, "pollen_conversion": {"honey", "conversion", "link"},
     "fieldtoken_hub": {"honey", "token", "hub"}, "fieldtoken_sunflowerseed": {"sunflower", "seed"},
     "collect_sprouts": {"sprout", "token"}, "collect_moon-sprouts": {"moon", "charm"}, "gatherpetal_any": {"petal"},
-    "nectar_satisfying": {"satisfying", "nectar"},
+    "nectar_satisfying": {"satisfying", "nectar"}, "nectar_invigorating": {"invigorating", "nectar"},
+    "fieldtoken_clover": {"clover", "token"}, "fieldtoken_mushroom": {"mushroom", "token"},
+    "collect_gingerbread-house": {"gingerbread", "house"}, "collect_stockings": {"stocking"},
+    # Worded "Deliver a Present" and "Purchase 1 Item" in some years
+    **{f"manual_give {count}": {"present"} for count in ("1 present", "2 presents", "5 presents")},
+    **{f"manual_buy {count} from bee bear's catalog": {"catalog"} for count in ("1 item", "2 items")},
 }
 # Quest-only gather settings per objective: allowed values besides "auto", which keeps the field's value.
 OBJECTIVE_SETTING_CHOICES = {
@@ -163,20 +182,55 @@ def bee_locked_quest_givers(settings):
             if settings.get(giver.replace(" ", "_") + "_quest", False) and settings.get("bees", 50) < needed]
 
 
+def quest_title_label(title):
+    return title.title().replace("'S", "'s")
+
+
 def manual_objective_name(action):
     """'manual_use 10 red portal' -> 'Use 10 Red Portal'; 'use_10_fielddice' -> 'Use 10 Field Dice'"""
     if action in GATHER_LABELS:
         return GATHER_LABELS[action]
     kind, _, target = action.partition("_")
+    if kind == "manual":
+        return quest_title_label(target)
+    if kind == "pollengoo":
+        return "Collect Goo" if target == "any" else f"Collect {target.title()} Goo"
+    if kind == "collect":
+        return "Use the " + target.replace("-", " ").title()
+    if action == "challenge_ant":
+        return "Play the Ant Challenge"
+    if kind == "feed":
+        count, _, item = target.partition("_")
+        amount = "" if count == "*" else count + " "
+        name = item.title()
+        if count != "1":
+            name = name[:-1] + "ies" if item.endswith("berry") else name + "s"
+        return f"Feed {amount}{name} to Bees"
     if kind == "loot":
         return f"Collect {target.replace('_', ' ').title()}"
     if kind == "gathergoo":
         return f"Collect Goo in {target.title()}"
-    if kind == "kill" and target.endswith("_fireant"):
-        return "Defeat Fire Ants"
+    if kind == "gather":
+        return f"Collect Pollen in {target.title()}"
+    if kind == "pollen":
+        return "Collect Pollen" if target == "any" else f"Collect {target.title()} Pollen"
+    if kind == "token":
+        name = {"redability": "Red Ability", "blueability": "Blue Ability",
+                "redboost": "Red Boost", "blueboost": "Blue Boost"}.get(target, target.title())
+        return f"Collect {name} Tokens"
+    if kind == "fieldtoken" and target in ("blueberry", "strawberry"):
+        return f"Collect {target[:-1].title()}ies"
+    if kind == "kill":
+        count, mob = target.split("_", 1) if "_" in target else ("", target)
+        name = {"armyant": "Army Ant", "fireant": "Fire Ant", "flyingant": "Flying Ant", "giantant": "Giant Ant",
+                "kingbeetle": "King Beetle", "rhinobeetle": "Rhino Beetle", "tunnelbear": "Tunnel Bear"}.get(mob, mob.title())
+        if count != "1":
+            name = {"werewolf": "Werewolves", "mantis": "Mantises"}.get(mob, name + "s")
+        return f"Defeat {count} {name}" if count else f"Defeat {name}"
     if kind == "use":
         count, _, key = target.partition("_")
-        return f"Use {count} {QUEST_ITEMS[key][0].title()}"
+        if key in QUEST_ITEMS:
+            return f"Use {count} {QUEST_ITEMS[key][0].title()}"
     if kind == "donate":
         count, _, item = target.partition("_")
         return f"Donate {count} {item.title()} to the Wind Shrine"
@@ -188,7 +242,7 @@ def manual_objective_name(action):
         return f"Defeat {target} Vicious Bees"
     if kind == "craft":
         return f"Craft {target} ingredients with the Blender"
-    return target.title()
+    return action
 
 
 def quest_item(objective):
@@ -196,8 +250,30 @@ def quest_item(objective):
     return objective["action"].rpartition("_")[2] if objective["kind"] == "use" else None
 
 
+def beesmas_task_key(title, action):
+    """How a task turned off for a Beesmas quest is saved. A feed row's amount changes as it is done."""
+    return title + "|" + re.sub(r"^feed_(\d+|\*)_", "feed_", action)
+
+
+def beesmas_quest_task_keys(giver, title):
+    """Saved off-task keys for every task the macro can do in a Beesmas quest."""
+    actions = load_quest_catalog().get(giver, {}).get(title, ())
+    return [beesmas_task_key(title, objective["action"])
+            for objective in make_quest_objectives(giver, title, actions, ["unknown"] * len(actions))
+            if objective["kind"] != "manual"]
+
+
+def beesmas_task_off(objective, settings):
+    """A task of a Beesmas quest the player turned off, to do by hand."""
+    off = settings.get("quest_beesmas_off_tasks")
+    return (objective.get("title") in BEESMAS_QUESTS and isinstance(off, list)
+            and beesmas_task_key(objective["title"], objective["action"]) in off)
+
+
 def objective_allowed(objective, settings):
-    """False for rows the user keeps to themselves: manual rows, and rows whose own setting is off."""
+    """False for rows the user keeps to themselves: manual rows, turned off Beesmas tasks and rows whose own setting is off."""
+    if beesmas_task_off(objective, settings):
+        return False
     kind = objective["kind"]
     if kind == "use":
         return bool(settings.get(QUEST_ITEMS[quest_item(objective)][1]))
@@ -221,9 +297,11 @@ def objective_allowed(objective, settings):
 
 def loot_tasks(row, settings):
     """The enabled tasks that bring the drop or nectar a Beesmas row asks for."""
+    if beesmas_task_off(row, settings):
+        return []
     item = row["action"].split("_")[-1]
     planters = settings.get("planters_mode") == 2
-    if item == "satisfying":
+    if row["action"].startswith("nectar_"):
         kept = range(settings.get("auto_upkeep_nectars", 5))
         return ["planters"] if planters and item in [settings.get(f"auto_priority_{i}_nectar") for i in kept] else []
     tasks = []
@@ -246,6 +324,12 @@ def loot_tasks(row, settings):
     return tasks
 
 
+def collect_task(action):
+    """The collect setting a row's action stands for. Gingerbread Bears and visits to their house are two rows."""
+    target = action.partition("_")[2]
+    return "gingerbread" if target == "gingerbread-house" else target
+
+
 def blocked_beesmas_row(objective, settings, field_settings):
     """A Beesmas row that would use up something the player hasn't turned on, so it is left to them.
 
@@ -253,6 +337,8 @@ def blocked_beesmas_row(objective, settings, field_settings):
     """
     if objective["title"] not in BEESMAS_QUESTS:
         return False
+    if beesmas_task_off(objective, settings):
+        return True
     if objective["kind"] in ("gathergoo", "pollengoo"):
         choice = str(settings.get(objective_setting_prefix(objective) + "goo", "auto"))
         if choice != "auto":
@@ -261,7 +347,7 @@ def blocked_beesmas_row(objective, settings, field_settings):
     if objective["kind"] == "gatherpetal":
         return settings.get("ignore_petal_quests", False)
     if objective["kind"] == "collect":
-        target = objective["action"].partition("_")[2]
+        target = collect_task(objective["action"])
         if target in ("sprouts", "moon-sprouts"):
             return not settings.get("sprouts_enable") or (target == "moon-sprouts" and not settings.get("moon_sprouts_enable"))
         if target == "honeystorm":
@@ -269,6 +355,62 @@ def blocked_beesmas_row(objective, settings, field_settings):
         return not settings.get(target)
     mob = kill_objective_mob(objective["action"]) if objective["kind"] == "kill" else ""
     return "ant" in mob and mob != "mantis" and not settings.get("ant_challenge")
+
+
+def _beesmas_task_need(objective, settings, field_settings):
+    """What has to be turned on before the macro does this task, or None when nothing does."""
+    kind = objective["kind"]
+    target = collect_task(objective["action"])
+    if not objective_allowed(objective, settings):
+        item = {"gathergoo": "Goo", "pollengoo": "Goo", "feed": "Feed Bees", "donate": "Wind Shrine Donations",
+                "pairs": "Memory Match", "vicious": "Vicious Bees", "craft": "Blender Crafts"}.get(kind)
+        if kind == "use":
+            item = QUEST_ITEMS[quest_item(objective)][0].title()
+        return f"Needs {item} on in Quest Items" if item else None
+    if kind == "vicious" and not any(settings.get("stinger_" + field) for field in
+                                     ("pepper", "mountain_top", "rose", "cactus", "spider")):
+        return "Needs a Stinger Hunt field on"
+    if kind == "loot":
+        return None if loot_tasks(objective, settings) else "Needs a task or Memory Match that drops it"
+    if kind == "nectar":
+        return None if loot_tasks(objective, settings) else "Needs automatic planters that keep this nectar"
+    if not blocked_beesmas_row(objective, settings, field_settings):
+        return None
+    if kind in ("gathergoo", "pollengoo"):
+        field = objective["field"]
+        if settings.get(objective_setting_prefix(objective) + "goo") == "off":
+            return "Needs Use Goo set to On for this objective in Objectives"
+        return f"Needs goo on for the {field.title()} field" if field else "Needs goo on in this objective's settings"
+    if kind == "gatherpetal":
+        return "Ignore Petal Quests is on"
+    if kind == "kill":
+        return "Needs Ant Challenge on"
+    if target == "honeystorm":
+        return "Needs Honeystorm and its token collection on"
+    name = {"sprouts": "Sprouts", "moon-sprouts": "Sprouts and Moon Sprouts"}.get(target, target.replace("_", " ").title())
+    return f"Needs {name} on"
+
+
+def beesmas_quest_tasks(settings, field_settings):
+    """Every Beesmas quest and its tasks, for choosing the ones the macro does."""
+    catalog = load_quest_catalog()
+    off = settings.get("quest_beesmas_off_tasks")
+    off = off if isinstance(off, list) else []
+    everything = {**settings, "quest_beesmas_off_tasks": []}
+    quests = []
+    for giver in QUEST_GIVERS:
+        for title, actions in catalog.get(giver, {}).items():
+            if title not in BEESMAS_QUESTS:
+                continue
+            tasks = []
+            for objective in make_quest_objectives(giver, title, actions, ["unknown"] * len(actions)):
+                key = beesmas_task_key(title, objective["action"])
+                manual = objective["kind"] == "manual"
+                tasks.append({"key": key, "label": manual_objective_name(objective["action"]),
+                              "manual": manual, "on": key not in off,
+                              "need": None if manual else _beesmas_task_need(objective, everything, field_settings)})
+            quests.append({"giver": giver.title(), "title": quest_title_label(title), "tasks": tasks})
+    return quests
 
 
 def make_quest_objectives(giver, title, actions, statuses, remaining=None):
@@ -284,7 +426,7 @@ def make_quest_objectives(giver, title, actions, statuses, remaining=None):
         elif kind in ("pollen", "pollengoo") and target in COLOR_FIELDS:
             color = target
         elif kind == "fieldtoken":
-            field = {"sunflowerseed": "sunflower", "hub": "hive hub"}.get(target)
+            field = {"sunflowerseed": "sunflower", "hub": "hive hub", "clover": "clover", "mushroom": "mushroom"}.get(target)
             color = {"blueberry": "blue", "strawberry": "red"}.get(target, "any")
         elif kind == "token" and target != "honey":
             color = {"blueability": "blue", "blueboost": "blue", "bomb": "blue",
@@ -345,7 +487,8 @@ def objective_matches_text(action, text):
             # Any-colour pollen names no colour or field; otherwise every gather row would match it.
             return required in words and not words.intersection(("white", "blue", "red", "field", "from"))
         # "Red Pollen from the Cactus Field" belongs to the field row, not the any-field colour row.
-        return target in words and required in words and (kind == "pollengoo" or "from" not in words)
+        return (target in words and required in words
+                and (kind == "pollengoo" or "from" not in words or "from %s flowers" % target in text.lower()))
     if kind == "token":
         if target == "honey":
             return {"honey", "token"} <= words and "hub" not in words
@@ -363,6 +506,8 @@ def objective_matches_text(action, text):
     if kind == "feed":
         item = target.split("_", 1)[-1]
         return {singular(word) for word in item.replace("_", " ").split()}.issubset(words) and bool(words.intersection(("feed", "give")))
+    if action == "collect_gingerbread" and "house" in words:
+        return False  # the bears, not a visit to the house that gives them
     if kind == "collect":
         if target == "field-booster":
             # Any booster: the row names no colour, unlike the red and blue booster rows.
@@ -389,9 +534,17 @@ def objective_matches_text(action, text):
     if kind == "manual":
         # Rows only the user can do are matched by their wording, so they get a status on scrolled screens too.
         numbers = set(re.findall(r"\d+", text.replace(",", "")))
+        if words & {"a", "an"}:
+            numbers.add("1")  # cards write one as "a"
         return {singular(word) for word in re.findall(r"[a-z]+", target)}.issubset(words) \
             and set(re.findall(r"\d+", target.replace(",", ""))).issubset(numbers)
     return False
+
+
+def ai_pattern_for_field(pattern, field, any_field=False):
+    """The pattern itself, or Mixed AI for a color's AI pattern in a field it isn't made for. any_field: the setting
+    that lets every pattern run in every field."""
+    return pattern if any_field or field in AI_PATTERN_FIELDS.get(pattern, (field,)) else "fuzzy_ai_gather"
 
 
 def allowed_fields(objective, settings, field_settings):
@@ -443,7 +596,8 @@ def quest_gather_settings(objective, field, settings, field_settings):
             resolved[setting] = int(value) if value.isdigit() else value
     resolved["infinite_gather"] = False
     resolved["plant_sprout"] = False
-    if resolved["shape"] in ("fuzzy_ai_gather", "blooms_ai"):
+    resolved["shape"] = ai_pattern_for_field(resolved["shape"], field, settings.get("show_disabled_patterns", False))
+    if resolved["shape"] in ("fuzzy_ai_gather", "blue_ai_gather", "red_ai_gather", "white_ai_gather", "blooms_ai"):
         resolved["start_location"] = "center"
         resolved["shift_lock"] = False
     return resolved

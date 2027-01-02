@@ -7,7 +7,7 @@ import modules.misc.settingsManager as settingsManager
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time
 from modules.hive_acquisition import confirm_claim, DetectionAfterWalkError
 from modules.logging import terminal
-from modules.macro.game_data import resetKernel, resetLower1, resetLower2, resetUpper1, resetUpper2
+from modules.macro.game_data import hiveWallLower, hiveWallUpper, resetKernel, resetLower1, resetLower2, resetUpper1, resetUpper2
 from modules.misc.imageManipulation import pillowToCv2
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
@@ -39,6 +39,11 @@ def convertReport(duration, limit, startHoney=0, endHoney=0, exact=False):
         if limit is not None:
             lines.append("The balloon isn't finished. The number on it is the honey still left in it.")
     return f"{title} (Time: {duration})", lines
+
+
+def nothingToConvert(prompt):
+    """Whether the hive's prompt asks for pollen, like "To Make Honey, Collect Pollen From Flowers"."""
+    return "stop" not in prompt and "making" not in prompt and any(word in prompt for word in ("pollen", "flower", "field"))
 
 
 def hiveRedMask(hsv):
@@ -108,12 +113,10 @@ class HiveMixin:
         if self.resetsWithoutHive is not None:
             self.resetsWithoutHive = 0
 
-    def convert(self, bypass = False, forced_convert_balloon=None):
-        return bool(self._tryConvert(bypass, forced_convert_balloon))
+    def convert(self, bypass = False, forced_convert_balloon=None, honeyAtClaim=None):
+        return bool(self._tryConvert(bypass, forced_convert_balloon, honeyAtClaim))
 
-    def _tryConvert(self, bypass=False, forced_convert_balloon=None):
-        """Only a missing initial prompt returns None. A later failure can reset or rejoin."""
-        self.location = "spawn"
+    def checkStartHoney(self):
         if self.startHoneyUnchecked:
             try:
                 self.hourlyReport.checkStartHoney(self.getSettledHoney(agreedOnly=True))
@@ -122,6 +125,12 @@ class HiveMixin:
                 raise
             except Exception:
                 terminal.exception("Could not check the starting honey")
+
+    def _tryConvert(self, bypass=False, forced_convert_balloon=None, honeyAtClaim=None):
+        """Only a missing initial prompt returns None. A later failure can reset or rejoin.
+        honeyAtClaim is the honey when the hive was claimed, if that just happened."""
+        self.location = "spawn"
+        self.checkStartHoney()
         if not bypass and not self.isBesideEImage("makehoney"):
             self.alreadyConverted = False
             return None
@@ -129,8 +138,10 @@ class HiveMixin:
             self.noteHiveSeen()
         # Pressing E adds honey, so a check that failed can't be repeated after it
         self.startHoneyUnchecked = False
-        for _ in range(3):  #must always be an odd number
-            self.keyboard.press("e")
+        # Read before pressing E: afterwards, a bag that just emptied looks the same
+        alreadyEmpty = honeyAtClaim is not None and nothingToConvert(self.getTextBesideE())
+        for _ in range(0 if alreadyEmpty else 3):  #must always be an odd number
+            self.keyboard.press("e", 0.08)
             time.sleep(1)
             if self.isBesideE(["stop", "making"], ["make"], log=True): 
                 break
@@ -138,7 +149,7 @@ class HiveMixin:
             # Right after a claim the player can be just off the front of the pad, where there is no prompt and E
             # does nothing. With pollen left, honey still trickles in, so nothing below notices until the time
             # limit. Step forward until a honey prompt shows. Resetting instead would throw the pollen away.
-            if bypass and sys.platform != "darwin":
+            if bypass and not alreadyEmpty and sys.platform != "darwin":
                 for step in range(5):
                     prompt = self.getTextBesideE()
                     if any(word in prompt for word in ("mak", "stop", "pollen", "flower", "field")):
@@ -154,6 +165,8 @@ class HiveMixin:
         self.converting = True
         self.convertingBalloon = False #a night check can start this conversion inside another one
         liveGatherReport = None
+        liveBalloonReport = None
+        boosting = False #Auto Field Boost can take the player away from the balloon, until the hive is converting again
         try:
             # Honey only rises while converting, so the balance here is a floor for every later
             # read: a balloon start that lost digits sits below it and cannot report more than the
@@ -200,16 +213,13 @@ class HiveMixin:
                     return False
             
                 text = self.getTextBesideE()
-                doneConverting = False
-                if not "stop" in text and not "making" in text:
-                    for i in ["pollen", "flower", "field"]:
-                        if i in text:
-                            doneConverting = True
-                            break
-                if doneConverting:
+                if "stop" in text or "making" in text:
+                    boosting = False #back at the hive and converting
+                if nothingToConvert(text):
                     break
+                alreadyEmpty = False
                 if "make" in text and not "stop" in text:
-                    self.keyboard.press("e")
+                    self.keyboard.press("e", 0.08)
                     time.sleep(2)
 
                 if self.setdat.get("inactive_honey_reset", False) and time.time() - st > 60:
@@ -223,6 +233,9 @@ class HiveMixin:
                             if liveGatherReport:
                                 liveGatherReport.stop()
                                 liveGatherReport = None
+                            if liveBalloonReport:
+                                liveBalloonReport.stop()
+                                liveBalloonReport = None
                             if watchNight:
                                 self.keyboard.press(".")
                             self.converting = False
@@ -245,6 +258,9 @@ class HiveMixin:
                     if liveGatherReport:
                         liveGatherReport.stop()
                         liveGatherReport = None
+                    if liveBalloonReport:
+                        liveBalloonReport.stop()
+                        liveBalloonReport = None
                     self.keyboard.press(".")
                     self.converting = False
                     if self.confirmNight():
@@ -265,12 +281,9 @@ class HiveMixin:
                         backpackEmptySince = None
                         balloonStartHoney = 0
                     else:
-                        if not convertBalloon:
-                            convertedBackpack = True
-                            break
                         # getBackpack reads 0 for the last <5% and for colour gaps. Wait for
                         # that tail and the last bee flights to roll into the honey counter,
-                        # and for the hive prompt to confirm that a balloon is actually running.
+                        # and for the hive prompt to confirm that conversion is actually running.
                         # No honey is sampled during the wait: an OCR spike in any one of those
                         # reads would raise every later end read below it. The start is taken
                         # once, when the balloon is confirmed.
@@ -281,6 +294,8 @@ class HiveMixin:
                             backpackEmptySince = time.time()
                         if backpackEmptySince is not None and time.time() - backpackEmptySince >= 5.0 and ("stop" in text or "making" in text):
                             convertedBackpack = True
+                            if not convertBalloon:
+                                break
                             # Honey only rises while converting, so keep the middle of the reads
                             # at or above the balance from before the conversion: lower reads lost
                             # a digit, and the middle drops a lone extra-digit spike. A start of
@@ -296,7 +311,11 @@ class HiveMixin:
                             balloonStartHoney = sorted(startReadings)[(len(startReadings) - 1) // 2] if startReadings else 0
                             self.logger.webhook("", "Converting Balloon", "light blue")
                             self.convertingBalloon = True
-
+                            if liveGatherReport:
+                                liveBalloonReport = self.createLiveBalloonReport("conversion_events")
+                                liveBalloonReport.start("converting balloon", "", lambda: time.time() - st,
+                                                        is_paused=lambda: boosting or (self.run is not None and self.run.value == 6),
+                                                        activity="Converting Balloon")
                 max_convert_time = self.setdat.get("max_convert_time", 5)
                 if time.time()-st > max_convert_time*60:
                     timeout_msg = f"Converting timeout ({max_convert_time}mins max)"
@@ -304,6 +323,12 @@ class HiveMixin:
 
                     behavior = self.setdat.get("convert_timeout_behavior", "move on").lower()
                     if behavior == "rejoin":
+                        if liveGatherReport:
+                            liveGatherReport.stop()
+                            liveGatherReport = None
+                        if liveBalloonReport:
+                            liveBalloonReport.stop()
+                            liveBalloonReport = None
                         rejoined = False
                         try:
                             rejoined = self.rejoin(rejoinMsg=timeout_msg)
@@ -328,6 +353,7 @@ class HiveMixin:
                     if self.AFBDiceReady() and not self.AFBglitter and not self.failed:
                         self.cAFBDice = True
                         self.logger.webhook("Rebuffing","AFB", "brown")
+                        boosting = True
                         time.sleep(1)
                         self.AFB()
                         self.cAFBDice = False
@@ -337,6 +363,7 @@ class HiveMixin:
                         self.clear_task_status()
                         self.cAFBglitter = True
                         self.logger.webhook("Converting: interrupted","AFB", "orange")
+                        boosting = True
                         time.sleep(1)
                         self.AFB()
                         self.AFBglitter = False
@@ -353,6 +380,9 @@ class HiveMixin:
             if liveGatherReport:
                 liveGatherReport.stop()
                 liveGatherReport = None
+            if liveBalloonReport:
+                liveBalloonReport.stop()
+                liveBalloonReport = None
             endHoney = balloonBlessing = 0
             if convertBalloon and convertedBackpack:
                 # One read can gain a digit (a spike) or lose one, and either lands in the balloon
@@ -378,7 +408,8 @@ class HiveMixin:
             except (TypeError, ValueError):
                 pass
             self.logger.webhook(title, "\n".join(lines), "brown", "screen", ping_category="ping_conversion_events")
-            wait = self.setdat["convert_wait"]
+            # The wait is for the last of the pollen. Honey can still come in after the prompt asks for pollen.
+            wait = 0 if alreadyEmpty and self.readHoney() == honeyAtClaim else self.setdat["convert_wait"]
             if (wait):
                 self.logger.webhook("", f'Waiting for an additional {wait} seconds', "light green")
             time.sleep(wait)
@@ -398,6 +429,8 @@ class HiveMixin:
         finally:
             if liveGatherReport:
                 liveGatherReport.stop()
+            if liveBalloonReport:
+                liveBalloonReport.stop()
             self.converting = False
             self.convertingBalloon = False
 
@@ -469,6 +502,7 @@ class HiveMixin:
                 mouse.click()
 
             self.clickNo() #yes/no popup
+            self.clickOK() #message with only an OK button
 
             stickerBookImg = self.adjustImage("./images/menu", "stickerbookclose") #sticker book
             x = self.robloxWindow.mx+250
@@ -503,6 +537,13 @@ class HiveMixin:
                 time.sleep(0.25)
                 self.keyboard.press('enter')
                 time.sleep(0.4)
+            # If an earlier death's rest window already elapsed before this unrelated reset,
+            # clear the flag so a non-death reset isn't treated as a fresh post-death wait.
+            if getattr(self, "beesRestingAfterDeath", False) is True:
+                prev_rest = getattr(self, "lastBeeRestTime", 0) or 0
+                stale_secs = getattr(self, "BEE_DEATH_STALE_SECS", 30)
+                if prev_rest > 0 and time.time() - prev_rest >= stale_secs:
+                    self.beesRestingAfterDeath = False
             self.moveMouseToDefault()
             
             emptyHealth = self.adjustImage("./images/menu", "emptyhealth_new")
@@ -547,6 +588,8 @@ class HiveMixin:
             self.lastResetTime = time.time()
             #detect if player is at hive. Spin a max of 4 times
             atHive = self.spinToFaceHive()
+            if atHive:
+                self.turnFromHiveSide()
 
             self.keyboard.releaseMovement()
             if is_stopped():
@@ -617,16 +660,8 @@ class HiveMixin:
     def spinToFaceHive(self):
         """Spin the camera up to 4 times until the hive's respawn pad or balloon shows at the bottom of the screen."""
         for i in range(4):
-            screen = pillowToCv2(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw//2-100), self.robloxWindow.my+(self.robloxWindow.mh-10), 200, 10))
-            hsl = cv2.cvtColor(screen, cv2.COLOR_BGR2HLS)
-            mask1 = cv2.inRange(hsl, resetLower1, resetUpper1)
-            mask2 = cv2.inRange(hsl, resetLower2, resetUpper2)
-            mask = cv2.bitwise_or(mask1, mask2)
-            mask = cv2.erode(mask, resetKernel)
-            #get contours. If contours exist, direction is correct
-            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             terminal.debug(f"Looking for the hive, camera turn {i+1}")
-            if contours:
+            if self.hivePadShowing():
                 return True
             #failed to detect, spin
             for _ in range(4):
@@ -635,6 +670,66 @@ class HiveMixin:
             # looks like a miss and the next spin undoes it.
             time.sleep(0.35)
         return False
+
+    def hivePadShowing(self):
+        """A pet, tokens or bees can cover the middle of the pad, so also look beside it. Other places have white
+        there too, so that only counts between the hive's yellow walls."""
+        if self.hivePadInStrip(200):
+            return True
+        walls = self.hiveWalls()
+        return walls is not None and min(walls) > 0.08 and self.hivePadInStrip(self.robloxWindow.mh//2)
+
+    def hivePadInStrip(self, width):
+        """Whether the pad or balloon shows in the middle `width` pixels of the window's bottom edge."""
+        window = self.robloxWindow
+        screen = pillowToCv2(mssScreenshot(window.mx+(window.mw-width)//2, window.my+(window.mh-10), width, 10))
+        hsl = cv2.cvtColor(screen, cv2.COLOR_BGR2HLS)
+        mask = cv2.bitwise_or(cv2.inRange(hsl, resetLower1, resetUpper1), cv2.inRange(hsl, resetLower2, resetUpper2))
+        return bool(cv2.erode(mask, resetKernel).any())
+
+    def turnFromHiveSide(self):
+        """Face the hive when the player respawned sideways to it. The pad looks the same from every side, and half
+        turns never fix this view. Facing the hive shows its yellow walls on both sides, sideways only on one."""
+        key = self.hiveSideTurn()
+        if key is None:
+            return
+        time.sleep(0.3)
+        if is_stopped() or self.hiveSideTurn() != key: # bees flying past can hide a wall for a moment
+            return
+        terminal.info("Respawned sideways to the hive, turning to face it")
+        for _ in range(2):
+            if is_stopped():
+                return
+            self.keyboard.press(key)
+        time.sleep(0.35)
+
+    def hiveSideTurn(self):
+        """The camera key that turns toward the hive, or None unless the view is clearly sideways to it."""
+        walls = self.hiveWalls()
+        if walls is None or max(walls) < 0.3 or min(walls) > 0.08:
+            return None
+        key = "," if walls[0] > walls[1] else "."
+        # Hives 1 and 6 have a neighbour on one side only, and a hive skin can cover their own yellow walls.
+        # Facing the hive then shows a wall on just that side, like a sideways view does.
+        if (self.setdat["hive_number"], key) in ((1, ","), (6, ".")):
+            return None
+        return key
+
+    def hiveWalls(self):
+        """How much of the view left and right of the player is a hive's yellow wall, from 0 to 1."""
+        window = self.robloxWindow
+        # The game sizes its view by the window's height, so measure from the middle of the window in heights
+        width, height, top = int(window.mh*0.35), int(window.mh*0.38), int(window.my+window.mh*0.12)
+        middle, offset = window.mx+window.mw/2, window.mh*0.25
+        if offset+width > window.mw/2:
+            return None  # too narrow to show the walls
+        walls = []
+        for x in (middle-offset-width, middle+offset):
+            hsv = cv2.cvtColor(pillowToCv2(mssScreenshot(int(x), top, width, height)), cv2.COLOR_BGR2HSV)
+            walls.append(cv2.inRange(hsv, hiveWallLower, hiveWallUpper).mean()/255)
+        left, right = walls
+        terminal.debug(f"Hive walls beside the player: {left:.0%} left, {right:.0%} right")
+        return walls
 
     def walkHiveSlots(self, direction, slots):
         for _ in range(max(0, int(slots))):
@@ -737,12 +832,7 @@ class HiveMixin:
         time.sleep(0.25)
 
     def _captureBesideEPrompt(self):
-        return mssScreenshotNP(
-            self.robloxWindow.mx + (self.robloxWindow.mw // 2 - 200),
-            self.robloxWindow.my + self.robloxWindow.yOffset + 34,
-            400,
-            140,
-        )
+        return mssScreenshotNP(*self._besideEPromptRect())
 
     def _tryCaptureBesideEPrompt(self):
         try:
@@ -848,51 +938,50 @@ class HiveMixin:
     def moveToNextHiveSlot(self, slot, direction, excluded_slots=None):
         """Leave the current pad and stop when the next hive prompt appears."""
         excluded_slots = excluded_slots or set()
-        claimed = 0
-        # Each prompt check reads the screen, so poll counts alone can run for minutes; a pad is
-        # ~2.5s of walking, so a pad that has not shown a prompt by now will not.
+        prompt = None
+        leftPad = False
         deadline = time.monotonic() + 10
+
+        def reachedPad():
+            nonlocal leftPad, prompt
+            if self._hiveAcquisitionControlStatus() == "stopped" or time.monotonic() >= deadline:
+                return True
+            if not leftPad:
+                leftPad = not self.anyHivePromptVisible(walking=True)
+            else:
+                prompt = self.hivePromptKind(walking=True)
+            if sys.platform != "darwin" and not prompt:
+                self.keyboard.keyDown(direction, False)  # a text read stops the walk
+            return bool(prompt)
+
         try:
             self.keyboard.keyDown(direction, False)
-            # Wait until the current pad's prompt disappears.
-            for _ in range(40):
-                if self._hiveAcquisitionControlStatus() == "stopped":
-                    return 0
-                # Sharing frames can exhaust the poll cap while still on the same pad.
-                if time.monotonic() >= deadline or not self.anyHivePromptVisible(walking=True):
-                    break
-                if sys.platform != "darwin":
-                    self.keyboard.keyDown(direction, False)  # a text read stops the walk
-                time.sleep(0.01)
-            # Walk until the next pad's claim/occupied prompt appears.
-            while True:
-                if self._hiveAcquisitionControlStatus() == "stopped":
-                    break
-                if time.monotonic() >= deadline:
-                    self.logger.webhook("", f"Hive {slot} prompt not seen", "orange")
-                    break
-                if sys.platform != "darwin":
-                    self.keyboard.keyDown(direction, False)
-                prompt = self.hivePromptKind(walking=True)
-                if prompt == "claim":
-                    self.keyboard.keyUp("a", False)
-                    self.keyboard.keyUp("d", False)
-                    self.logger.webhook("", f"Hive {slot} detected as available", "light green")
-                    claimed = self.tryClaimHiveSlot(
-                        slot, excluded_slots, prompt_confirmed=True
-                    )
-                    break
-                if prompt == "occupied":
-                    self.logger.webhook("", f"Hive {slot} occupied", "dark brown")
-                    break
-                time.sleep(0.01)
+            # A missed prompt must not carry the player across several pads while counting only one.
+            if sys.platform != "darwin":
+                # Windows and Linux release movement for OCR, so elapsed time includes standing still.
+                while not reachedPad():
+                    time.sleep(0.01)
+            else:
+                self.keyboard.tileWait(self.hiveSlotTiles, until=reachedPad)
         finally:
             try:
                 self.keyboard.keyUp("a", False)
             finally:
                 self.keyboard.keyUp("d", False)
         time.sleep(0.1)
-        return claimed
+        if self._hiveAcquisitionControlStatus() == "stopped":
+            return 0
+        # Out of time while still on the old pad, as after a pause: its prompt is not the next hive's.
+        if not prompt and (leftPad or time.monotonic() < deadline):
+            prompt = self.hivePromptKind()
+        if prompt == "claim":
+            self.logger.webhook("", f"Hive {slot} detected as available", "light green")
+            return self.tryClaimHiveSlot(slot, excluded_slots, prompt_confirmed=True)
+        if prompt == "occupied":
+            self.logger.webhook("", f"Hive {slot} occupied", "dark brown")
+        else:
+            self.logger.webhook("", f"Hive {slot} prompt not seen", "orange")
+        return 0
 
     def scanHivesForClaim(self, start_slot, excluded_slots=None):
         """
@@ -1027,6 +1116,17 @@ class HiveMixin:
             slots.add(6)
         return sorted(slots)
 
+    def confirmOpenHiveSlots(self):
+        """A passing red object can look like an arrowhead in a single frame."""
+        first = set(self.detectOpenHiveSlotsFromSpawn())
+        time.sleep(0.12)
+        second = set(self.detectOpenHiveSlotsFromSpawn())
+        if first == second:
+            return sorted(first)
+        time.sleep(0.12)
+        third = set(self.detectOpenHiveSlotsFromSpawn())
+        return sorted((first & second) | ((first | second) & third))
+
     def chooseDetectedHiveSlot(self, available_slots, preferred_slot, excluded_slots=None):
         excluded_slots = set(excluded_slots or set())
         open_slots = sorted(
@@ -1078,7 +1178,7 @@ class HiveMixin:
             pitch = self.setCameraPitch(2, 0)
             time.sleep(0.35)
 
-            available = self.detectOpenHiveSlotsFromSpawn()
+            available = self.confirmOpenHiveSlots()
             # Some Windows joins start with the camera facing straight away from the hives, and the spin check
             # above never matches at spawn. A pad is always open here, so seeing none means look behind.
             if not available and sys.platform != "darwin":
@@ -1088,7 +1188,7 @@ class HiveMixin:
                     if turn:
                         break
                     time.sleep(0.35)
-                    available = self.detectOpenHiveSlotsFromSpawn()
+                    available = self.confirmOpenHiveSlots()
                     if available:
                         self.logger.webhook("", "The camera faced away from the hives; turned it round", "dark brown")
                         break

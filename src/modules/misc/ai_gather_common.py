@@ -1,4 +1,9 @@
-"""Shared helpers for BloomsAI and Fuzzy AI Gather patterns."""
+"""Shared code for the AI gather patterns.
+
+AiPattern at the end of this file is what they are built on. It holds the settings, runtime, start-up, sprinkler
+position and error handling, so a pattern file only has how it reads the screen and where it goes.
+
+Pattern files installed by an older version can still run against this file, so keep the names they use."""
 
 from __future__ import annotations
 
@@ -14,12 +19,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from modules.controls.sleep import is_paused, is_stopped
+from modules.controls.sleep import InterruptRequested, is_paused, is_stopped
 from modules.logging import app_log, terminal
 from modules.misc.modelManager import CoreMLModel, import_coreml
 
 # None before macOS 12.3, where AI Gather uses the ONNX models instead.
-# Pattern files installed by older releases read agc.ct, so keep the name.
 ct = import_coreml()
 
 # Optional: the ONNX tests on Windows run without either.
@@ -47,6 +51,10 @@ ONNX_END2END_HEAD = "onnx_node!/model.23/Concat_3"
 ONNX_END2END_TOPK = 300  # /model.23/TopK and TopK_1 in both old token and sprinkler models.
 # Tiles past a field's half-size a sprinkler detection may sit before it is ignored; matches LEASH_HARD_MARGIN.
 FIELD_BOUND_MARGIN = 2.5
+# For patterns that ask to recover_outside: a sprinkler that keeps showing up on one spot outside the field means the tracked position is wrong, not the sprinkler.
+LOST_LOOKS = 3
+LOST_SECONDS = 5.0
+LOST_SPOT_RADIUS = 2.0
 # A sprinkler outside the field is only believed once the tracked position is itself this far outside it,
 # and that sprinkler has been seen in one place for this long with none inside the field.
 LOST_POSITION_MARGIN = 1.0
@@ -54,9 +62,19 @@ LOST_POSITION_CONFIRM_S = 3.0
 LOST_POSITION_MIN_SIGHTINGS = 4
 _LOST_POSITION_MAX_GAP_S = 2.5
 _LOST_POSITION_SPOT_RADIUS = 1.5
+LEASH_HARD_MARGIN = 2.5
+
+MIN_MOVE_DISTANCE = 0.08
+TARGET_LOCK_LOST_TIMEOUT = 0.9
+TARGET_LOCK_SWITCH_DISTANCE = 1.25
+TARGET_LOCK_SWITCH_SCORE_MULTIPLIER = 2.25
 
 FRAME_POSE_LAG_S = 0.08
 _WALK_HISTORY_MAX_AGE_S = 10.0
+
+TILES_PER_FLOWER = 3.908 / 4
+FIELD_EDGE_ROOM = 1.5       # tiles short of the last flowers that tokens are still walked to
+MAX_WIDTH = 8               # the widest a gather can be set to
 
 NORMALIZED_CAL_RATIOS = [
     (0.395314, 0.427995),
@@ -68,6 +86,52 @@ NORMALIZED_CAL_RATIOS = [
 LABELS_SPRINKLER = {
     0: "Sprinkler",
     1: "Supreme",
+}
+
+LABELS_TOKENS = {
+    0: "Activated Target", 1: "Baby Love", 2: "Beamstorm", 3: "Beesmas Cheer Token",
+    4: "Black Bear Morph", 5: "Bloom", 6: "Blue Bomb Sync", 7: "Blue Boost",
+    8: "Blueberry", 9: "Bomb", 10: "Brown Bear Morph", 11: "Coconut",
+    12: "ComboCoconut", 13: "Duped Baby Love", 14: "Duped Beamstorm",
+    15: "Duped Beesmas Cheer Token", 16: "Duped Black Bear Morph",
+    17: "Duped Blue Bomb Sync", 18: "Duped Blue Boost", 19: "Duped Blueberry",
+    20: "Duped Bomb", 21: "Duped Brown Bear Morph", 22: "Duped Festive Blessing Token",
+    23: "Duped Festive Gift Token", 24: "Duped Festive Mark Token", 25: "Duped Fetch",
+    26: "Duped Flame Fuel", 27: "Duped Focus", 28: "Duped Fuzz Bombs Token",
+    29: "Duped Glitch Token", 30: "Duped Glob", 31: "Duped Gumdrop Barrage",
+    32: "Duped Haste", 33: "Duped Honey Mark Token", 34: "Duped Honey Token",
+    35: "Duped Impale", 36: "Duped Inferno Token", 37: "Duped Inflate Balloons",
+    38: "Duped Inspire Token", 39: "Duped Jelly Bean", 40: "Duped Map Corruption",
+    41: "Duped Mark Surge Token", 42: "Duped Melody", 43: "Duped Mind Hack",
+    44: "Duped Mother Bear Morph", 45: "Duped Panda Bear Morph", 46: "Duped Pineapple",
+    47: "Duped Polar Bear Morph", 48: "Duped Pollen Haze", 49: "Duped Pollen Mark Token",
+    50: "Duped Pulse", 51: "Duped Puppy Love", 52: "Duped Rage Token",
+    53: "Duped Rain Cloud", 54: "Duped Red Bomb Sync", 55: "Duped Red Boost",
+    56: "Duped Science Bear Morph", 57: "Duped Scratch", 58: "Duped Snowflake",
+    59: "Duped Snowglobe Shake", 60: "Duped Strawberry", 61: "Duped Summon Frog Token",
+    62: "Duped Sunflower Seed", 63: "Duped Surprise Party", 64: "Duped Tabby Love",
+    65: "Duped Target Practice Token", 66: "Duped Token Link", 67: "Duped Tornado",
+    68: "Duped Treat", 69: "Duped Triangulate Token", 70: "Duped White Boost",
+    71: "Falling Star", 72: "Festive Blessing Token", 73: "Festive Gift Token",
+    74: "Festive Mark Station", 75: "Festive Mark Token", 76: "Fetch",
+    77: "Flame Fuel", 78: "Focus", 79: "Fully Collected Target",
+    80: "Fuzz Bombs Token", 81: "Glitch Token", 82: "Glob",
+    83: "Gumdrop Barrage", 84: "Haste", 85: "Honey Mark Station",
+    86: "Honey Mark Token", 87: "Honey Token", 88: "Impale",
+    89: "Inferno Token", 90: "Inflate Balloons", 91: "Inspire Token",
+    92: "Jelly Bean", 93: "Map Corruption", 94: "Mark Surge Token",
+    95: "Melody", 96: "Mind Hack", 97: "Mother Bear Morph",
+    98: "Panda Bear Morph", 99: "Pineapple", 100: "Polar Bear Morph",
+    101: "Pollen Haze", 102: "Pollen Mark Station", 103: "Pollen Mark Token",
+    104: "Precise Mark Station", 105: "Precise Mark Target", 106: "Pulse",
+    107: "Puppy Love", 108: "Rage Token", 109: "Rain Cloud",
+    110: "Red Bomb Sync", 111: "Red Boost", 112: "Science Bear Morph",
+    113: "Scratch", 114: "Smiley", 115: "Snowflake",
+    116: "Snowglobe Shake", 117: "Strawberry", 118: "Summon Frog Token",
+    119: "Sunflower Seed", 120: "Surprise Party", 121: "Tabby Love",
+    122: "Target Practice Token", 123: "TennisBall", 124: "Token Link",
+    125: "Tornado", 126: "Treat", 127: "Triangulate Token",
+    128: "Unactivated Target", 129: "White Boost",
 }
 
 
@@ -211,8 +275,14 @@ def get_runtime_state(owner, attr_name, global_name, globals_dict):
 
 
 def default_points(screen_w, screen_h):
+    # Roblox fixes the vertical field of view, so a tile's size in pixels follows the window's height. A wider or
+    # narrower window only shows more or less at the sides.
+    reference_w = screen_h * ROBLOX_VIEWPORT_WIDTH / ROBLOX_VIEWPORT_HEIGHT
     return np.array(
-        [[int(round(nx * screen_w)), int(round(ny * screen_h))] for nx, ny in NORMALIZED_CAL_RATIOS],
+        [
+            [int(round(screen_w / 2 + (nx - 0.5) * reference_w)), int(round(ny * screen_h))]
+            for nx, ny in NORMALIZED_CAL_RATIOS
+        ],
         dtype=np.float32,
     )
 
@@ -383,10 +453,10 @@ def build_capture(viewport, capture_backend="auto"):
 
     backend = (capture_backend or "auto").lower()
     if backend in ("auto", "mss") and mss is not None:
-        from modules.screen.mss_session import new_mss
+        from modules.screen.mss_session import new_mss, primary_monitor
         session = new_mss()
         if width_px <= 0 or height_px <= 0:
-            monitor = session.monitors[1]
+            monitor = primary_monitor(session.monitors)
             left = int(monitor["left"])
             top = int(monitor["top"])
             width_px = int(monitor["width"])
@@ -590,46 +660,45 @@ def capture_loop(runtime, interval, debug_log_fn=None):
                 pass
 
 
-def ensure_capture_thread(runtime, interval=0.04, debug_log_fn=None):
-    init_frame_mailbox(runtime)
-    thread = runtime.get("capture_thread")
+def _ensure_thread(runtime, prefix, target, args, kwargs, started_message, debug_log_fn):
+    """Start a daemon thread kept under runtime["<prefix>_thread"], unless it is running. runtime["<prefix>_stop_event"]
+    stops it."""
+    thread = runtime.get(f"{prefix}_thread")
     if thread is not None and thread.is_alive():
         return
 
-    stop_event = runtime.get("capture_stop_event")
+    stop_event = runtime.get(f"{prefix}_stop_event")
     if stop_event is None or stop_event.is_set():
-        stop_event = threading.Event()
-        runtime["capture_stop_event"] = stop_event
+        runtime[f"{prefix}_stop_event"] = threading.Event()
 
-    thread = threading.Thread(
-        target=capture_loop,
-        args=(runtime, max(float(interval), 0.008)),
-        kwargs={"debug_log_fn": debug_log_fn},
-        daemon=True,
-    )
-    runtime["capture_thread"] = thread
+    thread = threading.Thread(target=target, args=args, kwargs={"debug_log_fn": debug_log_fn, **kwargs}, daemon=True)
+    runtime[f"{prefix}_thread"] = thread
     thread.start()
     if debug_log_fn:
-        debug_log_fn("continuous capture thread started", min_interval=1.0, key="capture_started")
+        debug_log_fn(started_message, min_interval=1.0, key=f"{prefix}_started")
 
 
-def _stop_runtime_thread(runtime, thread_key, stop_key):
+def _stop_thread(runtime, prefix):
     if not isinstance(runtime, dict):
         return
-    stop_event = runtime.get(stop_key)
+    stop_event = runtime.get(f"{prefix}_stop_event")
     if stop_event is not None:
         stop_event.set()
-    thread = runtime.get(thread_key)
+    thread = runtime.get(f"{prefix}_thread")
     if thread is not None and thread.is_alive() and thread is not threading.current_thread():
         thread.join(timeout=1)
-    runtime[thread_key] = None
+    runtime[f"{prefix}_thread"] = None
+
+
+def ensure_capture_thread(runtime, interval=0.04, debug_log_fn=None):
+    init_frame_mailbox(runtime)
+    _ensure_thread(runtime, "capture", capture_loop, (runtime, max(float(interval), 0.008)), {},
+                   "continuous capture thread started", debug_log_fn)
 
 
 def stop_capture_thread(runtime=None):
-    _stop_runtime_thread(runtime, "capture_thread", "capture_stop_event")
-    if not isinstance(runtime, dict):
-        return
-    if runtime.get("pose_tracking_enabled") and runtime.get("frame_cond") is not None:
+    _stop_thread(runtime, "capture")
+    if isinstance(runtime, dict) and runtime.get("pose_tracking_enabled") and runtime.get("frame_cond") is not None:
         # A new field must wait for its own capture, not the previous field's last frame.
         with runtime["frame_cond"]:
             runtime["latest_frame"] = None
@@ -672,6 +741,26 @@ def capture_box_to_model(runtime, box):
         (x2 - left) * INPUT_WIDTH / crop_w,
         (y2 - top) * INPUT_HEIGHT / crop_h,
     )
+
+
+HOVER_HEIGHT = 3.5          # tiles above the field that duped tokens float
+HOVER_SECONDS = 1.3         # they only count after the player has stood under them for a second
+HOVER_REACH = 0.7           # still under it
+
+
+def hovers(name):
+    """Whether a token floats over the field until the player has stood under it. Smileys only come as duped ones."""
+    return name == "Smiley" or name.startswith("Duped ")
+
+
+def box_offset(runtime, box, name=""):
+    """Tiles from the player to the middle of a detection. None for a duped token that can't be placed, which only happens
+    when its name is given."""
+    x1, y1, x2, y2 = box
+    x, y = model_point_to_capture(runtime, (x1 + x2) / 2.0, (y1 + y2) / 2.0)
+    if hovers(name):
+        return spot_at_height(x, y, runtime["capture"]["width"], runtime["capture"]["height"], HOVER_HEIGHT)
+    return relative_distance(x, y, runtime["homography"])
 
 
 def bgr_frame(frame):
@@ -918,7 +1007,42 @@ def delete_model_path(model_path, debug_log_fn=None):
             )
 
 
+# A model this slow keeps the processor busy, and Roblox needs it too.
+SLOW_SCAN_SECONDS = 0.06
+MAX_SCAN_REST = 1.0  # or the last sprinkler sighting is too old to walk by
+
+
 def run_model(runtime, prefix, image):
+    """Run a model. A pattern with "scan_rests" also rests that many times as long as a slow scan took."""
+    def rest_after(seconds):
+        times = runtime.get("scan_rests", {}).get(prefix, 0)
+        return min(seconds * times, MAX_SCAN_REST) if seconds > SLOW_SCAN_SECONDS else 0
+
+    # One run at a time. Blooms scans after each walk while its scanner thread is also running, and two threads
+    # in one OpenCV model mix up its data: it sees blooms everywhere, or crashes the macro.
+    with runtime.setdefault(f"{prefix}_run_lock", threading.Lock()):
+        started = time.monotonic()
+        expected = runtime.get(f"{prefix}_scan_seconds", 0)
+        if rest_after(expected):
+            # Two threads look for the sprinkler. Without this, one starts while the other's slow scan still runs.
+            runtime[f"{prefix}_rest_until"] = started + expected + rest_after(expected)
+        output = _run_model(runtime, prefix, image)
+        ended = time.monotonic()
+        runtime[f"{prefix}_scan_seconds"] = ended - started
+        runtime[f"{prefix}_rest_until"] = ended + rest_after(ended - started)
+    return output
+
+
+def rest_left(runtime, prefix):
+    """Seconds left of the rest after the last scan with this model."""
+    now = time.monotonic()
+    lost = runtime.get("_lost_sprinkler") if prefix == "sprinkler" else None
+    if lost and now - lost["found"] < _LOST_POSITION_MAX_GAP_S:
+        return 0.0  # the sightings that correct a wrong position have to follow each other closely
+    return max(0.0, runtime.get(f"{prefix}_rest_until", 0.0) - now)
+
+
+def _run_model(runtime, prefix, image):
     if runtime.get(f"{prefix}_model_kind") == "opencv_onnx":
         session = runtime[f"{prefix}_session"]
         session.setInput(image)
@@ -937,6 +1061,25 @@ def relative_distance(x, y, homography):
     transformed = cv2.perspectiveTransform(point, homography)
     tx, ty = transformed[0][0]
     return float(tx), float(-ty)
+
+
+# The camera every AI gather sets up, from the same calibration as NORMALIZED_CAL_RATIOS
+_FOCAL = 0.714                # of the picture's height
+_PITCH = math.radians(33.57)
+_CAMERA_BACK = 12.55          # tiles behind the player
+_CAMERA_UP = 9.30
+
+
+def spot_at_height(px, py, width, height, up):
+    """The field position, as tiles (right, forward) from the player, of what a frame shows at a pixel, if it is up tiles
+    above the field. None where the camera sees nothing at that height."""
+    focal = _FOCAL * height
+    right, down = (px - width / 2) / focal, (py - height / 2) / focal
+    fall = math.sin(_PITCH) + down * math.cos(_PITCH)
+    if fall <= 0.05:
+        return None
+    depth = (_CAMERA_UP - up) / fall
+    return right * depth, depth * math.cos(_PITCH) - down * depth * math.sin(_PITCH) - _CAMERA_BACK
 
 
 def resolve_sprinkler_model(model_dir=None, tag="ai_gather", download=True):
@@ -1012,6 +1155,19 @@ def _infer_sprinkler_coalesced(runtime, frame):
     finally:
         with _RUNTIME_INIT_LOCK:
             del inflight[key]
+
+
+def _position_is_lost(runtime, x, y):
+    """Whether a sprinkler seen at (x, y), outside the field by the tracked position, is there because that position
+    is wrong. Walks that didn't move the player (a pop-up was open, a wall was in the way) shift everything that is seen
+    by the same amount, so the sprinkler stays on one wrong spot. find_sprinkler forgets the spot once it finds a
+    sprinkler inside the field."""
+    now = time.monotonic()
+    spot = runtime.get("outside_sprinkler")
+    if not spot or math.hypot(x - spot["x"], y - spot["y"]) > LOST_SPOT_RADIUS:
+        spot = {"since": now, "looks": 0}
+    runtime["outside_sprinkler"] = spot = {**spot, "x": x, "y": y, "looks": spot["looks"] + 1}
+    return spot["looks"] >= LOST_LOOKS and now - spot["since"] >= LOST_SECONDS
 
 
 class _WalkHistory:
@@ -1145,12 +1301,13 @@ def _confirm_lost_position(runtime, seen_x, seen_y, when, tracked_outside):
         if seen is None:
             # Only asked at the first sighting: the gather walks back towards the field straight away.
             if tracked_outside:
-                runtime["_lost_sprinkler"] = {"x": seen_x, "y": seen_y, "first": when, "last": when, "count": 1}
+                runtime["_lost_sprinkler"] = {"x": seen_x, "y": seen_y, "first": when, "last": when, "count": 1,
+                                              "found": time.monotonic()}  # a slow scan ends long after its frame
             else:
                 runtime.pop("_lost_sprinkler", None)
             return False
         if when > seen["last"]:
-            seen.update(last=when, count=seen["count"] + 1)
+            seen.update(last=when, count=seen["count"] + 1, found=time.monotonic())
         return seen["count"] >= LOST_POSITION_MIN_SIGHTINGS and when - seen["first"] >= LOST_POSITION_CONFIRM_S
 
 
@@ -1165,10 +1322,13 @@ def find_sprinkler(
     soft_radius=2.5,
     frame_time=None,
     return_frame_time=False,
+    recover_outside=False,
 ):
     """Find the sprinkler. Bees and effects covering it lower the model's confidence, so
     with a soft threshold a weaker detection still counts when it sits within soft_radius
-    tiles of where the dead-reckoned position says the sprinkler should be."""
+    tiles of where the dead-reckoned position says the sprinkler should be. A sprinkler outside the field is
+    ignored until _confirm_lost_position says that the position is wrong. A pattern that only looks now and then sets
+    recover_outside to go by _position_is_lost instead."""
     if runtime.get("sprinkler_session") is None:
         runtime["last_sprinkler_status"] = "model_missing"
         return (None, 0.0) if return_frame_time else None
@@ -1267,10 +1427,16 @@ def find_sprinkler(
             best_distance = distance
             best = (tx, ty, distance, label, confidence, scaled_box)
 
+    if best:
+        runtime["outside_sprinkler"] = None
     if best_any is not None:
         runtime.pop("_lost_sprinkler", None)
+    if recover_outside:
+        nearest = min(outside, key=lambda item: item[2]) if outside and not best else None
+        if nearest and _position_is_lost(runtime, at_x + nearest[0], at_y + nearest[1]):
+            best = nearest
     # Without pose tracking, a frame taken mid-walk cannot be placed.
-    elif outside and (history is not None or not runtime.get("movement_active")):
+    elif best_any is None and outside and (history is not None or not runtime.get("movement_active")):
         spots = runtime.get("sprinkler_spots") or [(0.0, 0.0)]
         # With one sprinkler placed, two in view means at least one is not ours.
         if len(outside) == 1 or len(spots) > 1:
@@ -1412,9 +1578,10 @@ def apply_sprinkler_anchor_result(
                 spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty, frame_time=frame_time)
                 _shift_position(runtime, (spot_x - tx) - at_x, (spot_y - ty) - at_y)
     else:
-        spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
-        runtime["current_x"] = spot_x - tx
-        runtime["current_y"] = spot_y - ty
+        with scan_lock_for(runtime):
+            spot_x, spot_y = nearest_sprinkler_spot(runtime, tx, ty)
+            runtime["current_x"] = spot_x - tx
+            runtime["current_y"] = spot_y - ty
     # Sightings collected against the old position say nothing about the new one.
     runtime.pop("_lost_sprinkler", None)
     runtime["last_anchor"] = {
@@ -1452,6 +1619,7 @@ def maybe_apply_sprinkler_anchor(
     # the shared anchor dict also carries these detection settings, which
     # refresh_sprinkler_anchor uses; a result that is already found does not.
     confidence_threshold=None,
+    soft_confidence_threshold=None,
     max_distance=None,
     target_label=None,
 ):
@@ -1644,12 +1812,8 @@ def same_token_candidate(a, b, switch_distance):
 
 
 def latest_target(runtime):
-    scan_lock = runtime.get("scan_lock")
-    if scan_lock is None:
+    with scan_lock_for(runtime):
         target = runtime.get("latest_target")
-    else:
-        with scan_lock:
-            target = runtime.get("latest_target")
     return dict(target) if isinstance(target, dict) else target
 
 
@@ -1661,16 +1825,55 @@ def locked_target(runtime):
 def set_locked_target(runtime, target):
     if isinstance(target, dict):
         target = dict(target)
-    scan_lock = runtime.get("scan_lock")
-    if scan_lock is None:
+    with scan_lock_for(runtime):
         runtime["locked_target"] = target
-    else:
-        with scan_lock:
-            runtime["locked_target"] = target
 
 
 def clear_locked_target(runtime):
     set_locked_target(runtime, None)
+
+
+def lock_target(runtime, target):
+    """Keep walking to a target from now on. Returns it, or None without one."""
+    if not target:
+        return None
+    target["locked_at"] = target["last_seen"] = time.time()
+    set_locked_target(runtime, target)
+    return target
+
+
+def distance_left(runtime, target):
+    """How far the player still is from a target, as (tx, ty)."""
+    return float(target["future_x"]) - runtime["current_x"], float(target["future_y"]) - runtime["current_y"]
+
+
+def follow_target(runtime, latest, reached_distance, next_target, outranks=None):
+    """The target to walk to: the locked one until it is reached, gone or clearly beaten by the latest one.
+
+    next_target(locked, reached) picks what comes after the locked target. outranks(latest, locked) can switch early."""
+    locked = locked_target(runtime)
+    if not locked:
+        return lock_target(runtime, latest)
+
+    if math.hypot(*distance_left(runtime, locked)) <= reached_distance:
+        clear_locked_target(runtime)
+        return lock_target(runtime, next_target(locked, True))
+
+    now = time.time()
+    last_seen = float(locked.get("last_seen", locked.get("locked_at", now)))
+    if latest and same_token_candidate(locked, latest, TARGET_LOCK_SWITCH_DISTANCE):
+        locked.update(latest)
+        locked["last_seen"] = now
+        set_locked_target(runtime, locked)
+        return locked
+    if latest and outranks and outranks(latest, locked):
+        return lock_target(runtime, latest)
+    if now - last_seen <= TARGET_LOCK_LOST_TIMEOUT:
+        return locked
+    if latest and latest.get("score", 0.0) >= locked.get("score", 0.0) * TARGET_LOCK_SWITCH_SCORE_MULTIPLIER:
+        return lock_target(runtime, latest)
+    clear_locked_target(runtime)
+    return lock_target(runtime, next_target(locked, False))
 
 
 def scanner_loop(runtime, scan_fn, interval, debug_log_fn=None, on_error=None):
@@ -1691,32 +1894,18 @@ def scanner_loop(runtime, scan_fn, interval, debug_log_fn=None, on_error=None):
             return
         remaining = interval - (time.time() - scan_started)
         time.sleep(max(remaining, 0.01))
+        rest = rest_left(runtime, "bloom")
+        if rest:
+            stop_event.wait(rest)
 
 
 def ensure_scanner_thread(runtime, scan_fn, interval, debug_log_fn=None, on_error=None):
-    thread = runtime.get("scanner_thread")
-    if thread is not None and thread.is_alive():
-        return
-
-    stop_event = runtime.get("scanner_stop_event")
-    if stop_event is None or stop_event.is_set():
-        stop_event = threading.Event()
-        runtime["scanner_stop_event"] = stop_event
-
-    thread = threading.Thread(
-        target=scanner_loop,
-        args=(runtime, scan_fn, interval),
-        kwargs={"debug_log_fn": debug_log_fn, "on_error": on_error},
-        daemon=True,
-    )
-    runtime["scanner_thread"] = thread
-    thread.start()
-    if debug_log_fn:
-        debug_log_fn("continuous token scanner started", min_interval=1.0, key="scanner_started")
+    _ensure_thread(runtime, "scanner", scanner_loop, (runtime, scan_fn, interval), {"on_error": on_error},
+                   "continuous token scanner started", debug_log_fn)
 
 
 def stop_scanner_thread(runtime=None):
-    _stop_runtime_thread(runtime, "scanner_thread", "scanner_stop_event")
+    _stop_thread(runtime, "scanner")
 
 
 def sprinkler_scanner_loop(
@@ -1736,13 +1925,21 @@ def sprinkler_scanner_loop(
             if not runtime.get("ready"):
                 return
             # A scan the anchor would throw away still costs CPU the token scanner needs, which doubles its time on slow Macs.
-            if apply_fn is None and not sprinkler_anchor_should_run(
+            # While the boxes are shown, a quick model scans anyway, so the sprinkler's box keeps up with the others.
+            keep_up = runtime.get("boxes_shown") and runtime.get("sprinkler_scan_seconds", math.inf) <= SLOW_SCAN_SECONDS
+            if apply_fn is None and not keep_up and not sprinkler_anchor_should_run(
                 runtime,
                 field_drift_compensation=anchor_kwargs["field_drift_compensation"],
                 use_sprinkler_model=anchor_kwargs["use_sprinkler_model"],
                 anchor_refresh_interval=anchor_kwargs["anchor_refresh_interval"],
             ):
                 time.sleep(max(interval, 0.05))
+                continue
+
+            # The pattern also scans for the sprinkler itself, so look again after waiting.
+            rest = rest_left(runtime, "sprinkler")
+            if rest:
+                stop_event.wait(rest)
                 continue
 
             ort_backend.wait_turn(runtime["sprinkler_session"])
@@ -1784,31 +1981,14 @@ def ensure_sprinkler_scanner_thread(
     debug_log_fn=None,
     apply_fn=None,
 ):
-    thread = runtime.get("sprinkler_scanner_thread")
-    if thread is not None and thread.is_alive():
-        return
     if runtime.get("sprinkler_session") is None:
         return
-
-    stop_event = runtime.get("sprinkler_scanner_stop_event")
-    if stop_event is None or stop_event.is_set():
-        stop_event = threading.Event()
-        runtime["sprinkler_scanner_stop_event"] = stop_event
-
-    thread = threading.Thread(
-        target=sprinkler_scanner_loop,
-        args=(runtime, interval, find_kwargs, anchor_kwargs),
-        kwargs={"debug_log_fn": debug_log_fn, "apply_fn": apply_fn},
-        daemon=True,
-    )
-    runtime["sprinkler_scanner_thread"] = thread
-    thread.start()
-    if debug_log_fn:
-        debug_log_fn("continuous sprinkler scanner started", min_interval=1.0, key="sprinkler_scanner_started")
+    _ensure_thread(runtime, "sprinkler_scanner", sprinkler_scanner_loop, (runtime, interval, find_kwargs, anchor_kwargs),
+                   {"apply_fn": apply_fn}, "continuous sprinkler scanner started", debug_log_fn)
 
 
 def stop_sprinkler_scanner_thread(runtime=None):
-    _stop_runtime_thread(runtime, "sprinkler_scanner_thread", "sprinkler_scanner_stop_event")
+    _stop_thread(runtime, "sprinkler_scanner")
 
 
 def stop_all_scanner_threads(runtime=None):
@@ -1830,7 +2010,7 @@ def require_coreml_or_raise():
     return ct
 
 
-# --- Helpers shared by the AI gather patterns (BloomsAI, Fuzzy AI Gather) ---
+# --- Helpers shared by the AI gather patterns ---
 
 
 def common_pattern_settings(
@@ -1921,6 +2101,7 @@ def shutdown_runtime(runtime, debug_log_fn):
             "petal_orbit_deadline": 0.0,
             "petal_orbit_index": None,
             "movement_count": 0,
+            "tiles_walked": 0.0,
             "last_anchor_time": 0.0,
             "last_move_end": 0.0,
             "movement_active": False,
@@ -1931,6 +2112,7 @@ def shutdown_runtime(runtime, debug_log_fn):
             "last_idle_return_time": time.time(),
             "idle_square_index": 0,
             "last_sprinkler_detection": {},
+            "outside_sprinkler": None,
             "last_rejected_tokens": [],
             "_walk_history": None,
             "_lost_sprinkler": None,
@@ -1963,7 +2145,8 @@ def start_runtime(runtime, initialise_fn, debug_log_fn, ready_message_fn):
 
 
 def start_scanners(runtime, scan_fn, scan_interval, sprinkler_kwargs, anchor_kwargs, debug_log_fn, sprinkler_apply_fn=None):
-    """Start the capture, token and sprinkler threads, running one scan first if none has happened."""
+    """Start the capture, token and sprinkler threads, running one scan first if none has happened.
+    Without anchor_kwargs the pattern corrects its position itself, and there is no sprinkler thread."""
     ensure_capture_thread(runtime, interval=0.04, debug_log_fn=debug_log_fn)
     wait_for_capture_ready(runtime, timeout=1.0)
     # The previous gather left its stop event set; the first scan must not read that as a stop.
@@ -1981,6 +2164,8 @@ def start_scanners(runtime, scan_fn, scan_interval, sprinkler_kwargs, anchor_kwa
         debug_log_fn=debug_log_fn,
         on_error=lambda _exc: release_video_writer(runtime, debug_log_fn=debug_log_fn),
     )
+    if anchor_kwargs is None:
+        return
     ensure_sprinkler_scanner_thread(
         runtime,
         scan_interval,
@@ -2012,6 +2197,225 @@ def next_scan_frame(runtime, scan_interval):
     runtime["token_last_frame_id"] = frame_id
     runtime["token_frame_time"] = float(frame_time) if frame_time else 0.0
     return frame
+
+
+def preprocess_token_frame(runtime, cropped):
+    input_width = int(runtime.get("token_input_width", INPUT_WIDTH))
+    input_height = int(runtime.get("token_input_height", INPUT_HEIGHT))
+    if cropped.shape[1] != input_width or cropped.shape[0] != input_height:
+        cropped = cv2.resize(cropped, (input_width, input_height), interpolation=cv2.INTER_LINEAR)
+
+    if runtime.get("token_model_kind") == "opencv_onnx":
+        if cropped.ndim == 3 and cropped.shape[2] == 4:
+            rgb = cv2.cvtColor(cropped, cv2.COLOR_BGRA2RGB)
+        else:
+            rgb = cv2.cvtColor(cropped, cv2.COLOR_BGR2RGB)
+        out = np.empty((1, 3, rgb.shape[0], rgb.shape[1]), dtype=np.float32)
+        for c in range(3):
+            np.copyto(out[0, c], rgb[:, :, c])
+        out /= np.float32(255.0)
+        return out
+
+    # CoreMLModel accepts BGRA/BGR numpy directly.
+    if cropped.ndim == 3 and cropped.shape[2] == 4:
+        return np.ascontiguousarray(cropped)
+    return cv2.cvtColor(cropped, cv2.COLOR_BGR2BGRA)
+
+
+def run_beside(fn, *args):
+    """Run fn on a thread of its own. Returns a Future with its result."""
+    future = Future()
+
+    def work():
+        try:
+            future.set_result(fn(*args))
+        except BaseException as exc:
+            future.set_exception(exc)
+    threading.Thread(target=work, daemon=True).start()
+    return future
+
+
+def scan_token_frame(runtime, scan_interval, confidence_threshold, look_beside=None):
+    """Run the token model on the newest frame. Returns the frame, the detections and the seconds spent on the
+    screenshot, preprocessing, inference and decoding. The frame is None when the capture has stalled.
+
+    look_beside(frame) can start other looks at the same frame with run_beside and return them. They run at the same time
+    as the token model and are finished when this returns."""
+    started = time.time()
+    full_frame = next_scan_frame(runtime, scan_interval)
+    if full_frame is None:
+        return None, [], (time.time() - started, 0.0, 0.0, 0.0)
+    beside = look_beside(full_frame) if look_beside else []
+    token_frame = crop_rect(full_frame, runtime["token_crop"])
+    captured = time.time()
+    image = preprocess_token_frame(runtime, token_frame)
+    preprocessed = time.time()
+    output = run_model(runtime, "token", image)
+    inferred = time.time()
+    detections = decode_detections(runtime, "token", output, confidence_threshold)
+    input_width = float(runtime.get("token_input_width", INPUT_WIDTH))
+    input_height = float(runtime.get("token_input_height", INPUT_HEIGHT))
+    if input_width != INPUT_WIDTH or input_height != INPUT_HEIGHT:
+        scale_x = INPUT_WIDTH / input_width
+        scale_y = INPUT_HEIGHT / input_height
+        detections = [
+            ((box[0] * scale_x, box[1] * scale_y, box[2] * scale_x, box[3] * scale_y), class_id, confidence)
+            for box, class_id, confidence in detections
+        ]
+    for look in beside:
+        look.result()
+    decoded = time.time()
+    return full_frame, detections, (captured - started, preprocessed - captured, inferred - preprocessed, decoded - inferred)
+
+
+def existing_models(tag, candidates, download_names):
+    """The candidates, tuples that start with a path, that are on disk. Downloads them when none is. Also returns why a
+    download failed, to end an error message with."""
+    found = [candidate for candidate in candidates if candidate[0].exists()]
+    if found:
+        return found, ""
+    failures = check_missing_models(tag, download_names).get("failures", {})
+    detail = f" Download attempt failed: {'; '.join(failures.values())}" if failures else ""
+    return [candidate for candidate in candidates if candidate[0].exists()], detail
+
+
+def base_runtime(capture, token_crop, sprinkler_model, debug_log_fn, annotate_recording_frame=None):
+    """The part of a starting runtime that every pattern has. sprinkler_model is what resolve_sprinkler_model returned."""
+    homography = compute_homography(capture["width"], capture["height"])
+    if homography is None:
+        raise RuntimeError("Could not compute AI gather homography.")
+    sprinkler_session, sprinkler_input, sprinkler_output = load_sprinkler_session(*sprinkler_model, debug_log_fn)
+    now = time.time()
+    return {
+        "capture": capture,
+        "token_crop": token_crop,
+        "sprinkler_session": sprinkler_session,
+        "sprinkler_input": sprinkler_input,
+        "sprinkler_output": sprinkler_output,
+        "sprinkler_model_kind": sprinkler_model[1],
+        "homography": homography,
+        "current_x": 0.0,
+        "current_y": 0.0,
+        "movement_count": 0,
+        "movement_active": False,
+        "last_move_end": 0.0,
+        "last_token_time": now,
+        "last_idle_return_time": now,
+        "last_no_target_sweep_time": now,
+        "sweep_index": 0,
+        "idle_square_index": 0,
+        "initialised_at": now,
+        "video_writer": None,
+        "video_path": "",
+        "detection_fps": None,
+        "last_detection_ms": None,
+        "last_timing_ms": {},
+        "latest_detections": [],
+        "latest_target": None,
+        "latest_targets": [],
+        "locked_target": None,
+        "latest_scan_time": 0.0,
+        "last_anchor_time": 0.0,
+        "last_anchor": {},
+        "last_sprinkler_detection": {},
+        "last_sprinkler_status": "",
+        "scan_lock": threading.Lock(),
+        "sprinkler_infer_lock": threading.Lock(),
+        "scanner_stop_event": None,
+        "scanner_thread": None,
+        "annotate_recording_frame": annotate_recording_frame,
+    }
+
+
+def initialise_token_runtime(viewport, capture_backend, tag, debug_log_fn, annotate_recording_frame=None):
+    """Load the token and sprinkler models and the capture: the starting runtime of a pattern that reads tokens."""
+    require_vision_deps()
+
+    coreml_ok = coreml_available()
+    standard_candidates = [
+        (MODEL_DIR / "token_detection_standard.mlmodelc", "coreml", LABELS_TOKENS, "Standard", INPUT_WIDTH, INPUT_HEIGHT),
+        (MODEL_DIR / "token_detection_standard.onnx", "opencv_onnx", LABELS_TOKENS, "Standard", INPUT_WIDTH, INPUT_HEIGHT),
+    ]
+    if not coreml_ok:
+        standard_candidates = standard_candidates[1:]  # a leftover Core ML model must not stop the ONNX download
+    download_names = ["token_detection_standard.onnx"] + (["token_detection_standard.mlmodelc"] if coreml_ok else [])
+    token_candidates, detail = existing_models(tag, standard_candidates, download_names)
+    if not token_candidates:
+        raise FileNotFoundError(
+            f"No usable token AI model was found after attempting to download it. "
+            f"Checked Standard models in {MODEL_DIR}.{detail}"
+        )
+    token_path, token_model_kind, token_labels, token_model_label, token_input_width, token_input_height = token_candidates[0]
+    if token_model_kind == "coreml":
+        require_coreml_or_raise()
+
+    sprinkler_path, sprinkler_model_kind = resolve_sprinkler_model(tag=tag)
+
+    capture = build_capture(viewport, capture_backend)
+    token_crop_info = token_crop_for_capture(capture)
+    token_left, token_top, token_width, token_height = token_crop_info["rect"]
+    token_monitor = None
+    token_bbox = None
+    if capture["backend"] == "mss":
+        monitor = capture["monitor"]
+        token_monitor = {
+            "left": int(monitor["left"] + token_left),
+            "top": int(monitor["top"] + token_top),
+            "width": int(token_width),
+            "height": int(token_height),
+        }
+    elif capture["backend"] == "pil":
+        left, top, _right, _bottom = capture["bbox"]
+        token_bbox = (
+            int(left + token_left),
+            int(top + token_top),
+            int(left + token_left + token_width),
+            int(top + token_top + token_height),
+        )
+    debug_log_fn(
+        f"capture backend={capture['backend']} size={capture['width']}x{capture['height']} token_capture={token_monitor or token_bbox or token_crop_info['rect']} token_resize={token_crop_info['resize']} token_model={token_path} sprinkler_model={sprinkler_path or 'missing'}"
+    )
+
+    token_load_errors = []
+    token_session = token_input = token_output = None
+    for candidate_path, candidate_kind, candidate_labels, candidate_label, candidate_width, candidate_height in token_candidates:
+        try:
+            if candidate_kind == "opencv_onnx":
+                token_session, token_input, token_output = load_onnx_model(candidate_path)
+            else:
+                token_session, token_input, token_output = load_coreml_model(candidate_path)
+            token_path = candidate_path
+            token_model_kind = candidate_kind
+            token_labels = candidate_labels
+            token_model_label = candidate_label
+            token_input_width = candidate_width
+            token_input_height = candidate_height
+            break
+        except Exception as exc:
+            error_message = f"{candidate_label} ({candidate_path.name}): {exc}"
+            token_load_errors.append(error_message)
+            print(f"[{tag}] token model load failed: {error_message}")
+    else:
+        raise RuntimeError("Could not load any token AI model: " + "; ".join(token_load_errors))
+
+    if token_path.name == "token_detection_standard.onnx":
+        delete_model_path(MODEL_DIR / "token_detection_standard.mlmodelc", debug_log_fn)
+    elif token_path.name == "token_detection_standard.mlmodelc":
+        delete_model_path(MODEL_DIR / "token_detection_standard.onnx", debug_log_fn)
+
+    return {
+        **base_runtime(capture, token_crop_info["rect"], (sprinkler_path, sprinkler_model_kind), debug_log_fn, annotate_recording_frame),
+        "token_frame_is_crop": token_monitor is not None or token_bbox is not None,
+        "token_session": token_session,
+        "token_input": token_input,
+        "token_output": token_output,
+        "token_model_kind": token_model_kind,
+        "token_model_label": token_model_label,
+        "token_model_path": str(token_path),
+        "token_labels": dict(token_labels),
+        "token_input_width": token_input_width,
+        "token_input_height": token_input_height,
+    }
 
 
 def best_target_with_anchor_retry(runtime, detections, find_best_fn, anchor_kwargs):
@@ -2074,16 +2478,57 @@ def scan_stopped(stop_event):
     return stop_event is not None and stop_event.is_set()
 
 
-def leash_metrics(width, size, field_drift_compensation, field_dimensions, hard_margin):
-    """Leash limits and scoring penalties shared by both patterns; each pattern adds its own keys."""
+def field_bounds(flowers, center, margin):
+    """The (left, bottom, right, top) of the field in tiles, or None when its size or middle is unknown.
+    flowers: how many the field is (long, wide). center: the field's middle, as tiles from where the gather started."""
+    try:
+        half_h, half_w = (float(value) * TILES_PER_FLOWER / 2 for value in flowers)
+        x, y = (float(value) for value in center)
+    except (TypeError, ValueError):
+        return None
+    if half_w <= 0 or half_h <= 0:
+        return None
+    return x - half_w - margin, y - half_h - margin, x + half_w + margin, y + half_h + margin
+
+
+def token_area(flowers, center):
+    """The (left, bottom, right, top) tokens may be walked to in, or None when the field's size or middle is unknown.
+    It stops short of the edge, because the tracked position is off by a little. The start is always inside."""
+    bounds = field_bounds(flowers, center, -FIELD_EDGE_ROOM)
+    if bounds is None:
+        return None
+    left, bottom, right, top = bounds
+    return min(left, 0.0), min(bottom, 0.0), max(right, 0.0), max(top, 0.0)
+
+
+def in_area(area, x, y):
+    left, bottom, right, top = area
+    return left <= x <= right and bottom <= y <= top
+
+
+def leash_metrics(width, size, field_drift_compensation, field_dimensions, hard_margin, area=None):
+    """Leash limits and scoring penalties shared by both patterns; each pattern adds its own keys.
+
+    area: the field from token_area. With it the leash grows evenly from close to the start at width 1 to the
+    whole field at MAX_WIDTH, and the caller keeps tokens inside the area. Without it the leash is a circle that
+    has to fit the field's narrow side when drift compensation is on, whatever the width."""
     configured_leash = 4.0 + (0.45 * max(width - 1, 0)) + (0.35 * size)
+    if area is not None:
+        left, bottom, right, top = area
+        whole_field = math.hypot(max(-left, right), max(-bottom, top))
+        nearest = min(5.0 + (0.35 * size), whole_field)
+        hard_leash = nearest + (whole_field - nearest) * min(max(width - 1, 0) / (MAX_WIDTH - 1), 1.0)
+        max_leash = 0.8 * hard_leash
+        return {**_leash_scoring(max_leash), "hard_leash": hard_leash, "field_bounded": True, "view": configured_leash}
     field_radius = field_safe_radius(field_dimensions) if field_drift_compensation else None
     max_leash = min(configured_leash, field_radius) if field_radius is not None else configured_leash
     hard_leash = min(configured_leash + hard_margin, field_radius) if field_radius is not None else configured_leash + hard_margin
+    return {**_leash_scoring(max_leash), "hard_leash": hard_leash, "field_bounded": field_radius is not None, "view": max_leash}
+
+
+def _leash_scoring(max_leash):
     return {
         "max_leash": max_leash,
-        "hard_leash": hard_leash,
-        "field_bounded": field_radius is not None,
         "soft_leash": max_leash * 0.625,
         "proximity_exp": 1.25,
         "leash_edge_penalty": 0.45,
@@ -2151,6 +2596,7 @@ def walk_tracked(runtime, keyboard, tx, ty, tcfbkey, afcfbkey, tclrkey, afclrkey
             else:
                 runtime["current_x"] += moved_x
                 runtime["current_y"] += moved_y
+        runtime["tiles_walked"] = runtime.get("tiles_walked", 0.0) + math.hypot(moved_x, moved_y)
         if completed:
             runtime["movement_count"] += 1
     finally:
@@ -2235,6 +2681,7 @@ def recording_overlay_base(runtime, target, target_sprinkler_label, field_drift_
         "last_timing_ms": dict(runtime.get("last_timing_ms", {})),
         "candidate_count": runtime.get("last_candidate_count", 0),
         "sprinkler": dict(runtime.get("last_sprinkler_detection", {})),
+        "other_boxes": other_boxes(runtime),
         "anchor": dict(runtime.get("last_anchor", {})),
         "sprinkler_status": runtime.get("last_sprinkler_status", ""),
         "target_sprinkler_label": target_sprinkler_label or "",
@@ -2286,9 +2733,24 @@ def sprinkler_detection_box(sprinkler, frame_w, frame_h):
     )
 
 
+def show_boxes(runtime, kind, boxes):
+    """Keep what a pattern found besides tokens, as (left, top, right, bottom, text) in the frame, for the overlay, the
+    stream and the debug recording."""
+    runtime.setdefault("shown_boxes", {})[kind] = (
+        time.time(), [(*(int(round(edge)) for edge in box[:4]), box[4], kind) for box in boxes])
+
+
+def other_boxes(runtime):
+    """The boxes from show_boxes that are recent enough to show, in the same form as detection_boxes."""
+    from modules.screen import overlay
+    now = time.time()
+    return [box for when, boxes in runtime.get("shown_boxes", {}).values() if now - when <= overlay.HOLD for box in boxes]
+
+
 # BGR, as cv2 draws them.
-BOX_COLORS = {"token": (80, 220, 80), "target": (0, 255, 255), "ignored": (120, 120, 120), "sprinkler": (255, 180, 0)}
-BOX_THICKNESS = {"token": 1, "target": 2, "ignored": 1, "sprinkler": 3}
+BOX_COLORS = {"token": (80, 220, 80), "target": (0, 255, 255), "ignored": (120, 120, 120), "sprinkler": (255, 180, 0),
+              "balloon": (196, 146, 255), "bubble": (214, 240, 120)}
+BOX_THICKNESS = {"token": 1, "target": 2, "ignored": 1, "sprinkler": 3, "balloon": 2, "bubble": 1}
 
 
 def draw_boxes(annotated, boxes):
@@ -2326,14 +2788,15 @@ def overlay_label(name):
 
 
 def publish_live_overlay(runtime, enabled, detections, target, labels, ignored_tokens):
-    """Show the current detections, target and sprinkler over the game when the overlay setting is on."""
-    if not enabled:
-        return
+    """Show the current detections, target, sprinkler, balloons and bubbles over the game when the overlay setting is on,
+    and on the stream when its setting is on."""
     try:
         from modules.screen import overlay
+        if not (enabled or overlay.on_stream):
+            return
         capture = runtime["capture"]
         width, height = capture["width"], capture["height"]
-        boxes = [
+        boxes = other_boxes(runtime) + [
             (*box[:4], overlay_label(labels.get(class_id, f"class {class_id}")), box[5])
             for box, (_, class_id, _) in zip(detection_boxes(runtime, detections, target, labels, ignored_tokens, width, height), detections)
         ]
@@ -2345,8 +2808,12 @@ def publish_live_overlay(runtime, enabled, detections, target, labels, ignored_t
             boxes.append((*sprinkler[:4], name if name == "Sprinkler" else f"{name} Sprinkler", sprinkler[5]))
         stop_event = runtime.get("scanner_stop_event")
         # The scanner carries on through a pause, so the boxes are held back here and time out.
-        overlay.publish(capture_origin(capture), (width, height), boxes,
-                        wanted=lambda: not (scan_stopped(stop_event) or is_stopped() or is_paused()))
+        shown = {"origin": capture_origin(capture), "size": (width, height), "boxes": boxes,
+                 "wanted": lambda: not (scan_stopped(stop_event) or is_stopped() or is_paused())}
+        if enabled:
+            overlay.publish(**shown)
+        if overlay.on_stream:
+            overlay.publish_to_stream(**shown)
     except Exception:
         # The overlay is cosmetic; a display or capture hiccup must not stop gathering.
         pass
@@ -2403,3 +2870,193 @@ def draw_status_and_timing(annotated, status_lines, overlay):
         )
         (timing_w, _timing_h), _timing_baseline = cv2.getTextSize(timing_text, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
         draw_label(annotated, timing_text, max(10, frame_w - timing_w - 18), 48, (255, 255, 255))
+
+
+class AiPattern:
+    """What the AI gather patterns share. A pattern file runs again every cycle, so it makes one of these from its own
+    globals each time, adds how it reads the screen and moves, and ends with run().
+
+    name: how messages and recordings call the pattern. state_name: the pattern file's name, which the gather looks for
+    the runtime under. The patterns of two hive colors can share one."""
+
+    def __init__(self, name, state_name, pattern_globals, *, anchor_refresh_interval=0.75, soft_sprinkler_confidence=None):
+        self.name = name
+        self.macro = pattern_globals["self"]
+        self.keys = tuple(pattern_globals[key] for key in ("tcfbkey", "afcfbkey", "tclrkey", "afclrkey"))
+        self._globals = pattern_globals
+        self._state_name = f"_{state_name}_state"
+        self._log_times = {}
+        self._anchor_refresh_interval = anchor_refresh_interval
+        self._soft_sprinkler_confidence = soft_sprinkler_confidence
+        (
+            self.sprinkler_confidence,
+            self.max_sprinkler_distance,
+            self.sprinkler_label,
+            self.drift_compensation,
+            self.field_dimensions,
+            self.sprinkler_drift_compensation,
+            self.capture_backend,
+            self.debug,
+            self.record_video,
+            self.record_video_fps,
+        ) = common_pattern_settings(pattern_globals, 0.6, 10.0, False, False, 12.0)
+        self.live_overlay = self.flag("live_overlay")
+        self.warmup_only = self.flag("ai_warmup_only")
+        self.confidence = self.number("confidence_threshold", 0.3)
+        self.preferred_tokens = preferred_token_weights(self.setting("preferred_tokens"), {})
+        self.ignored_tokens = ignored_token_names(self.setting("ignored_tokens"), set())
+
+    # --- settings and state ---
+
+    def setting(self, name):
+        """The gather's pattern_<name> setting, or None."""
+        return self._globals.get(f"pattern_{name}")
+
+    def number(self, name, default):
+        return coerce_float(self.setting(name), default)
+
+    def whole_number(self, name, default):
+        return coerce_int(self.setting(name), default)
+
+    def flag(self, name):
+        return coerce_bool(self.setting(name), False)
+
+    @property
+    def runtime(self):
+        """The state kept between cycles and gathers."""
+        return get_runtime_state(self.macro, self._state_name, self._state_name.upper(), self._globals)
+
+    def log(self, message, min_interval=0.0, key=None):
+        debug_log(self.name, message, self.debug, min_interval=min_interval, key=key, log_times=self._log_times)
+
+    def token_area(self):
+        """Where tokens may be, when the field's size and the start's place in it are known."""
+        return token_area(self.setting("field_flowers"), self.setting("field_center")) if self.setting("field_axis_aligned") else None
+
+    def leash_metrics(self, width, size, area=None):
+        return leash_metrics(width, size, self.drift_compensation, self.field_dimensions, LEASH_HARD_MARGIN, area)
+
+    # --- sprinkler and position ---
+
+    def sprinkler_kwargs(self):
+        return {
+            "confidence_threshold": self.sprinkler_confidence,
+            "soft_confidence_threshold": self._soft_sprinkler_confidence,
+            "max_distance": self.max_sprinkler_distance,
+            "target_label": self.sprinkler_label,
+        }
+
+    def anchor_rules(self):
+        return {
+            "field_drift_compensation": self.drift_compensation,
+            "use_sprinkler_model": self.sprinkler_drift_compensation,
+            "anchor_refresh_interval": self._anchor_refresh_interval,
+        }
+
+    def anchor_kwargs(self):
+        return {**self.anchor_rules(), **self.sprinkler_kwargs(), "max_passive_distance": 8.0, "debug_log_fn": self.log}
+
+    def find_sprinkler(self, runtime, **options):
+        return find_sprinkler(runtime, **self.sprinkler_kwargs(), **options)
+
+    def refresh_anchor(self, runtime, force=False):
+        return refresh_sprinkler_anchor(runtime, force=force, **self.anchor_kwargs())
+
+    # --- walking ---
+
+    def walk(self, runtime, tx, ty):
+        """Walk an offset in tiles and track the position. Returns whether any key was walked."""
+        return walk_tracked(runtime, self.macro.keyboard, tx, ty, *self.keys)
+
+    def fallback_sweep(self, size, repeats=1):
+        """A small sweep in place, for a cycle in which the pattern can't run."""
+        self.log("running fallback sweep pattern", min_interval=1.0, key="fallback")
+        forward, back, left, right = self.keys
+        for _ in range(repeats):
+            for keys in ([forward, left], [back, right], [forward, right], [back, left]):
+                self.macro.keyboard.multiWalk(keys, 0.12 * max(size, 0.75))
+
+    # --- scanning ---
+
+    def best_target(self, runtime, detections, find_best_fn):
+        return best_target_with_anchor_retry(runtime, detections, find_best_fn, self.anchor_kwargs())
+
+    def show_scan(self, runtime, detections, target, labels):
+        publish_live_overlay(runtime, self.live_overlay, detections, target, labels, self.ignored_tokens)
+
+    def record_scan(self, runtime, frame, detections, target, details_fn):
+        """Give the debug recording what this scan saw. details_fn() returns the pattern's own overlay values."""
+        if not prepare_recording(runtime, frame, self.name, self.record_video, self.record_video_fps, self.log):
+            return
+        runtime["latest_recording_overlay"] = {
+            **recording_overlay_base(
+                runtime, target, self.sprinkler_label, self.drift_compensation, self.sprinkler_drift_compensation),
+            "detections": list(detections),
+            **details_fn(),
+            "updated_at": time.time(),
+        }
+
+    def annotate_recording(self, runtime, frame, labels, status_lines_fn):
+        """Draw the last recorded scan on a frame, with the lines status_lines_fn(overlay) returns."""
+        annotated = bgr_frame(frame)
+        overlay = runtime.get("latest_recording_overlay", {})
+        draw_boxes(annotated, overlay.get("other_boxes", []))
+        draw_detection_boxes(
+            annotated, runtime, overlay.get("detections", []), overlay.get("target"), labels, self.ignored_tokens)
+        draw_sprinkler_box(annotated, overlay.get("sprinkler") or {})
+        draw_status_and_timing(annotated, status_lines_fn(overlay), overlay)
+        return annotated
+
+    # --- running ---
+
+    def initialise_token_runtime(self, annotate_recording_frame=None):
+        return initialise_token_runtime(
+            getattr(self.macro, "robloxWindow", None), self.capture_backend, self.name, self.log,
+            annotate_recording_frame=annotate_recording_frame)
+
+    def finish(self):
+        """Stop scanning at the end of a gather."""
+        shutdown_runtime(self.runtime, self.log)
+
+    def run(self, initialise_fn, ready_message_fn, scan_fn, scan_interval, cycle_fn,
+            prepare_fn=None, fallback_fn=None, sprinkler_apply_fn=None, background_anchor=True, track_walks=False):
+        """Run one cycle. Loads the models first when needed, and only does that for a warm-up.
+
+        scan_fn(runtime) runs on the scanner thread and cycle_fn(runtime) does the walking. prepare_fn(runtime) runs
+        before scanning starts, and fallback_fn() when the pattern can't run. background_anchor: correct the position
+        from the sprinkler on a thread of its own; without it the pattern does that itself. track_walks: remember where
+        the player was during each walk, to place what a frame shows from where it was taken."""
+        runtime = self.runtime
+        if not runtime.get("ready"):
+            start_runtime(runtime, initialise_fn, self.log, ready_message_fn)
+        if not runtime.get("ready"):
+            print(f"[{self.name}] {runtime.get('error', 'initialisation failed')}")
+            if fallback_fn and not self.warmup_only:
+                fallback_fn()
+            return
+        if self.warmup_only:
+            self.log("warmup complete; movement skipped", min_interval=0.5, key="warmup")
+            return
+        try:
+            if prepare_fn:
+                prepare_fn(runtime)
+            from modules.screen import overlay
+            runtime["boxes_shown"] = self.live_overlay or overlay.on_stream or self.record_video
+            runtime["sprinkler_spots"] = sprinkler_spots(self.setting("sprinkler_spots"))
+            runtime["field_dimensions"] = self.field_dimensions if self.drift_compensation else None
+            runtime["field_center"] = self.setting("field_center") if self.drift_compensation else None
+            if track_walks:
+                enable_pose_tracking(runtime)
+            start_scanners(
+                runtime, scan_fn, scan_interval, self.sprinkler_kwargs(),
+                self.anchor_kwargs() if background_anchor else None, self.log, sprinkler_apply_fn=sprinkler_apply_fn)
+            cycle_fn(runtime)
+        except InterruptRequested:
+            raise   # the macro was told to do something else, so the pattern didn't fail
+        except Exception as exc:
+            runtime["ready"] = False
+            runtime["error"] = str(exc)
+            release_video_writer(runtime, debug_log_fn=self.log)
+            print(f"[{self.name}] runtime error: {exc}")
+            if fallback_fn:
+                fallback_fn()

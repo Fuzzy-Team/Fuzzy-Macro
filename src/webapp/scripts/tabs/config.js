@@ -12,7 +12,11 @@ async function switchConfigTab(target) {
   if (target.id === "config-profiles") await loadProfiles();
 }
 
+// The profile the Config pages show. script.js reloads a hidden page only when it changes
+let configProfile = "";
+
 async function loadConfig() {
+  configProfile = await eel.getCurrentProfile()();
   const settings = await loadAllSettings();
   setDropdownData("hidden_patterns", await eel.getPatterns()());
   // only macOS can list installed fonts, so the Font row is hidden (and not searchable) elsewhere
@@ -34,7 +38,10 @@ async function loadConfig() {
 async function savePatternSelectorSetting(ele) {
   await saveSetting(ele, "general");
   await loadGatherPatterns();
-  showGatherPatternOptions(getSelectedGatherPattern());
+  // also shows Mixed AI in place of a color's AI pattern that stopped fitting the field, and the other way around
+  await loadGatherEntryInputs();
+  await loadQuests();
+  await loadBoost();
 }
 
 //the page address picks the navigation (see index.html), so reload into the other one
@@ -186,10 +193,7 @@ async function applyModelDownloadResult(result) {
     return;
   }
   if (!result.ok) {
-    setModelDownloadStatus(
-      result.failures ? "Some models could not be downloaded. Check your internet connection and try again." : (result.message || "Could not download models."),
-      true
-    );
+    setModelDownloadStatus(result.message || "Could not download models.", true);
     return;
   }
   setModelDownloadStatus(result.message || "Model download complete.");

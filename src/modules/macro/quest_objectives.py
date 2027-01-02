@@ -1,3 +1,5 @@
+import re
+
 from modules.macro.game_data import (
     questCompleterCollectNames,
     questCompleterFieldNames,
@@ -11,8 +13,6 @@ class QuestObjectiveMixin:
         Parses a raw objective text string into structured data.
         Returns dict with 'action', 'target', and 'quantity' keys.
         """
-        import re
-
         # Clean and normalize the text
         text = objectiveText.lower().strip()
 
@@ -50,7 +50,6 @@ class QuestObjectiveMixin:
         # Define patterns for different action types
         patterns = [
             # Petal token catch patterns (new for petal quests)
-            (r'.*\b(catch)\b.*\b(red bloom petals?)\b.*\b(in|from)\b.*\b([a-z ]+?)\b field', 'gatherpetal', r'(clover|spider|bamboo|blue flower|cactus|clover|coconut|dandelion|mountain top|mushroom|pepper|pine tree|pineapple|pumpkin|rose|spider|strawberry|stump|sunflower)'),
             (r'.*\b(catch|collect|get|gather|harvest)\b.*\b((red|blue|white|pink|green|cyan|yellow)\s+)?bloom\s+petals?\b.*\b(in|from)\b.*\b([a-z ]+?)\b field', 'gatherpetal', r'(clover|spider|bamboo|blue flower|cactus|coconut|dandelion|mountain top|mushroom|pepper|pine tree|pineapple|pumpkin|rose|strawberry|stump|sunflower)'),
             # Catch patterns (special catching mechanics)
             (r'.*\b(catch|chase)\b.*', 'catch', r'.*'),
@@ -127,9 +126,7 @@ class QuestObjectiveMixin:
             'werewolves': 'werewolf',
             'wolves': 'werewolf',
             'coconut_crabs': 'coconut_crab',
-            'coconut_crab': 'coconut_crab',
             'mechsquitos': 'mechsquito',
-            'mechsquito': 'mechsquito',
             # OCR error corrections
             'sunflowefield': 'sunflower',
             'sunflow': 'sunflower',
@@ -157,10 +154,6 @@ class QuestObjectiveMixin:
                     target = 'blueboost'
                 elif 'red' in target:
                     target = 'redboost'
-            elif 'blue' in target and 'boost' in text:
-                target = 'blueboost'
-            elif 'red' in target and 'boost' in text:
-                target = 'redboost'
             elif 'blue' in target:
                 target = 'blue'
             elif 'red' in target:
@@ -191,7 +184,6 @@ class QuestObjectiveMixin:
                 field = target.replace(' ', '_').lower()
             else:
                 # Fallback: try to extract from text
-                import re
                 m = re.search(r'in the ([a-z ]+?) field', text)
                 if m:
                     field = m.group(1).replace(' ', '_').lower()
@@ -251,10 +243,9 @@ class QuestObjectiveMixin:
                           'sunflower', 'dandelion', 'mushroom', 'clover', 'bamboo', 'spider', 'stump',
                           'pine tree', 'mountain top', 'coconut']
             # Fallback: extract field from text when target parsing fails (e.g., pollen from field)
-            import re
             field_match = re.search(
                 r'\b(strawberr\w*|blue\s*flower|pine\s*tree|mushroom|rose|clover|bamboo|cactus|pumpkin|'
-                r'pineappl\w*|pineapple|coconut|dandelion|spider|stump|pepper|mountain\s*top|sunflow\w*)\b',
+                r'pineappl\w*|coconut|dandelion|spider|stump|pepper|mountain\s*top|sunflow\w*)\b',
                 text.lower()
             )
             if field_match:
@@ -300,10 +291,6 @@ class QuestObjectiveMixin:
             else:
                 return [f"feed_*_{normalizedTarget}"]
 
-        elif action == 'token':
-            # Token collection is not supported - filter out
-            return []
-
         elif action == 'pollen':
             # Handle pollen collection by color
             if 'blue' in target.lower():
@@ -332,24 +319,15 @@ class QuestObjectiveMixin:
                 # Generic "craft" without context - skip
                 return []
 
-        elif action == 'obtain':
-            # Obtain actions → Mark as unsupported for now
-            return []  # Don't add unsupported tasks
-
-        elif action == 'catch':
-            # Catch actions → Mark as unsupported for now
-            return []  # Don't add unsupported tasks
-
-        elif action == 'unknown':
-            # Unknown actions → Don't add to queue
+        elif action in ('token', 'obtain', 'catch', 'unknown'):
+            # Unsupported or unknown actions - filter out
             return []
 
         else:
             # For other actions, only add if they look like valid macro tasks
             task = f"{action}_{normalizedTarget}"
-            # Filter out malformed tasks, completed tasks, token tasks, and tool-based tasks
+            # Filter out malformed tasks, completed tasks, and tool-based tasks
             if (len(task) > 50 or '_' not in task or task.count('_') > 3 or
-                'complete' in task or task.startswith('token_') or
-                '_with_' in task):
+                'complete' in task or '_with_' in task):
                 return []
             return [task]

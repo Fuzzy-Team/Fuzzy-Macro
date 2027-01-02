@@ -227,16 +227,19 @@ class MacroProfileStore:
     # The priority step runs a second time to add the quest giver tasks introduced after it first ran.
     MIGRATIONS = ("_migrate_legacy_settings", "_migrate_priority_tasks", "_migrate_priority_tasks",
                   "_migrate_gather_entry_settings", "_migrate_hive_skin_toggle", "_migrate_edited_gather_entries",
-                  "_migrate_vic_hop", "_migrate_sprinkler_spread", "_migrate_sprout_token_order")
+                  "_migrate_vic_hop", "_migrate_sprinkler_spread", "_migrate_sprout_token_order",
+                  "_migrate_afb_rebuff")
     # Gather patterns that lost their version suffix. Saved and imported `shape` values are mapped on load.
     PATTERN_RENAMES = {"bamb_dupe_v11": "bamb_dupe", "pine_dupe_v12": "pine_dupe", "octo_v4": "octo"}
 
-    def __init__(self, profiles_dir, profile_defaults, general_defaults, field_defaults, field_normalizer=None):
+    def __init__(self, profiles_dir, profile_defaults, general_defaults, field_defaults, field_normalizer=None,
+                 entry_merger=None):
         self._profiles_dir = os.path.abspath(profiles_dir)
         self._profile_defaults = copy.deepcopy(profile_defaults)
         self._general_defaults = copy.deepcopy(general_defaults)
         self._field_defaults = copy.deepcopy(field_defaults)
         self._field_normalizer = field_normalizer
+        self._entry_merger = entry_merger
         self._lock = threading.RLock()
         self._read_cache = {}  # path -> (file stamp, parsed settings, warnings)
         self._fields_norm_cache = {}  # path -> ((file stamp, normalizer), normalized fields, changed)
@@ -300,6 +303,14 @@ class MacroProfileStore:
                 "warnings": list(warnings),
             }
 
+    @staticmethod
+    def _remember_planters_mode(before, after):
+        """Keep Manual or Auto when planters are turned off, from anywhere. Returns the keys added to after."""
+        if not before.get("planters_mode") or after.get("planters_mode"):
+            return ()
+        after["planters_mode_before_off"] = before["planters_mode"]
+        return ("planters_mode_before_off",)
+
     def apply_change(self, profile, scope, setting, value):
         """Validate and save one setting. Returns all settings (profile and general) after the change."""
         with self._lock, self._file_lock(profile):
@@ -311,14 +322,16 @@ class MacroProfileStore:
             defaults = self._profile_defaults if owner == "profile" else self._general_defaults
             self._validate(setting, value, defaults, {**profile_data, **general_data})
             target = profile_data if owner == "profile" else general_data
+            before = dict(profile_data)
             target[setting] = copy.deepcopy(value)
-            self._write_file(os.path.join(self._profile_dir(profile), filename), target, changed=(setting,))
+            self._write_file(os.path.join(self._profile_dir(profile), filename), target,
+                             changed=(setting,) + self._remember_planters_mode(before, profile_data))
             return {**profile_data, **general_data}
 
     def apply_changes(self, profile, scope, changes):
         """Validate every change first, then save them.
 
-        changes can be a function that takes the profile settings and returns the changes. It runs
+        changes can be a function that takes the scope's settings and returns the changes. It runs
         under the lock, so changes built from the current values can't undo another save."""
         if not callable(changes) and not isinstance(changes, dict):
             raise MacroProfileValidationError("changes", "expected an object")
@@ -326,7 +339,7 @@ class MacroProfileStore:
             profile_data, general_data, errors, _, _ = self._read_settings(profile)
             self._refuse_overwrite(errors, self.PROFILE_FILE, self.GENERAL_FILE)
             if callable(changes):
-                changes = changes(copy.deepcopy(profile_data))
+                changes = changes(copy.deepcopy(general_data if scope == "general" else profile_data))
             next_profile = copy.deepcopy(profile_data)
             next_general = copy.deepcopy(general_data)
             combined = {**next_profile, **next_general}
@@ -341,9 +354,10 @@ class MacroProfileStore:
                 defaults = self._profile_defaults if owners[setting] == "profile" else self._general_defaults
                 self._validate(setting, value, defaults, combined, validation_cache=validation_cache)
             profile_dir = self._profile_dir(profile)
+            remembered = self._remember_planters_mode(profile_data, next_profile)
             if next_profile != profile_data:
                 self._write_file(os.path.join(profile_dir, self.PROFILE_FILE), next_profile,
-                                 changed=[key for key in changes if owners[key] == "profile"])
+                                 changed=[key for key in changes if owners[key] == "profile"] + list(remembered))
             if next_general != general_data:
                 self._write_file(os.path.join(profile_dir, self.GENERAL_FILE), next_general,
                                  changed=[key for key in changes if owners[key] == "general"])
@@ -532,7 +546,7 @@ class MacroProfileStore:
 
         lists = [profile_data.get(key) for key in ("fields", "fields_enabled")]
         #both lists stay the same length, so a field's flag is always at its own index
-        target = max([3] + [len(value) for value in lists if isinstance(value, list)])
+        target = max([1] + [len(value) for value in lists if isinstance(value, list)])
         for key in ("fields", "fields_enabled"):
             value = profile_data.get(key)
             default = self._profile_defaults.get(key, [])
@@ -656,6 +670,14 @@ class MacroProfileStore:
         profile_data["sprouts_preferred_tokens"] = profile_data["sprouts_ignored_tokens"] = ""
         return True, False
 
+    @staticmethod
+    def _migrate_afb_rebuff(profile_data, general_data, fields_data):
+        """Re-Buff Every used to default to 0, which rolled the dice over and over. Those profiles get the new default."""
+        if not profile_data.get("AFB_rebuff"):
+            profile_data["AFB_rebuff"] = 15
+        # A blank box is already read as 15, so save every 15 to replace the blank in the file.
+        return profile_data["AFB_rebuff"] == 15, False
+
     def _set_gather_entry(self, profile_data, fields_data, index, field, settings):
         """Set an entry's settings, recording the edit. Returns the settings to write."""
         entries = list(profile_data.get("fields_settings") or [])
@@ -663,7 +685,7 @@ class MacroProfileStore:
         remembered = copy.deepcopy(profile_data.get("fields_remembered") or [])
         field_settings = fields_data.get(field, {})
         own = entries[index] if isinstance(entries[index], dict) else {}
-        before = self._normalize_field(field, copy.deepcopy({**field_settings, **own}))
+        before = self._normalize_field(field, self._merge_entry(field, field_settings, own))
         entries[index] = self._normalize_field(field, settings)
         mark_entry_edited(remembered, index, field, before, entries[index], field_settings)
         profile_data["fields_settings"] = entries[:len(profile_data["fields"])]
@@ -708,8 +730,7 @@ class MacroProfileStore:
                 raise MacroProfileError(f"Gather field {index + 1} is no longer {field}")
             entries = list(profile_data.get("fields_settings") or [])
             own = entries[index] if index < len(entries) and isinstance(entries[index], dict) else {}
-            existing = {**fields_data.get(field, {}), **own}
-            updated = updater(copy.deepcopy(existing))
+            updated = updater(self._merge_entry(field, fields_data.get(field, {}), own))
             if not isinstance(updated, dict):
                 raise MacroProfileValidationError("fields_settings", "entry settings must be an object")
             changed += self._set_gather_entry(profile_data, fields_data, index, field, updated)
@@ -771,7 +792,7 @@ class MacroProfileStore:
             profile_data["fields_settings"] = entries[:len(fields)]
             if shift_lock is not None or field_drift_compensation is not None:
                 own = entries[index] if isinstance(entries[index], dict) else {}
-                updated = {**copy.deepcopy(fields_data[requested_field]), **copy.deepcopy(own)}
+                updated = self._merge_entry(requested_field, fields_data[requested_field], own)
                 if shift_lock is not None:
                     updated["shift_lock"] = bool(shift_lock)
                 if field_drift_compensation is not None:
@@ -824,6 +845,12 @@ class MacroProfileStore:
             value = self._field_normalizer(field, value, self._field_defaults)
         return value
 
+    def _merge_entry(self, field, shared, own):
+        """A copy of a gather-list entry's own settings over its field's."""
+        if self._entry_merger is not None:
+            return copy.deepcopy(self._entry_merger(field, shared, own))
+        return copy.deepcopy({**shared, **own})
+
     def _owner(self, setting, requested_scope):
         if setting in self._profile_defaults and setting not in self._general_defaults:
             return "profile"
@@ -864,6 +891,9 @@ class MacroProfileStore:
             raise MacroProfileValidationError(setting, "choose one of the listed options")
         if setting == "cooldown_field" and value not in ("none", *FIELDS):
             raise MacroProfileValidationError(setting, "choose a field or None")
+        if setting == "quest_beesmas_off_tasks" and (not isinstance(value, list)
+                                                     or not all(isinstance(task, str) for task in value)):
+            raise MacroProfileValidationError(setting, "expected a list of tasks")
         property_name = None
         if setting.startswith("quest_objective_"):
             name = setting[len("quest_objective_"):]

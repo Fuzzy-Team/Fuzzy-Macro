@@ -173,7 +173,8 @@ function planterBonusLootHTML(){
         `<p id="${id}_hint" hidden>To turn this on, first turn on a planter that gives one of these drops.</p>`)
     return planterSection(
         drop("auto_drops_bonus_loot", "planter_bonus_loot", "Bonus Loot", "Plant the pairs and field orders that drop other loot, like Glue, Oil, Blue Extract, Neonberries and a daily Loaded Dice, when their cooldown is up. These go before the other planters and grow fully. Uses the planters and fields you allowed")
-        + drop("auto_drops_monthly_waxes", "planter_monthly_waxes", "Monthly Waxes", "Plant the planter and field pairs that drop a Caustic or Swirled Wax when their cooldown is up. These go before the other planters and grow fully. Uses the planters and fields you allowed"))
+        + drop("auto_drops_monthly_waxes", "planter_monthly_waxes", "Monthly Waxes", "Plant the planter and field pairs that drop a Caustic or Swirled Wax when their cooldown is up. These go before the other planters and grow fully. Uses the planters and fields you allowed")
+        + planterRowHTML("planter_drops_after_nectar", "Nectar Targets First", "Only plant for Bonus Loot and Monthly Waxes once every nectar you keep up has reached its target", switchHTML("planter_drops_after_nectar", "Nectar Targets First")))
         + planterSection(`<h2>Drop ranking</h2><p id="planter-drop-hint"></p>
             <ol id="planter-drop-ranking"></ol>
             ${planterDropdownHTML("planter-drop-add", [], "addPlanterDrop(getDropdownValue(this))", "Add a drop")}`)
@@ -387,12 +388,7 @@ function updatePlanterCards(){
         "rules": changed ? `${changed} slot${changed === 1 ? "" : "s"} changed` : "Same for all slots",
         "forecast": planterReadAgo === undefined ? "No reading yet" : `Read ${planterReadAgo}`,
     }
-    for (const [id, state] of Object.entries(states)){
-        const card = document.getElementById(`planters-${id}`)
-        card.querySelector("small").textContent = state
-        card.title = `${card.querySelector(".tab-name").textContent} (${state})`
-        card.setAttribute("aria-label", card.title)
-    }
+    for (const [id, state] of Object.entries(states)) describeCard(`planters-${id}`, state)
 }
 
 /*

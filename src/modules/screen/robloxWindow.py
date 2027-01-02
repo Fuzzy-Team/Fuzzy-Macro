@@ -2,7 +2,7 @@ import sys
 
 from modules.screen import screenData, virtual_display
 from operator import itemgetter
-from modules.misc.appManager import getWindowSize, enterRobloxFullscreen
+from modules.misc.appManager import getWindowSize, enterRobloxFullscreen, robloxWindowVisible
 
 def titleBarHeight():
     """Points of title bar at the top of the bounds getWindowSize gives for Roblox."""
@@ -49,6 +49,21 @@ def titleBarHeightMac():
         return int(round(2 * (button.y - window.y) + size.height))
     return 0
 
+def _windowsUiScale():
+    """Windows monitor scale factor for the Roblox window (1.0 on macOS or 100% DPI)."""
+    if sys.platform != "win32":
+        return 1.0
+    try:
+        from modules.misc.appManager import mainRobloxWindowWin
+        from modules.misc.roblox_settings import windows_display_scale
+        scale = windows_display_scale(mainRobloxWindowWin())
+    except Exception:
+        return 1.0
+    if not scale or scale <= 0:
+        return 1.0
+    return scale / 100.0
+
+
 class RobloxWindowBounds:
     '''
     Class to handle roblox window info and bss y offset
@@ -60,24 +75,36 @@ class RobloxWindowBounds:
         self.my = 0
         self.mw = self.screenw
         self.mh = self.screenh
+        self.bounds = (self.mx, self.my, self.mw, self.mh)
+        self.boundsReady = False
         self.yOffset = 21 #bss offset due to the new ui
 
         screenInfo = screenData.getScreenData()
         self.display_type, self.ww, self.wh, self.ysm, self.xsm, self.ylm, self.xlm = itemgetter("display_type", "screen_width","screen_height", "y_multiplier", "x_multiplier", "y_length_multiplier", "x_length_multiplier")(screenInfo)
         self.isRetina = self.display_type == "retina"
         self.multi = 2 if self.isRetina else 1 #used for pixel calculation compatibility between retina and non-retina displays
+        self.uiScale = 1.0 if virtual_display.active() else _windowsUiScale()
 
     def setRobloxWindowBounds(self, setYOffset = True, cancelled = None):
         if virtual_display.active():
             result = virtual_display.prepare_window(cancelled)
             if not result.get("window_ready"):
+                self.boundsReady = False
                 if setYOffset:
                     raise virtual_display.DisplayError("Roblox has no window on Fuzzy Display.")
                 return
-            self.mx, self.my = 0, 0
-            self.mw, self.mh = virtual_display.size()
+            mw, mh = virtual_display.size()
+            self.mx, self.my, self.mw, self.mh = 0, 0, mw, mh
+            self.bounds = (0, 0, mw, mh)
+            self.boundsReady = mw > 0 and mh > 0
+            self.uiScale = 1.0
             return
         # A windowed Roblox includes its title bar in the window bounds. Fullscreen removes it.
         if setYOffset:
             enterRobloxFullscreen()
-        self.mx, self.my, self.mw, self.mh = getWindowSize("roblox roblox")
+        visible = robloxWindowVisible()
+        mx, my, mw, mh = getWindowSize("roblox roblox")
+        self.mx, self.my, self.mw, self.mh = mx, my, mw, mh
+        self.bounds = (mx, my, mw, mh)
+        self.boundsReady = bool(visible) and mw > 0 and mh > 0
+        self.uiScale = _windowsUiScale()

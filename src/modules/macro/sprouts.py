@@ -2,6 +2,7 @@ import re
 from datetime import datetime
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hotbar_limit
+from modules.misc.settings_defaults import item_slot
 from modules.controls.sleep import INTERRUPT_STICKER_SPROUT, is_stopped, pause_aware_time as time
 from modules.macro.game_data import (
     LOOT_ALL_TOKENS,
@@ -25,6 +26,8 @@ def _clampedInt(setdat, key, default, low, high, blank=None):
 
 
 class SproutMixin:
+    sproutRetryAt = 0
+
     def isStickerSproutSpawnMessage(self, text):
         if "sticker" not in text or "sprout" not in text:
             return False
@@ -207,9 +210,8 @@ class SproutMixin:
         if self.sproutBeansUsed >= self._sproutBeanLimit():
             self.logSproutBeanLimitReached("Sprout bean limit reached", "orange")
             return 0
-        if not hotbar_limit.available(self.setdat, _clampedInt(self.setdat, "sprouts_magic_bean_slot", 1, 1, 7)):
+        if self.sproutRetryAt > time.time():
             return 0
-
         gatherLimit = self._sproutGatherBeanLimit()
         if self.setdat.get("moon_sprouts_enable", False):
             # Moon sprouts only appear at night: wait for the night detector, then plant the chosen amount.
@@ -218,7 +220,24 @@ class SproutMixin:
             if not self.night:
                 return 0
             gatherLimit = max(0, min(gatherLimit, moonLeft))
+        if gatherLimit > 0 and any(not hotbar_limit.available(self.setdat, i) for i in range(1, 8)):
+            slot, _ = self.resolvedMagicBeanSlot()
+            if not hotbar_limit.available(self.setdat, slot):
+                return 0
         return gatherLimit
+
+    def magicBeanSlot(self):
+        """The Magic Bean Slot, or 0 when the sprinkler or another item is set there."""
+        return item_slot(self.setdat, _clampedInt(self.setdat, "sprouts_magic_bean_slot", 1, 1, 7), "magic beans")
+
+    def resolvedMagicBeanSlot(self):
+        """The slot to press for Magic Beans: where the hotbar shows them, else the Magic Bean Slot.
+        Returns (slot, setSlot) where slot is 0 when the detected slot is the sprinkler or neither gives a slot."""
+        setSlot = self.magicBeanSlot()
+        shown = self.findHotbarSlot("magic bean")
+        if shown:
+            return (0 if str(shown) == str(self.setdat.get("sprinkler_slot")) else shown), setSlot
+        return setSlot, setSlot
 
     def collectSprouts(self):
         gatherLimit = self.sproutBeansReady()
@@ -228,7 +247,17 @@ class SproutMixin:
         field = str(self.setdat.get("sprouts_field", "sunflower") or "sunflower").replace("_", " ").strip().lower()
         if field not in startLocationDimensions:
             field = "sunflower"
-        slot = _clampedInt(self.setdat, "sprouts_magic_bean_slot", 1, 1, 7)
+        slot, setSlot = self.resolvedMagicBeanSlot()
+        if slot and not hotbar_limit.available(self.setdat, slot):
+            slot = 0
+        if not slot:
+            self.sproutRetryAt = time.time() + 300
+            self.logger.webhook("Sprouts", "Magic Bean Slot is set to another item's slot and no usable Magic Beans were found on the hotbar.",
+                                "orange", "screen", route_category="activities")
+            return False
+        if slot != setSlot:
+            self.logger.webhook("Sprouts", f"Magic Beans are in hotbar slot {slot}, not in the Magic Bean Slot. Using slot {slot}.",
+                                "light blue", route_category="activities")
         sproutPatternWidth = _clampedInt(self.setdat, "sprouts_pattern_width", 5, 1, 10)
 
         preferredTokens, ignoredTokens = self.sproutLootTokens(field)

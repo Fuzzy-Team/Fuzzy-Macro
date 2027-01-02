@@ -7,6 +7,7 @@ import types
 import pytest
 
 import modules.misc.ai_gather_common as agc
+from modules.gather_session import ai_state_name
 
 SRC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
 
@@ -32,7 +33,7 @@ class FakeKeyboard:
         if key in self.held:
             self.held.remove(key)
 
-    def press(self, key):
+    def press(self, key, delay=0.02):
         self.events.append(("press", key))
 
 
@@ -114,6 +115,12 @@ def test_shutdown_runtime_handles_missing_coords():
     assert runtime["current_y"] == 0.0
 
 
+def test_shutdown_runtime_forgets_the_distance_walked():
+    runtime = {"tiles_walked": 40.0, "movement_count": 5}
+    agc.shutdown_runtime(runtime, lambda *args, **kwargs: None)
+    assert (runtime["tiles_walked"], runtime["movement_count"]) == (0.0, 0)
+
+
 def test_start_runtime_clears_stale_gather_end_offset():
     runtime = {"gather_end_offset": (4.0, -3.0), "stale_key": True}
     agc.start_runtime(
@@ -127,6 +134,33 @@ def test_start_runtime_clears_stale_gather_end_offset():
     assert runtime["ready"] is True
 
 
+@pytest.mark.parametrize("pattern", ["fuzzy_ai_gather", "red_ai_gather", "blooms_ai"])
+def test_the_walk_home_keeps_the_offset_when_a_scanner_is_still_busy(monkeypatch, pattern):
+    import threading
+    from pathlib import Path
+
+    macro = types.SimpleNamespace(logger=types.SimpleNamespace(webhook=lambda *_args, **_kwargs: None))
+    ns = dict(self=macro, size=1, sizeword="m", width=1, pattern_ai_warmup_only=True,
+              tcfbkey="w", afcfbkey="s", tclrkey="a", afclrkey="d")
+    monkeypatch.setattr(agc, "start_runtime", lambda *_: None)
+    path = Path(SRC_DIR).parent / "settings" / "defaults" / "patterns" / f"{pattern}.py"
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)
+    release = threading.Event()
+    busy = threading.Thread(target=release.wait, args=(5,), daemon=True)
+    busy.start()
+    state = ns["ai"].runtime
+    state.update(ready=True, current_x=4.0, current_y=3.0, scanner_thread=busy, scanner_stop_event=threading.Event())
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(busy, "join", lambda timeout=None: None)
+            ns["onGatherEnd"]()
+        assert busy.is_alive() and state["_retired"]
+        # The macro reads the offset from here for the walk home
+        assert getattr(macro, f"_{pattern}_state")["gather_end_offset"] == (4.0, 3.0)
+    finally:
+        release.set()
+
+
 @pytest.mark.parametrize("pattern", ["fuzzy_ai_gather", "blooms_ai"])
 @pytest.mark.parametrize("worker", ["sprinkler", "token_retry", "capture"])
 def test_late_scan_cannot_change_next_gather_offset(monkeypatch, pattern, worker):
@@ -135,10 +169,12 @@ def test_late_scan_cannot_change_next_gather_offset(monkeypatch, pattern, worker
 
     monkeypatch.setattr(agc, "start_runtime", lambda *_: None)
     ns = dict(self=types.SimpleNamespace(), size=1, sizeword="m", width=1, pattern_ai_warmup_only=True,
+              tcfbkey="w", afcfbkey="s", tclrkey="a", afclrkey="d",
               pattern_field_drift_compensation=True, pattern_use_sprinkler_model_for_drift_compensation=True)
     path = Path(SRC_DIR).parent / "settings" / "defaults" / "patterns" / f"{pattern}.py"
     exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)
-    state = ns["_runtime_state"]()
+    ai = ns["ai"]
+    state = ai.runtime
     state.update(ready=True, current_x=4, current_y=1, sprinkler_session=object(), homography=None,
                  capture={"width": agc.SPRINKLER_INPUT_WIDTH, "height": agc.SPRINKLER_INPUT_HEIGHT})
     started, release = threading.Event(), threading.Event()
@@ -152,14 +188,14 @@ def test_late_scan_cannot_change_next_gather_offset(monkeypatch, pattern, worker
     monkeypatch.setattr(agc, "decode_detections", lambda *_: [((2, 1, 2, 1), 0, 0.95)])
     monkeypatch.setattr(agc, "relative_distance", lambda x, y, _: (x, y))
     monkeypatch.setattr(agc, "model_point_to_capture", lambda _, x, y: (x, y))
-    anchor = ns["_anchor_kwargs"]()
+    anchor = ai.anchor_kwargs()
     agc.publish_frame(state, object())
     if worker == "capture":
         monkeypatch.setattr(agc, "grab_frame", delayed)
         agc.ensure_capture_thread(state)
         thread = state["capture_thread"]
     elif worker == "sprinkler":
-        agc.ensure_sprinkler_scanner_thread(state, 0.01, ns["_sprinkler_kwargs"](), anchor,
+        agc.ensure_sprinkler_scanner_thread(state, 0.01, ai.sprinkler_kwargs(), anchor,
                                             apply_fn=ns.get("_apply_bloom_sprinkler_result"))
         thread = state["sprinkler_scanner_thread"]
     else:
@@ -171,7 +207,7 @@ def test_late_scan_cannot_change_next_gather_offset(monkeypatch, pattern, worker
         thread = state["scanner_thread"]
 
     def next_gather():
-        rt = ns["_runtime_state"]()
+        rt = ai.runtime
         if not rt.get("ready"):
             rt.update(ready=True, current_x=0, current_y=0, movement_count=0)
         assert agc.walk_tracked(rt, FakeKeyboard(), 1, 0, *"wsad")
@@ -281,7 +317,7 @@ def _make_walk_to_hive_harness(
     kb = FakeKeyboard()
     owner = _FakeOwner(kb, call_order)
     if owner_attr is not None:
-        setattr(owner, f"_{pattern}_state", owner_attr)
+        setattr(owner, ai_state_name(pattern), owner_attr)
 
     stopped = {"flag": False}
 
@@ -304,7 +340,7 @@ def _make_walk_to_hive_harness(
 
     gather_ns = dict(zip(("tcfbkey", "afcfbkey", "tclrkey", "afclrkey"), keys))
     if ns_state is not None:
-        gather_ns[f"_{pattern.upper()}_STATE"] = ns_state
+        gather_ns[ai_state_name(pattern).upper()] = ns_state
 
     env = {
         "self": owner,
@@ -312,7 +348,11 @@ def _make_walk_to_hive_harness(
         "aiPatternLabels": {
             "fuzzy_ai_gather": "Fuzzy AI Gather",
             "blooms_ai": "BloomsAI",
+            "red_ai_gather": "Red AI",
+            "blue_ai_gather": "Blue AI",
+            "white_ai_gather": "White AI",
         },
+        "ai_state_name": ai_state_name,
         "gatherNameSpace": gather_ns,
         "fieldSetting": {"turn": turn, "turn_times": turn_times},
         "field": "pine tree",
@@ -493,6 +533,7 @@ def test_gather_clears_stale_offset_before_loop():
         "pattern": "blooms_ai",
         "aiPatternLabels": {"fuzzy_ai_gather": "Fuzzy AI Gather", "blooms_ai": "BloomsAI"},
         "gatherNameSpace": {"_BLOOMS_AI_STATE": ns_state},
+        "ai_state_name": ai_state_name,
     })
     assert "gather_end_offset" not in owner._blooms_ai_state
     assert owner._blooms_ai_state["ready"] is True
@@ -546,8 +587,8 @@ def test_whirligig_return(monkeypatch, pattern, used, slot, outcome):
     gather = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "gather")
     start = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
     gather.body = gather.body[start:]
-    env = dict(time=clock, os=os, contextlib=contextlib, WalkBlocked=WalkBlocked, is_stopped=lambda: False, pattern=pattern, aiPatternLabels={"blooms_ai"},
-               patternYawTurn=0, returnType="whirligig", hotbar_slot_for=hotbar_slot_for, fieldSetting={"turn": "none"}, honeyWreathPending=False, readyQuestMobs=[],
+    env = dict(time=clock, os=os, contextlib=contextlib, WalkBlocked=WalkBlocked, is_stopped=lambda: False, pattern=pattern, aiPatternLabels={"blooms_ai"}, ai_state_name=ai_state_name,
+               patternYawTurn=0, returnType="whirligig", hotbar_slot_for=hotbar_slot_for, fieldSetting={"turn": "none"}, honeyWreathPending=False, isHiveHubField=False, endedForFullBag=False, readyQuestMobs=[],
                gatherNameSpace=dict(tcfbkey="w", afcfbkey="s", tclrkey="a", afclrkey="d"))
     exec(compile(ast.Module(body=[gather], type_ignores=[]), path, "exec"), env)
     env["gather"](host, "pine tree")
@@ -587,7 +628,7 @@ def test_every_gather_converts_the_balloon_on_each_way_home(returnType, wreath, 
     env = dict(walkToHive=lambda **kwargs: True, honeyWreathPending=wreath, readyQuestMobs=[], returnType=returnType,
                is_stopped=lambda: False, convert_due=lambda *args: True, time=types.SimpleNamespace(time=lambda: 0),
                endedForBalloon=False, endedForFullBag=False, isHiveHubField=False,
-               isSproutGather=False, MAIN_GAME_PLACE_ID="1")
+               isSproutGather=False, fieldSetting={}, MAIN_GAME_PLACE_ID="1")
     exec(compile(ast.Module(body=[gather], type_ignores=[]), path, "exec"), env)
     host.isBalloonEveryDue = lambda: False
     env["gather"](host, "pine tree")

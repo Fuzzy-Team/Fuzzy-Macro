@@ -75,6 +75,9 @@ if __name__ == "__main__":
             pass  # the part that is missing or damaged; the error itself is still printed
 
     try:
+        if sys.platform == "win32":
+            from modules.misc.windows_certificates import trustWindowsCertificates
+            trustWindowsCertificates()
         # Check all startup imports before deleting backups, downloading models, or launching the app.
         import requests  # noqa: F401
         from modules.app import runApp, shutDown
@@ -113,12 +116,13 @@ if __name__ == "__main__":
     # still being downloaded waits for it (modelManager.ensure_missing_models).
     def downloadMissingModels():
         try:
-            ensure_missing_supported_models()
+            for reason in ensure_missing_supported_models()["failures"].values():
+                app_log.tell("AI Models", reason, "orange")
         except Exception as exc:
             terminal.warn(f"Could not download missing models: {exc}", "models")
 
     import threading
-    from modules.logging import terminal
+    from modules.logging import app_log, terminal
     from modules.misc.modelManager import ensure_missing_supported_models
     threading.Thread(target=downloadMissingModels, name="model-download", daemon=True).start()
 

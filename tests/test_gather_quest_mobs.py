@@ -27,7 +27,7 @@ def end_of_gather(owner, returnType, walkToHive, readyAt, **gatherLocals):
     namespace = dict(vars(gather), self=owner, returnType=returnType,
                      respawnedQuestMobs=readyAt, stopGather=lambda: owner.events.append("stop gather"),
                      honeyWreathPending=False, endedForBalloon=False, endedForFullBag=False,
-                     isHiveHubField=False, isSproutGather=False, patternRunner=SimpleNamespace(active_pattern="e_lol"))
+                     isHiveHubField=False, isSproutGather=False, fieldSetting={}, patternRunner=SimpleNamespace(active_pattern="e_lol"))
     if walkToHive is not None:  # None runs gather()'s own walkToHive()
         namespace["walkToHive"] = walkToHive
     namespace.update(gatherLocals)
@@ -107,7 +107,7 @@ def walk_that_misses_the_hive(monkeypatch, owner, events, whirligig):
     owner.lastConvertTime = 0
     owner.keyboard = SimpleNamespace(press=lambda key: None, walk=lambda key, seconds: None,
                                      keyDown=lambda key: None, keyUp=lambda key: None,
-                                     tileWait=lambda tiles, until=None: None)
+                                     tileWalk=lambda key, tiles: None, tileWait=lambda tiles, until=None: None)
     owner.hiveSlotTiles = 9.75
     owner.faceDirection = lambda field, direction: None
     owner.set_task_status = lambda *args, **kwargs: None
@@ -141,6 +141,20 @@ def test_quest_mobs_are_fought_after_a_missed_hive_is_recovered(monkeypatch, mis
     end_of_gather(owner, "walk", None, LADYBUGS, honeyWreathPending=missed == "honey wreath", **gatherLocals)
     assert "walk home" in events
     assert ("fight" in events) == (conversion != "failed")
+
+
+@pytest.mark.parametrize("bag, settings, way_home", [
+    (9, {"low_backpack_reset": True, "low_backpack_reset_percentage": 10}, ("reset", True)),
+    (10, {"low_backpack_reset": True, "low_backpack_reset_percentage": 10}, "walk home"),
+    (9, {"low_backpack_reset": True, "low_backpack_reset_percentage": ""}, ("reset", True)),  # an empty box means 10
+    (0, {"low_backpack_reset": True, "low_backpack_reset_percentage": 10}, ("reset", True)),  # almost empty
+    (9, {"low_backpack_reset": False, "low_backpack_reset_percentage": 10}, "walk home"),
+])
+def test_a_low_backpack_resets_instead_of_walking_home(monkeypatch, bag, settings, way_home):
+    owner, events = macro(monkeypatch)
+    owner.getBackpack = lambda: bag
+    end_of_gather(owner, "walk", lambda **kwargs: events.append("walk home") or True, LADYBUGS, fieldSetting=settings)
+    assert events == ["stop gather", way_home, *FIGHT]
 
 
 @pytest.mark.parametrize("returnType", ["walk", "reset", "rejoin", "whirligig"])

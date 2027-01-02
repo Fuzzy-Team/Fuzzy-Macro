@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -57,7 +58,11 @@ def session_dir():
     if directory:
         # close() deletes the session directory, so a child spawned during a session that
         # still has the variable afterwards must not keep using the dead path.
-        return directory if os.path.isdir(directory) else adopted_session()
+        if os.path.isdir(directory):
+            return directory
+        return adopted_session() if sys.platform == "darwin" else None
+    if sys.platform != "darwin":
+        return None
     return adopted_session()
 
 
@@ -172,15 +177,36 @@ def stalled():
     return False
 
 
+def _pointerOn(content):
+    import pyautogui
+    x, y = pyautogui.position()
+    left, top, width, height = content
+    return left <= x < left + width and top <= y < top + height
+
+
 def input_allowed(kind):
     """Call right before sending input, and send nothing on False.
 
     kind is "key", "move" for a move to a game point, "pointer" for input that acts where the pointer is, or
     "drag" for the same while a button is held: it never waits, since a Stop then would leave the button down.
     "cleanup" is a key that also goes after Stop, without waiting, if Roblox is confirmed in front.
+    "leave" and "leave click" get the macro out of a text box: a key or move, and a click where the pointer is.
+    They go during a pause as well, since the player's own keys would land in the box.
     """
     if not active():
         return True
+    if kind.startswith("leave"):
+        if not any(check_run_state()) and input_allowed("pointer" if kind == "leave click" else "key"):
+            return True
+        if not any(check_run_state()):
+            return False
+        try:
+            content = state(require_window=True, wait=False)["content"]
+        except DisplayError:
+            return False
+        from modules.misc.appManager import isRobloxPlayerFocusedMac
+        return ((kind != "leave click" or _pointerOn(content))
+                and isRobloxPlayerFocusedMac(assumeOnFailure=False))
     if kind == "cleanup":
         if not check_run_state()[0]:
             kind = "key"
@@ -198,10 +224,7 @@ def input_allowed(kind):
             raise
         return False
     if kind in ("pointer", "drag"):
-        import pyautogui
-        x, y = pyautogui.position()
-        left, top, width, height = result["content"]
-        if not (left <= x < left + width and top <= y < top + height):
+        if not _pointerOn(result["content"]):
             return False
     stalls = _stalls
     unconfirmed = kind == "key" and stalls != getattr(_confirmed, "stalls", 0)

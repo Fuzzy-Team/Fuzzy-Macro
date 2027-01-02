@@ -16,25 +16,20 @@ if not exist "%PYTHON_EXE%" (
     set "FUZZY_AFTER_INSTALL=1"
 )
 
-:: Screen reading and game input need administrator rights, so relaunch elevated. The path goes through an
-:: environment variable so apostrophes in folder names work.
-fltmc >nul 2>&1
-if not errorlevel 1 goto :elevated
-set "FUZZY_LAUNCHER=%~f0"
-powershell -NoProfile -Command "$p = @{ FilePath = $env:FUZZY_LAUNCHER; WorkingDirectory = $env:PROJECT_ROOT; Verb = 'RunAs' }; if ($env:FUZZY_AFTER_INSTALL) { $p.ArgumentList = '--after-install' }; Start-Process @p" >nul 2>&1
-if errorlevel 1 (
-    echo Fuzzy Macro needs administrator access. Run this again and choose Yes at the prompt.
-    pause
-    exit /b 1
-)
-exit /b 0
-
-:elevated
 :: Let dependency updates finish before stopping the old process tree from this virtual environment (/T).
 powershell -NoProfile -Command "$procs = Get-CimInstance Win32_Process; $waited = $false; $procs | Where-Object { $_.Name -ieq 'cmd.exe' -and $_.CommandLine -match '(?:^|[\s\\\x22])install_dependencies\.bat\x22?\s+--no-launch\x22?\s*$' } | ForEach-Object { $waited = $true; Write-Host 'Waiting for dependency installation to finish...'; Wait-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }; if ($waited) { $procs = Get-CimInstance Win32_Process }; $procs | Where-Object { $_.ExecutablePath -ieq $env:PYTHON_EXE -and $_.CommandLine -match '^\s*(?:\x22[^\x22]+\x22|\S+)\s+\x22?main\.py\x22?\s*$' } | ForEach-Object { $null = taskkill /PID $_.ProcessId /T /F 2>$null }"
 
+:: Windows doesn't let this script close a macro that an older version started as administrator.
+powershell -NoProfile -Command "if (Get-Process python -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq (Get-Process -Id $PID).SessionId -and -not $_.Handle }) { exit 1 }"
+if errorlevel 1 (
+    echo A Python program is running as administrator. If it is an older Fuzzy Macro, close it now.
+    timeout /t 20
+)
+
 :: The installer deletes this folder when it ends, so finding it here means an installation is still running or was
 :: closed partway through replacing onnxruntime. Text reading can't work until that is finished.
+:: After an update, older copies of this file carry on around here, so tests/test_update_files.py checks where
+:: these lines start. Make this comment longer or shorter when you change anything above these lines.
 if not exist "%VENV_PATH%\onnx-download" goto :start
 if defined FUZZY_AFTER_INSTALL goto :start
 powershell -NoProfile -Command "exit [int][bool](Get-CimInstance Win32_Process | Where-Object { ($_.Name -ieq 'cmd.exe' -and $_.CommandLine -match 'install_dependencies\.bat') -or ($_.ExecutablePath -ieq $env:PYTHON_EXE -and $_.CommandLine -match '\s-m pip\s|modelManager') })"
@@ -58,5 +53,5 @@ if exist "%VENV_PATH%\Lib\site-packages\certifi\cacert.pem" set "SSL_CERT_FILE=%
 if not defined FUZZY_LAUNCHER_STARTED exit /b 0
 
 cd /d "%PROJECT_ROOT%src"
-:: One line, so cmd has nothing left to read from this file once the macro closes.
-"%PYTHON_EXE%" main.py & (if errorlevel 1 pause) & exit /b
+:: A crash can end with a negative code. One line, so cmd has nothing left to read from this file once the macro closes.
+"%PYTHON_EXE%" main.py & (if errorlevel 1 pause) & (if not errorlevel 0 pause) & exit /b

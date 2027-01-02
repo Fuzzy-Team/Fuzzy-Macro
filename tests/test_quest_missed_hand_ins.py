@@ -27,6 +27,14 @@ def test_one_misread_letter_is_still_complete(text, expected):
     ("complete 1 polar bear quest. 0/1", False), ("complete1 polar bear quest. o/1", False),
     ("comnletel polar bear quest.", False), (". complete i polar bear quest.", False),
     ("complete! polar bear quest. o/1", False), ("complete polar bear quest.", False),
+    ("complete 99,999 honey conversion links. 45,263/99,999", False),
+    ("complete 99,999 honey conversion links.", False),
+    ("comnlete 99,999 honey conversion link.", False),
+    ("complete 99,999 honey conversion links. complete!", True),
+    ("complete 99,999 honey conversion links. comnlete!", True),
+    ("complete 25 anomalies.", False), ("comnlete 25 anomalies. 3/25", False), ("complete 25 anomalies. complete!", True),
+    ("complete round 8 in the retro swarm challenge.", False),
+    ("complete round 8 in the retro swarm challenge. comnlete!", True),
     ("complete1", True), ("complete 1 polar bear quest. complete!", True), ("complete1 polar bear quest.comnletetalk to", True),
 ])
 def test_an_objective_to_complete_something_is_not_the_complete_label(text, expected):
@@ -119,8 +127,8 @@ def test_a_finished_row_cut_by_the_first_screen_stays_in_the_quest_picture(monke
     view, offsets = sorted(ROWS)[1] + 36, (0, 40, 70)
     monkeypatch.setattr(quests.ocr, "ocrRead", fakeOcr(offsets, view))
     macro.findQuest("polar bear", questScreens=[screenAt(offset, view) for offset in offsets])
-    # the first row's picture has the second row's label drawn over it, so only look for the other two
-    assert [len(tops) for tops in rowsShown(cv2.imread("latest-quest.png"))[1:]] == [1, 1]
+    picture = cv2.imread("latest-quest.png")
+    assert [len(tops) for tops in rowsShown(picture)] == [1, 1, 1]
 
 
 def test_a_quest_first_seen_in_the_log_starts_the_hour_once(macro, timings):

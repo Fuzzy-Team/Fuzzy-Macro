@@ -11,9 +11,12 @@ The stream leaves out notification banners, so captures show the game behind the
 sent off the Mac use grab_without_notifications(), which doesn't need ScreenCaptureKit.
 """
 import atexit
+import contextlib
+import hashlib
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -25,10 +28,76 @@ _enabled = False
 _max_fps = 60
 _displays = None  # [(bounds, SCDisplay)] from one ScreenCaptureKit content query
 _hiddenApps = []  # SCRunningApplications the streams leave out
+_montereyFallbackApp = None  # extra macOS 12 fallback exclusion if a stream yields no frames
 # Apps whose windows the streams leave out: macOS notification banners.
 HIDDEN_BUNDLE_IDS = {"com.apple.notificationcenterui"}
+# Safe macOS system UI overlays that never belong to the game; used on macOS 12 so
+# SCContentFilter's excludingApplications list is non-empty (macOS 12 drops all frames
+# when both exclusion lists are empty). Lowercased for case-insensitive matching.
+_MONTEREY_FALLBACK_BUNDLE_IDS = (
+    "com.apple.controlcenter",
+    "com.apple.spotlight",
+    "com.apple.systemuiserver",
+    "com.apple.dock",
+)
 _streams = {}  # display id -> _Stream, or None once it failed for this process
 _problem = None  # why captures use mss although this Mac has ScreenCaptureKit
+# Everything capture takes from these packages, so a half-written one fails
+_IMPORT_CHECK = ("import objc, CoreMedia, Foundation, Quartz, ScreenCaptureKit; "
+                 "ScreenCaptureKit.SCShareableContent, ScreenCaptureKit.SCContentFilter, ScreenCaptureKit.SCStream, "
+                 "ScreenCaptureKit.SCStreamConfiguration, ScreenCaptureKit.SCStreamOutputTypeScreen, "
+                 "CoreMedia.CMSampleBufferGetImageBuffer, CoreMedia.CMSampleBufferGetSampleAttachmentsArray, CoreMedia.CMTimeMake")
+
+
+def _is_macos_12():
+    """True on macOS 12 (Darwin 21.x). Uses kernel version because Python 3.8 can report 12+ as 10.16."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        return int(os.uname().release.split(".", 1)[0]) == 21
+    except (AttributeError, ValueError):
+        return False
+
+
+def _pickMontereyFallbackApp(applications, windows=(), alreadyExcluded=()):
+    """Pick one safe non-game SCRunningApplication to exclude on macOS 12."""
+    excludedIds = {id(app) for app in alreadyExcluded}
+    excludedPids = set()
+    for app in alreadyExcluded:
+        pid = getattr(app, "processID", lambda: None)()
+        if pid is not None:
+            excludedPids.add(pid)
+
+    windowedPids = set()
+    for window in windows or ():
+        owner = getattr(window, "owningApplication", lambda: None)()
+        if owner is not None:
+            pid = getattr(owner, "processID", lambda: None)()
+            if pid is not None:
+                windowedPids.add(pid)
+
+    ownPids = {os.getpid(), os.getppid()}
+    candidates = []
+    for app in applications or ():
+        pid = getattr(app, "processID", lambda: None)()
+        if id(app) in excludedIds or (pid is not None and pid in excludedPids):
+            continue
+        bundle = (getattr(app, "bundleIdentifier", lambda: None)() or "").lower()
+        if "roblox" in bundle:
+            continue
+        if pid in ownPids:
+            rank = 0
+        elif bundle in _MONTEREY_FALLBACK_BUNDLE_IDS:
+            rank = 1 + _MONTEREY_FALLBACK_BUNDLE_IDS.index(bundle)
+        else:
+            continue
+        hasWindow = 0 if (pid is not None and pid in windowedPids) else 1
+        candidates.append((hasWindow, rank, app))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    return candidates[0][2]
 
 
 def supported():
@@ -38,9 +107,56 @@ def supported():
 
 
 def package_missing():
-    """True when the only thing keeping captures slow is the Python package for ScreenCaptureKit."""
-    import importlib.util
-    return supported() and importlib.util.find_spec("ScreenCaptureKit") is None
+    """True when this Mac has fast captures but the Python packages for them don't import. An install that was
+    cut off can leave folders that look installed, so import what capture uses, in a fresh Python."""
+    return supported() and _packageImports() is False
+
+
+def _packageImports():
+    """True or False, or None when the check itself could not run."""
+    try:
+        return subprocess.run([sys.executable, "-c", _IMPORT_CHECK], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+@contextlib.contextmanager
+def install_lock():
+    """Yields False while another copy of the macro is installing into this Python."""
+    import fcntl
+    # In the temp folder, as the system Python's own folder can't be written to
+    name = "fuzzy-fast-capture-" + hashlib.sha1(os.fsencode(sys.prefix)).hexdigest()[:16] + ".lock"
+    with open(os.path.join(tempfile.gettempdir(), name), "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
+def _pipInstall(arguments):
+    """Returns None, or the error text. Closing the app stops pip, as nothing would time it out after that."""
+    command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-input"] + arguments
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          universal_newlines=True) as process:
+        def stop():
+            process.kill()  # does nothing once pip has exited
+            try:
+                process.wait(timeout=5)  # so a quick relaunch doesn't run beside it
+            except subprocess.TimeoutExpired:
+                pass
+
+        atexit.register(stop)
+        try:
+            stdout, stderr = process.communicate(timeout=600)
+        finally:
+            stop()
+            atexit.unregister(stop)
+    if process.returncode:
+        return (stderr or stdout).strip()[-600:] or f"pip exited with code {process.returncode}"
+    return None
 
 
 def install_package():
@@ -48,14 +164,25 @@ def install_package():
     try:
         import objc
         # The version of the installed pyobjc, so pip doesn't replace the packages the app has loaded.
-        command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
-                   f"pyobjc-framework-ScreenCaptureKit=={objc.__version__}"]
-        result = subprocess.run(command, capture_output=True, text=True, timeout=600)
+        package = f"pyobjc-framework-ScreenCaptureKit=={objc.__version__}"
+        error = _pipInstall([package])
+        if error:
+            return error
+        imports = _packageImports()
+        if imports is False:
+            # pip takes a damaged install for a complete one, so write these two over it. Uninstalling
+            # first, as --force-reinstall does, fails when the install has no record of its files.
+            error = _pipInstall(["--ignore-installed", "--no-deps", package, f"pyobjc-framework-CoreMedia=={objc.__version__}"])
+            if error:
+                return error
+            imports = _packageImports()
+        if imports is None:
+            return "It installed, but checking that it imports failed"
+        if not imports:
+            return "It installed but still does not import"
     except (ImportError, OSError, subprocess.SubprocessError) as error:
         return str(error)
-    if result.returncode:
-        return (result.stderr or result.stdout).strip()[-600:] or f"pip exited with code {result.returncode}"
-    return None
+    return error
 
 
 def problem():
@@ -241,7 +368,7 @@ def _wait(start):
 
 
 def _queryDisplays():
-    global _hiddenApps
+    global _hiddenApps, _montereyFallbackApp
     import objc
     import Quartz
     import ScreenCaptureKit
@@ -249,7 +376,16 @@ def _queryDisplays():
         content, error = _wait(ScreenCaptureKit.SCShareableContent.getShareableContentWithCompletionHandler_)
         if content is None:
             raise RuntimeError(error)
-        _hiddenApps = [app for app in content.applications() if app.bundleIdentifier() in HIDDEN_BUNDLE_IDS]
+        applications = list(content.applications() or ())
+        _hiddenApps = [app for app in applications if app.bundleIdentifier() in HIDDEN_BUNDLE_IDS]
+        _montereyFallbackApp = None
+        if _is_macos_12():
+            windows = list(getattr(content, "windows", lambda: ())() or ())
+            if not _hiddenApps:
+                fallback = _pickMontereyFallbackApp(applications, windows)
+                if fallback is not None:
+                    _hiddenApps = [fallback]
+            _montereyFallbackApp = _pickMontereyFallbackApp(applications, windows, alreadyExcluded=_hiddenApps)
         displays = []
         for display in content.displays():
             bounds = Quartz.CGDisplayBounds(display.displayID())
@@ -278,6 +414,8 @@ def _output_class():
 
         class FuzzyScreenStreamOutput(Foundation.NSObject, protocols=[objc.protocolNamed("SCStreamOutput"), objc.protocolNamed("SCStreamDelegate")]):
             def stream_didOutputSampleBuffer_ofType_(self, stream, sample, kind):
+                if getattr(self, "retired", False) or getattr(self.owner, "output", self) is not self:
+                    return
                 if kind != ScreenCaptureKit.SCStreamOutputTypeScreen:
                     return
                 # Idle frames (nothing on screen changed) carry no image, so the last one still holds.
@@ -287,18 +425,35 @@ def _output_class():
                     status = attachments[0].get(ScreenCaptureKit.SCStreamFrameInfoStatus)
                     if status is not None and int(status) != ScreenCaptureKit.SCFrameStatusComplete:
                         if int(status) != ScreenCaptureKit.SCFrameStatusIdle:
-                            self.owner.latest = None
+                            if not getattr(self, "retired", False) and getattr(self.owner, "output", self) is self:
+                                self.latest = None
                         return
                 buffer = CoreMedia.CMSampleBufferGetImageBuffer(sample)
                 if buffer is not None:
-                    self.owner.latest = buffer
-                    self.owner.firstFrame.set()
+                    if getattr(self, "retired", False) or getattr(self.owner, "output", self) is not self:
+                        return
+                    self.latest = buffer
+                    event = getattr(self, "firstFrame", None) or self.owner.firstFrame
+                    event.set()
 
             def stream_didStopWithError_(self, stream, error):
                 global _problem
+                owner = getattr(self, "owner", None)
+                lock = getattr(owner, "_stateLock", None)
+                if lock is not None:
+                    with lock:
+                        if getattr(self, "retired", False) or getattr(owner, "output", self) is not self:
+                            return
+                        self.failed = True
+                        _problem = str(error)
+                else:
+                    if getattr(self, "retired", False) or getattr(owner, "output", self) is not self:
+                        return
+                    self.failed = True
+                    if owner is not None:
+                        owner.failed = True
+                    _problem = str(error)
                 terminal.warn(f"Stream stopped, using mss: {error}", "screen")
-                _problem = str(error)
-                self.owner.failed = True
 
         _outputClass = FuzzyScreenStreamOutput
     return _outputClass
@@ -323,9 +478,8 @@ class _Stream:
         self.left, self.top = left, top
         self.scale = _pixelScale(left, top)
         self.width, self.height = width * self.scale, height * self.scale
-        self.latest = None
-        self.failed = False
-        self.firstFrame = threading.Event()
+        self._stateLock = threading.Lock()
+        self.output = None
 
         config = ScreenCaptureKit.SCStreamConfiguration.alloc().init()
         config.setWidth_(self.width)
@@ -334,22 +488,76 @@ class _Stream:
         config.setMinimumFrameInterval_(CoreMedia.CMTimeMake(1, _max_fps))
         config.setQueueDepth_(4)
         config.setShowsCursor_(False)
+        excluded = list(_hiddenApps)
+        try:
+            self._startStream(display, config, excluded)
+        except TimeoutError as error:
+            if not (str(error) == "no frame arrived"
+                    and not self.failed
+                    and _is_macos_12()
+                    and _montereyFallbackApp is not None
+                    and _montereyFallbackApp not in excluded):
+                raise
+            terminal.info("ScreenCaptureKit delivered no frame on macOS 12; retrying with a fallback app exclusion", "screen")
+            time.sleep(0.1)
+            self._startStream(display, config, excluded + [_montereyFallbackApp])
+            # Remember the working exclusion so later stream restarts don't incur the 2s timeout again.
+            if _montereyFallbackApp not in _hiddenApps:
+                _hiddenApps.append(_montereyFallbackApp)
+
+    @property
+    def latest(self):
+        output = self.output
+        return None if output is None else getattr(output, "latest", None)
+
+    @latest.setter
+    def latest(self, value):
+        output = self.output
+        if output is not None:
+            output.latest = value
+
+    @property
+    def failed(self):
+        output = self.output
+        return False if output is None else bool(getattr(output, "failed", False))
+
+    @failed.setter
+    def failed(self, value):
+        output = self.output
+        if output is not None:
+            output.failed = bool(value)
+
+    def _startStream(self, display, config, excluded):
+        import ScreenCaptureKit
+        firstFrame = threading.Event()
+        self.firstFrame = firstFrame
         contentFilter = ScreenCaptureKit.SCContentFilter.alloc().initWithDisplay_excludingApplications_exceptingWindows_(
-            display, _hiddenApps, [])
-        self.output = _output_class().alloc().init()
-        self.output.owner = self
-        self.stream = ScreenCaptureKit.SCStream.alloc().initWithFilter_configuration_delegate_(contentFilter, config, self.output)
+            display, excluded, [])
+        output = _output_class().alloc().init()
+        output.owner = self
+        output.latest = None
+        output.failed = False
+        output.firstFrame = firstFrame
+        output.retired = False
+        with self._stateLock:
+            self.output = output
+        self.stream = ScreenCaptureKit.SCStream.alloc().initWithFilter_configuration_delegate_(contentFilter, config, output)
         added, error = self.stream.addStreamOutput_type_sampleHandlerQueue_error_(
-            self.output, ScreenCaptureKit.SCStreamOutputTypeScreen, None, None)
+            output, ScreenCaptureKit.SCStreamOutputTypeScreen, None, None)
         if not added:
+            with self._stateLock:
+                output.retired = True
             raise RuntimeError(error)
         try:
             error, = _wait(self.stream.startCaptureWithCompletionHandler_)
             if error is not None:
                 raise RuntimeError(error)
-            if not self.firstFrame.wait(2):
+            if not firstFrame.wait(2):
                 raise TimeoutError("no frame arrived")
         except BaseException:
+            # Detach under _stateLock before stopping so late teardown callbacks can't poison a retry stream.
+            with self._stateLock:
+                output.retired = True
             # A stream that may have started must not keep delivering frames once nothing holds it.
             self.stream.stopCaptureWithCompletionHandler_(None)
             raise

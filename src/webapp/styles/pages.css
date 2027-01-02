@@ -1641,6 +1641,10 @@
   background-color: var(--surface-hover);
 }
 
+.beesmas-off .beesmas-only {
+  display: none;
+}
+
 .quest-giver form {
   display: flex;
   gap: 0.75rem;
@@ -1692,6 +1696,71 @@
 .quest-giver .off .item-icon,
 .quest-giver .off + form {
   opacity: 0.5;
+}
+
+#beesmas-task-quests,
+#beesmas-task-line {
+  margin: 0 0 0.75rem;
+}
+
+#beesmas-task-line[hidden] {
+  display: none;
+}
+
+#beesmas-task-quests small,
+#beesmas-task-line small {
+  margin-left: 0.2rem;
+  color: var(--text-dim);
+}
+
+.beesmas-task-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+.beesmas-task-header h4,
+#beesmas-task-manual h4 {
+  margin: 0;
+  color: var(--text-main);
+}
+
+#beesmas-task-bulk button {
+  margin-left: 0.5rem;
+}
+
+.beesmas-task small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+}
+
+/* ticked, but the macro can't do it yet: a hollow tick so it doesn't look like work it will do */
+.beesmas-task.waiting {
+  color: var(--text-dim);
+}
+
+.beesmas-task.waiting input:checked ~ .checkmark {
+  border-color: var(--text-dim);
+  background-color: transparent;
+}
+
+.beesmas-task.waiting .checkmark:after {
+  border-color: var(--text-dim);
+}
+
+#beesmas-task-manual h4 {
+  margin-top: 0.75rem;
+  font-size: 0.85rem;
+}
+
+#beesmas-task-manual ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.2rem;
+  color: var(--text-dim);
+  font-size: 0.85rem;
 }
 
 #quest-objective-groups {

@@ -53,12 +53,13 @@
         },
         settingSwitch("disable_tool_at_hive", "Disable Tool at Hive", "Stops mouse clicking while converting at your hive, so your equipped tool is not used", saveGeneralTriggerFunction),
         settingTextbox("bees", "Bees", "The number of bees in your hive", "int", 2, saveGeneralTriggerFunction),
+        settingSwitch("wait_for_bees_after_death", "Wait for Bees After Dying", "After dying, give your bees about 10 seconds at the hive to wake up before going to the next mob, boss, Mondo or Ant Challenge. Longer with 40 bees or fewer. Leave it off if your bees are already awake when you get there", saveGeneralTriggerFunction),
       ]);
 
       buildStandardContainer(configHive, "Travel", "", [
         settingTextbox("movespeed", "Movespeed", "Your movespeed without any haste", "float", 5, saveGeneralTriggerFunction),
         settingSwitch("haste_compensation", "Haste Compensation", "Adjust movement to the haste and bear morph buffs on the screen"),
-        settingSwitch("walk_to_fields", "Walk to Fields", "Walk from the hive to each field instead of using the cannon. Slower than the cannon, but it doesn't depend on finding the cannon. Mushroom always walks"),
+        settingSwitch("walk_to_fields", "Walk to Fields", "Walk from the hive to each field, Black Bear, Brown Bear and Polar Bear instead of using the cannon. Slower than the cannon, but it doesn't depend on finding the cannon. Some of these walks go through Bee Gates, up to the 25 Bee Gate for Mountain Top. Most other places still use the cannon. Mushroom always walks"),
         settingSwitch("pine_tree_fast_return", "Fast Pine Tree Return", "Glide back to the hive from Pine Tree, which is faster than walking"),
         settingSwitch("fast_return_paths", "Faster Walk Home", "Use shorter walks back to the hive from Coconut, Mushroom, Pepper, Pine Tree, Pumpkin, Rose, Spider, Strawberry and Stump. Pine Tree and Pumpkin need a Glider"),
         settingSwitch("blue_hq_return", "Walk Home Through the Blue HQ", "Return from Bamboo and Blue Flower through the portal in the Blue HQ. You need 4 types of blue bees to get in. If the portal isn't found, the macro resets instead"),
@@ -189,7 +190,7 @@
       ]);
 
       buildStandardContainer(configDisplay, "Detection Overlay", "", [
-        settingSwitch("ai_detection_overlay", "Show AI Detections Over Roblox", "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. " + (isMac ? "" : "Needs Windows 10 version 2004 or newer. ") + "Applies from the next gather", saveGeneralTriggerFunction),
+        settingSwitch("ai_detection_overlay", "Show AI Detections Over Roblox", "While Mixed AI, Blue AI, Red AI, White AI or BloomsAI is gathering, draws the tokens, target and sprinkler it detects on top of the game. Blue AI also shows balloons, and bubbles while it is popping them. The macro's own screen capture doesn't see the overlay. " + (isMac ? "" : "Needs Windows 10 version 2004 or newer. ") + "Applies from the next gather", saveGeneralTriggerFunction),
       ]);
 
       // the choice is between DirectML and the processor, so Windows only
@@ -331,6 +332,7 @@
       buildStandardContainer(configDiscord, "Stream", "Stream your screen in real-time through a web link. The guide explains how to set it up.", [
         withSubSettings(settingSwitch("enable_stream", "Enable Stream", "Start streaming when the macro starts", saveGeneralTriggerFunction), true, [
           settingSwitch("pin_stream_url", "Pin Stream URL in Discord", "Pin the stream link after it is posted. Needs Discord Bot or Both, and the bot must be able to read messages and pin them in that channel", saveGeneralTriggerFunction),
+          settingSwitch("stream_ai_detections", "Show AI Detections on Stream", "While Mixed AI, Blue AI, Red AI, White AI or BloomsAI is gathering, draws the tokens, target and sprinkler it detects on the stream, even if they aren't shown over Roblox. Blue AI also shows balloons, and bubbles while it is popping them. Applies from the next gather", saveGeneralTriggerFunction),
           settingDropdown("stream_fps", "Frame Rate (FPS)", "Maximum frames per second sent to viewers. Lower values use much less CPU, battery and upload bandwidth", [5, 10, 15, 30, 60], saveGeneralTriggerFunction),
           settingDropdown("stream_max_width", "Max Width", "Caps the streamed width in pixels on Retina and high-resolution displays. Full disables the cap", [
             { label: "960", value: 960 },
@@ -474,17 +476,17 @@
         [
           "discord_permission_macro_control_ids",
           "Macro Control",
-          "Commands: /start, /stop, /pause, /resume, /rejoin, /skipserver",
+          "Commands: /start, /stop, /pause, /resume, /rejoin, /skipserver, /panel",
         ],
         [
           "discord_permission_task_interrupt_ids",
           "Task Interrupts",
-          "Commands: /amulet, /collectplanter, /cooldownreset, /planterreset, /reroll, /reset, /skip, /usehotbar",
+          "Commands: /amulet, /collectplanter, /cooldownreset, /gather, /planterreset, /reroll, /reset, /runtask, /skip, /usehotbar",
         ],
         [
           "discord_permission_configuration_ids",
           "Configuration",
-          "Commands that view or change macro configuration, fields, quests, collectibles, mobs, hive slot, shift lock, and macro mode",
+          "Commands that view or change macro configuration, fields, quests, collectibles, mobs, hive slot, shift lock, macro mode, and any other switch or number",
         ],
         [
           "discord_permission_system_action_ids",
@@ -511,7 +513,7 @@
       buildStandardContainer(
         configAccess,
         "Bot Command Permissions",
-        "Enter Discord user IDs allowed to use each category. Separate multiple IDs with commas. Leave a category blank to allow everyone who can message the bot, including on a shared server.",
+        "You can use every command if you made the Discord bot with your own account. To let other people use a category, enter their Discord user IDs, separated by commas. While Public Info is blank, anyone who can message the bot can use /help and /ping.",
         discordPermissionCategories.map(([id, title, desc]) => ({
           id,
           title,
@@ -745,11 +747,11 @@
         </div>
       `);
 
-      buildStandardContainer(configUpdates, "Export Debug", "Create a zip with your exported profile, recent logs, system and macro version, chip info and the last performance diagnostics result.", [
+      buildStandardContainer(configUpdates, "Export Debug", "Create a zip with your exported profile, recent logs, system and macro version, chip info, graphics card, terminal log, the last performance diagnostics result and recordings of the last failures.", [
         {
           id: "export_debug_button",
           title: "Export Debug Folder",
-          desc: "Downloads a zip containing your profile export, recent logs, and system info",
+          desc: "Downloads a zip containing your profile export, recent logs, system info, and up to 10 recordings of failures. Whenever the macro misses a field, gets stuck, dies or can't find something, it saves small pictures from the 30 seconds before, with its messages and the keys it pressed. The pictures can show usernames, chat and anything that covers Roblox. They stay on this computer unless you share the zip",
           type: {
             name: "button",
             text: "Export Debug Folder",

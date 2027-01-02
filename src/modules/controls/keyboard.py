@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 import pyautogui as pag
 from modules.screen import virtual_display
@@ -17,7 +18,7 @@ if TYPE_CHECKING:
 if sys.platform == "win32":
     import ctypes
     import pydirectinput as keys
-    from modules.misc.appManager import robloxWindowGone
+    from modules.misc.appManager import robloxTakesText, robloxWindowGone
     keys.PAUSE = pag.PAUSE
     #On a Mac every key event costs a 0.01 second wait in pyautogui, and each sleep runs a few milliseconds over. The
     #paths are timed there, so without this the glider opens too early after the cannon. Before Python 3.11, sleeps on
@@ -44,13 +45,42 @@ if sys.platform == "win32":
     keys.keyDown = _pageKeys(keys.keyDown, False)
     keys.keyUp = _pageKeys(keys.keyUp, True)
 elif sys.platform == "darwin":
-    from modules.misc.appManager import useSessionEventTap
+    from modules.misc.appManager import robloxTakesText, useSessionEventTap
     useSessionEventTap()
     keys = pag
 else:
+    from modules.misc.appManager import robloxTakesText
     keys = pag
 if sys.platform.startswith("linux"):
     from modules.controls import linux_input
+
+_keyWatcher = None
+_watchedKeys = None
+
+def watchKeys(note):
+    """Call note(key, down) for every key this process sends from now on."""
+    global _keyWatcher, _watchedKeys
+    _keyWatcher = note
+    if _watchedKeys is keys:
+        return
+    _watchedKeys = keys
+    def watched(send, downs):
+        def wrapper(*args, **kwargs):
+            result = send(*args, **kwargs)
+            watcher = _keyWatcher
+            key = args[0] if args else kwargs.get("key", kwargs.get("keys"))
+            if watcher is not None and result is not False and key is not None and key != "fn": #let go of before every key on a Mac
+                try:
+                    for down in downs:
+                        watcher(key, down)
+                except Exception:
+                    pass
+            return result
+        return wrapper
+    keys.keyDown = watched(keys.keyDown, (True,))
+    keys.keyUp = watched(keys.keyUp, (False,))
+    if sys.platform == "darwin": #pydirectinput's press goes through the two above; pyautogui calls _keyDown/_keyUp directly
+        keys.press = watched(keys.press, (True, False))
 
 class _Hold(str):
     """The name of a key and the thread that holds it. down is False while a pause has let go of it."""
@@ -64,6 +94,53 @@ class _Hold(str):
 _held = []
 #a key released by another thread must not go down again after that
 _heldLock = threading.RLock()
+
+#the thread typing into a text box in the game, where every other key would land as text
+_typingThread = None
+
+@contextmanager
+def typing_text():
+    """Keep the keys of other threads waiting while this one types into a text box. Gives False, and
+    holds nothing back, while any key is down: a walk would type its key and stop moving."""
+    global _typingThread
+    if _typingThread is threading.current_thread(): # already held further out
+        yield True
+        return
+    end = time.monotonic() + 0.3 # long enough for a tap to finish
+    while True:
+        with _heldLock:
+            allowed = not _held and _typingThread is None
+            if allowed:
+                _typingThread = threading.current_thread()
+        if allowed or time.monotonic() >= end:
+            break
+        time.sleep(0.01)
+    try:
+        yield allowed
+    finally:
+        if allowed:
+            _typingThread = None
+
+def _waitForTyping(cleanup=False):
+    """False when a Stop came during the wait, so the key must not be sent. A cleanup key still goes, once the text is done."""
+    waited = 0
+    while _typingThread not in (None, threading.current_thread()):
+        if is_stopped() and (not cleanup or waited >= 2):
+            return False
+        time.sleep(0.01)
+        waited += 0.01
+    return not waited or cleanup or not is_stopped()
+
+def _releaseEach(sender, combo):
+    """Release the keys of a shortcut, last one first. One that fails must not leave Ctrl or Command held."""
+    error = None
+    for key in reversed(combo):
+        try:
+            sender.keyUp(key, _pause=False)
+        except Exception as e:
+            error = error or e
+    if error:
+        raise error
 
 class _Withheld(threading.local):
     """Keys the display kept from this thread's move: refused before they went down, or dropped at a pause
@@ -237,11 +314,12 @@ class keyboard:
 
     def _readSpeed(self):
         while time.monotonic() < self._speedWanted and not is_stopped():
+            time.sleep(SPEED_POLL_SECONDS)
+            if time.monotonic() >= self._speedWanted or is_stopped():
+                break
             if is_paused():
-                time.sleep(0.1)
                 continue
             self._speed = self.hasteCompensation.getHaste()
-            time.sleep(SPEED_POLL_SECONDS)
 
     def _walkDistance(self, distance, until=None, on_progress=None):
         """Keep the held keys down until distance (studs) is covered. Every 10 ms it takes the
@@ -317,6 +395,8 @@ class keyboard:
     @staticmethod
     # press through the platform key backend (pyautogui on macOS and Linux, pydirectinput on Windows)
     def pagPress(k, allowed=None, kind="key"):
+        if not _waitForTyping():
+            return False
         if not virtual_display.input_allowed(kind) or (allowed is not None and not allowed()):
             return False
         if allowed is None:
@@ -331,6 +411,8 @@ class keyboard:
         return True
     @staticmethod
     def keyDown(k, pause = True, kind = "key"):
+        if not _waitForTyping(kind == "cleanup"):
+            return
         if not virtual_display.input_allowed(kind):
             stopped, paused = check_run_state()
             with _heldLock:
@@ -370,6 +452,8 @@ class keyboard:
             keys.keyUp(k, _pause = pause)
 
     def press(self,key, delay = 0.02, cleanup = False, walkStep = False):
+        if not _waitForTyping(cleanup):
+            return False
         observer = _dispatch.get()
         kind = "cleanup" if cleanup else "key"
         try:
@@ -406,8 +490,32 @@ class keyboard:
             linux_input.type_text(text, interval)
             return
         pag.typewrite(text, interval)
+
+    @staticmethod
+    def tapKeys(names, interval, cleanup=False):
+        """Tap keys in a text box, where a tuple is a shortcut such as ("ctrl", "a"). Returns False at
+        the first key held back, such as when Roblox isn't in front. cleanup goes on after a Stop or pause, so the box can still be left."""
+        for name in names:
+            if not cleanup and any(check_run_state()):
+                return False
+            if not virtual_display.input_allowed("leave" if cleanup else "key"):
+                return False
+            if not robloxTakesText():
+                return False
+            combo = name if isinstance(name, tuple) else (name,)
+            # On Windows, Roblox ignores pyautogui's Ctrl+A and Backspace in a text box, though its letters arrive
+            sender = pag if len(name) == 1 or name == "space" else keys
+            try:
+                for key in combo:
+                    sender.keyDown(key, _pause=False)
+                    time.sleep(0.01)
+            finally:
+                _releaseEach(sender, combo)
+            time.sleep(interval)
+        return True
+
     def slowPress(self,k):
-        if not virtual_display.input_allowed("key"):
+        if not _waitForTyping() or not virtual_display.input_allowed("key"):
             return
         keys.keyDown(k)
         time.sleep(0.08)
@@ -437,6 +545,12 @@ class keyboard:
                 st += elapsed
                 prevTime += elapsed
                 continue
+            now = time.perf_counter()
+            remainingMax = st + maxTime - now
+            remainingDist = (target_distance - traveledDistance) / prevSpeed - (now - prevTime) if prevSpeed > 0 else WALK_TICK
+            sleepTime = min(WALK_TICK, remainingMax, remainingDist)
+            if sleepTime > 0:
+                time.sleep(sleepTime)
             currentTime = time.perf_counter()
             speed = self.getMoveSpeed()
 
@@ -482,6 +596,12 @@ class keyboard:
         finally:
             for key in reversed(key_list):
                 keyboard.keyUp(key, False)
+
+    #for the app, once it has ended a macro process that could have been in the middle of a shortcut
+    @staticmethod
+    def releaseShortcut():
+        with suppress(Exception): # stopping goes on without it
+            keys.keyUp("command" if sys.platform == "darwin" else "ctrl", _pause=False)
 
     #release all movement keys (wasd, space)
     @staticmethod

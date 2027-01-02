@@ -7,14 +7,15 @@ from modules.logging import terminal
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
 from modules.misc.docs import guide
-from modules.misc.settings_defaults import FUZZY_AI_RUNTIME_DEFAULTS, hotbar_slot_for
+from modules.misc.settings_defaults import AI_TOKEN_ORDERS, BLUE_AI_GATHER_PATTERN, FUZZY_AI_RUNTIME_DEFAULTS, hotbar_slot_for
 from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.gather_session import (
-    pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
+    ai_state_name, pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession,
+    HeldCondition,
 )
-from modules.quest_planning import BEESMAS_QUESTS, quest_check_due, kill_objective_mob
+from modules.quest_planning import BEESMAS_QUESTS, ai_pattern_for_field, quest_check_due, kill_objective_mob, beesmas_task_off
 from modules.reports import pattern_trips
-from modules.screen import virtual_display
+from modules.screen import overlay, virtual_display
 from modules.screen.screenshot import mssScreenshot
 from modules.submacros import patternSync
 from modules.submacros.focus_pause import FocusPauseWatcher
@@ -28,6 +29,7 @@ from modules.macro.game_data import (
     fieldFlowerSizes,
     startLocationDimensions,
     turnedFieldSize,
+    turnedSpots,
 )
 
 
@@ -54,6 +56,8 @@ MIN_SPRINKLER_GAP = 9
 #a death this soon after arriving means something was waiting there, and how long quests then avoid the field
 QUICK_DEATH_SECONDS = 60
 DEADLY_FIELD_SECONDS = 30*60
+#how long an infinite gather can have a full bag and make no honey before it resets
+FULL_BAG_STUCK_SECONDS = 120
 
 #where to place each sprinkler so every one covers its own part of the field
 #the field is split into equal zones, one per sprinkler: 2 and 3 sprinklers are strips along the longer side, 4 is a square
@@ -238,18 +242,72 @@ class GatherMixin:
         self.moveMouseToDefault()
         return mouse.mouseDown() is not False or is_stopped()
 
-    def waitForBees(self):
-        if self.alreadyConverted:
+    BEE_DEATH_REST_SECS = 10
+    BEE_DEATH_STALE_SECS = 30
+    beesRestingAfterDeath = False
+    lastBeeRestTime = 0
+    gumdropsMissingLogged = False # said once per run
+
+    def notePlayerDied(self):
+        """Record an in-game death so the next combat departure waits for bees to recover.
+
+        Does nothing while Wait for Bees After Dying is off: departures then keep their normal wait."""
+        if not self.setdat.get("wait_for_bees_after_death", False):
             return
-        bees = self.setdat["bees"]
+        self.beesRestingAfterDeath = True
+        self.lastBeeRestTime = time.time()
+
+    def _normalBeeWait(self):
+        bees = self.setdat.get("bees", 50)
         if bees > 45:
-            time.sleep(4)
-        elif bees > 40:
-            time.sleep(8)
-        elif bees > 35:
-            time.sleep(13)
-        else:
-            time.sleep(20)
+            return 4
+        if bees > 40:
+            return 8
+        if bees > 35:
+            return 13
+        return 20
+
+    def waitForBees(self, afterDeath=False):
+        if afterDeath and getattr(self, "beesRestingAfterDeath", False) is True:
+            # After a death, combat departures wait up to BEE_DEATH_REST_SECS (10s) at the hive
+            # once reset() finishes (or the normal hive-size wait if larger for smaller hives),
+            # minus any time already elapsed since reset() completed.
+            target = max(self.BEE_DEATH_REST_SECS, self._normalBeeWait())
+            death_at = getattr(self, "lastBeeRestTime", 0) or 0
+            reset_at = getattr(self, "lastResetTime", 0) or 0
+            wait_from = reset_at if reset_at >= death_at and reset_at > 0 else death_at
+            if wait_from > 0:
+                remaining = target - max(0.0, time.time() - wait_from)
+            else:
+                remaining = target
+            if remaining > 0:
+                terminal.info(f"Waiting {max(1, int(round(remaining)))}s at hive for bees to wake up after death")
+                time.sleep(remaining)
+            if not is_stopped():
+                self.beesRestingAfterDeath = False
+            return
+        if getattr(self, "alreadyConverted", False):
+            return
+        wait = self._normalBeeWait()
+        rest_started = getattr(self, "lastResetTime", 0) or 0
+        if rest_started > 0:
+            wait = max(0.0, wait - max(0.0, time.time() - rest_started))
+        if wait > 0:
+            time.sleep(wait)
+
+    def waitForBeesAtHive(self, onlyAfterDeath=False):
+        """Ensure the player is at the hive before waiting for bees for a combat departure."""
+        if not self.setdat.get("wait_for_bees_after_death", False):
+            self.beesRestingAfterDeath = False # turned off since the death was recorded
+        if onlyAfterDeath and getattr(self, "beesRestingAfterDeath", False) is not True:
+            return True
+        if getattr(self, "location", "spawn") != "spawn" and hasattr(self, "reset"):
+            if not self.reset(convert=False):
+                return False
+            if is_stopped():
+                return False
+        self.waitForBees(afterDeath=True)
+        return not is_stopped()
 
     def convertSecsToMinsAndSecs(self, n):
         m = n // 60
@@ -265,8 +323,17 @@ class GatherMixin:
             sleep(0.01)
 
     def aiGatherPatternVariables(self, field, fieldSetting, sproutIdleSquare=False):
-        """The pattern_* names Fuzzy AI Gather reads: AI Gathering defaults, the field's token lists, its sprinkler and start offset."""
-        ranking = settingsManager.loadFuzzyAITokenRanking(field, self.setdat.get("ai_token_hive_color"))
+        """The pattern_* names the token AI patterns read: their defaults, the field's token lists, its sprinkler and start offset."""
+        overlay.on_stream = bool(self.setdat.get("stream_ai_detections", False))
+        tokenOrder = AI_TOKEN_ORDERS.get(fieldSetting.get("shape"), "all")
+        #Red AI and White AI are always for that hive; Mixed AI and Blue AI each have a hive color setting
+        if tokenOrder != "all":
+            hiveColor = tokenOrder
+        elif fieldSetting.get("shape") == BLUE_AI_GATHER_PATTERN:
+            hiveColor = self.setdat.get("blue_ai_token_hive_color", "blue")
+        else:
+            hiveColor = self.setdat.get("ai_token_hive_color")
+        ranking = settingsManager.loadFuzzyAITokenRanking(field, hiveColor)
         sprinklerLabels = {
             "basic": "Sprinkler",
             "silver": "Sprinkler",
@@ -277,10 +344,14 @@ class GatherMixin:
             "supreme": "Supreme",
         }
         return {
+            "pattern_gather_under_balloons": fieldSetting.get("shape") == BLUE_AI_GATHER_PATTERN,
+            "pattern_hive_color": tokenOrder,
             **{"pattern_" + key[len("fuzzy_ai_"):]: value for key, value in FUZZY_AI_RUNTIME_DEFAULTS.items()},
             "pattern_live_overlay": bool(self.setdat.get("ai_detection_overlay", False)),
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
             "pattern_field_dimensions": startLocationDimensions.get(field.replace("_", " ")),
+            #the stump is round, so its square doesn't show where the edge is
+            "pattern_field_flowers": fieldFlowerSizes.get(field.replace("_", " ")) if field.replace("_", " ") != "stump" else None,
             "pattern_field_size": fieldFlowerSizes.get(field.replace("_", " ")),
             "pattern_sprinkler_spots": [] if field.replace("_", " ") == "hive hub" else list(getattr(self, "placedSprinklerSpots", [(0.0, 0.0)])),
             "pattern_field_center": (
@@ -288,14 +359,23 @@ class GatherMixin:
                 if getattr(self, "gatherStartTiles", None) is not None
                 else None
             ),
+            #the dimensions only match the pattern's directions with the camera unturned, and the stump is round
+            "pattern_field_axis_aligned": (
+                field.replace("_", " ") != "stump"
+                and (fieldSetting.get("turn") not in ("left", "right") or not int(fieldSetting.get("turn_times", 0) or 0) % 8)
+            ),
             "pattern_use_sprinkler_model_for_drift_compensation": bool(
                 self.setdat.get("use_sprinkler_model_for_drift_compensation", False)
             ),
+            "pattern_backpack_limit": fieldSetting.get("backpack", 100),
+            "pattern_red_ai_plan": {key: value for key, value in fieldSetting.items() if key.startswith("red_ai_")},
+            "pattern_bubble_bloat": fieldSetting.get("blue_ai_bubble_bloat", 3),
+            "pattern_stand_on_targets": bool(fieldSetting.get("red_ai_stand_on_targets", False)),
             "pattern_target_sprinkler_label": sprinklerLabels.get(str(self.setdat.get("sprinkler_type", "")).strip().lower(), ""),
             "pattern_preferred_tokens": fieldSetting.get("fuzzy_ai_preferred_tokens", ranking.get("preferred_tokens", "")),
             "pattern_ignored_tokens": hive_colors.ignored_for_hive(
                 fieldSetting.get("fuzzy_ai_ignored_tokens", ranking.get("ignored_tokens", "")),
-                fieldSetting.get("fuzzy_ai_hive_color", self.setdat.get("ai_token_hive_color")),
+                fieldSetting.get("fuzzy_ai_hive_color", hiveColor),
                 keep_tokens=fieldSetting.get("fuzzy_ai_allow_tokens", ()),
             ),
             "pattern_sprout_idle_square": sproutIdleSquare,
@@ -313,8 +393,10 @@ class GatherMixin:
         """Gather for a gather-list entry while the Compare Patterns tool is on. A trip counts when it started and ended at the hive
         with the bag emptied, and the pattern ran until the gather's own limits ended it."""
         field = field.replace('_', ' ')
+        showAll = self.setdat.get("show_disabled_patterns", False)
+        #a trip only counts under the pattern that ran
+        settings = {**settings, "shape": ai_pattern_for_field(settings["shape"], field, showAll)}
         if tool["compare_patterns_mode"] == "auto":
-            showAll = self.setdat.get("show_disabled_patterns", False)
             try:
                 settings = pattern_trips.choose(field, settings, tool["compare_patterns_candidates"], self.patternTries, lambda pattern: showAll or pattern_supports_field(pattern, field))
             except Exception as error:
@@ -356,7 +438,11 @@ class GatherMixin:
                 continue
             remaining = self.findQuest(questGiver, logDetection=False)
             if remaining is not None:
-                mobs &= {kill_objective_mob(action) for action in remaining}
+                rows = getattr(self, "questObservations", {}).get(questGiver) or []
+                off = {row["action"] for row in rows if beesmas_task_off(row, self.setdat)}
+                off -= {row["action"] for row in rows
+                        if row["status"] != "complete" and not beesmas_task_off(row, self.setdat)}
+                mobs &= {kill_objective_mob(action) for action in remaining if action not in off}
         # The next gather walks to the cannon without resetting, so it has to start at the hive.
         # A failed trip to a mob can end anywhere with the location still "spawn".
         if fought and not is_stopped():
@@ -385,7 +471,8 @@ class GatherMixin:
         fieldSetting = {**self.fieldSettings[normalized_field], **settingsOverride}
         isSproutGather = not altMode and bool(fieldSetting.get("plant_sprout", False))
         skipTravel = bool(fieldSetting.get("skip_travel", False)) and self.location == normalized_field and not isHiveHubField
-        pattern = fieldSetting['shape']
+        anyField = self.setdat.get("show_disabled_patterns", False)
+        pattern = fieldSetting['shape'] = ai_pattern_for_field(fieldSetting['shape'], normalized_field, anyField)
         patternRunner = GatherPatternRunner(
             settingsManager.getProjectRoot(),
             pattern,
@@ -399,11 +486,11 @@ class GatherMixin:
             ),
             fatal_exceptions=(InterruptRequested,),
         )
-        if not self.setdat.get("show_disabled_patterns", False) and not pattern_supports_field(pattern, normalized_field):
+        if not anyField and not pattern_supports_field(pattern, normalized_field):
             patternRunner.mark_failed(f"Pattern cannot run in {normalized_field}")
             pattern = patternRunner.active_pattern
             fieldSetting["shape"] = pattern
-        aiPatternLabels = {"fuzzy_ai_gather", "blooms_ai"}
+        aiPatternLabels = {"fuzzy_ai_gather", "blue_ai_gather", "red_ai_gather", "white_ai_gather", "blooms_ai"}
         def shouldUseHoneyWreathReturn():
             if altMode or not fieldSetting.get("honey_wreath_return", True):
                 return False
@@ -425,12 +512,12 @@ class GatherMixin:
             return self.hasRespawned("wreath", cooldown) and not getattr(self, "taskHeld", lambda _id: False)("collect_wreath")
 
         preloadedAIGatherNameSpace = None
-        if pattern == "fuzzy_ai_gather":
+        if pattern in AI_TOKEN_ORDERS:
             try:
                 aiPatternVariables = self.aiGatherPatternVariables(normalized_field, fieldSetting, isSproutGather)
                 pattern_ai_warmup_only = True
-                if isSproutGather and pattern == "fuzzy_ai_gather":
-                    self._fuzzy_ai_gather_state = {}
+                if isSproutGather:
+                    setattr(self, ai_state_name(pattern), {})
                 preloadedAIGatherNameSpace = {**locals(), **aiPatternVariables, **field_pattern_variables(fieldSetting), **vars(patternEnvironment)}
                 pattern = patternRunner.warmup(preloadedAIGatherNameSpace, owner=self)
             except InterruptRequested:
@@ -580,7 +667,7 @@ class GatherMixin:
             if sproutBeansUsedThisGather >= sproutGatherBeanLimit:
                 return "gather_limit"
             sproutSlotUsedUp = not hotbar_limit.available(self.setdat, sproutSlot)
-            if sproutSlotUsedUp or not self.canUseSproutBeanSlot(sproutSlot):
+            if sproutSlotUsedUp or self.sproutBeansUsed >= self._sproutBeanLimit():
                 return "limit"
             lastSproutPlantAttempt = time.time()
             previousSproutRarity = currentSproutRarity
@@ -594,8 +681,11 @@ class GatherMixin:
             getattr(self, "noteWork", lambda _name: None)("gather") #a bean is spent, so the run counts
             sproutBeansUsedThisGather += 1
             time.sleep(0.6)
+            planted = False
             for _ in range(5):
                 sproutInfo = self.blueSproutMessageInfo()
+                if sproutInfo and "planted" in sproutInfo.get("text", ""):
+                    planted = True
                 if sproutInfo and sproutInfo.get("rarity"):
                     currentSproutRarity = sproutInfo["rarity"]
                 if sproutInfo and "already" in sproutInfo.get("text", "") and "field" in sproutInfo.get("text", ""):
@@ -605,11 +695,20 @@ class GatherMixin:
                     self.logger.webhook("Sprouts", "A sprout is already in this field; Magic Bean use was not counted. Continuing to collect.", "orange", "screen", route_category="activities")
                     return "already"
                 time.sleep(0.4)
+            if not planted:
+                # Keep the press against the limits even if OCR missed a successful use.
+                self.logger.webhook("Sprouts", f"Could not confirm planting from slot {sproutSlot}. Checking for a sprout pop.",
+                                    "orange", "screen", route_category="activities")
+                return "unconfirmed"
             return "planted"
 
         if not altMode and fieldSetting.get("plant_sprout", False):
             self.ensure_shift_lock_off("sprouts")
             initialSproutPlantResult = plantSproutBean()
+            if initialSproutPlantResult == "unsent":
+                self.sproutRetryAt = time.time() + 60
+                self.reset()
+                return
             if initialSproutPlantResult == "limit":
                 self.logger.webhook("", "Sprout bean limit reached before planting", "orange", route_category="activities")
                 return
@@ -636,6 +735,10 @@ class GatherMixin:
             aiPatternVariables["pattern_field_center"] = None
             aiPatternVariables["pattern_field_size"] = turnedFieldSize(
                 aiPatternVariables.get("pattern_field_size"), startingPatternYaw
+            )
+            # the sprinklers too, or a walk to one goes the wrong way
+            aiPatternVariables["pattern_sprinkler_spots"] = turnedSpots(
+                aiPatternVariables.get("pattern_sprinkler_spots") or [], startingPatternYaw
             )
         # Before the gather timer starts, so inventory time isn't counted as gathering, and before
         # the quest watch opens the menu, since using an item closes it. The Hive Hub has no field
@@ -674,7 +777,7 @@ class GatherMixin:
         gatherNameSpace["setPatternYaw"] = setPatternYaw
         # Drop any offset saved by an earlier non-walk gather so a pre-cycle exit cannot reuse it.
         if pattern in aiPatternLabels:
-            for stale_state in (getattr(self, f"_{pattern}_state", None), gatherNameSpace.get(f"_{pattern.upper()}_STATE")):
+            for stale_state in (getattr(self, ai_state_name(pattern), None), gatherNameSpace.get(ai_state_name(pattern).upper())):
                 if isinstance(stale_state, dict):
                     stale_state.pop("gather_end_offset", None)
         if isSproutGather:
@@ -748,7 +851,11 @@ class GatherMixin:
 
         self.robloxWindow.questMenuVisibleForAI = questMenuKeptOpen or badgeMenuKeptOpen
 
-        useGoo = bool(fieldSetting.get("goo", False))
+        gooSlot = self.gumdropSlot() if fieldSetting.get("goo", False) else 0
+        useGoo = bool(gooSlot)
+        if fieldSetting.get("goo", False) and not useGoo and not self.gumdropsMissingLogged:
+            self.gumdropsMissingLogged = True
+            self.logger.webhook("", "Gathering without goo: could not tell which hotbar slot has Gumdrops. Pick the Gumdrop Slot in the settings, even if the right one already shows", "orange", "screen", route_category="gathering")
         lastGooTime = 0  # Track when goo was last used
         gooTimerActive = True  # Flag to control goo timer thread
         honeyWreathReturnEnabled = shouldUseHoneyWreathReturn()
@@ -763,7 +870,7 @@ class GatherMixin:
         backpackLimitLabel = "Ignored" if infiniteGather else f"{fieldSetting['backpack']}%"
         getattr(self, "noteWork", lambda _name: None)("gather") #the task rules count the run from here
         if isSproutGather:
-            self.logger.webhook("Sprouts", f"Collecting drops in {field.title()} with AI Gathering", "light green", route_category="activities")
+            self.logger.webhook("Sprouts", f"Collecting drops in {field.title()} with Mixed AI", "light green", route_category="activities")
         else:
             self.logger.webhook(f"Gathering: {field.title()}", f"Limit: {gatherTimeLimit} - {fieldSetting['shape']} - Backpack: {backpackLimitLabel}{gooStatus}", "light green", route_category="gathering")
 
@@ -777,8 +884,7 @@ class GatherMixin:
             while gooTimerActive:
                 currentTime = time.time()
                 if not is_stopped() and not isGatherPaused() and (currentTime - lastGooTime) >= gooInterval \
-                        and hotbar_limit.press(self.setdat, self.setdat["goo_slot"],
-                                               lambda: self.keyboard.press(str(self.setdat["goo_slot"]))):
+                        and hotbar_limit.press(self.setdat, gooSlot, lambda: self.keyboard.press(str(gooSlot))):
                     time.sleep(0.05)
                     lastGooTime = currentTime
                 time.sleep(0.5)
@@ -786,18 +892,25 @@ class GatherMixin:
         def inactiveHoneyTimerThread():
             #stop once no honey has been made for the Inactive Honey Timeout (seconds) with room left in the bag
             inactive = HeldCondition(self.setdat.get("inactive_honey_timeout", 30))
+            #a full bag doesn't end an infinite gather, so one that makes no honey is most likely off the field. It gets
+            #longer, because the pollen can be waiting for the next instant conversion
+            stuckFull = HeldCondition(max(inactive.seconds, FULL_BAG_STUCK_SECONDS) if inactive.seconds > 0 else 0)
             while inactiveHoneyTimerActive:
                 try:
                     if self.isInactiveHoneyResetPaused():
                         inactive.update(False, time.time())
+                        stuckFull.update(False, time.time())
                         time.sleep(1)
                         continue
-                    stalled = self.getBackpack() < fieldSetting["backpack"] and not self.isActiveHoney()
-                    if inactive.update(stalled, time.time()):
+                    hasRoom = self.getBackpack() < fieldSetting["backpack"]
+                    stalled = (hasRoom or (infiniteGather and not altMode)) and not self.isActiveHoney()
+                    isInactive = inactive.update(stalled and hasRoom, time.time())
+                    if stuckFull.update(stalled, time.time()) or isInactive:
                         inactiveHoneyEvent.set()
                         return
                 except Exception:
                     inactive.update(False, time.time())
+                    stuckFull.update(False, time.time())
                 time.sleep(1)
 
         def deathWatchThread():
@@ -865,6 +978,7 @@ class GatherMixin:
         endedForBalloon = False
         endedForFullBag = False
         gatherStopped = False
+        self._gatherLostRoblox = False
         #the virtual display keeps Roblox apart from the windows you use, so nothing can get in front of it
         focusWatcher = None
         if self.setdat.get("pause_when_unfocused", False) and self.run is not None and not virtual_display.active():
@@ -955,6 +1069,16 @@ class GatherMixin:
                 if not isHiveHubField:
                     self.useInventoryTimers()
 
+                if self._gatherLostRoblox and not is_stopped():
+                    if self.diedGathering:
+                        break
+                    self._gatherShiftLockEnabled = False  # not known anymore, so it is looked at instead
+                    stopGather()
+                    self.logger.webhook("Gathering: interrupted", "Roblox was not in front", "orange")
+                    self.ensure_shift_lock_off("gathering")
+                    self.reset()
+                    return
+
                 if stopWhen and stopWhen():
                     keepGathering = False
                     self.logger.webhook("Cooldown gathering finished", "A task is ready or settings changed. Returning to the task queue.",
@@ -974,6 +1098,8 @@ class GatherMixin:
                     stopGather()
                     return
                 try:
+                    if self._gatherLostRoblox:
+                        continue
                     # between patterns nothing is walking, and holding the lock keeps the inventory shut
                     getattr(self, "servePlayerList", lambda: None)()
                     held = self.died or self.holdGatherClick()
@@ -1060,6 +1186,8 @@ class GatherMixin:
                 #a death goes before the other reasons to end the gather, and is handled after the loop
                 if self.diedGathering:
                     break
+                if self._gatherLostRoblox:
+                    continue
 
                 if inactiveHoneyEvent.is_set():
                     stopGather()
@@ -1232,6 +1360,7 @@ class GatherMixin:
         if self.diedGathering:
             stopGather()
             if not is_stopped():
+                self.notePlayerDied()
                 self.logger.webhook("","Player died", "red","screen", ping_category="ping_character_deaths")
                 time.sleep(0.4)
                 self.reset()
@@ -1251,13 +1380,13 @@ class GatherMixin:
             if is_stopped():
                 return False
             if returnToSprinkler and pattern in aiPatternLabels:
-                runtime = getattr(self, f"_{pattern}_state", None)
+                runtime = getattr(self, ai_state_name(pattern), None)
                 if not isinstance(runtime, dict):
-                    runtime = gatherNameSpace.get(f"_{pattern.upper()}_STATE")
+                    runtime = gatherNameSpace.get(ai_state_name(pattern).upper())
                 if isinstance(runtime, dict):
                     keys = (gatherNameSpace["tcfbkey"], gatherNameSpace["afcfbkey"],
                             gatherNameSpace["tclrkey"], gatherNameSpace["afclrkey"])
-                    # Vision uses physical axes, not inverted commands, and spread spots predate the camera turn.
+                    # Vision uses physical axes, not inverted commands. Turned gathers with spread spots stay put too.
                     # Fuzzy AI can also recalibrate from the model without recording a passive anchor.
                     turned = fieldSetting["turn"] in ("left", "right") and fieldSetting["turn_times"] % 8 != 0
                     if runtime.get("sprinkler_session") is not None and (
@@ -1366,6 +1495,11 @@ class GatherMixin:
             if missed:
                 if self.checkPauseAndWait() or is_stopped():
                     return False
+                # The return can land on the path in front of the pads. Sweeping back
+                # along that same line misses every prompt a second time.
+                self.keyboard.tileWalk("w", 1.7)
+                if self.checkPauseAndWait() or is_stopped():
+                    return False
                 try:
                     self.keyboard.keyDown("d")
                     #the width of the six hive slots: enough from anywhere along them, or one slot short of the first
@@ -1429,6 +1563,20 @@ class GatherMixin:
 
         def goHome():
             """True once back at the hive."""
+            actualReturnType = returnType
+            if not (is_stopped() or isHiveHubField or endedForFullBag or honeyWreathPending) and returnType != "reset" and fieldSetting.get("low_backpack_reset", False):
+                try:
+                    lowBagPercentage = fieldSetting.get("low_backpack_reset_percentage", 10)
+                    lowBagPercentage = min(100, max(int(lowBagPercentage), 0))
+                except:
+                    lowBagPercentage = 10
+                bag = self.getBackpack()
+                if not bag: #an almost empty bag and a failed read both give 0
+                    time.sleep(0.3)
+                    bag = self.getBackpack()
+                if bag < lowBagPercentage:
+                    self.logger.webhook("", f"Backpack at {bag}%, below {lowBagPercentage}%. Resetting instead of using Return Method", "light blue")
+                    actualReturnType = "reset"
             #the conversion rules can send a gather that isn't full enough back to the hive without converting
             #balloon conversions that convert() decides on its own (every gather, blessing, timer) are never skipped by the rules
             balloonSetting = str(self.setdat.get("convert_balloon", "")).lower().replace(" ", "_")
@@ -1442,7 +1590,7 @@ class GatherMixin:
                     due = convert_due(self.setdat, self.getBackpack(), minutesSinceConvert)
                 if not due:
                     self.logger.webhook("", "Conversion not due yet, returning without converting", "light blue")
-                    if returnType == "walk":
+                    if actualReturnType == "walk":
                         #walking keeps the pollen for the next conversion; if the hive isn't found it resets itself
                         if walkToHive(convertAtHive=False):
                             self.location = "spawn"
@@ -1461,11 +1609,11 @@ class GatherMixin:
                     return self.reset(convert=True, forced_convert_balloon=balloonSetting == "every_gather")
                 return False
 
-            if returnType == "reset":
+            if actualReturnType == "reset":
                 return self.reset(forced_convert_balloon=balloonSetting == "every_gather")
-            elif returnType == "rejoin":
+            elif actualReturnType == "rejoin":
                 return self.rejoin(placeId=MAIN_GAME_PLACE_ID, claimHive=True, forced_convert_balloon=balloonSetting == "every_gather")
-            elif returnType == "whirligig":
+            elif actualReturnType == "whirligig":
                 whirligigUsed = self.useItem("whirligig")
                 time.sleep(1)
                 converted = self._tryConvert(forced_convert_balloon=balloonSetting == "every_gather")
@@ -1474,7 +1622,7 @@ class GatherMixin:
                     # A slot press counts as used even when the slot is empty, so the player may still be in the field
                     return walkToHive(returnToSprinkler=not whirligigUsed or bool(hotbar_slot_for(self.setdat, "whirligig")))
                 return converted and self.reset(convert=False)
-            elif returnType == "walk":
+            elif actualReturnType == "walk":
                 return walkToHive()
 
         server, conversions = self.serverGeneration, self.conversions

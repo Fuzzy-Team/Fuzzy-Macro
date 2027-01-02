@@ -607,9 +607,10 @@ def test_a_restarted_macro_knows_which_hour_its_saved_stats_are_from(monkeypatch
     now = datetime(2026, 12, 26, 15, 5).timestamp()
     monkeypatch.setattr(core, "time", SimpleNamespace(time=lambda: now))
     monkeypatch.setattr(core.threading, "Thread", lambda **kwargs: SimpleNamespace(start=lambda: None))
+    monkeypatch.setattr(core.FailureRecorder, "start", lambda self: self)
     nothing = lambda *args, **kwargs: None
     host = SimpleNamespace(
-        resetAFBSessionTimings=nothing, tadAltSync=SimpleNamespace(initialize_alts=nothing), setdat={}, run=None,
+        logger=SimpleNamespace(), resetAFBSessionTimings=nothing, tadAltSync=SimpleNamespace(initialize_alts=nothing), setdat={}, run=None, conversions=0,
         hourlyReport=SimpleNamespace(loadHourlyReportData=nothing, reportHour=savedHour, snapshotSavedAt=0 if savedAgo is None else now - savedAgo),
         robloxWindow=SimpleNamespace(multi=1), background=nothing, hourlyReportBackground=nothing, rejoin=lambda: False)
     assert core.macro.start(host) is False

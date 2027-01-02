@@ -10,7 +10,7 @@ import signal
 import subprocess
 import sys
 import time
-from threading import Thread
+from threading import RLock, Thread, current_thread, main_thread
 import modules.controls.mouse as mouse
 from modules.controls.hotkeys import release_inputs, watch_for_hotkeys
 from modules.controls.sleep import HANG_FILE, summarize_hang
@@ -20,7 +20,7 @@ from modules.logging import app_log, terminal, terminal_log
 from modules.misc import messageBox, roblox_settings
 from modules.misc.docs import docsUrl, guide
 from modules.misc.ColorProfile import DisplayColorProfile
-from modules.misc.appManager import getWindowSize, isRobloxPlayerRunningMac, missingPermissions
+from modules.misc.appManager import getWindowSize, isRobloxPlayerRunningMac, missingPermissions, robloxRunsAsAdmin
 from modules.misc.imageManipulation import adjustImage
 from modules.reports import session_end
 from modules.screen.imageSearch import locateImageOnScreen
@@ -81,32 +81,70 @@ def keepAwakeCommand(pid):
     return ["systemd-inhibit", "--what=idle:sleep", "--who=Fuzzy Macro", "--why=The macro is running",
             "tail", f"--pid={pid}", "-f", "/dev/null"]
 
-def offerFastCapture():
-    """Offer to install the package fast screen captures need on macOS. Older installs don't have it."""
-    from modules.misc import settingsManager
+def installFastCapture():
+    """Install the package fast screen captures need on macOS. Older installs don't have it."""
     from modules.screen import screen_stream
-    if not screen_stream.package_missing():
+    if not screen_stream.supported():
         return
-    terminal.warn("Fast screen capture is off: pyobjc-framework-ScreenCaptureKit is not installed")
-    declined = settingsManager.getUserDataPath("fast_capture_declined.txt")
-    # nobody may be there to answer when the launcher starts the macro
-    if os.environ.get("FUZZY_AUTOSTART") == "1" or os.path.exists(declined):
-        return
-    choice = messageBox.msgBoxOkCancel(title="Faster screen capture", text="A package that makes screen checks much faster on this Mac is not installed.\n\nPress 'OK' to install it now, or 'Cancel' to keep using slower captures. You can install it later by running install_dependencies.command.")
-    if choice is None:
-        return
-    if not choice:
-        with open(declined, "w") as file:
-            file.write("1")
-        return
-    error = screen_stream.install_package()
+    try:
+        with screen_stream.install_lock() as locked:
+            if not locked or not screen_stream.package_missing():
+                return
+            terminal.warn("Installing pyobjc-framework-ScreenCaptureKit for faster screen capture")
+            error = screen_stream.install_package()
+    except OSError as lockError:
+        error = str(lockError)
     if error:
-        terminal.warn(f"Could not install fast screen capture: {error}")
-        messageBox.msgBox(title="Could not install", text=f"Fast screen capture could not be installed. Run install_dependencies.command to try again.\n\n{error}")
+        terminal.warn(f"Could not install fast screen capture, will try again next time: {error}")
     else:
-        messageBox.msgBox(title="Faster screen capture", text="Installed. It is used the next time you start the macro.")
+        terminal.info("Installed fast screen capture")
 
 _exitHandlers = []
+_shutdownLock = RLock()
+_WIN_CLOSE_EVENTS = frozenset((2,))  # CTRL_CLOSE_EVENT
+_consoleCtrlHandler = None
+_consoleCtrlKernel32 = None
+
+
+def _removeWindowsCloseHandler():
+    global _consoleCtrlHandler, _consoleCtrlKernel32
+    if _consoleCtrlHandler is not None and _consoleCtrlKernel32 is not None:
+        try:
+            _consoleCtrlKernel32.SetConsoleCtrlHandler(_consoleCtrlHandler, False)
+        except Exception:
+            pass
+    _consoleCtrlHandler = None
+    _consoleCtrlKernel32 = None
+
+
+def _installWindowsCloseHandler(onClose):
+    """Run onClose when the Windows console closes so held keys are released."""
+    global _consoleCtrlHandler, _consoleCtrlKernel32
+    if sys.platform != "win32":
+        return False
+    _removeWindowsCloseHandler()
+    import ctypes.wintypes
+    handlerType = ctypes.WINFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.DWORD)
+
+    def handle(ctrlType):
+        if ctrlType in _WIN_CLOSE_EVENTS:
+            try:
+                onClose(ctrlType)
+            except Exception:
+                pass
+            return True
+        return False
+
+    callback = handlerType(handle)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.SetConsoleCtrlHandler.argtypes = [handlerType, ctypes.wintypes.BOOL]
+    kernel32.SetConsoleCtrlHandler.restype = ctypes.wintypes.BOOL
+    if kernel32.SetConsoleCtrlHandler(callback, True):
+        # Keep the callback alive for the process lifetime so ctypes does not GC the thunk.
+        _consoleCtrlHandler = callback
+        _consoleCtrlKernel32 = kernel32
+        return True
+    return False
 
 
 def warnAboutSettings(logger, setdat, fieldSettings, hop_only=False):
@@ -127,8 +165,9 @@ def warnAboutSettings(logger, setdat, fieldSettings, hop_only=False):
 def shutDown():
     """Run the app's exit cleanup once. main.py calls it before the interpreter shuts down, because early
     Python 3.12 releases can't start the threads that send Discord messages after that; atexit covers any other way out."""
-    while _exitHandlers:
-        _exitHandlers.pop()()
+    with _shutdownLock:
+        while _exitHandlers:
+            _exitHandlers.pop()()
 
 
 def runApp(macroTarget):
@@ -157,6 +196,7 @@ def runApp(macroTarget):
         terminal.debug("start method set to spawn")
         multiprocessing.set_start_method("spawn")
     macroProc = None
+    macroProcLock = RLock()
     nightHopRun = False
     sessionWatch = session_end.SessionWatch()
     setdat = {}  # onExit reads it, and the app can close before the main loop loads the settings
@@ -221,6 +261,8 @@ def runApp(macroTarget):
     remoteState.waitingTool = False
     remoteState.signInPending = False
     remoteState.toolRunning = False
+    remoteState.startedAt = 0.0
+    remoteState.taskStart = ("", 0)  # one value, so a new task never shows with the time of the last
     pin_requests = manager.StreamPin()
     start_keyboard_listener_fn = watch_for_hotkeys(run)
     logger = logModule.log(logQueue, False, None, False, discordMessageQueue=discordMessageQueue)
@@ -334,16 +376,21 @@ def runApp(macroTarget):
             return True
 
     def onExit():
-        for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
-            if sig is not None:
-                signal.signal(sig, signal.SIG_IGN)  # a second one must not cut the cleanup short
-        sessionOpen = sessionWatch.active  # also true while a Stop is still making its report
-        stopReportQueued = sessionWatch.reportQueued
-        try:
-            # before the children go, so they can hand over their last capture totals
-            diagnostics.stop("app closed", wait=True)
-        except Exception as error:
-            terminal.warn(f"Could not finish the diagnostics session: {error}")
+        fromMain = current_thread() is main_thread()
+        # Release held inputs before any blocking shutdown step (such as waiting on diagnostics),
+        # so a Windows console close during shutdown never leaves keys stuck past the 5s deadline.
+        release_inputs()
+        if fromMain:
+            for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+                if sig is not None:
+                    signal.signal(sig, signal.SIG_IGN)  # a second one must not cut the cleanup short
+            sessionOpen = sessionWatch.active  # also true while a Stop is still making its report
+            stopReportQueued = sessionWatch.reportQueued
+            try:
+                # before the children go, so they can hand over their last capture totals
+                diagnostics.stop("app closed", wait=True)
+            except Exception as error:
+                terminal.warn(f"Could not finish the diagnostics session: {error}")
         stopStandbyKeepAwake()
         try:
             # let the macro process see the stop and clean up before stopApp ends it
@@ -352,12 +399,21 @@ def runApp(macroTarget):
             # the shared-state process can be gone when the whole process group was signalled;
             # stopApp below still has to stop the macro and release held keys
             pass
+        # Off the main thread (Windows CTRL_CLOSE_EVENT gives ~5s before hard-killing the process):
+        # stop the macro fast, skip gevent/Eel UI calls, and leave the out-of-process sessionWatch
+        # helper to deliver the final report without duplicates.
         try:
-            stopApp()
+            stopApp(fast=not fromMain)
         except Exception as e:
             terminal.warn(f"Error during shutdown cleanup: {e!r}")
+        if not fromMain:
+            try:
+                diagnostics.stop("app closed", wait=False)
+            except Exception as error:
+                terminal.warn(f"Could not finish the diagnostics session: {error}")
         displaySession.close()
-        gui.closeWindow()
+        if fromMain:
+            gui.closeWindow()
         # Reset timed bear quest states on exit so macro resumes checking next run
         try:
             settingsManager.saveSettingFile("brown_bear_quest_state", 0, settingsManager.getUserDataPath("timings.txt"))
@@ -367,31 +423,34 @@ def runApp(macroTarget):
             settingsManager.saveSettingFile("black_bear_quest_state", 0, settingsManager.getUserDataPath("timings.txt"))
         except Exception:
             pass
-        # The macro has stopped and released its keys. The Discord bot still runs, as it may carry the report.
-        botMessages = None
-        reportSent = False
-        if not botCanSend():
-            botMessages = logger.discordMessageQueue = queue.Queue()  # sent from here instead
-        if sessionOpen:
-            # Reading the screen could bring Roblox to the front just as the user closes the app.
-            session_end.sendSessionReport(logger, setdat, time.time(), readScreen=False)
-        try:
-            reportSent = finishDiscordMessages()
-            if botMessages is not None:
-                reportSent = session_end.sendBotMessages(logger, setdat, botMessages, 15) and reportSent
-            if discordBotProc and not botCanSend() and (stopReportQueued or botMessages is None):
-                reportSent = False  # the report was with the bot, which is gone
-        except Exception as error:
-            terminal.warn(f"Could not finish sending Discord messages: {error!r}")
-        if reportSent:
-            sessionWatch.end()  # otherwise the helper sends the report once the app is gone
+        if fromMain:
+            # The macro has stopped and released its keys. The Discord bot still runs, as it may carry the report.
+            botMessages = None
+            reportSent = False
+            if not botCanSend():
+                botMessages = logger.discordMessageQueue = queue.Queue()  # sent from here instead
+            if sessionOpen:
+                # Reading the screen could bring Roblox to the front just as the user closes the app.
+                session_end.sendSessionReport(logger, setdat, time.time(), readScreen=False)
+            try:
+                reportSent = finishDiscordMessages()
+                if botMessages is not None:
+                    reportSent = session_end.sendBotMessages(logger, setdat, botMessages, 15) and reportSent
+                if discordBotProc and not botCanSend() and (stopReportQueued or botMessages is None):
+                    reportSent = False  # the report was with the bot, which is gone
+            except Exception as error:
+                terminal.warn(f"Could not finish sending Discord messages: {error!r}")
+            if reportSent:
+                sessionWatch.end()  # otherwise the helper sends the report once the app is gone
+        botJoin = 2 if fromMain else 0.75
         try:
             if discordBotProc and discordBotProc.is_alive():
                 discordBotProc.terminate()
-                discordBotProc.join(timeout=2)
+                discordBotProc.join(timeout=botJoin)
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
-                    discordBotProc.join(timeout=2)
+                    discordBotProc.join(timeout=botJoin)
+                keyboardModule.releaseShortcut()  # a /finditem in the bot may have been typing
         except NameError:
             pass
         try:
@@ -399,32 +458,44 @@ def runApp(macroTarget):
                 richPresenceManager.stop()
         except NameError:
             pass
+        if fromMain:
+            _removeWindowsCloseHandler()
         
-    def stopApp(keepReport=False):
+    def stopApp(keepReport=False, fast=False):
         nonlocal macroProc, startCancelled
         # Remote Stop and standby bypass gui.stop(). Retire the request before publishing 3:
         # a new hop can arrive as soon as Start is accepted again.
         startCancelled = True
-        gui.cancelHopRequests()
+        if not fast:
+            gui.cancelHopRequests()
         release_inputs()
         release_inputs()
-        if macroProc:
-            diagnostics.stop("macro stopped")
-        if macroProc and macroProc.is_alive():
-            # Give the macro process a chance to observe run.value == 0 and run
-            # gather cleanup hooks, including AI gather video finalization.
-            stop_wait_deadline = time.time() + 1
-            while macroProc.is_alive() and time.time() < stop_wait_deadline:
-                release_inputs()
-                release_inputs()
-                macroProc.join(timeout=0.05)
-        if macroProc and macroProc.is_alive():
-            macroProc.terminate()
-            macroProc.join(timeout=2)
-            if macroProc.is_alive():
-                killProcess(macroProc)
-                macroProc.join(timeout=2)
-        macroProc = None
+        with macroProcLock:
+            proc = macroProc
+            macroProc = None
+        if proc:
+            try:
+                diagnostics.stop("macro stopped")
+                if proc.is_alive():
+                    # Give the macro process a chance to observe run.value == 0 and run
+                    # gather cleanup hooks, including AI gather video finalization.
+                    stop_wait_deadline = time.time() + (0.4 if fast else 1)
+                    while proc.is_alive() and time.time() < stop_wait_deadline:
+                        release_inputs()
+                        release_inputs()
+                        proc.join(timeout=0.05)
+                if proc.is_alive():
+                    proc.terminate()
+                    proc.join(timeout=0.75 if fast else 2)
+                    if proc.is_alive():
+                        killProcess(proc)
+                        proc.join(timeout=0.5 if fast else 2)
+                keyboardModule.releaseShortcut()  # a macro that died on its own may have left it down too
+            except BaseException:
+                with macroProcLock:
+                    if macroProc is None and proc.is_alive():
+                        macroProc = proc  # leave the child reachable for Stop recovery
+                raise
         # a normal Stop leaves a requested report link up so the session report can still be opened
         if keepReport:
             stream.stopVideo()
@@ -455,6 +526,7 @@ def runApp(macroTarget):
         if macroProc and macroProc.is_alive():
             killProcess(macroProc)
             macroProc.join(timeout=2)
+            keyboardModule.releaseShortcut()
         # Only the bot can add Start again / Dismiss buttons: it reads the marker. By webhook the alert is text, as before.
         logger.webhook("", message, "red", ping_category="ping_critical_errors", extra={"_stopAlert": True})
         diagnostics.stop(reason)
@@ -483,15 +555,19 @@ def runApp(macroTarget):
                        "macro stopped after repeated Roblox closures")
 
     def startMacroProcess():
-        nonlocal disconnectDetected, robloxPlayingChecks, robloxConfirmedClosed
+        nonlocal macroProc, disconnectDetected, robloxPlayingChecks, robloxConfirmedClosed
         # all belong to the previous process, and one that ended around a rejoin left
         # "rejoining", which would hide this one's disconnects
         disconnectDetected = robloxConfirmedClosed = False
         robloxPlayingChecks = 0
         stoppingPid.value = signInPending.value = 0
         status.value = ""
-        proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, signInPending, playerListQueue), kwargs={"stoppingPid": stoppingPid}, daemon=True)
-        proc.start()
+        with macroProcLock:
+            if quitRequested:
+                sys.exit(0)
+            proc = multiprocessing.Process(target=logModule.runLogged, args=(macroTarget, status, logQueue, updateGUI, run, skipTask, presence, discordMessageQueue, planterCommandQueue, skipServer, signInPending, playerListQueue), kwargs={"stoppingPid": stoppingPid}, daemon=True)
+            proc.start()
+            macroProc = proc
         diagnostics.labelProcess(proc.pid, "macro")
         if sys.platform != "win32":
             try:
@@ -524,6 +600,22 @@ def runApp(macroTarget):
         # gevent's Windows loop can swallow a KeyboardInterrupt raised inside its callbacks,
         # so Ctrl+C only marks the quit and the main loop exits through SystemExit.
         signal.signal(signal.SIGINT, lambda signum, frame: quitRequested.append(signum))
+        # Closing the console window sends CTRL_CLOSE_EVENT without running Python signal handlers.
+        def onConsoleClose(ctrlType):
+            quitRequested.append(ctrlType)
+            # Stop the macro and release held inputs immediately before blocking on _shutdownLock,
+            # in case main-thread shutdown is waiting on diagnostics near the 5s close deadline.
+            try:
+                run.value = 0
+            except Exception:
+                pass
+            try:
+                release_inputs()
+            except Exception:
+                pass
+            shutDown()
+
+        _installWindowsCloseHandler(onConsoleClose)
 
     gui.run = run
     settingsManager.setAppRunState(run)
@@ -569,7 +661,7 @@ def runApp(macroTarget):
         except Exception as e:
             terminal.warn(f"Could not read Full Keyboard Access: {e}")
 
-        Thread(target=offerFastCapture, name="fast-capture-offer", daemon=True).start()
+        Thread(target=installFastCapture, name="fast-capture-install", daemon=True).start()
 
     discordBotProc = None
     prevDiscordBotToken = None
@@ -594,6 +686,8 @@ def runApp(macroTarget):
         except (TypeError, ValueError):
             return 0.0
         return max(0.0, hours)
+
+    cloudflaredDialogs = []  # threads showing that it is missing
 
     def startStreamIfNeeded(settings):
         # Retry a failed URL file write before an already-active video skips the start.
@@ -666,7 +760,13 @@ def runApp(macroTarget):
             Thread(target=waitForStreamURL, args=(launch,), daemon=True).start()
             return True
 
-        showMessageBox(text='Cloudflared is required for streaming but is not installed. Installation instructions: ' + docsUrl('discord-setup/stream-setup'), title='Cloudflared not installed')
+        # Not waited for: a /start or /stream enable from Discord held up /stop until someone clicked OK at the computer.
+        title, text = "Cloudflared not installed", "Cloudflared is required for streaming but is not installed. Installation instructions: " + docsUrl('discord-setup/stream-setup')
+        logger.webhook(title, text, "red", route_category="system")
+        # The dialog stays over the game until someone clicks OK, so it is only for those who don't get the message
+        # in Discord, and only one is open at a time.
+        if not logger.can_send(title, "system") and not any(dialog.is_alive() for dialog in cloudflaredDialogs):
+            cloudflaredDialogs.append(showMessageBoxLater(title, text))
         return False
 
     def retireUnpublishedReport(launch):
@@ -826,7 +926,9 @@ def runApp(macroTarget):
     def showMessageBoxLater(title, text):
         """Show a native dialog without holding the app loop, so a refused start can be retried
         while the message is still on screen."""
-        Thread(target=messageBox.msgBox, args=(title, text), daemon=True).start()
+        dialog = Thread(target=messageBox.msgBox, args=(title, text), daemon=True)
+        dialog.start()
+        return dialog
 
     # The launcher sets this when it restarts the macro after a crash or starts it on a schedule, so the
     # macro starts the way /start does instead of waiting for someone to press Start.
@@ -835,6 +937,7 @@ def runApp(macroTarget):
     claimedToolStarts = False  # set while a start pass holds the tools' input
     signInPendingShared = False  # the last sign-in wait copied into remoteState for /status
     toolRunningShared = False  # the same for a tool, which /players must not press Esc under
+    taskShared = None  # the task whose start time /status shows
 
     while True:
         if claimedToolStarts:
@@ -855,6 +958,10 @@ def runApp(macroTarget):
         if toolRunning != toolRunningShared:
             toolRunningShared = toolRunning
             remoteState.toolRunning = toolRunning
+        task = status.value
+        if task not in ("paused", taskShared):  # the task goes on after a pause
+            taskShared = task
+            remoteState.taskStart = (task, current_time)
         processStandbyCommands()
         standby_active = standbyState.active
 
@@ -928,6 +1035,7 @@ def runApp(macroTarget):
                 if discordBotProc.is_alive():
                     killProcess(discordBotProc)
                     discordBotProc.join(timeout=1)
+                keyboardModule.releaseShortcut()  # a /finditem in the bot may have been typing
             discordBotProc = multiprocessing.Process(target=startDiscordBot, args=(currentDiscordBotToken, run, status, skipTask, recentLogs, pin_requests, updateGUI, discordMessageQueue, planterCommandQueue, streamControlQueue, skipServer, standbyCommandQueue, standbyState, ssaCommand, currentDiscordCommandStyle, refreshTasks, playerListQueue, remoteState, beeCommand), kwargs={"logQueue": logQueue}, daemon=True)
             prevDiscordBotToken = currentDiscordBotToken
             prevDiscordCommandStyle = currentDiscordCommandStyle
@@ -941,6 +1049,7 @@ def runApp(macroTarget):
             if discordBotProc.is_alive():
                 killProcess(discordBotProc)
                 discordBotProc.join(timeout=1)
+            keyboardModule.releaseShortcut()  # a /finditem in the bot may have been typing
             discordBotProc = None
             prevDiscordBotToken = None
 
@@ -1076,6 +1185,13 @@ def runApp(macroTarget):
                 logger.webhook("Missing Permission", text, "red", route_category="system")
                 reportStopped(f"Missing Permission: {text}")
                 continue
+            if robloxRunsAsAdmin():
+                text = ("Roblox is running as administrator, so Windows ignores the macro's clicks and keys.\n\n"
+                        "Close Roblox and start the macro again. If you always run Roblox as administrator, "
+                        "right-click run_macro.bat and choose Run as administrator.")
+                logger.webhook("Roblox Runs As Administrator", text, "red", route_category="system")
+                reportStopped(f"Roblox Runs As Administrator: {text}")
+                continue
             try:
                 # only macOS has the virtual display; a profile from a Mac must not block Start elsewhere
                 if sys.platform == "darwin" and setdat.get("use_1080p_virtual_display", False):
@@ -1184,7 +1300,7 @@ def runApp(macroTarget):
                     start_details.append("Alt Field: Waiting for Host")
             start_details.append(f'Display: {screenInfo["display_type"]}, {screenInfo["screen_width"]}x{screenInfo["screen_height"]}')
             logger.webhook("Macro Started", "\n".join(start_details), "purple", route_category="macro_status")
-            autoStopStartTime = time.time()
+            autoStopStartTime = remoteState.startedAt = time.time()
             autoStopHours = parseAutoStopHours(setdat)
             autoStopDeadline = autoStopStartTime + (autoStopHours * 3600) if autoStopHours > 0 else None
             # the last run's pop-up pause must not outlast it
@@ -1235,6 +1351,7 @@ def runApp(macroTarget):
                 try:
                     if macroProc and macroProc.is_alive():
                         killProcess(macroProc)
+                        keyboardModule.releaseShortcut()
                 except Exception:
                     pass
             finally:
@@ -1267,6 +1384,7 @@ def runApp(macroTarget):
                 macroProc.join(timeout=2)
                 if macroProc.is_alive():
                     continue  # Keep supervising this child before starting a replacement.
+                keyboardModule.releaseShortcut()
             if disconnectDetected:
                 # The supervisor owns mid-session disconnect detection; persist the
                 # count after the macro process stops and before its replacement starts.
@@ -1386,6 +1504,7 @@ def runApp(macroTarget):
                                appLog=("Macro crashed", f"It {'froze' if hangDesc else 'closed unexpectedly'} after {terminal.duration(time.time() - macroProcStartedAt)}. Details are in errors.log (Config tab, Open Log Folder)."))
                 macroProc.join()
                 release_inputs()
+                keyboardModule.releaseShortcut()
                 time.sleep(0.2)
                 elapsedSinceStart = time.time() - macroProcStartedAt if macroProcStartedAt else 0
                 if elapsedSinceStart >= CRASH_STARTUP_WINDOW_SECONDS:

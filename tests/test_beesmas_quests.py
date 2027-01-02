@@ -359,6 +359,40 @@ def test_the_giver_is_talked_to_again_only_while_it_helps(monkeypatch, reads, ta
     assert presses == ["e"] * talks
 
 
+def test_only_beesmas_does_not_talk_when_the_beesmas_card_is_missing(monkeypatch):
+    monkeypatch.setattr(quests, "sleep", lambda seconds: None)
+    monkeypatch.setattr(quests, "is_stopped", lambda: False)
+    macro = quests.QuestMixin()
+    macro.setdat = {"quest_only_beesmas": True, "quest_beesmas": True}
+    monkeypatch.setattr(quests.QuestMixin, "beesmasOn", lambda self: True)
+    presses = []
+    macro.findQuest = lambda giver, **kwargs: macro.questCards.__setitem__(giver, {True: None})
+    macro.keyboard = SimpleNamespace(press=presses.append)
+    macro.clickdialog = lambda: True
+    macro.giveHandIn = lambda giver: True
+    assert macro.talkUntilQuestsSettled("honey bee")
+    assert presses == []
+
+
+def test_only_beesmas_hand_in_does_not_press_for_a_normal_quest(monkeypatch):
+    monkeypatch.setattr(quests, "sleep", lambda seconds: None)
+    monkeypatch.setattr(quests, "is_stopped", lambda: False)
+    macro = twoCards(None, [])
+    macro.setdat["quest_only_beesmas"] = True
+    monkeypatch.setattr(quests.QuestMixin, "beesmasOn", lambda self: True)
+    presses = []
+    macro.goToQuestGiver = lambda giver, reason: True
+    macro.giveHandIn = macro.declineHandIn = lambda giver: False
+    macro.clickdialog = lambda: True
+    macro.keyboard = SimpleNamespace(press=presses.append)
+    macro.reset = lambda **kwargs: None
+    macro.talkUntilQuestsSettled = lambda giver: True
+    # Hand-in removed the Beesmas card; another E would take the normal quest instead
+    macro.readQuestCard = lambda *args: None
+    macro.getNewQuest("honey bee", True)
+    assert presses == []
+
+
 def test_only_beesmas_quests_leaves_the_normal_ones_alone(monkeypatch):
     macro = twoCards(["kill_2_ant"], ["gather_pumpkin"])
     assert macro.findQuest("honey bee") == ["kill_2_ant", "gather_pumpkin"]

@@ -29,6 +29,8 @@ def load_runner(source, **boundaries):
 
 
 def replay(text, enabled, answer=True, source=SOURCE):
+    """text is what the screen shows after the roll, or a list with one entry per roll."""
+    texts = [text] if isinstance(text, str) else text
     pending, prompts, items, drags = [], [], [], []
     modules = ModuleType("modules")
     modules.screen = ModuleType("modules.screen")
@@ -47,7 +49,7 @@ def replay(text, enabled, answer=True, source=SOURCE):
         time=SimpleNamespace(sleep=noop),
         threading=SimpleNamespace(Thread=thread, Event=threading.Event, Lock=threading.Lock),
         mouse=SimpleNamespace(getPos=lambda: (250, 30), moveTo=noop, click=noop, mouseUp=noop),
-        mssScreenshot=lambda *_box: text,
+        mssScreenshot=lambda *_box: texts[len(drags) - 1],
         messageBox=SimpleNamespace(msgBoxOkCancel=dialog),
     )()
     window = SimpleNamespace(mx=0, my=0, mw=1920, mh=1080, yOffset=0)
@@ -61,7 +63,7 @@ def replay(text, enabled, answer=True, source=SOURCE):
         return {"royaljelly": (40, 180), "basicegg": (40, 220)}[item]
 
     def confirm():
-        if len(drags) == 2:
+        if len(drags) == len(texts) + 1:
             runner.stop()
             runner._raise_if_stopped()
         return True
@@ -108,6 +110,37 @@ class TestGiftedBeePause(unittest.TestCase):
                 enabled = tuple(name for name, checked in zip(FILTERS, switches) if checked)
                 with self.subTest(text=text, enabled=enabled):
                     self.assert_roll(text, enabled, bool(matching.intersection((*enabled, "gifted_basic"))))
+
+    def test_a_gifted_basic_from_an_egg_is_kept(self):
+        prompts, items, _drags, status = replay(["Hasty Bee", "Gifted Basic Bee"], ())
+        self.assertEqual(prompts, ["Gifted Basic Bee detected.\nPress OK to keep it and stop, or Cancel to continue rerolling."])
+        self.assertEqual(items, ["royaljelly", "basicegg"])
+        self.assertEqual((status["royal_jellies_used"], status["basic_eggs_used"], status["rolls"]), (1, 1, 2))
+        self.assertEqual(status["result"], "stopped")
+
+    def test_an_egg_without_a_gifted_basic_goes_on_with_royal_jelly(self):
+        for shown, enabled, answer, asked in (
+            ("Basic Bee", (*FILTERS, "gifted_basic"), True, 0),
+            ("", (*FILTERS, "gifted_basic"), True, 0),
+            ("Gifted Basic Bee", ("gifted_basic",), False, 1),
+            ("Music Bee", (), True, 0),
+            ("Gifted Hasty Bee", ("gifted_other",), False, 1),
+        ):
+            with self.subTest(shown=shown):
+                prompts, items, _drags, _status = replay(["Hasty Bee", shown], enabled, answer)
+                self.assertEqual(items, ["royaljelly", "basicegg", "royaljelly"])
+                self.assertEqual(len(prompts), asked)
+
+    def test_the_pause_filters_also_apply_to_an_egg(self):
+        for shown, enabled in (
+            ("Music Bee", ("legendary",)),
+            ("Gifted Hasty Bee", ("gifted_other",)),
+            ("Gifted Baslc Bee", ("gifted_other",)),  # misread, so not recognised as a Basic Bee
+        ):
+            with self.subTest(shown=shown):
+                prompts, items, _drags, _status = replay(["Hasty Bee", shown], enabled)
+                self.assertEqual(items, ["royaljelly", "basicegg"])
+                self.assertEqual(len(prompts), 1)
 
     def test_cancel_continues_to_basic_egg(self):
         self.assert_roll("Gifted Fuzzy Bee", ("gifted_other",), should_pause=True, answer=False)

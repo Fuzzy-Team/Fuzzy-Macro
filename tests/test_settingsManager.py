@@ -9,7 +9,10 @@ from unittest import mock
 import pytest
 from hypothesis import example, given, strategies as st
 
-from modules.misc import settingsManager
+from modules.misc import hive_colors, settingsManager
+from modules.misc.ai_gather_common import LABELS_TOKENS
+from modules.misc.settings_defaults import OLD_AI_TOKEN_RANKINGS
+from modules.reports.pattern_trips import with_pattern
 
 token_lists = st.text(alphabet="abcdefg,_ ", max_size=20)
 
@@ -29,6 +32,30 @@ def test_token_ranking_keeps_one_empty_list(preferred, ignored):
         assert result == settingsManager._tokenRankingDefaults()
     else:
         assert result == {"preferred_tokens": preferred, "ignored_tokens": ignored}
+
+
+def test_only_a_never_edited_token_order_moves_to_the_new_default():
+    defaults = settingsManager._tokenRankingDefaults()
+    for old in OLD_AI_TOKEN_RANKINGS:
+        assert _load(dict(old)) == defaults
+        assert _load({"standard": dict(old)}) == defaults
+        for key, token in (("preferred_tokens", "Pulse"), ("ignored_tokens", "Bomb")):
+            edited = {**old, key: f"{old[key]},{token}"}
+            assert _load(dict(edited)) == _load({"standard": dict(edited)}) == edited
+    # What 1.2.1 to 1.5.1 wrote, so a change to the token names can't stop it from being recognized
+    written = OLD_AI_TOKEN_RANKINGS[-1]["ignored_tokens"].split(",")
+    assert written[:4] == ["Honey Token", "Blueberry", "Bloom", "Duped Baby Love"] and written[-1] == "Duped White Boost"
+    assert len(written) == 61
+
+
+def test_the_default_order_takes_tokens_and_leaves_targets():
+    defaults = settingsManager._tokenRankingDefaults()
+    preferred, ignored = (defaults[key].split(",") for key in ("preferred_tokens", "ignored_tokens"))
+    known = set(LABELS_TOKENS.values())
+    assert preferred[:2] == ["Token Link", "Focus"]
+    assert set(preferred) | set(ignored) <= known and not set(preferred) & set(ignored)
+    assert {name for name in known if name.endswith("Target")} <= set(ignored)
+    assert not set(preferred) & set(hive_colors.NOT_TOKENS)
 
 
 @given(bad=st.one_of(st.none(), st.integers(), st.lists(st.text()), st.booleans()))
@@ -74,6 +101,25 @@ def test_read_settings_file_keeps_good_lines_among_bad_ones(tmp_path_factory, go
     path = tmp_path_factory.mktemp("s") / "timings.txt"
     path.write_text("\n".join(lines))
     assert settingsManager._readSettingsFileUncached(str(path), {}) == good
+
+
+def test_red_and_white_ai_rankings_are_saved_apart_from_mixed_ai():
+    """Red AI and White AI start from their own hive's preset, and saving one order leaves the others alone."""
+    flat = {"preferred_tokens": "Haste", "ignored_tokens": "Focus"}
+    red = {"preferred_tokens": "Melody", "ignored_tokens": "Haste"}
+    store = {"sunflower": dict(flat)}
+    with mock.patch.object(settingsManager, "loadFuzzyAITokenRankings", lambda strict=False: store), \
+            mock.patch.object(settingsManager, "saveFuzzyAITokenRankings", store.update):
+        assert settingsManager.loadFuzzyAITokenRanking("sunflower", "red") == hive_colors.preset_ranking("red")
+        settingsManager.saveFuzzyAITokenRanking("sunflower", red, "red")
+        assert store == {"sunflower": {"standard": flat, "red": red}}
+        settingsManager.saveFuzzyAITokenRanking("sunflower", {"preferred_tokens": "Pulse"})
+        assert settingsManager.loadFuzzyAITokenRanking("sunflower")["preferred_tokens"] == "Pulse"
+        assert settingsManager.loadFuzzyAITokenRanking("sunflower", "red") == red
+        assert settingsManager.loadFuzzyAITokenRanking("sunflower", "white") == hive_colors.preset_ranking("white")
+        settingsManager.saveFuzzyAITokenRanking("sunflower", flat, "white")
+        assert settingsManager.loadFuzzyAITokenRanking("sunflower", "white") == flat
+        assert settingsManager.loadFuzzyAITokenRanking("sunflower", "red") == red
 
 
 @pytest.fixture
@@ -219,6 +265,7 @@ def test_existing_hidden_profile_can_still_be_read_and_copied(profiles):
 
 @pytest.mark.parametrize("shape, installed", [
     ("Fuzzy_AI_Gather", "fuzzy_ai_gather"),
+    ("Red_AI_Gather", "red_ai_gather"),
     ("BLOOMS_AI", "blooms_ai"),
 ])
 def test_importing_an_ai_pattern_in_another_case_stores_its_id(profiles, monkeypatch, shape, installed):
@@ -487,6 +534,28 @@ def test_gather_json_import_only_overrides_options_present_in_partial_presets(ga
         assert (actual["width"], actual["mins"], actual["infinite_gather"]) == (5, 12, True)
 
 
+@pytest.mark.parametrize("shape", ["lines", "red_ai_gather"])
+def test_gather_json_import_keeps_the_slots_other_ai_presets(gather_profile, monkeypatch, shape):
+    target = settingsManager.loadSettings()["fields"][1]
+    outgoing = settingsManager.loadGatherEntry(1)["shape"]
+    _save_gather_shape(target, "red_ai_gather")
+    _save_gather_shape(target, "red_ai_gather", mins=29, red_ai_precision_stacks=7)
+    _save_gather_shape(target, "blooms_ai")
+    _save_gather_shape(target, "blooms_ai", mins=31)
+    _save_gather_shape(target, outgoing)
+
+    # The import brings its own pattern's preset, which still replaces the slot's
+    raw = json.dumps({"shape": shape, "mins": 11, "pattern_presets": {shape: {"shape": shape, "mins": 11}}})
+    assert settingsManager.importFieldSettings(target, raw, 1)["success"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    saved = settingsManager.loadGatherEntry(1)
+    assert (saved["shape"], saved["mins"]) == (shape, 11)
+    presets = saved["pattern_presets"]
+    assert presets["blooms_ai"]["mins"] == 31
+    assert presets["red_ai_gather"]["mins"] == (11 if shape == "red_ai_gather" else 29)
+    assert presets["red_ai_gather"]["red_ai_precision_stacks"] == 7
+
+
 def test_gather_json_import_preserves_omitted_active_setting_on_same_shape(gather_profile, monkeypatch):
     target = settingsManager.loadSettings()["fields"][1]
     shape = settingsManager.loadGatherEntry(1)["shape"]
@@ -541,7 +610,8 @@ def test_gather_json_import_without_sprinkler_spread_keeps_the_fields_choice(gat
     assert settingsManager.importFieldSettings(target, json.dumps({"shape": "squares"}), entry)["success"]
     saved = settingsManager.loadFields()[target] if entry is None else settingsManager.loadGatherEntry(entry)
     assert saved["shape"] == "squares"
-    for settings in (saved, saved["pattern_presets"]["blooms_ai"]):
+    # Switching to a pattern puts its preset over the current settings
+    for settings in (saved, {**saved, **saved["pattern_presets"]["blooms_ai"]}):
         assert {key: settings[key] for key in choice} == choice
 
 
@@ -569,3 +639,106 @@ def test_gather_json_import_without_a_shape_keeps_the_slot_shape(gather_profile,
     assert default_shape != "lines"
     assert (saved["shape"], saved["width"], saved["mins"]) == ("lines", 6, 16)
     assert saved["pattern_presets"]["lines"]["width"] == 6
+
+
+def test_a_pepper_slot_saved_before_red_ai_starts_it_from_the_field_preset(gather_profile):
+    general = {"shape": "e_lol", "mins": 8, "pattern_presets": {"fuzzy_ai_gather": {"shape": "fuzzy_ai_gather", "mins": 21}}}
+
+    def slot(**settings):
+        settingsManager.saveProfileSetting("fields", ["pepper"] + settingsManager.loadSettings()["fields"][1:])
+        settingsManager.saveProfileSetting("fields_settings", [{**general, **settings}])
+        return settingsManager.loadGatherEntry(0)
+
+    old = slot()
+    red = old["pattern_presets"]["red_ai_gather"]
+    assert (red["mins"], red["backpack"], red["red_ai_precision_stacks"]) == (13, 95, 9)
+    assert old["mins"] == 8 and old["pattern_presets"]["fuzzy_ai_gather"]["mins"] == 21
+    # Settings the slot already has for Red AI stay
+    own = {"shape": "red_ai_gather", "mins": 29}
+    assert slot(pattern_presets={"red_ai_gather": own})["pattern_presets"]["red_ai_gather"] == own
+    assert "red_ai_gather" not in slot(shape="red_ai_gather", mins=29)["pattern_presets"]
+
+
+def _old_pepper_slot(**field_red):
+    """A Pepper slot saved before Red AI had Pepper settings, in a field whose Red AI settings were changed."""
+    fields = settingsManager.loadFields()
+    fields["pepper"]["pattern_presets"]["red_ai_gather"].update(field_red)
+    settingsManager.saveField("pepper", fields["pepper"])
+    settingsManager.saveProfileSetting("fields", ["pepper"] + settingsManager.loadSettings()["fields"][1:])
+    settingsManager.saveProfileSetting("fields_settings", [{
+        "shape": "e_lol", "mins": 8, "backpack": 80,
+        "pattern_presets": {"fuzzy_ai_gather": {"shape": "fuzzy_ai_gather", "mins": 21}},
+    }])
+
+
+def _saved_slot():
+    return settingsManager.loadSettings()["fields_settings"][0]
+
+
+def test_switching_an_old_pepper_slot_to_red_ai_from_discord_uses_the_field_preset(gather_profile):
+    _old_pepper_slot()
+    settingsManager.updateGatherEntrySetting(0, "pepper", "shape", "red_ai_gather")
+    saved = _saved_slot()
+    assert (saved["shape"], saved["mins"], saved["backpack"], saved["red_ai_precision_stacks"]) == (
+        "red_ai_gather", 13, 95, 9)
+    assert saved["pattern_presets"]["fuzzy_ai_gather"]["mins"] == 21
+
+    # What the slot then saves for Red AI is kept when it leaves Red AI and comes back
+    settingsManager.updateGatherEntrySetting(0, "pepper", "mins", 29)
+    settingsManager.updateGatherEntrySetting(0, "pepper", "shape", "e_lol")
+    settingsManager.updateGatherEntrySetting(0, "pepper", "shape", "red_ai_gather")
+    assert _saved_slot()["mins"] == 29
+
+
+def test_comparing_red_ai_on_an_old_pepper_slot_uses_the_field_preset(gather_profile):
+    pytest.importorskip("pyautogui")
+    from modules.gather_session import gather_entries
+
+    _old_pepper_slot()
+    settings = {**settingsManager.loadSettings(), "fields_enabled": [True]}
+    (_, entry), = gather_entries(settings, settingsManager.loadFields(), "pepper")
+    trial = with_pattern(entry, "red_ai_gather")
+    assert (trial["width"], trial["red_ai_precision_stacks"], trial["red_ai_precision_seconds"]) == (5, 9, 20)
+    assert (trial["mins"], trial["backpack"]) == (8, 80)
+
+
+@pytest.mark.parametrize("save", [
+    lambda: settingsManager.updateGatherEntrySetting(0, "pepper", "mins", 10),
+    lambda: settingsManager.saveBasicGatherSlot(0, "pepper", "pepper", True, shift_lock=True),
+], ids=["one setting", "basic form"])
+def test_a_discord_edit_of_an_old_pepper_slot_keeps_the_fields_red_ai_settings(gather_profile, save):
+    _old_pepper_slot(mins=17)
+    save()
+    presets = _saved_slot()["pattern_presets"]
+    assert (presets["red_ai_gather"]["mins"], presets["red_ai_gather"]["backpack"]) == (17, 95)
+    assert presets["fuzzy_ai_gather"]["mins"] == 21
+
+    # Settings the slot already has for Red AI win over the field's
+    entry = _saved_slot()
+    entry["pattern_presets"]["red_ai_gather"]["mins"] = 29
+    settingsManager.saveProfileSetting("fields_settings", [entry])
+    save()
+    assert _saved_slot()["pattern_presets"]["red_ai_gather"]["mins"] == 29
+
+
+def test_rose_and_pepper_start_red_ai_from_their_own_presets(profiles, monkeypatch):
+    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
+    monkeypatch.setattr(settingsManager, "profileName", "rosered")
+    settingsManager.initializeMacroProfile("rosered")
+    fields = settingsManager.loadFields()
+    red = fields["rose"]["pattern_presets"]["red_ai_gather"]
+    assert (red["size"], red["width"], red["mins"], red["backpack"], red["red_ai_precision_stacks"], red["red_ai_star_purple"]) == ("l", 4, 7, 101, 10, 2)
+    pepper = fields["pepper"]["pattern_presets"]["red_ai_gather"]
+    assert (pepper["size"], pepper["width"], pepper["turn_times"], pepper["mins"], pepper["backpack"]) == ("m", 5, 2, 13, 95)
+    assert (pepper["red_ai_precision_stacks"], pepper["red_ai_precision_seconds"], pepper["red_ai_purple_only"]) == (9, 20, False)
+    assert (pepper["red_ai_star_purple"], pepper["red_ai_star_marks"]) == (1, 2)
+    assert fields["strawberry"]["pattern_presets"]["red_ai_gather"]["mins"] == fields["strawberry"]["mins"]
+
+    # A Red AI preset the user already has is left alone.
+    red["mins"] = 12
+    assert settingsManager.normalizeFieldSettings("rose", fields["rose"])["pattern_presets"]["red_ai_gather"]["mins"] == 12
+
+    # A Rose already on Red AI without a preset keeps its own values.
+    on_red = {"shape": "red_ai_gather", "mins": 12, "red_ai_precision_stacks": 6}
+    kept = settingsManager.normalizeFieldSettings("rose", on_red)["pattern_presets"]["red_ai_gather"]
+    assert (kept["mins"], kept["red_ai_precision_stacks"]) == (12, 6)

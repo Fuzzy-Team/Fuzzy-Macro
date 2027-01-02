@@ -62,11 +62,14 @@ class cloudflaredStream:
         self.publicURL = None
         # Set when the last stream_url.txt write failed, so a later enable retries it.
         self.url_file_dirty = False
-        # The screen stream needs this key in every link; the report does not, so
-        # a report link cannot open the video. It is not a cookie, because browsers send
-        # those to every port on this computer. It changes whenever the
+        # The screen stream needs this key in every link. It is not a cookie, because browsers
+        # send those to every port on this computer. It changes whenever the
         # tunnel is retired or the video is stopped.
         self.videoKey = secrets.token_urlsafe(16)
+        # The report has its own key, so a report link cannot open the video. Cloudflare reaches
+        # the server from this computer too, so local requests need it as well. It stays the same
+        # until the macro closes: stopping the video must not break a report that is open.
+        self.reportKey = secrets.token_urlsafe(16)
         self.cfProc = None
         self.cfToken = None
         # The latest launch, so a bind failure can report the launch that
@@ -198,19 +201,20 @@ class cloudflaredStream:
                 document.addEventListener('DOMContentLoaded', function() {
                     const img = document.querySelector('.video-container img');
                     const fpsCounter = document.getElementById('fps-counter');
-                    let errorCount = 0;
                     let paused = false;
+                    let retry;
+
+                    function loadVideo() {
+                        clearTimeout(retry);
+                        if (!paused) img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
+                    }
                     
                     if (img) {
                         img.onerror = function() {
-                            errorCount++;
-                            if (errorCount > 3) {
-                                console.log("Stream error detected, reconnecting...");
-                                setTimeout(() => {
-                                    if (!paused) img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
-                                    errorCount = 0;
-                                }, 1000);
-                            }
+                            // the browser reports a failed video once and doesn't try it again
+                            console.log("Stream error detected, reconnecting...");
+                            clearTimeout(retry);
+                            retry = setTimeout(loadVideo, 2000);
                         };
                         
                         // Check stream health periodically
@@ -271,7 +275,7 @@ class cloudflaredStream:
                     function updateVisibility() {
                         paused = document.hidden;
                         if (img && paused) img.removeAttribute('src');
-                        else if (img) img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
+                        else if (img) loadVideo();
                         loadCooldowns();
                     }
 
@@ -283,9 +287,7 @@ class cloudflaredStream:
                     const refreshButton = document.getElementById('refresh-stream');
                     if (refreshButton) {
                         refreshButton.addEventListener('click', function() {
-                            if (img) {
-                                img.src = "/video_feed?k=%%KEY%%&t=" + new Date().getTime();
-                            }
+                            if (img) loadVideo();
                         });
                     }
                 });
@@ -457,9 +459,10 @@ class cloudflaredStream:
     def _capture_screen(self, videoKey):
         # imported once so the loop can tell a window that is not ready yet
         # (DisplayError) from a real capture failure
-        from modules.screen import screen_stream, virtual_display
-        from modules.screen.mss_session import new_mss
+        from modules.screen import overlay, screen_stream, virtual_display
+        from modules.screen.mss_session import new_mss, primary_monitor
         last_error = None
+        detections = overlay.BoxReader(overlay.STREAM_FILE)
         last_screen = None
         last_publish = 0.0
         idle = False
@@ -481,7 +484,7 @@ class cloudflaredStream:
                         self._capture_fps = self.target_fps
                         screen_stream.stop()
                         screen_stream.start(self._capture_fps)
-                    monitor = sct.monitors[1]
+                    monitor = primary_monitor(sct.monitors)
                     screen = None
                     if virtual_display.active():
                         x, y = virtual_display.origin()
@@ -501,6 +504,14 @@ class cloudflaredStream:
                     scale *= self.resolution / self.max_resolution
                     if scale < 1.0:
                         screen = cv2.resize(screen, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_LINEAR)
+
+                    try:
+                        found = detections.latest()
+                        if found:
+                            screen = overlay.draw_on_frame(screen, monitor, found)
+                    except Exception as e:
+                        # The boxes are cosmetic; the stream goes on without them.
+                        terminal.warn(f"Could not draw the AI detections on the stream: {e}")
 
                     if not np.array_equal(screen, last_screen):
                         kind = "resumed" if idle else "changed"
@@ -622,19 +633,19 @@ class cloudflaredStream:
                 self.end_headers()
                 self.wfile.write(body)
 
-            def _holdsKey(self):
-                """Whether the link has the screen-stream key."""
+            def _holdsKey(self, path):
+                """Whether the link has the key for the page it opens."""
                 self.videoKey = stream.videoKey
+                isReport = path == "/report" or path.startswith("/report/")
+                key = stream.reportKey if isReport else self.videoKey
                 inLink = parse_qs(urlsplit(self.path).query).get("k", [""])[0]
-                return hmac.compare_digest(inLink.encode(), self.videoKey.encode())
+                return hmac.compare_digest(inLink.encode(), key.encode())
 
             def do_GET(self):
                 path = self.path.split("?", 1)[0]
-                if path != "/report" and not path.startswith("/report/"):
-                    # Everything outside the report is the screen stream.
-                    if not self._holdsKey():
-                        self._send(403, "text/plain", b"Forbidden")
-                        return
+                if not self._holdsKey(path):
+                    self._send(403, "text/plain", b"Forbidden")
+                    return
                 if path == "/":
                     self._send(200, "text/html; charset=utf-8", stream.index(self.videoKey).encode("utf-8"))
                 elif path == "/fps":
@@ -995,10 +1006,17 @@ class cloudflaredStream:
 
     @property
     def streamURL(self):
-        """The public link that opens the screen stream; publicURL alone opens only the report."""
+        """The public link that opens the screen stream."""
         if not self.publicURL:
             return None
         return f"{self.publicURL}/?k={self.videoKey}"
+
+    @property
+    def reportURL(self):
+        """The public link that opens the interactive report."""
+        if not self.publicURL:
+            return None
+        return f"{self.publicURL}/report?k={self.reportKey}"
 
     def _retireVideoLocked(self):
         # Retire the frame and its producer together. A new start can land while
@@ -1029,8 +1047,10 @@ class cloudflaredStream:
         if not self.publicURL:
             self._clearStreamURLFile()
             return None
-        url = self.streamURL if self.videoActive else f"{self.publicURL}/report"
-        self.url_file_dirty = not self._writeStreamURLFile(url)
+        url = self.streamURL if self.videoActive else self.reportURL
+        # Discord's /interactivereport reads the file too, and needs the report's key while the video is on
+        self.url_file_dirty = not self._writeStreamURLFile(
+            f"{url}&r={self.reportKey}" if self.videoActive else url)
         return url
 
     def _writeStreamURLFile(self, url):

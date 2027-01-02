@@ -15,8 +15,8 @@ from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.macro.events import BUFF_BAND_HEIGHT
 from modules.misc.formatting import millify
 from modules.reports import statistics
-from modules.reports.buffs import BUFF_RENDER_CONFIG, FIELD_BOOST_BUFFS, ICON_UPTIME_BUFFS, TILE_FILL_COLORS
-from modules.reports.live_gather import LiveGatherReport, LiveQuestProgressReport, LiveBadgeProgressReport
+from modules.reports.buffs import BUFF_RENDER_CONFIG, BUFF_TILE_WIDTH, FIELD_BOOST_BUFFS, ICON_UPTIME_BUFFS, TILE_FILL_COLORS, TILE_UPTIME_BUFFS
+from modules.reports.live_gather import LiveGatherReport, LiveBalloonReport, LiveQuestProgressReport, LiveBadgeProgressReport
 
 # The 70px field icons are about 38px on the buff bar. In a real buff bar the Pine Tree tile scored 0.03 against its icon, the other two icons scored 0.12 or more.
 FIELD_BOOST_ICON_SCALES = (0.5, 0.55, 0.6)
@@ -60,6 +60,9 @@ class ReportMixin:
 
     def createLiveGatherReport(self, route_category="gathering"):
         return LiveGatherReport(*self._live_report_args(route_category))
+
+    def createLiveBalloonReport(self, route_category="conversion_events"):
+        return LiveBalloonReport(*self._live_report_args(route_category))
 
     def createLiveQuestProgressReport(self):
         return LiveQuestProgressReport(
@@ -363,22 +366,14 @@ class ReportMixin:
                         if value:
                             sampleValues[j] = min(BUFF_RENDER_CONFIG[j][1], value)
 
+                for j in TILE_UPTIME_BUFFS:
+                    if j in selectedUptimeRows:
+                        value = self.buffDetector.readBuffTile(screen, j)
+                        if value:
+                            sampleValues[j] = value
+
                 for j in [key for key in selectedUptimeRows if key in uptimeBuffsColors and key not in {"baby_love", "haste", "melody", "boost", "bear", *ICON_UPTIME_BUFFS, *TILE_FILL_COLORS}]:
-                    res = self.buffDetector.detectBuffColorInImage(screen, uptimeBuffsColors[j][0], uptimeBuffsColors[j][1], y1=30*self.multi, y2=50*self.multi, variation=uptimeBuffsColorVariations.get(j, 0), searchDirection=7)
-                    if not res and j == "popstar":
-                        res = self.buffDetector.findDrainedPopStar(screen)
-                    if not res and j == "blessing":
-                        # The drained yellow is darker. Confirm the blue balloon above it.
-                        candidate = self.buffDetector.detectBuffColorInImage(screen, 0xb6bd2a, (12, 2), y1=30*self.multi, variation=6)
-                        if candidate:
-                            x = candidate[0]
-                            if self.buffDetector.detectBuffColorInImage(screen, 0x3052e3, (4, 3), x, 0, x+38*self.multi, 30*self.multi, variation=8):
-                                res = candidate
-                    if not res and j == "blessing" and self.robloxWindow.display_type == "built-in":
-                        # The tile is see-through, so scenery can shift both colours; the icon's shape stays the same.
-                        iconX = self.buffDetector.findBlessingIcon(screen)
-                        if iconX is not None:
-                            res = (iconX, 0, 38, screen.shape[0])
+                    res = self.buffDetector.findBuffColour(screen, j, barWidth=barWidth)
                     if res and j == "balloon_aura" and self.buffDetector.balloonAuraShare(screen, res[0] + res[2] // 2) < 0.04:
                         continue
                     if res:
@@ -394,12 +389,12 @@ class ReportMixin:
                                 self.buffDetector.getBuffQuantityFromDetectedRect(screen, res, buff=j)
                             )
 
-                for j in [key for key in selectedUptimeRows if key in TILE_FILL_COLORS]:
+                for j in [key for key in selectedUptimeRows if key in TILE_FILL_COLORS and key not in TILE_UPTIME_BUFFS]:
                     if BUFF_RENDER_CONFIG[j][0] == "binary":
-                        if self.buffDetector.findFillTile(screen, j):
+                        if self.buffDetector.findFillTile(screen, j, barWidth=barWidth):
                             sampleValues[j] = 1
                     else:
-                        value = parseOcrBuffValue(self.buffDetector.getFillTileStacks(screen, j), default=0)
+                        value = parseOcrBuffValue(self.buffDetector.getFillTileStacks(screen, j, barWidth=barWidth), default=0)
                         if value:
                             sampleValues[j] = value
 
@@ -411,7 +406,7 @@ class ReportMixin:
                             break
                         x = res[0]
                         # Enlarged white Bomb Combo digits can span the width of a Haste bar.
-                        bomb = self.buffDetector.findFillTile(screen, "bomb_combo") if 20*self.multi < res[2] < 38*self.multi else None
+                        bomb = self.buffDetector.findFillTile(screen, "bomb_combo", barWidth=barWidth) if 20*self.multi < res[2] < 38*self.multi else None
                         if bomb and bomb[0] <= x < bomb[0] + bomb[2]:
                             x = bomb[0] + bomb[2]
                             continue
@@ -455,6 +450,13 @@ class ReportMixin:
                 # A tile with no number is one stack.
                 if monitoredFieldBoosts:
                     band = buffBand if buffBand is not None else captureRegionBGR(self.robloxWindow.mx, self.robloxWindow.my, self.robloxWindow.mw, BUFF_BAND_HEIGHT)
+                    if barWidth:
+                        stripScale = self.buffDetector._stripScale(screen) if hasattr(self.buffDetector, "_stripScale") else max(1, screen.shape[0] // 45)
+                        bandScale = max(1, band.shape[0] // BUFF_BAND_HEIGHT)
+                        scaledBarWidth = int(barWidth * bandScale / stripScale) if bandScale != stripScale else barWidth
+                        maxBandWidth = scaledBarWidth + BUFF_TILE_WIDTH * bandScale
+                        if maxBandWidth < band.shape[1]:
+                            band = band[:, :maxBandWidth]
                     for key in monitoredFieldBoosts:
                         tile = locateMaskedImage(fieldBoostIcon(key), band, [s*self.multi for s in FIELD_BOOST_ICON_SCALES], FIELD_BOOST_ICON_MAX_DIFF)
                         if tile:

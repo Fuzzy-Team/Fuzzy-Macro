@@ -20,6 +20,8 @@ const gatherFieldProperties = [
   "camera_zoom",
   "mins",
   "backpack",
+  "low_backpack_reset",
+  "low_backpack_reset_percentage",
   "infinite_gather",
   "return",
   "use_whirlwig_fallback",
@@ -32,6 +34,14 @@ const gatherFieldProperties = [
   "goo",
   "goo_interval",
   "pine_dupe_detection",
+  "red_ai_stand_on_targets",
+  "red_ai_precision_stacks",
+  "red_ai_precision_seconds",
+  "red_ai_purple_only",
+  "red_ai_star_refresh",
+  "red_ai_star_purple",
+  "red_ai_star_marks",
+  "blue_ai_bubble_bloat",
 ];
 let activeGatherFieldData = {};
 
@@ -80,7 +90,7 @@ const DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
   turn: "none",
 };
 
-const AI_PATTERNS = ["fuzzy_ai_gather", "blooms_ai"];
+const AI_PATTERNS = ["fuzzy_ai_gather", "red_ai_gather", "blue_ai_gather", "white_ai_gather", "blooms_ai"];
 
 function setActiveGatherFieldData(fieldData) {
   activeGatherFieldData = normalizeGatherFieldData(fieldData);
@@ -218,6 +228,17 @@ const fuzzyAITokenNames = [
   "White Boost",
 ];
 
+// The AI patterns that pick up tokens, and which hive color's token order each one uses. "all" goes by the color picked in the popup.
+const AI_TOKEN_ORDERS = {
+  fuzzy_ai_gather: "all",
+  blue_ai_gather: "all",
+  red_ai_gather: "red",
+  white_ai_gather: "white",
+};
+
+// Red AI and White AI play these themselves, whatever their token list says, so their popup hides them
+const PLAYED_TARGETS = ["Activated Target", "Unactivated Target", "Fully Collected Target", "Precise Mark Target"];
+
 function parseFuzzyAITokenList(value) {
   if (!value) return [];
   return value
@@ -283,7 +304,7 @@ async function showFuzzyAITokenColor(color, lootOnly = false) {
       fuzzyAITokenOwner = { fieldName };
       const settings = await loadAITokenSettings(fuzzyAITokenOwner);
       if (seq !== fuzzyAITokenRenderSeq) return;
-      color = settings.ai_token_hive_color;
+      color = selectedPatternHive() || settings[hiveColorSetting()];
     }
     if (!fuzzyAITokenOwner) return;
     return await renderFuzzyAITokenColor(color, seq, lootOnly);
@@ -381,17 +402,33 @@ async function saveFuzzyAITokenDrafts({ fieldName, profile }, currentHive) {
     // A later write can fail and leave the popup open for another edit.
     draft.saved = snapshot;
   }
-  await eel.saveDictProfileSettings({ ai_token_hive_color: currentHive }, profile)();
+  if (!selectedPatternHive()) await eel.saveDictProfileSettings({ [hiveColorSetting()]: currentHive }, profile)();
+}
+
+// Red AI and White AI always use their own hive's order. The others use the hive color picked in the popup.
+function selectedPatternHive() {
+  const hive = AI_TOKEN_ORDERS[getSelectedGatherPattern()];
+  return hive === "all" ? undefined : hive;
+}
+
+// Blue AI has its own color, so it starts on the blue order without changing Mixed AI's.
+function hiveColorSetting() {
+  return getSelectedGatherPattern() === "blue_ai_gather" ? "blue_ai_token_hive_color" : "ai_token_hive_color";
 }
 
 async function openFuzzyAITokenPopup() {
   if (fuzzyAITokenPending === "saving") return;
   const list = document.getElementById("fuzzy-ai-token-list");
   if (!list) return;
+  const patternHive = selectedPatternHive();
   fuzzyAITokenOwner = null;
   fuzzyAITokenDrafts = {};
   delete list.dataset.hive;
   list.switchHive = showFuzzyAITokenColor;
+  list.hiddenTokens = patternHive ? PLAYED_TARGETS : [];
+  document.querySelectorAll("#fuzzy-ai-token-modal .token-colors button").forEach((button) => {
+    button.hidden = Boolean(patternHive) && button.dataset.hive !== patternHive;
+  });
   const openSeq = await showFuzzyAITokenColor();
   if (openSeq !== fuzzyAITokenRenderSeq) return;
   const modal = document.getElementById("fuzzy-ai-token-modal");
@@ -428,20 +465,45 @@ async function loadGatherPatterns() {
   showDisabledGatherPatterns = Boolean(settings.show_disabled_patterns);
 }
 
+// The patterns to list for one or more fields, and the one to select. The macro runs Mixed AI in place of a color's AI
+// pattern that doesn't fit the field, so that is selected instead. Other misfits stay listed with a note.
+// anyField: Show Disabled Patterns is on, so every pattern runs in every field.
+function patternChoices(patterns, fields, current, anyField) {
+  const names = fields.map((field) => String(field).toLowerCase().replaceAll("_", " "));
+  const supported = (pattern) =>
+    anyField || pattern.supported_fields == null || pattern.supported_fields.some((field) => names.includes(field));
+  const isCurrent = (pattern) => pattern.value.toLowerCase() === String(current || "").toLowerCase();
+  const chosen = patterns.find(isCurrent);
+  if (chosen && !supported(chosen) && chosen.value in AI_TOKEN_ORDERS) current = "fuzzy_ai_gather";
+  return {
+    selected: current,
+    options: patterns
+      .filter((pattern) => supported(pattern) || isCurrent(pattern))
+      .map((pattern) => supported(pattern) ? pattern : {
+        ...pattern,
+        label: `${pattern.label || pattern.name} (unavailable here; uses e_lol)`,
+      }),
+  };
+}
+
 // Hidden patterns (Config > Appearance) are left out, except the one the field already uses.
 // So are patterns made for other fields, unless Show Disabled Patterns is on, which also lets them run here.
+// Returns the pattern to select.
 function showGatherPatternOptions(currentShape) {
-  const current = String(currentShape || "").toLowerCase();
-  const isHidden = (pattern) =>
-    hiddenGatherPatterns.includes(pattern.value.toLowerCase()) && pattern.value.toLowerCase() !== current;
-  const supportsField = (pattern) => supportsGatherField(pattern, getSelectedGatherField());
-  setDropdownData("shape", gatherPatterns
-    .filter((pattern) => !isHidden(pattern) &&
-      (supportsField(pattern) || pattern.value.toLowerCase() === current))
-    .map((pattern) => supportsField(pattern) ? pattern : {
-      ...pattern,
-      label: `${pattern.label || pattern.name} (unavailable here; uses e_lol)`,
-    }));
+  const { selected, options } = patternChoices(
+    gatherPatterns, [getSelectedGatherField()], currentShape, showDisabledGatherPatterns);
+  setDropdownData("shape", options.filter((pattern) =>
+    !hiddenGatherPatterns.includes(pattern.value.toLowerCase()) ||
+    pattern.value.toLowerCase() === String(selected || "").toLowerCase()));
+  return selected;
+}
+
+// The pattern to save with an edit to another setting. While the page shows Mixed AI in place of a color's AI pattern,
+// the entry keeps that pattern, for when it fits the field again or Show Disabled Patterns is on.
+function gatherPatternToSave(shown) {
+  const saved = activeGatherFieldData.shape;
+  const { selected } = patternChoices(gatherPatterns, [getSelectedGatherField()], saved, showDisabledGatherPatterns);
+  return saved && selected === shown ? saved : shown;
 }
 
 function getSelectedGatherField() {
@@ -475,11 +537,19 @@ function updateGatherPatternUI() {
   dimUnusedPatternSettings(pattern, field);
   const fuzzySection = document.getElementById("fuzzy-ai-gather-section");
   const description = document.getElementById("gather-pattern-metadata");
-  const isFuzzyAI = pattern === "fuzzy_ai_gather";
+  const picksTokens = pattern in AI_TOKEN_ORDERS;
   const isHiveHubGather = pattern === "hive_hub" || field === "hive hub";
 
   if (fuzzySection) {
-    fuzzySection.style.display = isFuzzyAI ? "block" : "none";
+    fuzzySection.style.display = picksTokens ? "block" : "none";
+  }
+  const redAISection = document.getElementById("red-ai-section");
+  if (redAISection) {
+    redAISection.style.display = pattern === "red_ai_gather" ? "block" : "none";
+  }
+  const blueAISection = document.getElementById("blue-ai-section");
+  if (blueAISection) {
+    blueAISection.style.display = pattern === "blue_ai_gather" ? "block" : "none";
   }
   const pineDupeSection = document.getElementById("pine-dupe-section");
   if (pineDupeSection) {
@@ -491,7 +561,9 @@ function updateGatherPatternUI() {
       : "";
     description.style.display = isHiveHubGather ? "block" : "none";
   }
-  document.querySelector('#gather-sections [data-section="ai-gathering"]').hidden = !isFuzzyAI;
+  document.querySelector('#gather-sections [data-section="ai-tokens"]').hidden = !picksTokens;
+  document.querySelector('#gather-sections [data-section="red-ai"]').hidden = pattern !== "red_ai_gather";
+  document.querySelector('#gather-sections [data-section="blue-ai"]').hidden = pattern !== "blue_ai_gather";
   document.querySelector('#gather-sections [data-section="pinedupe"]').hidden = pattern !== "pine_dupe";
   updateSections(document.getElementById("gather-settings"));
   drawOpenGatherCard();
@@ -504,8 +576,7 @@ async function loadGatherEntryInputs() {
   //another entry was selected while this one loaded; its own load will fill the page
   if (entry !== fieldNo) return;
   setActiveGatherFieldData(data);
-  showGatherPatternOptions(data.shape);
-  loadInputs(data);
+  loadInputs({ ...data, shape: showGatherPatternOptions(data.shape) });
   updateGatherPatternUI();
 }
 
@@ -535,6 +606,7 @@ function saveField() {
   }
 
   let fieldData = getGatherFieldDataFromInputs();
+  fieldData.shape = gatherPatternToSave(fieldData.shape);
   fieldData = rememberGatherPatternPreset(fieldData, fieldData.shape);
   setActiveGatherFieldData(fieldData);
   updateGatherPatternUI();
@@ -588,7 +660,7 @@ async function loadAndSaveField(ele) {
   await loadGatherEntryInputs();
 }
 
-const MIN_GATHER_FIELD_COUNT = 3;
+const MIN_GATHER_FIELD_COUNT = 1;
 
 //settings of fields whose gather-list entry has none of its own yet
 let gatherFieldDefaults = {};
@@ -654,7 +726,7 @@ function renderGatherTabs(settings) {
   const removeButton = document.getElementById("remove-field-button");
   removeButton.disabled = count <= MIN_GATHER_FIELD_COUNT;
   removeButton.title = removeButton.disabled
-    ? `Keep at least ${MIN_GATHER_FIELD_COUNT} fields`
+    ? "Keep at least one field"
     : "Remove this field";
 }
 
@@ -900,6 +972,7 @@ $("#gather-placeholder")
     if (!confirm(`Use Field ${fieldNo}'s settings as the defaults for ${currentFieldName}? Quests, planters, boosted fields and new entries in ${currentFieldName} gather with the defaults.`)) return;
     try {
       const fieldData = getGatherFieldDataFromInputs();
+      fieldData.shape = gatherPatternToSave(fieldData.shape);
       await eel.saveField(currentFieldName, rememberGatherPatternPreset(fieldData, fieldData.shape))();
       alert(`Saved as the defaults for ${currentFieldName}.`);
     } catch (error) {

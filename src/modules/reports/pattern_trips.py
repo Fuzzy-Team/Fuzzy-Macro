@@ -12,6 +12,7 @@ from statistics import median
 from modules.logging import terminal
 from modules.misc import settingsManager
 from modules.misc.macro_profile import fileLock, readFile
+from modules.misc.settings_defaults import PATTERN_SCRIPTS
 
 FILENAME = "pattern_trips.json"
 VERSION = 1
@@ -27,7 +28,7 @@ OTHER_SHARE = 0.2
 
 #saved with a pattern's preset, but they belong to the gather, not to the pattern
 GATHER_ONLY_SETTINGS = frozenset((
-    "mins", "backpack", "infinite_gather", "return", "use_whirlwig_fallback", "goo", "goo_interval",
+    "mins", "backpack", "infinite_gather", "return", "use_whirlwig_fallback", "low_backpack_reset", "low_backpack_reset_percentage", "goo", "goo_interval",
     "pattern_presets",
 ))
 
@@ -115,7 +116,7 @@ def choose(field, settings, others, tries, supported=lambda pattern: True, rng=r
     """The settings for the next trip: the gather's own pattern or one of the others. tries counts this session's trips per pattern and is updated here."""
     candidates = {}
     for pattern in [settings["shape"], *others]:
-        if supported(pattern) and os.path.isfile(os.path.join(settingsManager.getPatternsDir(), f"{pattern}.py")):
+        if supported(pattern) and os.path.isfile(os.path.join(settingsManager.getPatternsDir(), f"{PATTERN_SCRIPTS.get(pattern, pattern)}.py")):
             option = with_pattern(settings, pattern)
             candidates.setdefault(_key(pattern, option), option)
     if len(candidates) < 2:

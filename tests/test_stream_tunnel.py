@@ -168,11 +168,17 @@ def test_screen_key_stays_in_the_link(monkeypatch, stream_module):
         with urllib.request.urlopen(f"{base}/?k={stream.videoKey}", timeout=5) as response:
             assert response.headers["Set-Cookie"] is None
         assert urllib.request.urlopen(f"{base}/fps?k={stream.videoKey}", timeout=5).status == 200
-        assert urllib.request.urlopen(f"{base}/report", timeout=5).status == 200
-        # like the rest of the report, the statistics open without the screen key
-        with urllib.request.urlopen(f"{base}/report/statistics", timeout=5) as response:
+        with urllib.request.urlopen(f"{base}/report?k={stream.reportKey}", timeout=5) as response:
+            assert response.status == 200
+            page = response.read().decode("utf-8")
+        assert 'reportUrl("report/data")' in page
+        with urllib.request.urlopen(f"{base}/report/statistics?k={stream.reportKey}", timeout=5) as response:
             assert {"today", "days", "session", "older"} <= set(json.load(response))
-        for path in ("/", "/fps", "/cooldowns", "/video_feed", "/fps?k=wrong"):
+        for path in ("/", "/fps", "/cooldowns", "/video_feed", "/fps?k=wrong",
+                     "/report", "/report/statistics", "/report?k=wrong",
+                     # a report link must not open the screen, by any path
+                     f"/?k={stream.reportKey}", f"/fps?k={stream.reportKey}", f"/video_feed?k={stream.reportKey}",
+                     f"/cooldowns?k={stream.reportKey}", f"/reports?k={stream.reportKey}"):
             with pytest.raises(urllib.error.HTTPError) as error:
                 urllib.request.urlopen(base + path, timeout=5)
             assert error.value.code == 403
@@ -210,6 +216,41 @@ def test_simultaneous_starts_take_one_port(monkeypatch, stream_module):
             server.server_close()
 
 
+@pytest.mark.parametrize("sent", ["fresh", "old", "broken"])
+def test_the_stream_draws_the_ai_detections_it_was_sent(monkeypatch, tmp_path, stream, sent):
+    cv2, np = pytest.importorskip("cv2"), pytest.importorskip("numpy")
+    from modules.screen import mss_session, overlay, screen_stream, virtual_display
+
+    class Screen:
+        monitors = [None, {"left": 0, "top": 0, "width": 400, "height": 300}]
+        __enter__ = lambda self: self
+        __exit__ = lambda self, *args: None
+        grab = lambda self, monitor: np.zeros((600, 800, 4), np.uint8)  # Retina
+
+    encode = stream._encode_jpeg
+
+    def encode_once(screen, options):
+        stream.streaming = False
+        return encode(screen, options)
+
+    monkeypatch.setattr(mss_session, "new_mss", lambda **options: Screen())
+    for name in ("start", "stop", "grab", "grab_without_notifications"):
+        monkeypatch.setattr(screen_stream, name, lambda *args: None)
+    monkeypatch.setattr(virtual_display, "active", lambda: False)
+    monkeypatch.setattr(overlay, "STREAM_FILE", str(tmp_path / "stream_boxes.json"))
+    overlay.publish_to_stream((0, 0), (400, 300), [(100, 100, 200, 200, "Haste", "target")], lambda: True)
+    if sent == "old":
+        monkeypatch.setattr(overlay, "HOLD", -1)
+    elif sent == "broken":  # the stream goes on without the boxes
+        (tmp_path / "stream_boxes.json").write_text("{}")
+    monkeypatch.setattr(stream, "_encode_jpeg", encode_once)
+    stream._capture_screen(stream.videoKey)
+    jpeg = stream._frame_chunk.split(b"\r\n\r\n", 1)[1]
+    frame = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+    assert bool(frame[300, 198:203].max() > 150) is (sent == "fresh")
+    assert frame[500, 700].max() < 20
+
+
 @pytest.fixture
 def stream(monkeypatch, stream_module):
     """A stream with a viewer, on a clock that only sleeping moves."""
@@ -231,9 +272,11 @@ def _fake_capture(monkeypatch, stream, grab):
     calls = []
     fake = types.SimpleNamespace(start=calls.append, stop=lambda: calls.append("stop"), grab=grab)
     display = types.SimpleNamespace(active=lambda: False, DisplayError=RuntimeError)
+    from modules.screen import mss_session as real_mss_session
     sct = types.SimpleNamespace(monitors=[{}, dict(left=0, top=0, width=200, height=100)])
     monkeypatch.setitem(sys.modules, "modules.screen.mss_session",
-                        types.SimpleNamespace(new_mss=lambda **_: contextlib.nullcontext(sct)))
+                        types.SimpleNamespace(new_mss=lambda **_: contextlib.nullcontext(sct),
+                                              primary_monitor=real_mss_session.primary_monitor))
     for name, module in (("screen_stream", fake), ("virtual_display", display)):
         monkeypatch.setattr(screen_pkg, name, module, raising=False)
         monkeypatch.setitem(sys.modules, "modules.screen." + name, module)

@@ -7,10 +7,11 @@ import re
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import paused_seconds
 from modules.misc.pattern_names import resolve_pattern_name
-from modules.quest_planning import FIELDS
+from modules.misc.settings_defaults import DEFAULT_AI_PATTERN_PRESETS, PATTERN_SCRIPTS
+from modules.misc.settingsManager import mergeGatherEntry
+from modules.quest_planning import AI_PATTERN_FIELDS, FIELDS
 
 
-AI_PATTERNS = {"fuzzy_ai_gather", "blooms_ai"}
 FALLBACK_PATTERN = "e_lol"
 # Keys are lowercase filenames without extensions. Unlisted patterns work everywhere.
 PATTERN_FIELDS = {
@@ -25,6 +26,7 @@ PATTERN_FIELDS = {
     "rose_sense": {"rose"},
     "strabry_sense": {"strawberry"},
     "target_sense": {"pepper", "rose", "strawberry"},
+    **{pattern: set(fields) for pattern, fields in AI_PATTERN_FIELDS.items()},
     "general_booster": set(FIELDS),
 }
 
@@ -32,6 +34,11 @@ PATTERN_FIELDS = {
 def pattern_supports_field(pattern, field):
     fields = PATTERN_FIELDS.get(str(pattern).lower())
     return fields is None or str(field).lower().replace("_", " ") in fields
+
+
+def ai_state_name(pattern):
+    """The macro attribute an AI pattern's file keeps its state in. Its global has the same name in capitals."""
+    return f"_{PATTERN_SCRIPTS.get(pattern, pattern)}_state"
 
 
 PATTERN_SIZES = {"xs": 0.25, "s": 0.5, "m": 1, "l": 1.5, "xl": 2}
@@ -121,7 +128,12 @@ def gather_task_id(key, settings):
 
 
 def gather_entries(settings, field_settings, field=None, *, queue_key=None, order=()):
-    """Enabled gather-list entries as (field, settings) in list order, optionally only those in one field.
+    """numbered_gather_entries without the numbers."""
+    return [entry[1:] for entry in numbered_gather_entries(settings, field_settings, field, queue_key=queue_key, order=order)]
+
+
+def numbered_gather_entries(settings, field_settings, field=None, *, queue_key=None, order=()):
+    """Enabled gather-list entries as (number, field, settings) in list order, optionally only those in one field.
     An entry's own settings win; keys it doesn't have come from its field's settings."""
     fields = list(settings.get("fields", []))
     enabled = list(settings.get("fields_enabled", []))
@@ -137,8 +149,39 @@ def gather_entries(settings, field_settings, field=None, *, queue_key=None, orde
             if (slot if slot in order else "gather_" + name.replace(" ", "_")) != queue_key:
                 continue
         own = saved[index] if index < len(saved) and isinstance(saved[index], dict) else {}
-        entries.append((name, {**field_settings.get(name, {}), **own}))
+        entries.append((index, name, mergeGatherEntry(name, field_settings.get(name, {}), own)))
     return entries
+
+
+def entry_identity(settings, index):
+    """What tells a gather-list entry from the others wherever it is moved to: its field and own settings."""
+    saved = settings.get("fields_settings") or []
+    own = saved[index] if index < len(saved) and isinstance(saved[index], dict) else {}
+    return str(settings.get("fields", [])[index]).replace("_", " "), dict(own)
+
+
+def waiting_entries(settings, gathered):
+    """Numbers of the gather-list entries still to run, given the (number, identity) of those gathered already."""
+    enabled = list(settings.get("fields_enabled", []))
+    # switched on first, so a gather is not counted against a switched off twin
+    left = {index: entry_identity(settings, index) for index in sorted(
+        range(len(settings.get("fields", []))), key=lambda i: not (i < len(enabled) and enabled[i]))}
+    moved, edited = [], []
+    for number, entry in gathered:
+        if left.get(number) == entry:  # still in its place, which tells it from an identical twin
+            del left[number]
+        else:
+            moved.append(entry)
+    for entry in moved:
+        index = next((index for index, other in left.items() if other == entry), None)
+        if index is None:
+            edited.append(entry)
+        else:
+            del left[index]
+    for field, _own in edited:  # its settings were changed since, so any entry of the field will do
+        index = next((index for index, other in left.items() if other[0] == field), None)
+        left.pop(index, None)
+    return set(left)
 
 
 def _number(value, default=0.0):
@@ -302,14 +345,10 @@ class GatherPatternRunner:
         self._alert(failed_pattern, str(error))
 
     def _ai_runtime_error(self, namespace, owner):
-        if self.active_pattern not in AI_PATTERNS:
+        if self.active_pattern not in DEFAULT_AI_PATTERN_PRESETS:
             return ""
-        state_names = {
-            "fuzzy_ai_gather": ("_FUZZY_AI_GATHER_STATE", "_fuzzy_ai_gather_state"),
-            "blooms_ai": ("_BLOOMS_AI_STATE", "_blooms_ai_state"),
-        }
-        global_name, attribute_name = state_names[self.active_pattern]
-        state = namespace.get(global_name)
+        attribute_name = ai_state_name(self.active_pattern)
+        state = namespace.get(attribute_name.upper())
         if not isinstance(state, dict) and owner is not None:
             state = getattr(owner, attribute_name, {})
         if not isinstance(state, dict) or state.get("ready"):
@@ -321,7 +360,7 @@ class GatherPatternRunner:
         name = os.path.basename(str(pattern))
         if name != pattern or name in ("", ".", ".."):
             raise ValueError("invalid pattern name")
-        filename = f"{name}.py"
+        filename = f"{PATTERN_SCRIPTS.get(name, name)}.py"
         try:
             filenames = os.listdir(directory)
         except OSError:
