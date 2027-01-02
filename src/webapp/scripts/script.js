@@ -545,6 +545,7 @@ function showBeesmasStatus() {
   else if (forced) text = "Beesmas is off, but you forced it on";
   else text = "Beesmas is off. The macro skips its collect tasks.";
   document.body.classList.toggle("beesmas-off", !beesmasOn && !forced);
+  if (typeof refreshTaskCards === "function") refreshTaskCards();
   document.querySelectorAll(".beesmas-status").forEach((ele) => {
     ele.textContent = text;
     ele.dataset.on = Boolean(beesmasOn || forced);

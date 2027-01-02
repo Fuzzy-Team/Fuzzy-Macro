@@ -41,7 +41,7 @@ function buildQuestGivers(parent) {
         ]),
     ]);
     parent.lastElementChild.insertAdjacentHTML("beforeend", `<div class="quest-givers">${questGivers.map(([key, name, bees, seasonal]) => {
-        const desc = `Complete ${name}'s quests.${bees ? ` Needs ${bees} bees in your hive (Bees in Config).` : ""}${seasonal ? " Do Beesmas Quests must be on. Some of his tasks are left for you." : ""}`;
+        const desc = `Complete ${name}'s quests.${bees ? ` Needs ${bees} bees in your hive (Bees in Config).` : ""}${seasonal ? " Do Beesmas Quests must be on. Some tasks are left for you." : ""}`;
         const interruptDesc = `Interrupt gathering for mobs required by ${name}'s active quest`;
         return `
         <div class="quest-giver${seasonal ? " beesmas-only" : ""}">
