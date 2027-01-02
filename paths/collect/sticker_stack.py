@@ -12,5 +12,7 @@ self.keyboard.press("w",0.7)
 self.keyboard.slowPress("space")
 self.keyboard.slowPress("space")
 sleep(6)
-self.keyboard.press("s",0.3)
-self.keyboard.slowPress("d")
+# The glide can land right at the stack, where stepping back would walk off it again.
+if not is_stopped() and not self.isBesideE(["add", "sticker"]):
+    self.keyboard.press("s",0.3)
+    self.keyboard.slowPress("d")

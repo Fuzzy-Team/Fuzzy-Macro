@@ -816,7 +816,7 @@ def test_stop_during_the_speed_read_after_a_pause_leaves_the_keys_up(monkeypatch
 
 def test_capture_expires_during_inference_without_direct_grab(monkeypatch):
     ns, _ = _load_fuzzy_pattern(monkeypatch)
-    ns['RECORD_VIDEO'] = True
+    ns['ai'].record_video = True
     clock = _Clock()
     monkeypatch.setattr(time, 'monotonic', clock)
     runtime = _make_sprinkler_runtime(monkeypatch, lambda: [])
@@ -1011,7 +1011,7 @@ def test_recalibration_does_not_walk_to_superseded_anchor(monkeypatch):
     owner._fuzzy_ai_gather_state = runtime
     assert agc.apply_sprinkler_anchor_result(runtime, (-1, 0, 1, 'Sprinkler', 0.9),
                                              max_passive_distance=8, frame_time=12)
-    ns['_find_sprinkler_with_retry'] = lambda *a, **kw: ((2, 0, 2, 'Sprinkler', 0.9), 11)
+    ns['_find_sprinkler_with_retry'] = lambda _rt: ((2, 0, 2, 'Sprinkler', 0.9), 11)
     assert not ns['_recalibrate'](runtime)
     assert not owner.keyboard.walked
     assert runtime['current_x'] == 1
@@ -1021,7 +1021,7 @@ def test_recalibration_shift_applies_to_inflight_scores(monkeypatch):
     ns, owner = _load_fuzzy_pattern(monkeypatch)
     runtime = _make_sprinkler_runtime(monkeypatch, lambda: [], current_x=3)
     owner._fuzzy_ai_gather_state = runtime
-    ns['_find_sprinkler_with_retry'] = lambda *a, **kw: ((-1, 0, 1, 'Sprinkler', 0.9), 11)
+    ns['_find_sprinkler_with_retry'] = lambda _rt: ((-1, 0, 1, 'Sprinkler', 0.9), 11)
     assert ns['_recalibrate'](runtime)
     assert runtime['_anchor_shift'] == pytest.approx((-2, 0))
     assert runtime['current_x'] == 0
@@ -1045,12 +1045,12 @@ def test_fuzzy_recalibrate_retries_at_once_and_subtracts_walk(monkeypatch):
     }
     agc.enable_pose_tracking(runtime)
 
-    def fake_find_retry(_rt, return_frame_time=False):
+    def fake_find_retry(_rt):
         calls["find"] += 1
-        return (None, 0.0) if return_frame_time else None
+        return None, 0.0
 
     ns["_find_sprinkler_with_retry"] = fake_find_retry
-    ns["_execute_movement"] = lambda tx, ty: calls["moves"].append((tx, ty)) or True
+    ns["_execute_movement"] = lambda _rt, tx, ty: calls["moves"].append((tx, ty)) or True
 
     assert not ns["_recalibrate"](runtime)
     assert calls["find"] == 1
@@ -1063,10 +1063,10 @@ def test_fuzzy_recalibrate_retries_at_once_and_subtracts_walk(monkeypatch):
     assert agc.walk_tracked(runtime, fake_self.keyboard, 1.0, 0.0, "w", "s", "a", "d")
     captured_frame_time = t0 + agc.FRAME_POSE_LAG_S
 
-    def fake_find_hit(_rt, return_frame_time=False):
+    def fake_find_hit(_rt):
         calls["find"] += 1
         hit = (-2.0, 0.0, 2.0, "Sprinkler", 0.95, (0, 0, 0, 0))
-        return (hit, captured_frame_time) if return_frame_time else hit
+        return hit, captured_frame_time
 
     ns["_find_sprinkler_with_retry"] = fake_find_hit
     assert ns["_recalibrate"](runtime)
@@ -1209,7 +1209,7 @@ def test_the_player_walks_back_to_a_sprinkler_too_far_off_to_find(monkeypatch):
     ns["_find_sprinkler_with_retry"] = lambda *_a, **_kw: looks.pop(0)
     moves = []
 
-    def walk(tx, ty, **_kw):
+    def walk(_runtime, tx, ty, **_kw):
         moves.append((tx, ty))
         runtime["current_x"] += tx
         runtime["current_y"] += ty
@@ -1258,7 +1258,7 @@ def _sweep_corners(ns, bloom):
                    petal_orbit_deadline=time.time() + 0.01)
     corners = []
 
-    def walk(tx, ty):
+    def walk(_runtime, tx, ty):
         runtime["current_x"] += tx
         runtime["current_y"] += ty
         corners.append((runtime["current_x"], runtime["current_y"]))
@@ -1322,7 +1322,7 @@ def _bloom(ns, runtime, x, y, **extra):
 @pytest.mark.parametrize("bloom_y,started", [(18.0, False), (8.0, True)])
 def test_blooms_only_works_a_lost_bloom_it_got_close_to(monkeypatch, bloom_y, started):
     ns = _load_blooms_pattern(monkeypatch, pattern_field_size=[43, 17])
-    runtime = ns["_runtime_state"]()
+    runtime = ns["ai"].runtime
     runtime.update(current_x=0.0, current_y=6.0, movement_requires_fresh_scan=False, bloom_mode="patrol",
                    latest_target=None, ready=True, runtime_version=ns["RUNTIME_VERSION"],
                    bloom_model_selection=ns["BLOOM_MODEL_SELECTION"])
@@ -1428,6 +1428,19 @@ def test_the_scan_loops_wait_out_the_rest():
     agc.sprinkler_scanner_loop({"ready": True, "sprinkler_scanner_stop_event": stop, "sprinkler_rest_until": soon},
                                0.05, {}, {}, apply_fn=lambda *_: None)
     assert waits.pop() == pytest.approx(5, abs=0.5)
+
+
+@pytest.mark.parametrize("shown, seconds, scans", [(True, 0.02, 1), (True, 0.2, 0), (False, 0.02, 0)])
+def test_the_sprinkler_keeps_up_while_its_box_is_shown_and_the_model_is_quick(monkeypatch, shown, seconds, scans):
+    checks, found = iter([False, False, True]), []   # it stops after the position could have been corrected
+    runtime = {"ready": True, "sprinkler_session": object(), "last_anchor_time": time.time(), "boxes_shown": shown,
+               "sprinkler_scan_seconds": seconds, "current_x": 3.0,
+               "sprinkler_scanner_stop_event": SimpleNamespace(is_set=lambda: next(checks, True), wait=lambda _s: None)}
+    monkeypatch.setattr(agc, "wait_for_latest_frame", lambda *_a, **_k: ("frame", 1, 1.0))
+    monkeypatch.setattr(agc, "find_sprinkler", lambda *_a, **_k: found.append(1) or (1.0, 0.0, 1.0, "Sprinkler", 0.9))
+    agc.sprinkler_scanner_loop(runtime, 0.01, {}, {"field_drift_compensation": True, "use_sprinkler_model": True,
+                                                   "anchor_refresh_interval": 60.0, "max_passive_distance": 8.0})
+    assert len(found) == scans and runtime["current_x"] == 3.0   # the position is still corrected as rarely as before
 
 
 def test_blooms_does_not_look_for_the_sprinkler_during_its_rest(monkeypatch):
