@@ -2815,8 +2815,9 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* mixed with the text colour so it stays readable on a light custom theme */
 .home-task-cooldown.ready {
-  color: #4caf50;
+  color: color-mix(in srgb, #4caf50 70%, var(--text-main));
 }
 
 .home-task-grip,
