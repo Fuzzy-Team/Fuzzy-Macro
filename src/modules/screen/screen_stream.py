@@ -11,9 +11,12 @@ The stream leaves out notification banners, so captures show the game behind the
 sent off the Mac use grab_without_notifications(), which doesn't need ScreenCaptureKit.
 """
 import atexit
+import contextlib
+import hashlib
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -39,6 +42,11 @@ _MONTEREY_FALLBACK_BUNDLE_IDS = (
 )
 _streams = {}  # display id -> _Stream, or None once it failed for this process
 _problem = None  # why captures use mss although this Mac has ScreenCaptureKit
+# Everything capture takes from these packages, so a half-written one fails
+_IMPORT_CHECK = ("import objc, CoreMedia, Foundation, Quartz, ScreenCaptureKit; "
+                 "ScreenCaptureKit.SCShareableContent, ScreenCaptureKit.SCContentFilter, ScreenCaptureKit.SCStream, "
+                 "ScreenCaptureKit.SCStreamConfiguration, ScreenCaptureKit.SCStreamOutputTypeScreen, "
+                 "CoreMedia.CMSampleBufferGetImageBuffer, CoreMedia.CMSampleBufferGetSampleAttachmentsArray, CoreMedia.CMTimeMake")
 
 
 def _is_macos_12():
@@ -99,9 +107,56 @@ def supported():
 
 
 def package_missing():
-    """True when the only thing keeping captures slow is the Python package for ScreenCaptureKit."""
-    import importlib.util
-    return supported() and importlib.util.find_spec("ScreenCaptureKit") is None
+    """True when this Mac has fast captures but the Python packages for them don't import. An install that was
+    cut off can leave folders that look installed, so import what capture uses, in a fresh Python."""
+    return supported() and _packageImports() is False
+
+
+def _packageImports():
+    """True or False, or None when the check itself could not run."""
+    try:
+        return subprocess.run([sys.executable, "-c", _IMPORT_CHECK], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+@contextlib.contextmanager
+def install_lock():
+    """Yields False while another copy of the macro is installing into this Python."""
+    import fcntl
+    # In the temp folder, as the system Python's own folder can't be written to
+    name = "fuzzy-fast-capture-" + hashlib.sha1(os.fsencode(sys.prefix)).hexdigest()[:16] + ".lock"
+    with open(os.path.join(tempfile.gettempdir(), name), "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
+def _pipInstall(arguments):
+    """Returns None, or the error text. Closing the app stops pip, as nothing would time it out after that."""
+    command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-input"] + arguments
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          universal_newlines=True) as process:
+        def stop():
+            process.kill()  # does nothing once pip has exited
+            try:
+                process.wait(timeout=5)  # so a quick relaunch doesn't run beside it
+            except subprocess.TimeoutExpired:
+                pass
+
+        atexit.register(stop)
+        try:
+            stdout, stderr = process.communicate(timeout=600)
+        finally:
+            stop()
+            atexit.unregister(stop)
+    if process.returncode:
+        return (stderr or stdout).strip()[-600:] or f"pip exited with code {process.returncode}"
+    return None
 
 
 def install_package():
@@ -109,14 +164,25 @@ def install_package():
     try:
         import objc
         # The version of the installed pyobjc, so pip doesn't replace the packages the app has loaded.
-        command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
-                   f"pyobjc-framework-ScreenCaptureKit=={objc.__version__}"]
-        result = subprocess.run(command, capture_output=True, text=True, timeout=600)
+        package = f"pyobjc-framework-ScreenCaptureKit=={objc.__version__}"
+        error = _pipInstall([package])
+        if error:
+            return error
+        imports = _packageImports()
+        if imports is False:
+            # pip takes a damaged install for a complete one, so write these two over it. Uninstalling
+            # first, as --force-reinstall does, fails when the install has no record of its files.
+            error = _pipInstall(["--ignore-installed", "--no-deps", package, f"pyobjc-framework-CoreMedia=={objc.__version__}"])
+            if error:
+                return error
+            imports = _packageImports()
+        if imports is None:
+            return "It installed, but checking that it imports failed"
+        if not imports:
+            return "It installed but still does not import"
     except (ImportError, OSError, subprocess.SubprocessError) as error:
         return str(error)
-    if result.returncode:
-        return (result.stderr or result.stdout).strip()[-600:] or f"pip exited with code {result.returncode}"
-    return None
+    return error
 
 
 def problem():

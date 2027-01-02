@@ -9,7 +9,7 @@ from modules.macro.screen import ScreenMixin
 UNREAD = "Crafted: Blue Extract. Couldn't read how many, so the macro will get the crafting time on the next visit"
 
 
-def craft(monkeypatch, box, timer, stopAtTimer=False):
+def craft(monkeypatch, box, timer, stopAtTimer=False, setdat=None):
     """Craft with the quantity set to Max, at time 1000. Returns the macro and the saved craft."""
     reads = [timer, box]
     monkeypatch.setattr(collectibles.ocr, "ocrRead", lambda image: [(None, (reads.pop(), 1.0))])
@@ -25,11 +25,11 @@ def craft(monkeypatch, box, timer, stopAtTimer=False):
     monkeypatch.setattr(collectibles.settingsManager, "saveUserLiteral", lambda name, value: None)
     host = SimpleNamespace(
         setdat={"blender_slots": 1, "blender_item_1": "blue extract", "blender_repeat_1": 0,
-                "blender_repeat_inf_1": True, "blender_quantity_max_1": True, "blender_quantity_1": 1},
+                "blender_repeat_inf_1": True, "blender_quantity_max_1": True, "blender_quantity_1": 1, **(setdat or {})},
         robloxWindow=SimpleNamespace(mx=0, my=0, mw=1440, mh=900, multi=1),
         logger=mock.Mock(), hourlyReport=mock.Mock(), keyboard=mock.Mock(), closeBlenderGUI=mock.Mock(),
         set_task_status=lambda *args, **kwargs: None, travelViaCannon=lambda place: True, runPath=lambda path: None,
-        isBesideE=lambda texts: True, adjustImage=lambda folder, name: name,
+        isBesideE=lambda texts: True, updateGUI=mock.Mock(), adjustImage=lambda folder, name: name,
         cdTextToSecs=lambda *args: ScreenMixin.cdTextToSecs(None, *args))
     blenderData = {"item": 1, "collectTime": 1}
     collectibles.CollectiblesMixin.blender(host, blenderData)

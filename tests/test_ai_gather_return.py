@@ -561,7 +561,7 @@ def test_whirligig_return(monkeypatch, pattern, used, slot, outcome):
     start = next(i for i, n in enumerate(gather.body) if isinstance(n, ast.FunctionDef) and n.name == "walkToHive")
     gather.body = gather.body[start:]
     env = dict(time=clock, os=os, contextlib=contextlib, WalkBlocked=WalkBlocked, is_stopped=lambda: False, pattern=pattern, aiPatternLabels={"blooms_ai"}, ai_state_name=ai_state_name,
-               patternYawTurn=0, returnType="whirligig", hotbar_slot_for=hotbar_slot_for, fieldSetting={"turn": "none"}, honeyWreathPending=False, readyQuestMobs=[],
+               patternYawTurn=0, returnType="whirligig", hotbar_slot_for=hotbar_slot_for, fieldSetting={"turn": "none"}, honeyWreathPending=False, isHiveHubField=False, endedForFullBag=False, readyQuestMobs=[],
                gatherNameSpace=dict(tcfbkey="w", afcfbkey="s", tclrkey="a", afclrkey="d"))
     exec(compile(ast.Module(body=[gather], type_ignores=[]), path, "exec"), env)
     env["gather"](host, "pine tree")
@@ -601,7 +601,7 @@ def test_every_gather_converts_the_balloon_on_each_way_home(returnType, wreath, 
     env = dict(walkToHive=lambda **kwargs: True, honeyWreathPending=wreath, readyQuestMobs=[], returnType=returnType,
                is_stopped=lambda: False, convert_due=lambda *args: True, time=types.SimpleNamespace(time=lambda: 0),
                endedForBalloon=False, endedForFullBag=False, isHiveHubField=False,
-               isSproutGather=False, MAIN_GAME_PLACE_ID="1")
+               isSproutGather=False, fieldSetting={}, MAIN_GAME_PLACE_ID="1")
     exec(compile(ast.Module(body=[gather], type_ignores=[]), path, "exec"), env)
     host.isBalloonEveryDue = lambda: False
     env["gather"](host, "pine tree")

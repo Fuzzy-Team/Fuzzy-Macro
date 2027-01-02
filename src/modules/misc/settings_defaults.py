@@ -124,6 +124,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'king_beetle_amulet': 'keep',
  'tunnel_bear': False,
  'planters_mode': 0,
+ 'planters_mode_before_off': 0,
  'manual_planters_collect_every': 1,
  'manual_planters_collect_full': False,
  'manual_planters_check': False,
@@ -792,6 +793,8 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
     for key, value in (
         ('infinite_gather', False),
         ('use_whirlwig_fallback', False),
+        ('low_backpack_reset', False),
+        ('low_backpack_reset_percentage', 10),
         ('goo', False),
         ('goo_interval', 3),
         ('pine_dupe_detection', 'Pixel'),
@@ -991,6 +994,21 @@ AI_TOKEN_ORDERS = {
     BLUE_AI_GATHER_PATTERN: "all",
     RED_AI_GATHER_PATTERN: "red",
     WHITE_AI_GATHER_PATTERN: "white",
+}
+# Fields whose starter AI preset differs from the one above, by field then pattern
+DEFAULT_FIELD_AI_PATTERN_PRESETS = {
+    "rose": {
+        "red_ai_gather": {
+            "shift_lock": False, "field_drift_compensation": True, "size": "l", "width": 4,
+            "invert_lr": False, "invert_fb": False, "turn": "none", "turn_times": 3, "mins": 7, "backpack": 101,
+            "return": "walk", "start_location": "center", "distance": 1, "goo": False, "goo_interval": 3,
+            "infinite_gather": False, "use_whirlwig_fallback": False,
+            "red_ai_stand_on_targets": False, "red_ai_precision_stacks": 10, "red_ai_precision_seconds": 30,
+            "red_ai_purple_only": True, "red_ai_star_refresh": True, "red_ai_star_purple": 2, "red_ai_star_marks": 1,
+            "sprinkler_offset_x": 0, "sprinkler_offset_y": 0, "spread_sprinklers": True, "sprinkler_spacing": 0,
+            "alignment": 0, "repetitions": 1, "camera_tilt": 0, "camera_zoom": 0,
+        },
+    },
 }
 
 

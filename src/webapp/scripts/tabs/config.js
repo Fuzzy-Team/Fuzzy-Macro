@@ -191,10 +191,7 @@ async function applyModelDownloadResult(result) {
     return;
   }
   if (!result.ok) {
-    setModelDownloadStatus(
-      result.failures ? "Some models could not be downloaded. Check your internet connection and try again." : (result.message || "Could not download models."),
-      true
-    );
+    setModelDownloadStatus(result.message || "Could not download models.", true);
     return;
   }
   setModelDownloadStatus(result.message || "Model download complete.");
