@@ -16,6 +16,7 @@ FILES = (
     'src/modules/controls/sleep.py', 'src/modules/screen/virtual_display.py',
     'src/modules/controls/mouse.py', 'src/modules/macro/vicious.py',
     'src/modules/macro/navigation.py', 'paths/vic/travel/pepper_to_mountain_top.py',
+    'src/modules/screen/windows_scale.py',
 )
 RUNNING, PAUSED, STOPPED = 2, 6, 0
 
@@ -37,7 +38,7 @@ def functions(relative, names, **env):
     return SimpleNamespace(**env)
 
 
-def replay(changes=(), *, windows=True, virtual=False, stalled=False):
+def replay(changes=(), *, windows=True, virtual=False, stalled=False, scale=1.0):
     events = []
     now, started, held = 0.0, None, False
     stalled_status = False
@@ -123,7 +124,11 @@ def replay(changes=(), *, windows=True, virtual=False, stalled=False):
             display = load('vicious_camera_display', FILES[1])
         display.POINTER = str(session / 'no-adopted-session')
         display.time = clock
-        mouse = functions(FILES[2], ('moveTo', 'reportMove', 'rightDragBy'),
+        view = load('vicious_camera_scale', FILES[6])
+        view.sys = SimpleNamespace(platform='win32' if windows else 'darwin')
+        bounds = view._setView((0, 0, 1920, 1080), scale)
+        mouse = functions(FILES[2], ('_toGlobal', 'moveTo', 'reportMove', 'rightDragBy'),
+                          windows_scale=view,
                           virtual_display=display, IS_WINDOWS=windows, time=clock, pag=pag,
                           robloxWindowGone=lambda: False,
                           ctypes=SimpleNamespace(windll=SimpleNamespace(user32=SimpleNamespace(mouse_event=win_event))),
@@ -142,7 +147,7 @@ def replay(changes=(), *, windows=True, virtual=False, stalled=False):
             pass
 
         macro = type('Macro', (), {'viciousRotateCamera': turn})()
-        macro.robloxWindow = SimpleNamespace(mx=0, my=0, mw=1920, mh=1080)
+        macro.robloxWindow = SimpleNamespace(mx=bounds[0], my=bounds[1], mw=bounds[2], mh=bounds[3])
         macro.setdat = dict(movespeed=29, vicious_camera_sensitivity=1, vicious_key_delay_ms=20)
         macro.keyboard = SimpleNamespace(press=noop, keyDown=noop, keyUp=noop)
         macro.viciousWalk = macro.viciousJump = macro.viciousActivateGlider = noop
@@ -175,6 +180,14 @@ class TestViciousCameraPause(unittest.TestCase):
 
     def test_running_turns_down_then_left(self):
         self.assertEqual(drags(self.trace()), [((0, -25), RUNNING), ((-40, 0), RUNNING)])
+
+    def test_scale_changes_the_view_but_not_the_physical_center_or_turns(self):
+        for scale in (1.25, 1.5, 2):
+            with self.subTest(scale=scale):
+                events = self.trace(scale=scale)
+                moves = [point for kind, point, _, _ in events if kind == 'move']
+                self.assertEqual(moves, [(960, 540), (960, 540)])
+                self.assertEqual(drags(events), [((0, -25), RUNNING), ((-40, 0), RUNNING)])
 
     def test_windows_pause_retries_the_first_turn_on_resume(self):
         events = self.trace(((0.05, PAUSED), (0.30, RUNNING)))

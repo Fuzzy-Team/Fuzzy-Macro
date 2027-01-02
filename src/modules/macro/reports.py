@@ -11,6 +11,7 @@ import modules.screen.ocr as ocr
 from modules.logging import app_log, terminal
 from modules.controls.sleep import is_paused, is_stopped, pause_aware_time as time
 from modules.screen.imageSearch import captureRegionBGR, locateMaskedImage
+from modules.screen import windows_scale
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
 from modules.macro.events import BUFF_BAND_HEIGHT
 from modules.misc.formatting import millify
@@ -398,7 +399,21 @@ class ReportMixin:
                         if value:
                             sampleValues[j] = value
 
-                if "haste" in monitoredBuffs or "melody" in monitoredBuffs:
+                # A nearly drained Bloat can leave less than two rows of blue after shrinking.
+                if "bloat" in selectedUptimeRows and "bloat" not in sampleValues and windows_scale.current() > 1:
+                    value, = self.buffDetector.getBuffsWithImage({"bloat": ["top", True, True]}, screen=rawScreen)
+                    if float(value) > 0:
+                        sampleValues["bloat"] = float(value)
+
+                readHasteByColour = "haste" in monitoredBuffs and windows_scale.current() == 1
+                if "haste" in monitoredBuffs and not readHasteByColour:
+                    # Resampling breaks the white strip and Melody has the same background.
+                    # Use the same runner and stack detections as movement compensation.
+                    haste = self.hasteCompensation
+                    for left in haste.findHasteIcons(screen):
+                        count = haste.readScaledCount(screen, left, maxCount=12)
+                        sampleValues["haste"] = max(count, sampleValues.get("haste", 0))
+                if readHasteByColour or "melody" in monitoredBuffs:
                     x = 0
                     for _ in range(3):
                         res = self.buffDetector.detectBuffColorInImage(screen, uptimeBuffsColors["haste"][0], uptimeBuffsColors["haste"][1],x, 30*self.multi, variation=uptimeBuffsColorVariations.get("haste", 0), searchDirection=6)
@@ -412,7 +427,7 @@ class ReportMixin:
                             continue
                         if "melody" in monitoredBuffs and self.buffDetector.detectBuffColorInImage(screen, uptimeBuffsColors["melody"][0], uptimeBuffsColors["melody"][1], x+2*self.multi, 30*self.multi, x+34*self.multi, 40*self.multi, max(12, uptimeBuffsColorVariations.get("melody", 0))):
                             sampleValues["melody"] = 1
-                        elif "haste" in monitoredBuffs:
+                        elif readHasteByColour:
                             # Coconut Haste has the same bar and no number, so keep the highest count
                             count = self.hasteCompensation.readHasteCount(
                                 Image.fromarray(cv2.cvtColor(rawScreen, cv2.COLOR_BGRA2RGBA)), x
@@ -436,13 +451,17 @@ class ReportMixin:
                             buffType = "white_boost"
 
                         if buffType in monitoredBuffs:
-                            x1 = max(0, int(x-25*self.multi))
-                            y1 = int(15*self.multi)
-                            y2 = int(50*self.multi)
-                            buffImg = screen[y1:y2, x1: int(x)]
-                            sampleValues[buffType] = parseOcrBuffValue(
-                                self.buffDetector.getBuffQuantityFromImgTight(buffImg)
-                            )
+                            if windows_scale.current() > 1:
+                                # The green strip can be split by the number, but still ends at the right edge.
+                                sampleValues[buffType] = self.hasteCompensation.readScaledCount(screen, x - BUFF_TILE_WIDTH, 16)
+                            else:
+                                x1 = max(0, int(x-25*self.multi))
+                                y1 = int(15*self.multi)
+                                y2 = int(50*self.multi)
+                                buffImg = screen[y1:y2, x1: int(x)]
+                                sampleValues[buffType] = parseOcrBuffValue(
+                                    self.buffDetector.getBuffQuantityFromImgTight(buffImg)
+                                )
 
                         x -= 40*self.multi
                 
@@ -461,9 +480,12 @@ class ReportMixin:
                         tile = locateMaskedImage(fieldBoostIcon(key), band, [s*self.multi for s in FIELD_BOOST_ICON_SCALES], FIELD_BOOST_ICON_MAX_DIFF)
                         if tile:
                             x, y, w, h = tile
-                            sampleValues[key] = parseOcrBuffValue(
-                                self.buffDetector.getBuffQuantityFromImgTight(band[y:y+h, max(0, x+w-25*self.multi):x+w])
-                            )
+                            if windows_scale.current() > 1:
+                                sampleValues[key] = self.hasteCompensation.readScaledCount(screen, x + w // 2 - BUFF_TILE_WIDTH // 2, 5)
+                            else:
+                                sampleValues[key] = parseOcrBuffValue(
+                                    self.buffDetector.getBuffQuantityFromImgTight(band[y:y+h, max(0, x+w-25*self.multi):x+w])
+                                )
 
                 self.prevSec = currSec
 

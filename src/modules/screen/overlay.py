@@ -390,7 +390,7 @@ def _run_windows(directory, parent):
     class BlendFunction(ctypes.Structure):
         _fields_ = [(name, ctypes.c_ubyte) for name in ("operation", "flags", "opacity", "format")]
 
-    # Boxes are in physical pixels, like the macro's own coordinates.
+    # Boxes are in physical pixels.
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)

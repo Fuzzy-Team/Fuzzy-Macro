@@ -5,11 +5,63 @@ import time
 import cv2
 import numpy as np
 from PIL import Image
+from functools import lru_cache
 from io import BytesIO
 from modules import bitmap_matcher
+from modules.screen import windows_scale
 from modules.screen.robloxWindow import RobloxWindowBounds
 from modules.screen.screenshot import mssScreenshotPillowRGBA
 from modules.reports.buffs import NATRO_BUFF_CHARACTER_TEMPLATES
+
+
+def _halfSize(image):
+    h, w = image.shape[:2]
+    return cv2.resize(image[:h // 2 * 2, :w // 2 * 2], (w // 2, h // 2), interpolation=cv2.INTER_AREA)
+
+
+@lru_cache(maxsize=1)
+def _scaledBearMorphs():
+    return [_halfSize(np.asarray(Image.open(f"images/buffs/bearmorph{i}-retina.png").convert("RGB")))
+            for i in range(1, 7)]
+
+
+@lru_cache(maxsize=1)
+def scaledDigits():
+    return [np.asarray(Image.open(f"images/buffs/counts/{i}-retina.png").convert("L")) for i in range(10)]
+
+
+@lru_cache(maxsize=1)
+def _scaledCountTemplates():
+    # Shrinking a capture blends the white digits with their dark outline. Match the two together,
+    # ignoring the buff artwork beyond the outline. Each digit can start on either half of a pixel.
+    digits = [image > 0 for image in scaledDigits()]
+    glyphs = list(enumerate(digits[2:], 2))
+    for value in range(10, 17):  # Hive combos can raise the Red Boost cap to 16
+        first, last = digits[1], digits[value - 10]
+        # The second 1 is narrower than a 0, leaving a wider gap. Too close and 11 fits inside 10.
+        gaps = (5, 7, 9) if value == 11 else (3, 5, 7)
+        for gap in gaps:
+            pair = np.zeros((first.shape[0], first.shape[1] + gap + last.shape[1]), bool)
+            pair[:, :first.shape[1]] = first
+            pair[:last.shape[0], -last.shape[1]:] = last
+            glyphs.append((value, pair))
+
+    templates = []
+    for value, glyph in glyphs:
+        for dy, dx in itertools.product((0, 1), repeat=2):
+            ink = np.pad(glyph, ((4 + dy, 4), (4 + dx, 4))).astype(np.float32)
+            outline = _halfSize(cv2.dilate(ink, np.ones((5, 5), np.uint8)))
+            mask = outline >= 0.6
+            x, y, w, h = cv2.boundingRect(mask.astype(np.uint8))
+            area = np.s_[y:y+h, x:x+w]
+            weight = mask[area].astype(np.float32)
+            weight /= weight.sum()
+            grey = _halfSize(ink)[area] / np.maximum(outline[area], 1e-6)
+            centered = grey - (grey * weight).sum()
+            kernel = centered * weight / np.sqrt((centered ** 2 * weight).sum())
+            templates.append((value, weight, kernel))
+    return templates
+
 
 class HasteCompensationRevamped():
     def __init__(self, robloxWindow: RobloxWindowBounds, baseMoveSpeed):
@@ -49,6 +101,8 @@ class HasteCompensationRevamped():
         self._lastSteadyHaste = 0
         self._lastSteadyIcons = 0
         self._lastSteadyTime = 0.0
+        self._scaledBearChecked = float("-inf")
+        self._scaledBearSpeed = 0
         # Coconut Haste Surge lasts 2s and now uses the same buff icon as Haste, so a second
         # haste icon is the signal. Hold the +10 for the full surge even if that icon is missed.
         self._coconutHasteUntil = 0.0
@@ -180,6 +234,8 @@ class HasteCompensationRevamped():
         """Stack count on the haste icon whose left edge is hasteX. An icon without a number is one stack."""
         if self.robloxWindow.isRetina:
             return self.readRetinaCount(screen, hasteX)
+        if windows_scale.current() > 1:
+            return self.readScaledCount(screen, hasteX, maxCount=12)
         count = self.readStandardCount(screen, hasteX)
         if count != 1:
             return count
@@ -225,6 +281,29 @@ class HasteCompensationRevamped():
         tile = arr[cy0:cy1, cx0:cx1, :3]
         return tile.astype(dtype, copy=False) if dtype is not None else tile
 
+    def readScaledCount(self, screen, left, maxCount=13):
+        """Count on a low-cap buff in the shrunk Windows view, or one if no number matches."""
+        tile = self._cropTile(screen, left + 8, 22, left + 42, 45).min(axis=2).astype(np.float32)
+        squared = tile * tile
+        scores = {}
+        for value, weight, kernel in _scaledCountTemplates():
+            if value > maxCount or tile.shape[0] < weight.shape[0] or tile.shape[1] < weight.shape[1]:
+                continue
+            # Normalise only over the digit and its outline, with a contrast floor to reject faint shapes.
+            mean = cv2.matchTemplate(tile, weight, cv2.TM_CCORR)
+            variance = cv2.matchTemplate(squared, weight, cv2.TM_CCORR) - mean ** 2
+            score = cv2.matchTemplate(tile, kernel, cv2.TM_CCORR) / np.sqrt(np.maximum(variance, 40 ** 2))
+            scores[value] = max(scores.get(value, -1), score.max())
+        if not scores:
+            return 1
+        best = max(scores, key=scores.get)
+        if scores[best] < 0.65:
+            return 1
+        # A single digit can match inside a two-digit count. Prefer the pair if nearly as good.
+        if 2 <= best <= 6 and scores.get(10 + best, 0) >= max(0.65, scores[best] - 0.15):
+            return 10 + best
+        return best
+
     def readStandardCount(self, screen, hasteX):
         """The number is 12 pixels tall at the bottom of the icon, with a dark outline that parts it from the white icon."""
         tile = self._cropTile(screen, hasteX, 25, hasteX + 38, 42)
@@ -253,6 +332,11 @@ class HasteCompensationRevamped():
                 self._findDigits(white, (20, 27), 22, 60) if white.size else [],
                 self.countBitmaps, 8, 60,
             )
+        elif windows_scale.current() > 1:
+            count = self.readScaledCount(screen, tileLeft)
+            if count != 1:
+                return count
+            digits, minArea = [], 20
         else:
             tile = self._cropTile(screen, tileLeft, 25, tileLeft + 38, 42)
             white = (tile.min(axis=2) >= 190).astype(np.uint8) if tile.size else np.empty((0, 0), dtype=np.uint8)
@@ -379,9 +463,35 @@ class HasteCompensationRevamped():
         return (len(column) >= 8 * scale and np.abs(np.diff(column, axis=0)).max() <= 2
                 and np.abs(column[-1] - column[0]).max() >= 5)
 
+    def buffVariance(self):
+        if self.robloxWindow.isRetina:
+            return 20
+        return 42 if windows_scale.current() > 1 else 4
+
+    def _bearMorphSpeed(self, screen, scaled):
+        if scaled:
+            # Shrinking blends the single-row bitmaps away. The full icons cost more to search,
+            # so don't repeat the search on every movement poll.
+            now = time.monotonic()
+            if now - self._scaledBearChecked >= 1:
+                strip = cv2.cvtColor(np.asarray(screen), cv2.COLOR_RGBA2RGB)
+                found = any(cv2.matchTemplate(strip, icon, cv2.TM_CCOEFF_NORMED).max() >= 0.78
+                            for icon in _scaledBearMorphs()
+                            if strip.shape[0] >= icon.shape[0] and strip.shape[1] >= icon.shape[1])
+                self._scaledBearSpeed = 4 if found else 0
+                self._scaledBearChecked = now
+            return self._scaledBearSpeed
+        # on Windows these one-row bitmaps also match scenery; the buff is only ever on the icons' bottom row
+        bearArea = screen if self.hasteFigure is None else screen.crop((0, 41, screen.width, 42))
+        for img in self.bearMorphs:
+            if bitmap_matcher.find_bitmap_cython(bearArea, img, variance=30):
+                return 4
+        return 0
+
     #similar to natro's implementation for haste detection
     def getHaste(self):
         screen = self.screenshotBuff()
+        scaled = self.hasteFigure is not None and windows_scale.current() > 1
         haste = 0
         icons = self.findHasteIcons(screen) if self.hasteFigure is not None else []
 
@@ -406,7 +516,7 @@ class HasteCompensationRevamped():
 
         #haste found, get count. Coconut Haste looks the same without a number and can come first
         for hasteX in icons:
-            if self.hasteFigure is not None:
+            if self.hasteFigure is not None and not scaled:
                 count = self.readStandardCount(screen, hasteX)
                 if count == 1:
                     count = self.readWindowsStackCount(screen, hasteX)
@@ -430,14 +540,7 @@ class HasteCompensationRevamped():
                 self._lastSteadyIcons = hasteIcons
                 self._lastSteadyTime = now
         
-        #search for bear morphs
-        bearmorphSpeed = 0
-        # on Windows these one-row bitmaps also match scenery; the buff is only ever on the icons' bottom row
-        bearArea = screen if self.hasteFigure is None else screen.crop((0, 41, screen.width, 42))
-        for img in self.bearMorphs:
-            if bitmap_matcher.find_bitmap_cython(bearArea, img, variance=30):
-                bearmorphSpeed = 4
-                break
+        bearmorphSpeed = self._bearMorphSpeed(screen, scaled)
 
         # Coconut Haste Surge adds +10 flat for 2s and uses the same icon as Haste. Hold the
         # bonus from its first detection, without restarting it on every speed poll. Speed isn't read
@@ -454,7 +557,7 @@ class HasteCompensationRevamped():
         speedMultiplier = 2 if hastePlus else 1
 
         #oil and super smoothie multiply movespeed on top of haste and bear morphs
-        buffVariance = 20 if self.robloxWindow.isRetina else 4
+        buffVariance = self.buffVariance()
         if bitmap_matcher.find_bitmap_cython(screen, self.oilBitmap, variance=buffVariance):
             speedMultiplier *= 1.2
         if bitmap_matcher.find_bitmap_cython(screen, self.smoothieBitmap, variance=buffVariance):

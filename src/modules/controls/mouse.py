@@ -1,6 +1,6 @@
 import pyautogui as pag
 import sys
-from modules.screen import virtual_display
+from modules.screen import virtual_display, windows_scale
 import time
 from pynput.mouse import Button, Controller
 from modules.controls.sleep import heartbeat
@@ -27,16 +27,20 @@ def reportMove():
         time.sleep(0.02)
         ctypes.windll.user32.mouse_event(MOUSEEVENTF_MOVE, -1, 0, 0, 0)
 
+def _toGlobal(x, y):
+    """Where a position the macro uses really is, on the virtual display or at a Windows display scale over 100%."""
+    return windows_scale.toScreen(*virtual_display.to_global(x, y))
+
 #move the mouse instantly
 def teleport(x,y):
-    x, y = virtual_display.to_global(x, y)
+    x, y = _toGlobal(x, y)
     if not virtual_display.input_allowed("move"):
         return
     pag.moveTo(x, y)
     reportMove()
 
 def moveTo(x,y, delay = 0.1):
-    x, y = virtual_display.to_global(x, y)
+    x, y = _toGlobal(x, y)
     if not virtual_display.input_allowed("move"):
         return
     pag.moveTo(x, y, delay)
@@ -84,7 +88,8 @@ def mouseUp():
 def moveBy(x = 0,y = 0, pause=True):
     if not virtual_display.input_allowed("pointer"):
         return
-    pag.move(x, y, _pause=pause)  
+    scale = windows_scale.current()
+    pag.move(round(x * scale), round(y * scale), _pause=pause)
     reportMove()
 
 def rightDragBy(x, y):
@@ -94,7 +99,7 @@ def rightDragBy(x, y):
     if IS_WINDOWS:
         if robloxWindowGone():
             return False
-        #Roblox reads relative motion while the right button is held, so absolute moves don't turn the camera
+        # Roblox reads relative camera counts, already adjusted for sensitivity, not UI pixels.
         ctypes.windll.user32.mouse_event(MOUSEEVENTF_MOVE, int(x), int(y), 0, 0)
         return
     currentX, currentY = pag.position()
@@ -117,7 +122,7 @@ def click(kind="pointer"):
 def clickToLeaveText(x, y):
     """Click here to leave a text box, which goes during Stop and Pause too."""
     if virtual_display.input_allowed("leave"):
-        x, y = virtual_display.to_global(x, y)
+        x, y = _toGlobal(x, y)
         pag.moveTo(x, y, 0.1)
         pynputMouse.position = (x, y)
         reportMove()
@@ -146,14 +151,14 @@ def scroll(clicks, pause = False):
     pag.scroll(clicks, _pause = pause)
 
 def getPos():
-    return virtual_display.to_local(*pag.position())
+    return windows_scale.toView(*virtual_display.to_local(*pag.position()))
 
 def dragTo(x, y, duration=0.6, button="left"):
     # Post the press and release through the shared helpers so they carry the macOS 27
     # click state and the Windows move report, and still release the button if the move
     # raises (a corner fail-safe, for example).
     if button != "left":
-        gx, gy = virtual_display.to_global(x, y)
+        gx, gy = _toGlobal(x, y)
         if virtual_display.input_allowed("pointer"):
             pag.dragTo(gx, gy, duration, button=button)
         return
@@ -170,7 +175,7 @@ def dragTo(x, y, duration=0.6, button="left"):
         return
 
     # Resolve the target before pressing: a display error must not click the source item.
-    gx, gy = virtual_display.to_global(x, y)
+    gx, gy = _toGlobal(x, y)
     if mouseDown() is False:
         return
     try:

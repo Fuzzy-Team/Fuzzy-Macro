@@ -51,7 +51,7 @@ def test_each_setting_is_reported(name, value, said):
 
 def test_display_scale_other_than_100_is_reported():
     [problem] = problems(GOOD, scale=125)
-    assert "125%" in problem
+    assert "125%" in problem and "adjusts" in problem
 
 
 def test_shift_lock_switch_only_matters_when_shift_lock_is_used():

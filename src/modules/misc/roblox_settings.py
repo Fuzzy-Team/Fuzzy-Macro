@@ -46,15 +46,25 @@ def windows_display_scale(window=None):
         import ctypes
         from ctypes import wintypes
         user32 = ctypes.WinDLL("user32")
-        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
-        user32.MonitorFromWindow.restype = wintypes.HMONITOR
-        get_dpi = ctypes.WinDLL("shcore").GetDpiForMonitor
-        get_dpi.argtypes = [wintypes.HMONITOR, ctypes.c_int, ctypes.POINTER(wintypes.UINT), ctypes.POINTER(wintypes.UINT)]
-        monitor = user32.MonitorFromWindow(window, 1) #MONITOR_DEFAULTTOPRIMARY
-        x, y = wintypes.UINT(), wintypes.UINT()
-        if get_dpi(monitor, 0, ctypes.byref(x), ctypes.byref(y)) != 0 or not x.value: #MDT_EFFECTIVE_DPI
-            return None
-        return round(x.value * 100 / 96)
+        try:
+            user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+            user32.MonitorFromWindow.restype = wintypes.HMONITOR
+            get_dpi = ctypes.WinDLL("shcore").GetDpiForMonitor
+            get_dpi.argtypes = [wintypes.HMONITOR, ctypes.c_int, ctypes.POINTER(wintypes.UINT), ctypes.POINTER(wintypes.UINT)]
+            monitor = user32.MonitorFromWindow(window, 1) #MONITOR_DEFAULTTOPRIMARY
+            x, y = wintypes.UINT(), wintypes.UINT()
+            if monitor and get_dpi(monitor, 0, ctypes.byref(x), ctypes.byref(y)) == 0 and x.value: #MDT_EFFECTIVE_DPI
+                return round(x.value * 100 / 96)
+        except (AttributeError, OSError):
+            pass
+        # Window DPI depends on Roblox's own DPI awareness, so prefer the monitor when available.
+        if window:
+            user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+            user32.GetDpiForWindow.restype = wintypes.UINT
+            dpi = user32.GetDpiForWindow(window)
+            if dpi:
+                return round(dpi * 100 / 96)
+        return None
     except (AttributeError, OSError):
         return None
 
@@ -120,7 +130,7 @@ def setting_problems(setdat, field_settings, hop_only=False, settings=None, scal
     problems = []
 
     if scale is not None and scale != 100:
-        problems.append(f"Windows display scale is {scale}%, so the macro can't recognise what is on screen. Set it to 100% in Windows Settings > System > Display > Scale, then restart Roblox.")
+        problems.append(f"Windows display scale is {scale}%, which the macro adjusts to, but this is new. Restart Roblox if you changed it or moved Roblox to another display while it was open. If the macro misses buttons, prompts or items in the Item Monitor, set it to 100% in Windows Settings > System > Display > Scale and restart Roblox.")
     if settings.get("PerformanceStatsVisible") == "true":
         shortcut = " or press Ctrl+Alt+F7" if sys.platform == "win32" else ""
         problems.append(f"Performance Stats is on and covers the Claim Hive prompt. Turn it off in Roblox's settings menu{shortcut}.")

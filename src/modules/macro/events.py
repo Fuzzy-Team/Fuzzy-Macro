@@ -5,6 +5,7 @@ import threading
 from pathlib import Path
 from functools import lru_cache
 import modules.misc.settingsManager as settingsManager
+from modules.screen import windows_scale
 from modules.screen.template_loader import read_image
 
 
@@ -17,8 +18,31 @@ def _vicious_bitmap(name):
     return bitmap
 
 
+def _closedChatPosition(bgr):
+    # Resampling blends away the 2x6 bitmap. Look for the whole outlined bubble with
+    # three light lines. An open chat has the opposite contrast inside the bubble.
+    area = bgr[8:60, 108:162, :3]
+    if min(area.shape[:2]) < 24:
+        return None
+    gray = cv2.cvtColor(area, cv2.COLOR_BGR2GRAY)
+    best, point = 0.62, None
+    for size in range(16, 25):
+        n = size * 4
+        shape = np.zeros((n, n), np.uint8)
+        cv2.rectangle(shape, (3, 3), (n-4, n-4), 255, 5)
+        for y, end in ((0.32, 0.8), (0.5, 0.8), (0.68, 0.5)):
+            cv2.line(shape, (round(0.2*n), round(y*n)), (round(end*n), round(y*n)), 255, 5)
+        template = cv2.resize(shape, (size, size), interpolation=cv2.INTER_AREA)
+        _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED))
+        if score > best and np.ptp(gray[y:y+size, x:x+size]) >= 120:
+            best, point = score, (108 + x + size // 2, 8 + y + size // 2)
+    return point
+
+
 def vicious_bitmap_position(bgr, name, tolerance):
     """Match opaque source pixels with per-channel colour tolerance."""
+    if name == "chatclosed" and windows_scale.current() > 1:
+        return _closedChatPosition(bgr)
     bitmap = _vicious_bitmap(name)
     h, w = bitmap.shape[:2]
     if bgr.shape[0] < h or bgr.shape[1] < w:
@@ -81,7 +105,7 @@ BUFF_SOUND_REPEAT_SECONDS = 10
 GUMMYBALL_THRESHOLD = 0.8
 
 # Field boost icons on the buff bar, checked in this order (first match wins).
-# One colour is followed at a time, and an icon matches when every pixel is within +-30 per channel.
+# One colour is followed at a time. At native size every pixel must be within +-30 per channel.
 # The icons were captured on Windows.
 BUFF_BAR_BOOST_FIELDS = {
     "blue": ("blue flower", "bamboo", "pine tree"),
@@ -406,11 +430,20 @@ class EventDetectionMixin:
 
     def boostIconVisible(self, screen, field):
         """True if every pixel of the field's boost icon matches somewhere in the screen within the colour tolerance."""
-        icon = self.adjustImage("./images/buffs", f"boost_{field.replace(' ', '_')}")[:, :, :3].astype(np.int16)
+        icon = self.adjustImage("./images/buffs", f"boost_{field.replace(' ', '_')}")[:, :, :3]
         iconH, iconW = icon.shape[:2]
         screen = screen[:, :, :3]
         if screen.shape[0] < iconH or screen.shape[1] < iconW:
             return False
+        if windows_scale.current() > 1:
+            # Shrinking the narrow strips blends neighbouring colours. Correlation alone can
+            # mistake a similar pattern on another field for this one, so check colour there too.
+            scores = cv2.matchTemplate(screen, icon, cv2.TM_CCOEFF_NORMED)
+            for y, x in zip(*np.nonzero(scores >= 0.8)):
+                if cv2.absdiff(screen[y:y+iconH, x:x+iconW], icon).max() <= 100:
+                    return True
+            return False
+        icon = icon.astype(np.int16)
         # Start from the pixels matching the icon's first pixel, then drop positions as the other icon pixels disagree.
         seedLower = np.maximum(icon[0, 0] - BUFF_BAR_BOOST_TOLERANCE, 0).astype(np.uint8)
         seedUpper = np.minimum(icon[0, 0] + BUFF_BAR_BOOST_TOLERANCE, 255).astype(np.uint8)

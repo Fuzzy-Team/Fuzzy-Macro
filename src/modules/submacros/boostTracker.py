@@ -147,8 +147,7 @@ class BoostReader:
 
     def _hasSmoothie(self, screen):
         image = Image.fromarray(cv2.cvtColor(screen, cv2.COLOR_BGR2RGBA))
-        variance = 20 if self.robloxWindow.isRetina else 4
-        return bool(bitmap_matcher.find_bitmap_cython(image, self.haste.smoothieBitmap, variance=variance))
+        return bool(bitmap_matcher.find_bitmap_cython(image, self.haste.smoothieBitmap, variance=self.haste.buffVariance()))
 
 
 class BoostTimes:
