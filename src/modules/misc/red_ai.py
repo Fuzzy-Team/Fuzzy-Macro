@@ -554,8 +554,8 @@ class RedBrain:
     """Remembers what was seen and picks where to go next. observe() runs on the scanner thread and the rest
     on the gather's thread, so callers hold one lock around every call."""
 
-    def __init__(self, token_order=(), ignored=(), leash=8.0, field=None, triangles=False, stand_on_hits=False,
-                 token_area=None, plan=Plan()):
+    def __init__(self, token_order=(), ignored=(), leash=8.0, field=None, stand_on_hits=False, token_area=None,
+                 plan=Plan(), triangles=False):
         """leash: how far from the start tokens may be. field: the (left, bottom, right, top) targets and marks
         may be in, because a set is spread over the whole field. Without it they keep to the leash too.
         triangles: stretch the triangle after taking Triangulate.
