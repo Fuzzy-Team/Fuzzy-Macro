@@ -7,6 +7,7 @@ import re
 from modules.controls.keyboard import keyboard
 from modules.controls.sleep import paused_seconds
 from modules.misc.pattern_names import resolve_pattern_name
+from modules.misc.settingsManager import mergeGatherEntry
 from modules.quest_planning import FIELDS
 
 
@@ -142,7 +143,7 @@ def numbered_gather_entries(settings, field_settings, field=None, *, queue_key=N
             if (slot if slot in order else "gather_" + name.replace(" ", "_")) != queue_key:
                 continue
         own = saved[index] if index < len(saved) and isinstance(saved[index], dict) else {}
-        entries.append((index, name, {**field_settings.get(name, {}), **own}))
+        entries.append((index, name, mergeGatherEntry(name, field_settings.get(name, {}), own)))
     return entries
 
 

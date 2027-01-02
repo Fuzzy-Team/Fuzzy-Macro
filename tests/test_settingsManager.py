@@ -9,7 +9,9 @@ from unittest import mock
 import pytest
 from hypothesis import example, given, strategies as st
 
+from modules.gather_session import gather_entries
 from modules.misc import hive_colors, settingsManager
+from modules.reports.pattern_trips import with_pattern
 
 token_lists = st.text(alphabet="abcdefg,_ ", max_size=20)
 
@@ -634,6 +636,15 @@ def test_switching_an_old_pepper_slot_to_red_ai_from_discord_uses_the_field_pres
     settingsManager.updateGatherEntrySetting(0, "pepper", "shape", "e_lol")
     settingsManager.updateGatherEntrySetting(0, "pepper", "shape", "red_ai_gather")
     assert _saved_slot()["mins"] == 29
+
+
+def test_comparing_red_ai_on_an_old_pepper_slot_uses_the_field_preset(gather_profile):
+    _old_pepper_slot()
+    settings = {**settingsManager.loadSettings(), "fields_enabled": [True]}
+    (_, entry), = gather_entries(settings, settingsManager.loadFields(), "pepper")
+    trial = with_pattern(entry, "red_ai_gather")
+    assert (trial["width"], trial["red_ai_precision_stacks"], trial["red_ai_precision_seconds"]) == (5, 9, 20)
+    assert (trial["mins"], trial["backpack"]) == (8, 80)
 
 
 @pytest.mark.parametrize("save", [
