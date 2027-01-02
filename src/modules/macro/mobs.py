@@ -1217,10 +1217,19 @@ class MobMixin:
                 return
             self.died = False
             self.bossStatus = None
-            self.runPath(path)
+            reached = self.runPath(path)
             if is_stopped():
                 self.clear_task_status()
                 return
+            # The route could not get to the boss, reset and try once more
+            if reached is False and not self.died:
+                self.logger.webhook("", f"Failed to reach {label}", "orange", "screen")
+                if attempt == 0:
+                    self.reset(convert=False)
+                    if is_stopped():
+                        self.clear_task_status()
+                        return
+                continue
             deadline = time.time() + timeout
 
             while self.bossStatus is None and not self.died and not is_stopped():
