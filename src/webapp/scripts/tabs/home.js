@@ -271,6 +271,7 @@ function taskHTML(title, desc = "", taskId = "", entry = "") {
             <span>${escapeHtml(toTitleCase(desc))}</span>
             <span class="home-task-type">${escapeHtml(title)}</span>
         </div>
+        ${taskId.startsWith("collect_") ? `<span class="home-task-cooldown" data-cooldown="${escapeHtml(taskId.slice(8))}"></span>` : ""}
         ${taskId ? remove : ""}
     </div>
     `;
@@ -742,6 +743,7 @@ async function renderTasksOnce(setdat) {
   }
 
   setTaskListHTML(out);
+  await refreshTaskCooldowns(true);
 
   function getPlanterHTML(planter, field, harvestTime, index, placedTime = 0) {
     const timeRemaining = secondsToMinsAndHours(planterSecondsLeft(harvestTime));
@@ -852,6 +854,26 @@ function planterProgress(placedTime, harvestTime) {
   return Math.max(0, Math.min(100, 100 - (100 * planterSecondsLeft(harvestTime)) / total));
 }
 
+const COOLDOWN_REFRESH_MS = 5000;
+let cooldownsReadAt = 0;
+
+// When each collectible and machine on the task list is ready again. Read every few seconds, as the
+// macro saves a new time whenever it uses one.
+async function refreshTaskCooldowns(now = false) {
+  if (!homeIsVisible()) return;
+  if (!now && Date.now() - cooldownsReadAt < COOLDOWN_REFRESH_MS) return;
+  if (!document.querySelector("#task-list [data-cooldown]")) return;
+  cooldownsReadAt = Date.now();
+  const readyAt = await eel.getCooldowns()();
+  for (const label of document.querySelectorAll("#task-list [data-cooldown]")) {
+    const time = readyAt[label.dataset.cooldown];
+    const text = time === undefined ? "" : secondsToMinsAndHours(time - Date.now() / 1000);
+    if (label.textContent === text) continue;
+    label.textContent = text;
+    label.classList.toggle("ready", text === "Ready!");
+  }
+}
+
 const PLANTER_DUE_REFRESH_MS = 5000;
 let planterDueReadAt = 0;
 
@@ -883,6 +905,7 @@ let buttonStateInFlight = false;
 async function checkAndUpdateButtonState() {
   if (document.hidden) return;
   refreshPlanterCountdowns();
+  refreshTaskCooldowns();
   if (buttonStateInFlight) return;
   buttonStateInFlight = true;
   try {

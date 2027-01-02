@@ -15,6 +15,7 @@ import modules.macro.planter_plan as planterPlan
 import modules.server_list as serverList
 import modules.private_servers as privateServers
 from modules.misc.docs import docsUrl
+from modules.misc.cooldowns import get_cooldown_rows
 from modules.macro.game_data import MAIN_GAME_PLACE_ID, MOB_LOOT_IGNORED_TOKENS, MOB_LOOT_TOKEN_PRIORITY, stickerNames
 import os
 import modules.misc.update as updateModule
@@ -1213,6 +1214,14 @@ def readPlanterTimes(text):
     """How a slot's set times are read, to show under the box"""
     times, unread = planterPlan.readTimes(text)
     return {"times": [f"{hour}:{minute:02d}" for hour, minute in times], "unread": unread}
+
+@eel.expose
+def getCooldowns():
+    """{name: ready-at unix time} for the enabled collectibles and machines, as /cooldowns shows them"""
+    try:
+        return dict(get_cooldown_rows())
+    except Exception:
+        return {}
 
 @eel.expose
 def getPlanterDueTimes():
