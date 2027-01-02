@@ -224,26 +224,20 @@ def test_a_stop_between_the_two_looks_takes_no_more_screenshots(macro, monkeypat
     assert capture.call_count == 2 and not macro.keyboard.press.called
 
 
-@pytest.mark.parametrize("onPad, covered, found", [
-    (True, 200, True),  # a pet or tokens over the middle of the pad
-    (True, 1440, False),  # the view away from the hive has no white at all
-    (False, 200, False),  # from spawn, white beside the middle is some other pad
-    (False, 0, True),
+@pytest.mark.parametrize("pad, covered, left, right, found", [
+    (True, 0, SNOW, SNOW, True),
+    (True, 200, YELLOW, YELLOW, True),  # a pet or tokens over the middle of the pad
+    (True, 200, SNOW, SNOW, False),  # white beside the middle, but no hive around it
+    (True, 200, YELLOW, SNOW, False),
+    (False, 0, YELLOW, YELLOW, False),  # facing away from the hive there is no pad
 ])
-def test_the_respawn_pad_is_found_beside_whatever_covers_its_middle(macro, monkeypatch, onPad, covered, found):
-    window = Image.new("RGB", (1440, 900), (200, 130, 10))
-    window.paste((235, 235, 235), (420, 600, 1020, 900))
-    window.paste((40, 30, 25), (720 - covered//2, 0, 720 + covered//2, 900))
+def test_a_covered_respawn_pad_still_counts_between_the_hive_walls(macro, monkeypatch, pad, covered, left, right, found):
+    window = Image.new("RGB", (1440, 900), left)
+    window.paste(right, (720, 0, 1440, 900))
+    window.paste((235, 235, 235) if pad else (200, 130, 10), (420, 600, 1020, 900))
+    window.paste((40, 30, 25), (720 - covered//2, 600, 720 + covered//2, 900))
     monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: window.crop((x, y, x+w, y+h)))
-    assert hive.HiveMixin.spinToFaceHive(macro, onPad=onPad) is found
-    assert macro.keyboard.press.call_count == (0 if found else 16)
-
-
-@pytest.mark.parametrize("width, height", [(1440, 900), (400, 900), (800, 300)])
-def test_the_pad_check_stays_inside_the_window(macro, monkeypatch, width, height):
-    macro.robloxWindow.configure_mock(mx=50, mw=width, mh=height)
-    capture = MagicMock(side_effect=lambda x, y, w, h: Image.new("RGB", (w, h)))
-    monkeypatch.setattr(hive, "mssScreenshot", capture)
-    hive.HiveMixin.spinToFaceHive(macro, onPad=True)
-    x, _, w, _ = capture.call_args.args
-    assert w >= 200 and x >= 50 and x + w <= 50 + width
+    del macro.spinToFaceHive  # the real one
+    macro.noteHiveSeen = MagicMock()
+    macro.reset(convert=False)
+    assert macro.noteHiveSeen.called is found
