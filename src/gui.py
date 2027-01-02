@@ -1006,6 +1006,7 @@ def getPatterns():
     labels = {
         "fuzzy_ai_gather": "Mixed AI",
         "red_ai_gather": "Red AI",
+        "white_ai_gather": "White AI",
         "blooms_ai": "BloomsAI",
     }
     patterns = []

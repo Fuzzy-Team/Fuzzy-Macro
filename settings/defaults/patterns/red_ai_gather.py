@@ -1,8 +1,9 @@
 """
-Pattern: Red AI
-Description: Plays Precise Bee's targets for a red hive. It fills all three to keep Precision up, takes only the
+Pattern: Red AI and White AI
+Description: Plays Precise Bee's targets for a red or white hive. It fills all three to keep Precision up, takes only the
 far one for Precise Marks the rest of the time, stands in marks and stays put when nothing is worth walking to.
-Best for: Red hives with Precise Bee in Pepper, Rose or Strawberry.
+White AI also stretches Vector Bee's triangles over marks, and leaves out Scorching Star and Flame Heat.
+Best for: Red hives with Precise Bee in Pepper, Rose or Strawberry, and white hives with one in white fields.
 Width and size: How far from the start it goes for tokens, up to the whole field at width 8. Targets, Precise
 Marks and, while Precision is needed, Target Practice tokens are followed across the whole field at any width.
 
@@ -39,7 +40,8 @@ PATH_POINTS = 2000      # about 20 seconds of walking
 CONVERT_BEFORE_LIMIT = 10
 STACK_READ_INTERVAL = 4.0   # reading the number of Precision stacks takes about a tenth of a second
 
-ai = agc.AiPattern("red_ai_gather", "red_ai_gather", globals())
+WHITE = globals().get("pattern_hive_color") == "white"
+ai = agc.AiPattern("white_ai_gather" if WHITE else "red_ai_gather", "red_ai_gather", globals())
 PLAN = red_ai.make_plan(ai.setting("red_ai_plan"))
 # the token lists never turn targets or marks off here
 ai.ignored_tokens -= {*red_ai.TARGET_KINDS, *red_ai.MARK_REACH}
@@ -178,9 +180,9 @@ def _read_precision(runtime, strip):
 def _read_buffs(runtime):
     strip = cv2.cvtColor(self.buffDetector.screenshotBuffArea(), cv2.COLOR_BGRA2BGR)
     precision = _read_precision(runtime, strip)
-    star = red_ai.star_running(strip, self.buffDetector._stripScale(strip))
+    star = not WHITE and red_ai.star_running(strip, self.buffDetector._stripScale(strip))
     convert_at = BACKPACK_LIMIT if BACKPACK_LIMIT <= CONVERT_BEFORE_LIMIT else BACKPACK_LIMIT - CONVERT_BEFORE_LIMIT
-    bag_full = self.getBackpack() >= convert_at
+    bag_full = not WHITE and self.getBackpack() >= convert_at
     with agc.scan_lock_for(runtime):
         runtime["red_brain"].read_buffs(time.monotonic(), precision, star, bag_full)
 
@@ -386,8 +388,9 @@ def _step(runtime):
 
 def _prepare(runtime):
     if runtime.get("red_brain") is None:
-        runtime["red_brain"] = red_ai.RedBrain(ai.preferred_tokens, ai.ignored_tokens, LEASH, FIELD,
-                                              ai.flag("stand_on_targets"), TOKEN_AREA, PLAN)
+        runtime["red_brain"] = red_ai.RedBrain(ai.preferred_tokens, ai.ignored_tokens, LEASH, FIELD, triangles=WHITE,
+                                              stand_on_hits=not WHITE and ai.flag("stand_on_targets"), token_area=TOKEN_AREA,
+                                              plan=PLAN)
         ai.log(f"leash={LEASH:.1f} field={FIELD}")
         runtime["red_path"] = deque(maxlen=PATH_POINTS)
         runtime["red_goal"] = None

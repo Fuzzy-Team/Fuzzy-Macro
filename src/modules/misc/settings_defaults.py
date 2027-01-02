@@ -917,7 +917,7 @@ DEFAULT_CURRENT_PROFILE = 'default'
 DEFAULT_HOURLY_REPORT_HISTORY = []
 
 # What a mixed hive walks across the field for. Every other token is picked up closest first, after these.
-# Targets are only worth anything when a pattern plays them, and Red AI does that.
+# Targets are only worth anything when a pattern plays them, and Red AI and White AI do that.
 DEFAULT_FUZZY_AI_TOKEN_RANKING = {
     'preferred_tokens': ','.join((
         'Token Link', 'Focus', 'Melody', 'Baby Love', *hive_colors.BEAR_MORPHS, 'Inspire Token', 'Haste',
@@ -969,21 +969,26 @@ DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
 FIELD_PATTERN_PRESETS_KEY = "pattern_presets"
 FUZZY_AI_GATHER_PATTERN = "fuzzy_ai_gather"
 RED_AI_GATHER_PATTERN = "red_ai_gather"
+WHITE_AI_GATHER_PATTERN = "white_ai_gather"
 BLOOMS_AI_PATTERN = "blooms_ai"
 DEFAULT_AI_PATTERN_PRESETS = {
     shape: {**DEFAULT_AI_PATTERN_GATHER_SETTINGS, "shape": shape}
     for shape in (
         FUZZY_AI_GATHER_PATTERN,
         RED_AI_GATHER_PATTERN,
+        WHITE_AI_GATHER_PATTERN,
         BLOOMS_AI_PATTERN,
     )
 }
 # Patterns that run another pattern's file under their own name.
-PATTERN_SCRIPTS = {}
+PATTERN_SCRIPTS = {
+    WHITE_AI_GATHER_PATTERN: RED_AI_GATHER_PATTERN,
+}
 # AI patterns that pick up tokens, and which hive color's token order each one uses. "all" goes by the hive color setting.
 AI_TOKEN_ORDERS = {
     FUZZY_AI_GATHER_PATTERN: "all",
     RED_AI_GATHER_PATTERN: "red",
+    WHITE_AI_GATHER_PATTERN: "white",
 }
 # Fields whose starter AI preset differs from the one above, by field then pattern
 DEFAULT_FIELD_AI_PATTERN_PRESETS = {

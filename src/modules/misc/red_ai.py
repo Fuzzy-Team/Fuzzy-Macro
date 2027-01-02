@@ -1,4 +1,4 @@
-"""Decisions for the Red AI gather pattern.
+"""Decisions for the Red AI and White AI gather patterns.
 
 Token AI walks to the best token on screen. A red hive earns more from Precise Bee's targets, so Red AI
 plans around them:
@@ -15,6 +15,12 @@ Scorching Star the way Plan says, finishes
 every set that already has a near one hit (hitting only some of them earns neither Precision nor a mark),
 stays inside marks, and stands still when nothing is worth walking to. The pattern file supplies the
 detections and does the walking; nothing here touches the screen or the keyboard.
+
+White AI runs the same plan. A white hive uses Precise Bee too, but has no Scorching Star or Flame Heat, so the
+pattern file never reports a star or a full bag for it. It adds Vector Bee's Triangulate: the token opens a
+triangle between the spot it lay on, the bee and the player, which collects everything inside after 3 seconds,
+and more for each mark it covers. So after taking one while a mark is up, it walks to the mark's far side and
+stays where the triangle covers it. The bee's corner can't be seen, so only the other two are planned.
 
 Positions are tiles from where the gather started: x to the right, y away from the camera.
 """
@@ -103,6 +109,9 @@ FRESH_PRECISION = 10.0      # a set this shortly before a star counts as its ref
 FAR_WAIT = 0.5              # the far target of a set can be spotted a few frames after the near ones
 EXTRA_TRIES = 2             # far targets hit past the marks wanted without seeing those marks, before giving up on them
 BAG_HIT_SECONDS = 10.0
+
+TRIANGLE_TOKENS = ("Triangulate Token", "Duped Triangulate Token")
+TRIANGLE_SECONDS = 3.0
 
 Goal = namedtuple("Goal", "kind name x y")
 
@@ -545,10 +554,11 @@ class RedBrain:
     """Remembers what was seen and picks where to go next. observe() runs on the scanner thread and the rest
     on the gather's thread, so callers hold one lock around every call."""
 
-    def __init__(self, token_order=(), ignored=(), leash=8.0, field=None, stand_on_hits=False, token_area=None,
-                 plan=Plan()):
+    def __init__(self, token_order=(), ignored=(), leash=8.0, field=None, triangles=False, stand_on_hits=False,
+                 token_area=None, plan=Plan()):
         """leash: how far from the start tokens may be. field: the (left, bottom, right, top) targets and marks
         may be in, because a set is spread over the whole field. Without it they keep to the leash too.
+        triangles: stretch the triangle after taking Triangulate.
         token_area: the part of the field tokens may be in, however far the leash reaches.
         stand_on_hits: be shot on a hit target after every Target Practice, not only to empty a nearly full bag."""
         self.token_order = {name: index for index, name in enumerate(token_order)}
@@ -573,6 +583,8 @@ class RedBrain:
         self.speed = math.inf       # tiles a second
         self.bag_full_since = None
         self.stand_on_hits = stand_on_hits
+        self.triangles = triangles
+        self.triangle = None        # {start, mark, end, until, reached} while one is open over a mark
         self.plan = plan
         self.star_began = -math.inf
         self.star_far = 0           # far targets hit alone in this star
@@ -633,6 +645,10 @@ class RedBrain:
             item["x"] += dx
             item["y"] += dy
         self.taken = [(name, x + dx, y + dy, when) for name, x, y, when in self.taken]
+        if self.triangle:
+            for corner in ("start", "mark", "end"):
+                x, y = self.triangle[corner]
+                self.triangle[corner] = x + dx, y + dy
         self.search = None
 
     def forget(self):
@@ -789,6 +805,10 @@ class RedBrain:
             if goal.name == PRACTICE_TOKEN and not self.precision_safe(now):
                 self.practice_until = now + PRACTICE_WAIT
             self.tokens = [t for t in self.tokens if t not in reached]
+            if self.triangles and goal.name in TRIANGLE_TOKENS:
+                self.triangle = self._open_triangle((goal.x, goal.y), now)
+        elif goal.kind == "stretch" and self.triangle:
+            self.triangle["reached"] = True
 
     def _standing_under(self, position, now):
         """Whether to stay under a duped token. Once it is gone or has had its time, it is done with."""
@@ -805,6 +825,8 @@ class RedBrain:
         self.under = None
         self.taken.append((under["name"], *spot, now))
         self.tokens = [t for t in self.tokens if t not in there]
+        if self.triangles and under["name"] in TRIANGLE_TOKENS:
+            self.triangle = self._open_triangle(spot, now)
         return False
 
     # --- buffs ---
@@ -896,12 +918,22 @@ class RedBrain:
             goal = self._target_goal(position, now, mode, current) or self._shot_goal(position)
             if goal:
                 return goal
+        if self.triangle and now >= self.triangle["until"]:
+            self.triangle = None
         goal = self._target_goal(position, now, mode, current) or self._last_shot_goal(position, now, mode)
-        if goal or self._set_unfinished(position, now) or self._standing_under(position, now):
-            return goal
-        return (self.search and Goal("search", "", *self.search)) \
-            or self._practice_goal(position, now) \
-            or self._token_goal(position, now, mode, current) or self._stay_goal(position, now, current)
+        if goal is None and not self.triangle and self._set_unfinished(position, now):
+            return None
+        if goal is None and self._standing_under(position, now):
+            return None
+        if goal is None and self.triangle and not self.triangle["reached"]:
+            goal = Goal("stretch", "", *self.triangle["end"])
+        if goal is None and self.search:
+            goal = Goal("search", "", *self.search)
+        if goal is None and not self.triangle:
+            goal = self._practice_goal(position, now)
+        goal = goal or self._token_goal(position, now, mode, current)
+        # standing still keeps an open triangle over the mark
+        return goal if goal or self.triangle else self._stay_goal(position, now, current)
 
     def _set_unfinished(self, position, now):
         """Whether a target was just hit and others of its set are wanted but not seen yet. Leaving for a token or a place to
@@ -944,6 +976,24 @@ class RedBrain:
         return self._shot_goal(position, lambda t: (
             now + distance((t["x"], t["y"]), position) / self.speed <= t["born"] + TARGET_SECONDS
             and all(distance((t["x"], t["y"]), d) >= CLEAR_DISTANCE for d in dangers)))
+
+    def _open_triangle(self, start, now):
+        """The triangle from a Triangulate taken at start, with a place to stand that stretches it over a mark, or
+        None when no mark is up."""
+        mark = self._mark(start, now)
+        if not mark:
+            return None
+        centre = mark["x"], mark["y"]
+        away = distance(start, centre)
+        end = centre
+        if away > REACHED:
+            # past the middle, but still inside the mark, and a tile or more from the edge (field reaches two past it)
+            step_x, step_y = (centre[0] - start[0]) / away, (centre[1] - start[1]) / away
+            past = 0.7 * MARK_REACH[mark["name"]]
+            if self._in_field({"x": centre[0] + step_x * (past + 3), "y": centre[1] + step_y * (past + 3)}):
+                end = centre[0] + step_x * past, centre[1] + step_y * past
+        return {"start": start, "mark": centre, "end": self._clear_spot(end, self.obstacles(now)),
+                "until": now + TRIANGLE_SECONDS, "reached": False}
 
     def _target_goal(self, position, now, mode, current):
         left_alone = self._left_alone(now)
@@ -1000,6 +1050,8 @@ class RedBrain:
             near = self._near_home(token) if inside else self._in_leash(token)
             if not (beside or (near and self._in_token_area(token))) or any(distance(spot, d) < CLEAR_DISTANCE for d in dangers):
                 continue
+            if self.triangle and _point_to_segment(self.triangle["mark"], self.triangle["start"], spot) > 1:
+                continue    # going there would pull the triangle off the mark
             rank = self.token_order.get(token["name"], len(self.token_order))
             away = distance(spot, position)
             spare = False
