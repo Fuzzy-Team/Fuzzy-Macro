@@ -1014,6 +1014,18 @@ DEFAULT_FIELD_AI_PATTERN_PRESETS = {
             "alignment": 0, "repetitions": 1, "camera_tilt": 0, "camera_zoom": 0,
         },
     },
+    "pepper": {
+        "red_ai_gather": {
+            "shift_lock": False, "field_drift_compensation": True, "size": "m", "width": 5,
+            "invert_lr": False, "invert_fb": False, "turn": "none", "turn_times": 2, "mins": 13, "backpack": 95,
+            "return": "walk", "start_location": "center", "distance": 1, "goo": False, "goo_interval": 3,
+            "infinite_gather": False, "use_whirlwig_fallback": False,
+            "red_ai_stand_on_targets": False, "red_ai_precision_stacks": 9, "red_ai_precision_seconds": 20,
+            "red_ai_purple_only": False, "red_ai_star_refresh": True, "red_ai_star_purple": 1, "red_ai_star_marks": 2,
+            "sprinkler_offset_x": 0, "sprinkler_offset_y": 0, "spread_sprinklers": True, "sprinkler_spacing": 0,
+            "alignment": 0, "repetitions": 1, "camera_tilt": 0, "camera_zoom": 0,
+        },
+    },
 }
 
 
