@@ -495,7 +495,7 @@ class ScreenMixin:
         """The picture is a yellow face and "You die", so other lines that start with a yellow face come close to it, such as
         "Bumble Bee is out of energy! It's going to sleep." The matched line is read too, and skipped when it says
         something else. One that can't be read counts as a death."""
-        for _ in range(4):  # the feed can hold a few messages at once
+        for _ in range(12):  # more messages than the feed can hold at once
             match = locateImageInScreen(target, screen, threshold, return_scale=True)
             if not match:
                 return None

@@ -31,13 +31,14 @@ def message(host, scale=1):
     ([ENERGY, "You died!"], True),
     (["You died!", ENERGY], True),
     ([ENERGY, "Shocked Bee is out of energy! It's going to sleep."], False),
+    ([ENERGY] * 6 + ["You died!"], True),
     (["Yoldicd!"], True),  # misread letters
     (["\u0423\u043eu di\u0435d!"], True),  # Cyrillic letters that look the same
     (["l died"], True),
     (["You dour bees are resting."], True),  # letters missing in the middle
     ([""], True),  # the text couldn't be read
     ([None], True),  # text reading failed
-], ids=["died", "energy", "energy-above", "energy-below", "two-energy", "misread", "cyrillic", "cut", "gap", "unreadable",
+], ids=["died", "energy", "energy-above", "energy-below", "two-energy", "many-energy", "misread", "cyrillic", "cut", "gap", "unreadable",
         "read-fails"])
 def test_only_a_death_message_counts_as_a_death(monkeypatch, host, messages, died, scale, gap):
     """A bee that ran out of energy ended the gather as a death: that line starts with a yellow face too."""
