@@ -15,6 +15,57 @@ generalReplace = {
 
 rotationKeys = {"left": "rotleft", "right": "rotright", "up": "rotup", "down": "rotdown"}
 
+def _mapCode(text, transform):
+    """Apply transform to code only, leaving quoted text and comments as they are.
+
+    A ; comment becomes a # comment and single-quoted text becomes double-quoted,
+    so later passes see the same boundaries. A quote with no closing quote on its
+    line is code, not the start of a string.
+    """
+    out, code, index = [], [], 0
+
+    def flush():
+        if code:
+            out.append(transform("".join(code)))
+            code.clear()
+
+    while index < len(text):
+        char = text[index]
+        if char in "\"'":
+            end = index + 1
+            while end < len(text) and text[end] != "\n":
+                if text[end] == char:
+                    if end + 1 < len(text) and text[end + 1] == char:
+                        end += 2  # a doubled quote is an escaped quote, still in the string
+                        continue
+                    break
+                end += 1
+            if end < len(text) and text[end] == char:
+                flush()
+                out.append('"' + text[index + 1:end] + '"')
+                index = end + 1
+                continue
+        elif char in ";#":
+            flush()
+            end = text.find("\n", index)
+            end = len(text) if end == -1 else end
+            out.append("#" + text[index + 1:end])
+            index = end
+            continue
+        code.append(char)
+        index += 1
+    flush()
+    return "".join(out)
+
+def _replaceCode(code):
+    """The general replacements, with names matched as whole words only."""
+    for old, new in generalReplace.items():
+        if old.replace("_", "").isalpha():
+            code = re.sub(r"\b" + re.escape(old) + r"\b", new, code)
+        else:
+            code = code.replace(old, new)
+    return code
+
 def splitTopLevel(text):
     """Split on commas that are outside parentheses and quotes."""
     parts, depth, quoted, start = [], 0, False, 0
@@ -340,17 +391,17 @@ def ahkPatternToPython(ahk):
     ahk = re.sub(r"^[ \t\ufeff]*/\*.*?(?:\*/[ \t\r]*$|^[ \t]*\*/)", "", ahk, flags=re.M | re.S)
     ahk = ahk.lower()
     # Natro's more exact Sleep, unless the pattern has its own
-    if not re.search(r"\bhypersleep\s*(?:\([^)]*\)\s*\{|:=)", ahk):
-        ahk = re.sub(r"\bhypersleep\b", "sleep", ahk)
-    
-    for k, v in generalReplace.items():
-        ahk = ahk.replace(k,v)
+    if not re.search(r"\bhypersleep\s*(?:\([^)]*\)\s*\{|:=)", _mapCode(ahk, lambda code: code)):
+        ahk = _mapCode(ahk, lambda code: re.sub(r"\bhypersleep\b", "sleep", code))
+
+    # Quoted text and comments keep their contents: only code is rewritten.
+    ahk = _mapCode(ahk, _replaceCode)
 
     # Convert standalone equality to ==, leaving comparisons, compound
     # assignments, ==, and => untouched.
-    ahk = re.sub(r'(?<![=!<>+\-*/%&|^])=(?![=>])', '==', ahk)
+    ahk = _mapCode(ahk, lambda code: re.sub(r'(?<![=!<>+\-*/%&|^])=(?![=>])', '==', code))
     # Convert dir/Dir/Dir<digits> identifiers without touching words like direction.
-    ahk = re.sub(r'\bdir(\d*)\b', r'direc\1', ahk)
+    ahk = _mapCode(ahk, lambda code: re.sub(r'\bdir(\d*)\b', r'direc\1', code))
 
     #convert into lines
     #strip indentation (comments were turned into # above and are kept)

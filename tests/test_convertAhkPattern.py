@@ -134,3 +134,33 @@ def test_hypersleep_is_a_sleep():
 @pytest.mark.parametrize("line", ["HyperSleep := 50", "HyperSleep(ms) {"])
 def test_a_pattern_with_its_own_hypersleep_keeps_it(line):
     assert "hypersleep" in _convert(line + "\nWalk(5)")
+
+
+def test_quoted_text_and_comments_are_not_rewritten():
+    """Replacements inside a string changed its value, and an apostrophe broke the Python."""
+    code = _convert(
+        'msg := "a; b && c = reps"\n'
+        'name := "don\'t"\n'
+        'label := "static a_index || dir"\n'
+        "x := 1 ; reps && don't\n"
+    )
+    values = {}
+    exec(code, values)
+    assert values["msg"] == "a; b && c = reps"
+    assert values["name"] == "don't"
+    assert values["label"] == "static a_index || dir"
+    assert values["x"] == 1
+    assert "# reps && don't" in code
+
+
+def test_longer_identifiers_are_not_rewritten():
+    """preps became pwidth and mysqrt became mymath.sqrt, while reps and sqrt still convert."""
+    import math
+
+    code = _convert("preps := reps\nstaticx := 3\nmysqrt := 4\nx := sqrt(9)\n")
+    values = {"width": 4, "math": math}
+    exec(code, values)
+    assert values["preps"] == 4
+    assert values["staticx"] == 3
+    assert values["mysqrt"] == 4
+    assert values["x"] == 3.0
