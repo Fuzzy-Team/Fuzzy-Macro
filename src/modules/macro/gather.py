@@ -7,7 +7,7 @@ from modules.logging import terminal
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
 from modules.misc.docs import guide
-from modules.misc.settings_defaults import AI_TOKEN_ORDERS, FUZZY_AI_RUNTIME_DEFAULTS, hotbar_slot_for
+from modules.misc.settings_defaults import AI_TOKEN_ORDERS, BLUE_AI_GATHER_PATTERN, FUZZY_AI_RUNTIME_DEFAULTS, hotbar_slot_for
 from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.gather_session import (
     ai_state_name, pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession,
@@ -326,9 +326,11 @@ class GatherMixin:
         """The pattern_* names the token AI patterns read: their defaults, the field's token lists, its sprinkler and start offset."""
         overlay.on_stream = bool(self.setdat.get("stream_ai_detections", False))
         tokenOrder = AI_TOKEN_ORDERS.get(fieldSetting.get("shape"), "all")
-        #Red AI is always a red hive's; Mixed AI has a hive color setting
+        #Red AI is always a red hive's; Mixed AI and Blue AI each have a hive color setting
         if tokenOrder != "all":
             hiveColor = tokenOrder
+        elif fieldSetting.get("shape") == BLUE_AI_GATHER_PATTERN:
+            hiveColor = self.setdat.get("blue_ai_token_hive_color", "blue")
         else:
             hiveColor = self.setdat.get("ai_token_hive_color")
         ranking = settingsManager.loadFuzzyAITokenRanking(field, hiveColor)
@@ -342,6 +344,7 @@ class GatherMixin:
             "supreme": "Supreme",
         }
         return {
+            "pattern_gather_under_balloons": fieldSetting.get("shape") == BLUE_AI_GATHER_PATTERN,
             **{"pattern_" + key[len("fuzzy_ai_"):]: value for key, value in FUZZY_AI_RUNTIME_DEFAULTS.items()},
             "pattern_live_overlay": bool(self.setdat.get("ai_detection_overlay", False)),
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
@@ -365,6 +368,7 @@ class GatherMixin:
             ),
             "pattern_backpack_limit": fieldSetting.get("backpack", 100),
             "pattern_red_ai_plan": {key: value for key, value in fieldSetting.items() if key.startswith("red_ai_")},
+            "pattern_bubble_bloat": fieldSetting.get("blue_ai_bubble_bloat", 3),
             "pattern_stand_on_targets": bool(fieldSetting.get("red_ai_stand_on_targets", False)),
             "pattern_target_sprinkler_label": sprinklerLabels.get(str(self.setdat.get("sprinkler_type", "")).strip().lower(), ""),
             "pattern_preferred_tokens": fieldSetting.get("fuzzy_ai_preferred_tokens", ranking.get("preferred_tokens", "")),
@@ -485,7 +489,7 @@ class GatherMixin:
             patternRunner.mark_failed(f"Pattern cannot run in {normalized_field}")
             pattern = patternRunner.active_pattern
             fieldSetting["shape"] = pattern
-        aiPatternLabels = {"fuzzy_ai_gather", "red_ai_gather", "blooms_ai"}
+        aiPatternLabels = {"fuzzy_ai_gather", "blue_ai_gather", "red_ai_gather", "blooms_ai"}
         def shouldUseHoneyWreathReturn():
             if altMode or not fieldSetting.get("honey_wreath_return", True):
                 return False
