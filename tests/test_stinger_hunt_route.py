@@ -8,7 +8,7 @@ from modules.macro import vicious
 ALL_FIELDS = ["pepper", "mountain top", "rose", "cactus", "spider"]
 
 
-def search_route(monkeypatch, fields, announced_after=None):
+def search_route(monkeypatch, fields, announced_after=None, announced=None):
     """Run the real Stinger Hunt route with stand-in movement."""
     monkeypatch.setattr(vicious, "sleep", lambda seconds: None)
     logs, paths = [], []
@@ -20,6 +20,8 @@ def search_route(monkeypatch, fields, announced_after=None):
         logger = SimpleNamespace(webhook=lambda title, text, *_args, **_kwargs: logs.append((title, text)))
 
         def viciousFightAnnouncedField(self):
+            if announced is not None:
+                return announced(self)
             return True if announced_after is not None and len(paths) >= announced_after else None
 
         def runPath(self, path):
@@ -104,3 +106,43 @@ def test_a_defeat_counts_before_the_quest_log_is_read_again(monkeypatch, remaini
     macro.stingerHunt()
     macro.huntedThisNight = False  # the next night
     assert macro.stingerHuntDue() is huntsAgain
+
+
+def test_a_warning_read_while_checking_the_last_field_is_not_dropped(monkeypatch):
+    # The eighth check is the first one after Rose was searched.
+    class Late:
+        checks = 0
+
+    def announced(self):
+        Late.checks += 1
+        return True if Late.checks == 8 else None
+
+    assert search_route(monkeypatch, ALL_FIELDS, announced=announced)[0] is True
+
+
+@pytest.mark.parametrize("announcedField, travels", [("pepper", True), ("rose", False), (None, False)])
+def test_a_failed_approach_still_takes_a_warning_for_another_field(announcedField, travels):
+    travelled = []
+
+    class Macro(vicious.ViciousMixin):
+        viciousField = "rose"
+
+        def viciousActivateChat(self):
+            pass
+
+        def _viciousAnnouncementCounts(self):
+            return {}
+
+        def runPath(self, path):
+            self._viciousAttackTarget = (announcedField, 0) if announcedField else None
+            return False
+
+        def viciousReportFight(self, *_args):
+            pass
+
+        def viciousFightAnnouncedField(self):
+            travelled.append(self._viciousAttackTarget[0])
+            return True
+
+    assert Macro().viciousApproach("vic/kill_vic/rose") is travels
+    assert travelled == (["pepper"] if travels else [])
