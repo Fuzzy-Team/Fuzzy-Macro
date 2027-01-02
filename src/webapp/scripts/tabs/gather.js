@@ -490,6 +490,14 @@ function showGatherPatternOptions(currentShape) {
   return selected;
 }
 
+// The pattern to save with an edit to another setting. While the page shows Mixed AI in place of a color's AI pattern,
+// the entry keeps that pattern, for when it fits the field again or Show Disabled Patterns is on.
+function gatherPatternToSave(shown) {
+  const saved = activeGatherFieldData.shape;
+  const { selected } = patternChoices(gatherPatterns, [getSelectedGatherField()], saved, showDisabledGatherPatterns);
+  return saved && selected === shown ? saved : shown;
+}
+
 function getSelectedGatherField() {
   const fieldDropdown = document.getElementById("field");
   if (!fieldDropdown) return "";
@@ -554,9 +562,8 @@ async function loadGatherEntryInputs() {
   const data = normalizeGatherFieldData(await eel.loadGatherEntry(entry - 1)());
   //another entry was selected while this one loaded; its own load will fill the page
   if (entry !== fieldNo) return;
-  data.shape = showGatherPatternOptions(data.shape);
   setActiveGatherFieldData(data);
-  loadInputs(data);
+  loadInputs({ ...data, shape: showGatherPatternOptions(data.shape) });
   updateGatherPatternUI();
 }
 
@@ -586,6 +593,7 @@ function saveField() {
   }
 
   let fieldData = getGatherFieldDataFromInputs();
+  fieldData.shape = gatherPatternToSave(fieldData.shape);
   fieldData = rememberGatherPatternPreset(fieldData, fieldData.shape);
   setActiveGatherFieldData(fieldData);
   updateGatherPatternUI();
@@ -951,6 +959,7 @@ $("#gather-placeholder")
     if (!confirm(`Use Field ${fieldNo}'s settings as the defaults for ${currentFieldName}? Quests, planters, boosted fields and new entries in ${currentFieldName} gather with the defaults.`)) return;
     try {
       const fieldData = getGatherFieldDataFromInputs();
+      fieldData.shape = gatherPatternToSave(fieldData.shape);
       await eel.saveField(currentFieldName, rememberGatherPatternPreset(fieldData, fieldData.shape))();
       alert(`Saved as the defaults for ${currentFieldName}.`);
     } catch (error) {
