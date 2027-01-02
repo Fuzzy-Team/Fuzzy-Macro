@@ -222,3 +222,22 @@ def test_a_stop_between_the_two_looks_takes_no_more_screenshots(macro, monkeypat
     monkeypatch.setattr(hive, "is_stopped", lambda: capture.call_count >= 2)
     macro.turnFromHiveSide()
     assert capture.call_count == 2 and not macro.keyboard.press.called
+
+
+@pytest.mark.parametrize("pad, covered, left, right, found", [
+    (True, 0, SNOW, SNOW, True),
+    (True, 200, YELLOW, YELLOW, True),  # a pet or tokens over the middle of the pad
+    (True, 200, SNOW, SNOW, False),  # white beside the middle, but no hive around it
+    (True, 200, YELLOW, SNOW, False),
+    (False, 0, YELLOW, YELLOW, False),  # facing away from the hive there is no pad
+])
+def test_a_covered_respawn_pad_still_counts_between_the_hive_walls(macro, monkeypatch, pad, covered, left, right, found):
+    window = Image.new("RGB", (1440, 900), left)
+    window.paste(right, (720, 0, 1440, 900))
+    window.paste((235, 235, 235) if pad else (200, 130, 10), (420, 600, 1020, 900))
+    window.paste((40, 30, 25), (720 - covered//2, 600, 720 + covered//2, 900))
+    monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: window.crop((x, y, x+w, y+h)))
+    del macro.spinToFaceHive  # the real one
+    macro.noteHiveSeen = MagicMock()
+    macro.reset(convert=False)
+    assert macro.noteHiveSeen.called is found
