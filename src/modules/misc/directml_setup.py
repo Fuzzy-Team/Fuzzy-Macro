@@ -129,6 +129,9 @@ def _swap(step, folder):
     finally:
         importlib.invalidate_caches()
         if done:
+            # The markers go first: cut off here, neither may outlive the downloads it stands for
+            os.remove(os.path.join(folder, "ready"))
+            os.remove(os.path.join(folder, "switching"))
             shutil.rmtree(folder, ignore_errors=True)
 
 

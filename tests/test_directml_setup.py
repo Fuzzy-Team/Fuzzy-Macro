@@ -149,3 +149,11 @@ def test_directml_that_cannot_load_is_swapped_for_the_cpu_package(env, monkeypat
     assert setup.CPU in calls[-1]
     assert (path / "onnx-cpu-only.txt").exists()
     assert not (path / "onnx-fetch").exists()
+
+
+def test_cleanup_that_is_cut_off_leaves_the_swap_alone(env, monkeypatch):
+    path, calls, _ = env
+    monkeypatch.setattr(setup.shutil, "rmtree", lambda *args, **kwargs: None)  # closed before the downloads went
+    open_twice(calls)
+    assert not (path / "onnx-fetch" / "ready").exists()
+    assert not (path / "onnx-fetch" / "switching").exists()
