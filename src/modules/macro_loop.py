@@ -2994,6 +2994,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                             macro.setdat, allowedPlanters, disallowedFields, numberToPlant, nectarHours, getFieldDegradationHours)
                         # the rest of the auto path names planters as the rankings do: "red clay"
                         blockedPlanters.update(name.replace("_", " ") for name in lockedPlanters)
+                        if macro.setdat.get("planter_drops_after_nectar") and any(
+                                getCurrentNectarPercent(nectar) < priorityMap[nectar]["min"] for nectar in nectarOrder[:upkeepCount]):
+                            bonusPicks = []
                         for planterName, field in bonusPicks:
                             if passEnded() or macro.setdat["planters_mode"] != 2:
                                 break

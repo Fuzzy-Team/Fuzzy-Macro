@@ -1305,6 +1305,7 @@ def _isPlanterSettingKey(key):
         "planters_fast_paths",
         "planter_monthly_waxes",
         "planter_bonus_loot",
+        "planter_drops_after_nectar",
         "auto_planters_collect_every",
         "auto_planters_collect_full",
         "auto_planters_collect_auto",
