@@ -15,7 +15,7 @@ from modules.misc.settings_defaults import hotbar_slot_for
 import modules.screen.ocr as ocr
 from modules import bitmap_matcher
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time, sleep, wait_while_paused
-from modules.macro.game_data import HAND_IN_DECLINED, quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
+from modules.macro.game_data import HAND_IN_DECLINED, QuestDialogStuck, quest_data, fieldTripFields, MAIN_GAME_PLACE_ID
 from modules.quest_planning import (BEESMAS_GIVERS, BEESMAS_QUESTS, GATHER_LABELS, QUEST_GIVERS, make_quest_objectives, objective_matches_text, objective_allowed, quest_giver_order,
                                     quest_item, FIXED_LINE_GIVERS, QUEST_ITEMS, beesmas_task_off, manual_objective_name, quest_title_label)
 from modules.screen.imageSearch import locateImageOnScreen
@@ -2299,6 +2299,10 @@ class QuestMixin:
         for clicks in range(80):
             if is_stopped():
                 break
+            if clicks and clicks % 20 == 0:
+                # Roblox can miss where the cursor is until it moves again
+                startClicking()
+                mouse.moveBy(2, 2)
             if checkChoice or clicks % 5 == 0:
                 checkChoice = False
                 talk = self.findTalkChoice()
@@ -2333,6 +2337,11 @@ class QuestMixin:
                     if self.findTalkChoice() is None:
                         break
                     checkChoice = True
+        else:
+            # every click went by without the box changing
+            if locateImageOnScreen(dialogImgRef, self.robloxWindow.mx + x, self.robloxWindow.my + y, 300, self.robloxWindow.mh // 3, 0.8, prescreen=True):
+                self.logger.webhook("", "The quest dialog did not close after clicking it", "orange", "screen")
+                raise QuestDialogStuck
 
     def giveHandIn(self, questGiver):
         """Press Yes on a hand-in box when the player allows quests to take items."""
@@ -2372,6 +2381,10 @@ class QuestMixin:
     def getNewQuest(self, questGiver, submitQuest):
         try:
             return self._visitQuestGiver(questGiver, submitQuest)
+        except QuestDialogStuck:
+            self.talkingToQuestGiver = False  # the rejoin answers its own boxes
+            self.rejoin(rejoinMsg="Rejoining to get out of the quest dialog")
+            return False
         finally:
             self.talkingToQuestGiver = False
 

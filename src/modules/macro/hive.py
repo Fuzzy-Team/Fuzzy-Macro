@@ -7,7 +7,7 @@ import modules.misc.settingsManager as settingsManager
 from modules.controls.sleep import InterruptRequested, is_stopped, pause_aware_time as time
 from modules.hive_acquisition import confirm_claim, DetectionAfterWalkError
 from modules.logging import terminal
-from modules.macro.game_data import hiveWallLower, hiveWallUpper, resetKernel, resetLower1, resetLower2, resetUpper1, resetUpper2
+from modules.macro.game_data import QuestDialogStuck, hiveWallLower, hiveWallUpper, resetKernel, resetLower1, resetLower2, resetUpper1, resetUpper2
 from modules.misc.imageManipulation import pillowToCv2
 from modules.screen.imageSearch import locateImageOnScreen
 from modules.screen.screenshot import mssScreenshot, mssScreenshotNP
@@ -482,7 +482,11 @@ class HiveMixin:
             if locateImageOnScreen(blenderImg, self.robloxWindow.mx+(self.robloxWindow.mw/4), self.robloxWindow.my+(self.robloxWindow.mh/5), self.robloxWindow.mw/7, self.robloxWindow.mh/4, 0.8, prescreen=True):
                 self.closeBlenderGUI()
             
-            self.clickdialog(mustFindDialog=True)
+            try:
+                self.clickdialog(mustFindDialog=True)
+            except QuestDialogStuck:
+                return _finish_reset(bool(self.rejoin(rejoinMsg="Rejoining to get out of the quest dialog",
+                                                      forced_convert_balloon=forced_convert_balloon)))
 
             # Keep old and yes/no are searched in a middle-lower band, 35% to 80% of window height.
             # keepOldCheck() is untouched; its other callers still search the full height.
