@@ -180,6 +180,19 @@ def test_a_sideways_respawn_turns_to_face_the_hive(macro, monkeypatch, left, rig
     assert pressed[-8:] == ["o"] * 8  # the walls are read before zooming out
 
 
+@pytest.mark.parametrize("slot, left, right, turns", [
+    (1, YELLOW, SNOW, []),  # facing hive 1 in a hive skin: hive 2 on the left, no hive on the right
+    (1, SNOW, YELLOW, [".", "."]),
+    (6, SNOW, YELLOW, []),
+    (6, YELLOW, SNOW, [",", ","]),
+])
+def test_facing_an_end_hive_with_a_skin_is_not_taken_for_sideways(macro, monkeypatch, slot, left, right, turns):
+    monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: Image.new("RGB", (w, h), left if x < 720 else right))
+    macro.setdat["hive_number"] = slot
+    macro.turnFromHiveSide()
+    assert [call.args[0] for call in macro.keyboard.press.call_args_list] == turns
+
+
 def test_a_stop_while_reading_the_walls_presses_nothing(macro, monkeypatch):
     stopped = []
 

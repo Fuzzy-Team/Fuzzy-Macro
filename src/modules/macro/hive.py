@@ -706,7 +706,12 @@ class HiveMixin:
         walls = self.hiveWalls()
         if walls is None or max(walls) < 0.3 or min(walls) > 0.08:
             return None
-        return "," if walls[0] > walls[1] else "."
+        key = "," if walls[0] > walls[1] else "."
+        # Hives 1 and 6 have a neighbour on one side only, and a hive skin can cover their own yellow walls.
+        # Facing the hive then shows a wall on just that side, like a sideways view does.
+        if (self.setdat["hive_number"], key) in ((1, ","), (6, ".")):
+            return None
+        return key
 
     def hiveWalls(self):
         """How much of the view left and right of the player is a hive's yellow wall, from 0 to 1."""
