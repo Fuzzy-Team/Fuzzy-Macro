@@ -33,6 +33,7 @@ DXGI_ERROR_NOT_FOUND = 0x887A0002
 DXGI_ERROR_UNSUPPORTED = 0x887A0004
 DXGI_ERROR_WAIT_TIMEOUT = 0x887A0027
 DXGI_FORMAT_B8G8R8A8_UNORM = 87
+DXGI_ADAPTER_FLAG_SOFTWARE = 2
 D3D11_SDK_VERSION = 7
 D3D11_CREATE_DEVICE_BGRA_SUPPORT = 0x20
 D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING = 0, 3
@@ -61,6 +62,12 @@ class RECT(ctypes.Structure):
 class OUTPUT_DESC(ctypes.Structure):
     _fields_ = [("DeviceName", ctypes.c_uint16 * 32), ("DesktopCoordinates", RECT),
                 ("AttachedToDesktop", INT), ("Rotation", UINT), ("Monitor", PTR)]
+
+
+class ADAPTER_DESC1(ctypes.Structure):
+    _fields_ = [("Description", ctypes.c_uint16 * 128), ("VendorId", UINT), ("DeviceId", UINT), ("SubSysId", UINT),
+                ("Revision", UINT), ("DedicatedVideoMemory", ctypes.c_size_t), ("DedicatedSystemMemory", ctypes.c_size_t),
+                ("SharedSystemMemory", ctypes.c_size_t), ("LuidLow", UINT), ("LuidHigh", LONG), ("Flags", UINT)]
 
 
 class FRAME_INFO(ctypes.Structure):
@@ -97,6 +104,7 @@ IID_ID3D11Texture2D = _guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c")
 QUERY_INTERFACE = (0, HRESULT, PTR, PTR)
 RELEASE = (2, UINT)
 FACTORY_ENUM_ADAPTERS1 = (12, HRESULT, UINT, PTR)
+ADAPTER_GET_DESC1 = (10, HRESULT, PTR)
 ADAPTER_ENUM_OUTPUTS = (7, HRESULT, UINT, PTR)
 OUTPUT_GET_DESC = (7, HRESULT, PTR)
 OUTPUT_DUPLICATE = (22, HRESULT, PTR, PTR)
@@ -159,6 +167,19 @@ def _create_factory():
     if code < 0:
         raise DuplicationError("CreateDXGIFactory1", code)
     return _Com(factory)
+
+
+def graphics_cards():
+    """The names of the graphics cards in this PC, without Windows' own software one."""
+    names = []
+    with _create_factory() as factory:
+        for adapter in _children(factory, "EnumAdapters1", FACTORY_ENUM_ADAPTERS1):
+            desc = ADAPTER_DESC1()
+            adapter.check("IDXGIAdapter1.GetDesc1", ADAPTER_GET_DESC1, ctypes.byref(desc))
+            name = bytes(desc.Description).decode("utf-16-le", "replace").split("\0")[0].strip()
+            if name not in names and not desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE:
+                names.append(name)
+    return names
 
 
 def _create_device(adapter):
