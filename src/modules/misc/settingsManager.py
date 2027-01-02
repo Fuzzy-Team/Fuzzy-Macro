@@ -26,6 +26,7 @@ from modules.logging import terminal
 from modules.misc import hive_colors
 from .pattern_names import resolve_pattern_name
 from .settings_defaults import (
+    AI_TOKEN_ORDERS,
     DEFAULT_AFB,
     DEFAULT_AI_PATTERN_PRESETS,
     DEFAULT_AUTO_PLANTERS,
@@ -35,6 +36,7 @@ from .settings_defaults import (
     DEFAULT_FIELDS,
     DEFAULT_FUZZY_AI_TOKEN_RANKING,
     DEFAULT_FUZZY_AI_TOKEN_RANKINGS,
+    OLD_AI_TOKEN_RANKINGS,
     DEFAULT_GENERAL_SETTINGS,
     DEFAULT_HOTBAR_TIMINGS,
     DEFAULT_HOURLY_REPORT_HISTORY,
@@ -43,6 +45,7 @@ from .settings_defaults import (
     DEFAULT_STICKER_STACK,
     DEFAULT_TIMINGS,
     FIELD_PATTERN_PRESETS_KEY,
+    PATTERN_SCRIPTS,
 )
 
 # The same patterns as update.py's PATTERN_OVERWRITE_EXCEPTIONS. Importing that file here would load requests
@@ -111,6 +114,7 @@ def _getMacroProfileStore():
             getDefaultGeneralSettings(),
             loadDefaultFields(),
             field_normalizer=normalizeFieldSettings,
+            entry_merger=mergeGatherEntry,
         )
     return _macro_profile_store
 
@@ -473,7 +477,7 @@ def _buildDefaultAIPatternPreset(pattern, settings=None, field_name=None):
     return preset
 
 def _ensureDefaultAIPatternPresets(settings, field_name=None):
-    """Insert default AI Gathering / Red AI / BloomsAI pattern presets when a field is missing them."""
+    """Insert the default AI pattern presets when a field is missing them."""
     presets = _getFieldPatternPresets(settings)
     missing = [pattern for pattern in DEFAULT_AI_PATTERN_PRESETS if pattern not in presets]
     if not missing:
@@ -600,7 +604,7 @@ def _tokenRankingDefaults():
     }
 
 def loadFuzzyAITokenRankings(strict=False):
-    """Load per-field AI Gathering token rankings from src/data/user."""
+    """Load per-field AI token rankings from src/data/user."""
     try:
         path = ensureUserFile("fuzzy_ai_token_rankings.json")
         data = json.loads(readFile(path, "r"))
@@ -647,10 +651,8 @@ def _extractFuzzyAITokenRanking(rankings, field_name, color="all"):
     # means the entry is unconfigured/corrupt. Keep a single empty list intact.
     if preferred_tokens == "" and ignored_tokens == "":
         return defaults
-    return {
-        "preferred_tokens": preferred_tokens,
-        "ignored_tokens": ignored_tokens,
-    }
+    saved = {"preferred_tokens": preferred_tokens, "ignored_tokens": ignored_tokens}
+    return defaults if not is_hive and saved in OLD_AI_TOKEN_RANKINGS else saved
 
 def loadFuzzyAITokenRanking(field_name, color="all"):
     """A field's ranking for a hive colour. A colour never saved starts from its preset."""
@@ -944,6 +946,18 @@ def saveField(field, settings):
     mergedSettings = _applyFieldPatternPresets(existingSettings, normalizedSettings)
     _getMacroProfileStore().save_field(profileName, field, mergedSettings)
 
+def mergeGatherEntry(field, shared, own):
+    """A gather-list entry's own settings over its field's settings (shared)."""
+    entry = {**shared, **own}
+    if FIELD_PATTERN_PRESETS_KEY in own:
+        # An entry saved before a pattern had starting settings for this field gets them from the field
+        presets = {
+            pattern: preset for pattern, preset in _getFieldPatternPresets(shared).items()
+            if pattern in DEFAULT_FIELD_AI_PATTERN_PRESETS.get(field, {}) and pattern != own.get("shape")
+        }
+        entry[FIELD_PATTERN_PRESETS_KEY] = {**presets, **_getFieldPatternPresets(own)}
+    return entry
+
 def loadGatherEntry(index):
     """One gather-list entry's settings (index from 0), over its field's settings for keys it lacks."""
     loadCurrentProfile()
@@ -954,7 +968,7 @@ def loadGatherEntry(index):
     field = settings["fields"][index]
     saved = settings.get("fields_settings") or []
     own = saved[index] if index < len(saved) and isinstance(saved[index], dict) else {}
-    return {**profile["fields"].get(field, {}), **own}
+    return mergeGatherEntry(field, profile["fields"].get(field, {}), own)
 
 def saveGatherEntry(index, field, settings):
     existing = loadGatherEntry(index)
@@ -997,7 +1011,7 @@ def saveBasicGatherSlot(
         allow_extend=allow_extend,
     )
 
-MIN_GATHER_ENTRIES = 3  # as in gather.js
+MIN_GATHER_ENTRIES = 1  # as in gather.js
 
 def setGatherEntryField(index, field, current=None, allow_extend=False, restore=True):
     """Point a gather-list entry at another field. It gets back the settings it last had there, or
@@ -1101,7 +1115,7 @@ def _rearrangeGatherEntries(index, current, to=None, profile=None):
         places.remove(index)
         if to is None:
             if len(fields) <= MIN_GATHER_ENTRIES:
-                raise MacroProfileError(f"The gather list needs at least {MIN_GATHER_ENTRIES} fields")
+                raise MacroProfileError("The gather list needs at least one field")
         elif isinstance(to, int) and 0 <= to < len(fields):
             places.insert(to, index)
         else:
@@ -1248,12 +1262,12 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
                 settings["shape"] = default_pattern
                 missing_patterns.append(f"'{requested_pattern}' → '{default_pattern}'")
 
-        if settings.get("shape") in ("fuzzy_ai_gather", "red_ai_gather", "blooms_ai"):
+        if settings.get("shape") in DEFAULT_AI_PATTERN_PRESETS:
             token_model = getFuzzyAIModelPath("token_detection_standard.mlmodelc")
             token_model_onnx = getFuzzyAIModelPath("token_detection_standard.onnx")
             sprinkler_model = getFuzzyAIModelPath("sprinkler_detection_standard.mlmodelc")
             sprinkler_model_onnx = getFuzzyAIModelPath("sprinkler_detection_standard.onnx")
-            if settings.get("shape") in ("fuzzy_ai_gather", "red_ai_gather") and not os.path.exists(token_model) and not os.path.exists(token_model_onnx):
+            if settings.get("shape") in AI_TOKEN_ORDERS and not os.path.exists(token_model) and not os.path.exists(token_model_onnx):
                 warnings.append("Missing token model: src/data/models/token_detection_standard.mlmodelc or src/data/models/token_detection_standard.onnx")
             if settings.get("shape") == "blooms_ai":
                 selected_blooms_model = str(loadAllSettings().get("blooms_ai_model", "Standard")).strip().lower()
@@ -1436,6 +1450,9 @@ def getAvailablePatterns():
             if ext_lower == ".ahk" and root.lower() in python_patterns:
                 continue
             out.setdefault(root.lower(), root)
+        for name, script in PATTERN_SCRIPTS.items():
+            if script in out:
+                out[name] = name
         return sorted(out.values(), key=str.lower)
     return []
 

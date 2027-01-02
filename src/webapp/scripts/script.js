@@ -532,6 +532,11 @@ eel.expose(loadInputs);
 const BEESMAS_STATUS = `<span class="beesmas-status"></span>`;
 let beesmasOn; // undefined until the app answers
 
+// Bee Bear is only in the game during Beesmas
+function taskOutOfSeason(taskId, settings) {
+  return taskId === "quest_bee_bear" && beesmasOn === false && !settings.beesmas_override;
+}
+
 function showBeesmasStatus() {
   if (beesmasOn === undefined) return;
   const forced = document.getElementById("beesmas_override")?.checked;
@@ -539,6 +544,8 @@ function showBeesmasStatus() {
   if (beesmasOn) text = "Beesmas is on. You don't need Force Beesmas On.";
   else if (forced) text = "Beesmas is off, but you forced it on";
   else text = "Beesmas is off. The macro skips its collect tasks.";
+  document.body.classList.toggle("beesmas-off", !beesmasOn && !forced);
+  if (typeof refreshTaskCards === "function") refreshTaskCards();
   document.querySelectorAll(".beesmas-status").forEach((ele) => {
     ele.textContent = text;
     ele.dataset.on = Boolean(beesmasOn || forced);
@@ -549,10 +556,21 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (!window.eel) return;
   beesmasOn = await eel.getBeesmasOn()();
   showBeesmasStatus();
+  if (beesmasOn) return;
+  loadTasks(); // Home and Task Rules may have been drawn before the answer
+  refreshTaskRulePicker();
 });
 document.addEventListener("change", (event) => {
-  if (event.target.id === "beesmas_override") showBeesmasStatus();
+  if (event.target.id !== "beesmas_override") return;
+  showBeesmasStatus();
+  refreshTaskRulePicker();
 });
+
+// The task list beside Force Beesmas On. Drawing it again would lose a rule that is still being typed.
+async function refreshTaskRulePicker() {
+  await finishSettingSaves();
+  if (!openRuleEditor) await loadTaskRules();
+}
 
 function loadInputs(obj, save = "") {
   function setInputElementValue(ele, v) {
@@ -1251,6 +1269,8 @@ function setDropdownValue(ele, value) {
     // never saved: show the default instead of the "None" placeholder
     option = (ele.dataset.default && findOption(ele.dataset.default)) || options[0];
   }
+  // pattern lists leave out a color's AI pattern where it doesn't fit the field, and the macro runs Mixed AI there
+  if (!option && normalize(value) in AI_TOKEN_ORDERS) option = findOption("fuzzy_ai_gather");
   if (option) {
     updateDropDownDisplay(option);
     return;

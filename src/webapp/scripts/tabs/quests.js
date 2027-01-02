@@ -15,7 +15,7 @@ function questObjectiveGroup(key) {
     return questObjectiveGroups.find(group => group.kinds.includes(key.split("_")[0]));
 }
 
-// [setting name, name, bees the giver needs in your hive]
+// [setting name, name, bees the giver needs in your hive, only there during Beesmas]
 const questGivers = [
     ["polar_bear", "Polar Bear"],
     ["brown_bear", "Brown Bear"],
@@ -28,6 +28,7 @@ const questGivers = [
     ["mother_bear", "Mother Bear"],
     ["onett", "Onett", 30],
     ["spirit_bear", "Spirit Bear", 35],
+    ["bee_bear", "Bee Bear", 0, true],
 ];
 
 // Each giver's tile holds both of its settings. Settings search reads the hidden text.
@@ -39,11 +40,11 @@ function buildQuestGivers(parent) {
               type: { name: "button", text: "Choose Tasks", triggerFunction: "openBeesmasTasks()" } },
         ]),
     ]);
-    parent.lastElementChild.insertAdjacentHTML("beforeend", `<div class="quest-givers">${questGivers.map(([key, name, bees]) => {
-        const desc = `Complete ${name}'s quests.${bees ? ` Needs ${bees} bees in your hive (Bees in Config).` : ""}`;
+    parent.lastElementChild.insertAdjacentHTML("beforeend", `<div class="quest-givers">${questGivers.map(([key, name, bees, seasonal]) => {
+        const desc = `Complete ${name}'s quests.${bees ? ` Needs ${bees} bees in your hive (Bees in Config).` : ""}${seasonal ? " Do Beesmas Quests must be on. Some tasks are left for you." : ""}`;
         const interruptDesc = `Interrupt gathering for mobs required by ${name}'s active quest`;
         return `
-        <div class="quest-giver">
+        <div class="quest-giver${seasonal ? " beesmas-only" : ""}">
             <form title="${desc}" onsubmit="return false">
                 ${itemIcon(TASK_ICONS, `quest_${key}`, name)}
                 <div class="task-text">
@@ -66,13 +67,31 @@ function buildQuestGivers(parent) {
 
 let beesmasQuests = [];
 let openBeesmasGiver = "";
+let openBeesmasTitle = "";
+
+// Bee Bear has several Beesmas quests, every other giver one
+function openBeesmasQuest() {
+    const hidden = document.body.classList.contains("beesmas-off") ? "Bee Bear" : "";
+    const quests = beesmasQuests.filter(item => item.giver === openBeesmasGiver && item.giver !== hidden);
+    return quests.find(item => item.title === openBeesmasTitle) || quests[0] || beesmasQuests[0];
+}
 
 function showBeesmasTasks() {
-    const quest = beesmasQuests.find(item => item.giver === openBeesmasGiver) || beesmasQuests[0];
+    const quest = openBeesmasQuest();
     openBeesmasGiver = quest.giver;
-    document.getElementById("beesmas-task-quests").innerHTML = beesmasQuests.map(({giver, tasks}) => {
+    openBeesmasTitle = quest.title;
+    const line = beesmasQuests.filter(item => item.giver === openBeesmasGiver);
+    const offLabel = tasks => {
         const off = tasks.filter(task => !task.manual && !task.on).length;
-        return `<button type="button" data-beesmas-giver="${giver}" aria-pressed="${giver === openBeesmasGiver}">${giver}${off ? ` <small>${off} off</small>` : ""}</button>`;
+        return off ? ` <small>${off} off</small>` : "";
+    };
+    const lineButtons = document.getElementById("beesmas-task-line");
+    lineButtons.hidden = line.length < 2;
+    lineButtons.innerHTML = line.map(({title, tasks}) =>
+        `<button type="button" data-beesmas-title="${escapeHtml(title)}" aria-pressed="${title === openBeesmasTitle}">${escapeHtml(title)}${offLabel(tasks)}</button>`).join("");
+    document.getElementById("beesmas-task-quests").innerHTML = [...new Set(beesmasQuests.map(item => item.giver))].map(giver => {
+        const tasks = beesmasQuests.filter(item => item.giver === giver).flatMap(item => item.tasks);
+        return `<button type="button"${giver === "Bee Bear" ? ' class="beesmas-only"' : ""} data-beesmas-giver="${giver}" aria-pressed="${giver === openBeesmasGiver}">${giver}${offLabel(tasks)}</button>`;
     }).join("");
     const macroTasks = quest.tasks.filter(task => !task.manual);
     const manualTasks = quest.tasks.filter(task => task.manual);
@@ -108,8 +127,7 @@ async function setBeesmasTasks(keys, on) {
 }
 
 function setOpenBeesmasQuest(on) {
-    const quest = beesmasQuests.find(item => item.giver === openBeesmasGiver);
-    return setBeesmasTasks(quest.tasks.filter(task => !task.manual).map(task => task.key), on);
+    return setBeesmasTasks(openBeesmasQuest().tasks.filter(task => !task.manual).map(task => task.key), on);
 }
 
 const questObjectiveIcons = {
@@ -207,6 +225,18 @@ async function saveQuestMappingSetting(input) {
     if (request === questObjectiveSettingsRequest && openQuestObjective === key) await showQuestObjectiveSettings(key);
 }
 
+// List the patterns that work in the objective's field, or in any field Auto may pick.
+function showQuestPatterns(objective, settings) {
+    const prefix = `quest_objective_${objective.value}_`;
+    const field = settings[prefix + "field"];
+    const {selected, options} = patternChoices(questPatterns,
+        objective.fields.includes(field) ? [field] : objective.fields, settings[prefix + "pattern"],
+        settings.show_disabled_patterns);
+    const hiddenPatterns = settings.hidden_patterns || [];
+    setDropdownData("quest_mapping_pattern", [{label: "Auto", value: "auto"}, ...options.filter(pattern =>
+        !hiddenPatterns.includes(pattern.value.toLowerCase()) || pattern.value.toLowerCase() === String(selected || "").toLowerCase())]);
+}
+
 async function showQuestObjectiveSettings(key, settings) {
     const objective = questObjectiveTypes.find(item => item.value === key);
     if (!objective) return;
@@ -222,10 +252,7 @@ async function showQuestObjectiveSettings(key, settings) {
     showQuestObjectiveTiles(settings);
     const defaults = await eel.getQuestGatherDefaults(key, settings)();
     if (request !== questObjectiveSettingsRequest || openQuestObjective !== key) return;
-    const currentPattern = String(settings[prefix + "pattern"] || "").toLowerCase();
-    const hiddenPatterns = settings.hidden_patterns || [];
-    setDropdownData("quest_mapping_pattern", [{label: "Auto", value: "auto"}, ...questPatterns.filter(pattern =>
-        !hiddenPatterns.includes(pattern.value.toLowerCase()) || pattern.value.toLowerCase() === currentPattern)]);
+    showQuestPatterns(objective, settings);
     const fieldOptions = objective.fields.map(field => ({
         label: fieldLabel(field),
         value: field,
@@ -315,6 +342,11 @@ $("#quests-placeholder")
     openBeesmasGiver = currentTarget.dataset.beesmasGiver;
     showBeesmasTasks();
     document.querySelector(`[data-beesmas-giver="${openBeesmasGiver}"]`).focus({ preventScroll: true });
+})
+.on("click", "[data-beesmas-title]", ({ currentTarget }) => {
+    openBeesmasTitle = currentTarget.dataset.beesmasTitle;
+    showBeesmasTasks();
+    document.querySelector("#beesmas-task-line [aria-pressed=true]").focus({ preventScroll: true });
 })
 .on("change", "[data-beesmas-task]", async ({ currentTarget }) => {
     const key = currentTarget.dataset.beesmasTask;

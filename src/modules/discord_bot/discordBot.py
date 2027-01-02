@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM, INTERRUPT_RUN_TASK
 
+from modules.gather_session import pattern_supports_field
 from modules.misc import hotbar_limit
 from modules.misc.badgeData import FIELD_BADGES, setting_key as badge_setting_key
 from modules.misc.docs import docsUrl
@@ -33,10 +34,12 @@ from modules.misc import settingsManager
 from modules.misc.settings_defaults import DEFAULT_GENERAL_SETTINGS, DEFAULT_PROFILE_SETTINGS
 from modules.logging import webhook as logWebhook
 from modules.logging import app_log, terminal
+from modules.quest_planning import ai_pattern_for_field
 from modules.misc.planter_clock import planterTime
 from modules.macro.planter_plan import dueTimes
 from modules.submacros.tadAltSync import record_alt_buff_state, record_material_request
 from modules.misc.cooldowns import get_cooldown_rows, reset_cooldown
+from modules.macro import game_data
 from modules.misc.task_requests import MAX_GATHER_MINUTES, find_task, mob_back_at, requestable_tasks
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import field_alt_update, is_field_alt
@@ -47,6 +50,14 @@ from modules.quest_planning import FIELDS
 _settings_cache = {}
 _cache_timestamp = 0
 _cache_duration = 5  # seconds
+
+
+def field_shapes(patterns, field, current, any_field=False):
+    """The patterns to offer for a field, and the one it uses. A saved pattern that doesn't fit stays listed, except a
+    color's AI pattern, which the macro swaps for Mixed AI. any_field: the setting that lets every pattern run in every field."""
+    current = ai_pattern_for_field(current, field, any_field)
+    return [pattern for pattern in patterns
+            if any_field or pattern == current or pattern_supports_field(pattern, field)], current
 
 
 def parse_standby_duration(value: Optional[str]):
@@ -1319,6 +1330,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         ("mother_bear_quest", "Mother Bear"),
         ("onett_quest", "Onett"),
         ("spirit_bear_quest", "Spirit Bear"),
+        ("bee_bear_quest", "Bee Bear"),
         ("quest_progress_watch", "Keep Quest Menu Open"),
     ]
 
@@ -1443,6 +1455,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         ("upper left", "Upper Left"),
         ("top", "Top"),
     ]
+
+    def _in_season(key: str, settings: Dict) -> bool:
+        """Bee Bear is only in the game during Beesmas."""
+        return "bee_bear" not in key or game_data.BEESMAS_ON or bool(settings.get("beesmas_override"))
+
+    def _shown_settings(items, settings: Dict):
+        return [(key, label) for key, label in items if _in_season(key, settings)]
 
     def _get_task_list_order(settings: Dict) -> List[str]:
         task_list = settings.get("task_list", None)
@@ -1593,7 +1612,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         elif category_key in TOGGLE_CATEGORIES:
             enabled = []
             disabled = []
-            for key, label in TOGGLE_CATEGORIES[category_key]:
+            for key, label in _shown_settings(TOGGLE_CATEGORIES[category_key], settings):
                 (enabled if _is_category_item_on(category_key, key, settings) else disabled).append(f"• {label}")
             embed.add_field(name="Enabled", value="\n".join(enabled) or "None", inline=False)
             embed.add_field(name="Disabled", value="\n".join(disabled) or "None", inline=False)
@@ -1632,6 +1651,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         )
 
         for category_key, items in TOGGLE_CATEGORIES.items():
+            items = _shown_settings(items, settings)
             enabled_count = sum(_is_category_item_on(category_key, key, settings) for key, _ in items)
             embed.add_field(
                 name=SETTINGS_CATEGORIES[category_key],
@@ -1778,7 +1798,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             embed.add_field(name="Shift Lock", value="Yes" if field_data.get("shift_lock", False) else "No", inline=True)
             embed.add_field(name="Drift Compensation", value="Yes" if field_data.get("field_drift_compensation", False) else "No", inline=True)
         elif section_key == "pattern":
-            embed.add_field(name="Shape", value=str(field_data.get("shape", "e_lol")), inline=True)
+            embed.add_field(name="Shape", value=ai_pattern_for_field(
+                str(field_data.get("shape", "e_lol")), field_name, settings.get("show_disabled_patterns", False)), inline=True)
             embed.add_field(name="Size", value=str(field_data.get("size", "m")).upper(), inline=True)
             embed.add_field(name="Width", value=str(field_data.get("width", 3)), inline=True)
             embed.add_field(name="Invert L/R", value="Yes" if field_data.get("invert_lr", False) else "No", inline=True)
@@ -1893,7 +1914,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     def _is_task_enabled(task_id: str, settings: Dict) -> bool:
         macro_mode = settings.get("macro_mode", "normal")
 
-        if macro_mode == "alt":
+        if macro_mode == "alt" or not _in_season(task_id, settings):
             return False
         if macro_mode == "field" and not task_id.startswith("gather_"):
             return False
@@ -1948,7 +1969,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     enabled_tasks.append(f"gather_{field_name.replace(' ', '_')}")
 
         if macro_mode == "quest":
-            for quest_key, _ in QUEST_SETTINGS:
+            for quest_key, _ in _shown_settings(QUEST_SETTINGS, settings):
                 if quest_key.endswith("_quest") and settings.get(quest_key, False):
                     quest_name = quest_key.replace("_quest", "")
                     enabled_tasks.append(f"quest_{quest_name}")
@@ -2401,10 +2422,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             )
 
     class PatternDropdownSettingSelect(discord.ui.Select):
-        def __init__(self, current_key: str):
+        def __init__(self, current_key: str, more_shapes: bool):
             options = [
                 discord.SelectOption(label="Shape", value="shape", default=(current_key == "shape")),
-                discord.SelectOption(label="Shape (more)", value="shape_more", default=(current_key == "shape_more")),
+                *([discord.SelectOption(label="Shape (more)", value="shape_more", default=(current_key == "shape_more"))] if more_shapes else []),
                 discord.SelectOption(label="Size", value="size", default=(current_key == "size")),
                 discord.SelectOption(label="Width", value="width", default=(current_key == "width")),
                 discord.SelectOption(label="Turn", value="turn", default=(current_key == "turn")),
@@ -2422,13 +2443,12 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             )
 
     class PatternDropdownValueSelect(discord.ui.Select):
-        def __init__(self, setting_key: str, field_data: Dict):
+        def __init__(self, setting_key: str, field_data: Dict, shapes: List[str], current_shape: str):
             current_value = str(field_data.get(setting_key, ""))
             if setting_key in {"shape", "shape_more"}:
                 # Discord selects hold 25 options, so shapes beyond 25 live under "Shape (more)".
-                current_value = str(field_data.get("shape", ""))
-                patterns = settingsManager.getAvailablePatterns()
-                values = (patterns[25:50] if setting_key == "shape_more" else patterns[:25]) or ["e_lol"]
+                current_value = current_shape
+                values = (shapes[25:50] if setting_key == "shape_more" else shapes[:25]) or ["e_lol"]
                 options = [discord.SelectOption(label=v, value=v, default=(v == current_value)) for v in values]
             elif setting_key == "size":
                 options = [
@@ -2542,9 +2562,16 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 self.add_item(FieldNameSelect(current_field=field_name, slot_exists=slot_index < len(settings.get("fields") or [])))
                 self.add_item(EditBasicFormButton(slot_index=slot_index, section_key=section_key))
             elif section_key == "pattern":
+                shapes, current_shape = field_shapes(
+                    settingsManager.getAvailablePatterns(), field_name, str(field_data.get("shape", "")),
+                    settings.get("show_disabled_patterns", False))
+                more_shapes = len(shapes) > 25
                 current_pattern_key = dropdown_key or "shape"
-                self.add_item(PatternDropdownSettingSelect(current_key=current_pattern_key))
-                self.add_item(PatternDropdownValueSelect(setting_key=current_pattern_key, field_data=field_data))
+                if current_pattern_key == "shape_more" and not more_shapes:
+                    current_pattern_key = "shape"
+                self.add_item(PatternDropdownSettingSelect(current_key=current_pattern_key, more_shapes=more_shapes))
+                self.add_item(PatternDropdownValueSelect(
+                    setting_key=current_pattern_key, field_data=field_data, shapes=shapes, current_shape=current_shape))
                 self.add_item(EditFormButton("Edit Pattern Form", PatternFlagsModal, slot_index, section_key))
             elif section_key == "until":
                 self.add_item(FieldReturnSelect(current_return=str(field_data.get("return", "walk"))))
@@ -2657,7 +2684,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             elif category_key == "macro_mode":
                 self.add_item(MacroModeSelect(settings))
             elif category_key == "quests":
-                self.add_item(ToggleSettingsSelect(settings, QUEST_SETTINGS, "Select enabled quests"))
+                self.add_item(ToggleSettingsSelect(settings, _shown_settings(QUEST_SETTINGS, settings), "Select enabled quests"))
             elif category_key == "collectibles":
                 self.add_item(ToggleSettingsSelect(settings, COLLECTIBLE_SETTINGS, "Select enabled collectibles"))
             elif category_key == "beesmas":
@@ -3278,8 +3305,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         await interaction.response.send_message(f"✅ Turned {state} {name}" if saved else f"❌ Could not turn {state} {name}.")
 
     def _suggest_switchable_tasks(current: str, is_on: bool) -> List[app_commands.Choice]:
-        return [app_commands.Choice(name=name, value=key) for key, name, on in _switchable_tasks(get_cached_settings())
-                if on == is_on and current.lower() in name.lower()][:25]
+        settings = get_cached_settings()
+        return [app_commands.Choice(name=name, value=key) for key, name, on in _switchable_tasks(settings)
+                if on == is_on and _in_season(key, settings) and current.lower() in name.lower()][:25]
 
     async def enable_task_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Suggest the tasks that are off"""
@@ -4067,7 +4095,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     async def quest_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for quest names"""
-        quests = [key[:-len("_quest")] for key, _ in QUEST_SETTINGS if key.endswith("_quest")]
+        quests = [key[:-len("_quest")] for key, _ in _shown_settings(QUEST_SETTINGS, get_cached_settings()) if key.endswith("_quest")]
         return _name_autocomplete(quests, current)
 
     def _name_autocomplete(names, current):
@@ -4247,8 +4275,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def setting_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Suggest settings that contain every word typed"""
         words = current.lower().replace("_", " ").split()
+        settings = get_cached_settings()
         return [app_commands.Choice(name=_setting_name(key), value=key) for key in _remote_settings()
-                if all(word in key.replace("_", " ").lower() for word in words)][:25]
+                if _in_season(key, settings) and all(word in key.replace("_", " ").lower() for word in words)][:25]
 
     @bot.tree.command(name="setting", description="Show or change one on/off or number setting")
     @requires_discord_permission("configuration")
@@ -4316,6 +4345,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 "🐻 **Onett**": settings.get("onett_quest", False),
                 "🐻 **Spirit Bear**": settings.get("spirit_bear_quest", False)
             }
+            if _in_season("bee_bear_quest", settings):
+                quest_settings["🐝 **Bee Bear**"] = settings.get("bee_bear_quest", False)
 
             embed = discord.Embed(title="📜 Quest Configuration", color=0x00ff00)
 
@@ -4330,7 +4361,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     @bot.tree.command(name="quest", description="Enable or disable a specific quest")
     @requires_discord_permission("configuration")
-    @app_commands.describe(quest="Quest name (polar_bear, brown_bear, black_bear, honey_bee, bucko_bee, riley_bee, panda_bear, science_bear, mother_bear, onett, spirit_bear)", enabled="Enable or disable")
+    @app_commands.describe(quest="Quest name (polar_bear, brown_bear, black_bear, honey_bee, bucko_bee, riley_bee, panda_bear, science_bear, mother_bear, onett, spirit_bear, bee_bear)", enabled="Enable or disable")
     @app_commands.autocomplete(quest=quest_autocomplete, enabled=boolean_autocomplete)
     async def set_quest(interaction: discord.Interaction, quest: str, enabled: str):
         """Enable or disable a specific quest"""
@@ -4338,7 +4369,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         quest_key = quest_mapping.get(quest.strip().lower().replace(" ", "_"))
         if not quest_key:
-            await interaction.response.send_message("❌ Invalid quest name. Use: polar_bear, brown_bear, black_bear, honey_bee, bucko_bee, riley_bee, panda_bear, science_bear, mother_bear, onett, or spirit_bear")
+            await interaction.response.send_message("❌ Invalid quest name. Use: polar_bear, brown_bear, black_bear, honey_bee, bucko_bee, riley_bee, panda_bear, science_bear, mother_bear, onett, spirit_bear, or bee_bear")
             return
 
         enabled_value, enabled_error = _parse_required_bool(enabled, "enabled")

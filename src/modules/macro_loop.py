@@ -24,7 +24,7 @@ from modules.submacros.tadAltSync import PREP, PREP_BOOSTERS, broadcast_to_field
 from modules.quest_planning import (quest_giver_order, bee_locked_quest_givers, choose_quest_gather, is_gather_objective, allowed_fields,
                                     quest_uses_ant_challenge, kill_objective_mob, manual_objective_name, quest_title_label, objective_allowed,
                                     FIXED_LINE_GIVERS, QUEST_BLENDER_SETTING,
-                                    BEESMAS_QUESTS, beesmas_quest_task_keys, blocked_beesmas_row, empty_hand_in_switch_off, loot_tasks)
+                                    BEESMAS_GIVERS, BEESMAS_QUESTS, collect_task, beesmas_quest_task_keys, blocked_beesmas_row, empty_hand_in_switch_off, loot_tasks)
 from modules.controls.sleep import (
     InterruptRequested,
     INTERRUPT_NONE,
@@ -540,7 +540,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
     def questGiverSkipped(giver):
         # A finished-with Beesmas quest only holds the giver back while nothing else is wanted from it.
-        return giver in skippedQuestGivers or (
+        return giver in skippedQuestGivers or (giver in BEESMAS_GIVERS and not macro.doesBeesmasQuests()) or (
             giver in macro.skippedBeesmasQuests and macro.onlyBeesmasQuests(giver))
 
     def questGivers():
@@ -1146,6 +1146,8 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
 
     def disableManualOnlyBeesmasQuest(questGiver):
         """Disable a Beesmas quest once every remaining row is manual."""
+        if questGiver in BEESMAS_GIVERS:
+            return False  # the next quest comes once the player has done theirs, so keep looking
         allRows = macro.questObservations.get(questGiver) or []
         beesmasRows = [row for row in allRows if row["title"] in BEESMAS_QUESTS]
         if not beesmasRows:
@@ -1244,11 +1246,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             time.time() - macro.getTiming(f"{questGiver.replace(' ', '_')}_quest_cd") >= 60 * 60
             if questGiver in ("brown bear", "black bear") else questGiver not in askedForQuest))
         waiting = objectives is None and [] in cards.values()  # finished, but set aside for now
-        if objectives is None and questGiver in askedForQuest and macro.onlyBeesmasQuests(questGiver):
+        if objectives is None and questGiver in askedForQuest and questGiver not in BEESMAS_GIVERS and macro.onlyBeesmasQuests(questGiver):
             waiting = True  # already asked; the quest log just could not be read
         # Talking with no Beesmas card accepts whatever the giver offers, often a normal quest.
         # Mark the giver asked and leave the log alone until a Beesmas card shows up (or needs handing in).
-        if (executeQuest and macro.onlyBeesmasQuests(questGiver) and objectives is None
+        if (executeQuest and questGiver not in BEESMAS_GIVERS and macro.onlyBeesmasQuests(questGiver) and objectives is None
                 and not waiting and not normalMissing):
             askedForQuest.add(questGiver)
             return [], []
@@ -1342,7 +1344,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 tasks = ["field_booster"]
                 watchTask = None
             elif kind == "collect":
-                tasks = [target.replace("-", "_")]
+                tasks = [collect_task(objective).replace("-", "_")]
                 watchTask = "collect_" + tasks[0]
             elif kind == "feed" and macro.setdat.get("quest_feed_bees", True):
                 amount, item = target.split("_", 1)
@@ -3142,10 +3144,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                         if not scoredCandidates:
                             return 0.0, []
 
-                        # One planter grows the nectar a quest asks for
-                        if any(action == "nectar_satisfying" for _, action in macro.questTaskWatchers.get("planters", ())) and not any(
-                                fieldToNectar.get(field) == "satisfying" for field in occupiedFields):
-                            scoredCandidates = [entry for entry in scoredCandidates if entry[1]["nectar"] == "satisfying"] or scoredCandidates
+                        # One planter grows each nectar a quest asks for
+                        wanted = {action[7:] for _, action in macro.questTaskWatchers.get("planters", ()) if action.startswith("nectar_")}
+                        wanted -= {fieldToNectar.get(field) for field in occupiedFields}
+                        scoredCandidates = [entry for entry in scoredCandidates if entry[1]["nectar"] in wanted] or scoredCandidates
                         scoredCandidates.sort(key=lambda item: item[0], reverse=True)
                         scoredCandidates = scoredCandidates[:36]
 

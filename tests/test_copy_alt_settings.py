@@ -18,7 +18,7 @@ const eel = {
   saveDictProfileSettings: (values) => async () => Object.assign(saved, values),
 };
 const loadAllSettings = async () => ({ fields, fields_enabled: enabled, tad_alt_default_field: field });
-const loadInputs = () => {}, setTimeout = () => {};
+const loadInputs = () => {}, showTadAltDefaultPatterns = () => {}, setTimeout = () => {};
 const button = { classList: { contains: () => false, add() {}, remove() {} } };
 eval(source.slice(source.indexOf("async function copyHostFieldSettingsToTadAlt"), source.indexOf("function clearAFBData"))
   + `copyHostFieldSettingsToTadAlt(button).then(() => console.log(JSON.stringify([button.textContent, saved.tad_alt_gather_shape])));`);
