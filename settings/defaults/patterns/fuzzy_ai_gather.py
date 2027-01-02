@@ -304,8 +304,12 @@ def _find_best_token(runtime, detections):
         ddy = cur_shift[1] - base_shift[1]
         if ddx or ddy:
             ranked_candidates = [agc.shift_target_dict(candidate, ddx, ddy) for candidate in ranked_candidates]
+        # the player can have finished waiting under one of these while they were scored
+        stood_under = _stood_under(runtime, cur_shift)
+        ranked_candidates = [candidate for candidate in ranked_candidates
+                             if not agc.same_token_candidate(stood_under, candidate, agc.TARGET_LOCK_SWITCH_DISTANCE)]
         runtime["latest_targets"] = [dict(candidate) for candidate in ranked_candidates]
-    return ranked_candidates[0]
+    return ranked_candidates[0] if ranked_candidates else None
 
 
 def _execute_movement(runtime, tx, ty, update_token_time=True):
