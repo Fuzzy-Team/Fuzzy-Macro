@@ -1,5 +1,6 @@
 import modules.controls.mouse as mouse
 from modules.controls.keyboard import shiftPresses
+from modules.logging import terminal
 from modules.controls.sleep import is_stopped, pause_aware_time as time
 from modules.screen import virtual_display
 from modules.screen.shiftLock import detect_shift_lock, detect_shift_lock_with_retries
@@ -20,6 +21,7 @@ class ShiftLockMixin:
             detection = None
 
         if not detection or detection.get("state") is None:
+            terminal.warn(f"Could not find the Shift Lock button{f' during {reason}' if reason else ''}, so it was not checked")
             return
 
         if detection["state"]:
