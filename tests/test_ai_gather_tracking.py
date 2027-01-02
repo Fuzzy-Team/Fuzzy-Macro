@@ -1432,7 +1432,7 @@ def test_the_scan_loops_wait_out_the_rest():
 
 @pytest.mark.parametrize("shown, seconds, scans", [(True, 0.02, 1), (True, 0.2, 0), (False, 0.02, 0)])
 def test_the_sprinkler_keeps_up_while_its_box_is_shown_and_the_model_is_quick(monkeypatch, shown, seconds, scans):
-    checks, found = iter([False, True]), []
+    checks, found = iter([False, False, True]), []   # it stops after the position could have been corrected
     runtime = {"ready": True, "sprinkler_session": object(), "last_anchor_time": time.time(), "boxes_shown": shown,
                "sprinkler_scan_seconds": seconds, "current_x": 3.0,
                "sprinkler_scanner_stop_event": SimpleNamespace(is_set=lambda: next(checks, True), wait=lambda _s: None)}
