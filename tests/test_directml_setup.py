@@ -166,3 +166,15 @@ def test_recovery_finishes_when_the_ready_marker_is_already_gone(env):
     setup.install()
     assert steps(calls) == ["uninstall", "install"]
     assert not (path / "onnx-fetch").exists()
+
+
+def test_a_second_copy_leaves_a_running_swap_alone(env):
+    path, calls, _ = env
+    (path / "onnx-fetch").mkdir()
+    (path / "onnx-fetch" / "switching").write_text("under way")
+    with open(path / "onnx-swap.lock", "a") as lock:
+        assert setup._lock(lock)
+        setup.install()
+        assert calls == []
+    setup.install()
+    assert steps(calls) == ["uninstall", "install"]

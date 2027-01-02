@@ -96,7 +96,9 @@ def _fetch(folder, packages):
 def _to_cpu(folder):
     """False when it couldn't be put back."""
     _pip("uninstall", "-y", GPU)
-    return _pip("install", "--force-reinstall", "--no-deps", "--no-index", "--find-links", folder, "numpy<2", CPU)
+    put = ("install", "--no-deps", "--no-index", "--find-links", folder, "numpy<2", CPU)
+    # pip won't uninstall a package whose install was cut off, so the second try writes over it
+    return _pip(*put, "--force-reinstall") or _pip(*put, "--ignore-installed")
 
 
 def _to_gpu(folder):
@@ -136,28 +138,51 @@ def _swap(step, folder):
             shutil.rmtree(folder, ignore_errors=True)
 
 
+def _lock(file):
+    """False when another copy of the macro holds it. Closing the file, or the process, releases it."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
 def install():
     """Never raises: the macro must still open, on the CPU, when this can't finish."""
     try:
-        step = needed()
-        # The installer's folder: an installation is running, or run_macro.bat is about to finish one
-        if not step or os.path.exists(_marker("onnx-download")):
+        if not needed():
             return
-        folder = _marker("onnx-fetch")
-        if step == "recover":
-            _swap(_to_cpu, folder)
-            return
-        if step == "check" and _python("-c", GPU_CHECK):
-            _write("onnx-directml-ok.txt", GPU + " loads on this PC.")
-            return
-        if os.path.exists(os.path.join(folder, "ready")):
-            if step == "install":
-                terminal.info("Installing DirectML so the AI models can run on your graphics card. This happens once.", "ai")
-            _swap(_to_gpu if step == "install" else _remove_directml, folder)
-            return
-        os.makedirs(folder, exist_ok=True)
-        # The CPU package too, so there is always one to put back
-        packages = (CPU, GPU) if step == "install" else (CPU,)
-        threading.Thread(target=_fetch, args=(folder, packages), daemon=True).start()
+        with open(_marker("onnx-swap.lock"), "a") as lock:
+            # A second copy opening now would take this one's swap for one that was cut off
+            if _lock(lock):
+                _install()
     except Exception as exc:
         terminal.warn("Could not install DirectML: {}".format(exc), "ai")
+
+
+def _install():
+    step = needed()  # again, as another copy may have just finished
+    # The installer's folder: an installation is running, or run_macro.bat is about to finish one
+    if not step or os.path.exists(_marker("onnx-download")):
+        return
+    folder = _marker("onnx-fetch")
+    if step == "recover":
+        _swap(_to_cpu, folder)
+        return
+    if step == "check" and _python("-c", GPU_CHECK):
+        _write("onnx-directml-ok.txt", GPU + " loads on this PC.")
+        return
+    if os.path.exists(os.path.join(folder, "ready")):
+        if step == "install":
+            terminal.info("Installing DirectML so the AI models can run on your graphics card. This happens once.", "ai")
+        _swap(_to_gpu if step == "install" else _remove_directml, folder)
+        return
+    os.makedirs(folder, exist_ok=True)
+    # The CPU package too, so there is always one to put back
+    packages = (CPU, GPU) if step == "install" else (CPU,)
+    threading.Thread(target=_fetch, args=(folder, packages), daemon=True).start()
