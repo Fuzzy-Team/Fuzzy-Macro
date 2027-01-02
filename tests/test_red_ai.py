@@ -414,13 +414,14 @@ def test_a_walk_to_a_place_to_stand_is_finished(seen, start):
     assert math.dist(position, first[2:]) < red_ai.REACHED
 
 
-def test_names_match_the_token_model():
+@pytest.mark.parametrize("color", ("red", "white"))
+def test_names_match_the_token_model(color):
     names = set(agc.LABELS_TOKENS.values())
     assert {*red_ai.TARGET_KINDS, *red_ai.MARK_REACH} <= names
-    assert {name for name in ",".join(preset_ranking("red").values()).split(",")} == names
+    assert {name for name in ",".join(preset_ranking(color).values()).split(",")} == names
 
 
-def test_red_ai_uses_the_red_order_whatever_the_hive_color_setting_is(monkeypatch):
+def test_red_and_white_ai_use_their_own_order_whatever_the_hive_color_setting_is(monkeypatch):
     from types import SimpleNamespace
     from modules.macro.gather import GatherMixin
     from modules.misc import settingsManager
@@ -432,6 +433,7 @@ def test_red_ai_uses_the_red_order_whatever_the_hive_color_setting_is(monkeypatc
         return found["pattern_preferred_tokens"], found["pattern_ignored_tokens"].split(",")
     preferred, ignored = lists("red_ai_gather")
     assert preferred.split(",") == RED_ORDER and "Inflate Balloons" in ignored and "Rage Token" not in ignored
+    assert lists("white_ai_gather")[0] == preset_ranking("white")["preferred_tokens"]
     preferred, ignored = lists("fuzzy_ai_gather")
     assert preferred == preset_ranking("blue")["preferred_tokens"] and "Rage Token" in ignored
     # Blue AI starts on the blue order, until another color is picked for it
@@ -709,6 +711,44 @@ def test_hit_target_preserves_zero_walked_timestamp():
     assert b.targets[0]["walked"] == 0.0
 
 
+def triangle_brain(*seen, **options):
+    b = RedBrain(preset_ranking("white")["preferred_tokens"].split(","), leash=8, triangles=True, **options)
+    b.read_buffs(0, (10, 60), False, False)
+    b.observe([("Triangulate Token", -3, 0), *seen], 0)
+    b.arrived(Goal("token", "Triangulate Token", -3, 0), 0)
+    return b
+
+
+def test_a_triangle_is_stretched_over_the_mark_and_held_open():
+    b = triangle_brain(("Honey Mark Station", 2, 0), ("Token Link", -2, 0), ("Token Link", 3, 1))
+    goal = b.choose((-3, 0), 0)
+    assert goal.kind == "stretch" and red_ai._point_to_segment((2, 0), (-3, 0), (goal.x, goal.y)) < 0.1
+    b.arrived(goal, 0.4)
+    kept = b.choose((goal.x, goal.y), 0.4)
+    assert (kept.x, kept.y) == (3, 1)               # not the token back at the start
+    b.arrived(kept, 0.5)
+    assert b.choose((3, 1), 0.5) is None
+    b.choose((3, 1), red_ai.TRIANGLE_SECONDS)
+    assert b.triangle is None
+
+
+def test_targets_come_before_a_triangle_and_red_ai_opens_none():
+    assert triangle_brain((FAR, 1, 1)).choose((-3, 0), 0).kind == "target"
+    b = brain()
+    b.arrived(Goal("token", "Triangulate Token", -3, 0), 0)
+    assert b.triangle is None
+
+
+def test_a_triangle_needs_a_mark_and_never_ends_on_a_near_target():
+    assert triangle_brain().triangle is None
+    assert triangle_brain(("Honey Mark Station", 0, 7)).triangle is None      # too far from the start to leave it for
+    for mark in ((0, 0), (-3, 0), (2, 3), (0, 5)):
+        b = triangle_brain((NEAR, 2, 0), ("Honey Mark Station", *mark))
+        end = b.triangle["end"]
+        assert red_ai.distance(end, (2, 0)) >= red_ai.CLEAR_DISTANCE
+        assert red_ai.distance(end, mark) <= red_ai.MARK_REACH["Honey Mark Station"]
+
+
 @pytest.mark.parametrize("first", [0, 1])
 def test_a_target_overlapping_a_hit_one_is_still_walked_to(first):
     b = brain(precision=False)
@@ -812,7 +852,8 @@ def test_a_sprinkler_outside_the_field_is_ignored_while_the_own_one_is_seen(monk
         clock[0] += 2
 
 
-def test_the_pattern_scans_and_walks_without_failing(monkeypatch):
+@pytest.mark.parametrize("color", ["red", "white"])
+def test_the_pattern_scans_and_walks_without_failing(monkeypatch, color):
     """Run the pattern file itself, with only the screen, the model and the keyboard replaced."""
     import os
     import time
@@ -849,11 +890,12 @@ def test_the_pattern_scans_and_walks_without_failing(monkeypatch):
     delays = []
     for _gather in range(2):
         variables = {"self": macro, "math": math, "size": 1, "sizeword": "m", "width": 3,
-                     "tcfbkey": "w", "afcfbkey": "s", "tclrkey": "a", "afclrkey": "d", "pattern_stand_on_targets": True}
+                     "tcfbkey": "w", "afcfbkey": "s", "tclrkey": "a", "afclrkey": "d", "pattern_hive_color": color,
+                     "pattern_stand_on_targets": True}
         exec(code, variables)
         runtime = macro._red_ai_gather_state
         assert (runtime["ready"], runtime["error"]) == (True, "")
-        assert runtime["red_brain"].stand_on_hits
+        assert runtime["red_brain"].stand_on_hits == (color == "red")     # a white hive has no Flame Heat
         delays.append(runtime["red_delay"])
         variables["onGatherEnd"]()
     assert held and len(scans) == 2
@@ -1112,6 +1154,9 @@ def test_a_correction_moves_everything_placed_from_the_old_position():
     red.shift(1.5, -2)
     assert [(item["x"], item["y"]) for item in red.targets + red.tokens + red.marks] == [(3.5, -2), (2.5, -1), (4.5, 1)]
     assert red.taken[0][1:3] == (5.5, 2)
+    red.triangle = {"start": (0, 0), "mark": (3, 3), "end": (4, 4), "until": 3.0, "reached": False}
+    red.shift(1, 1)
+    assert [red.triangle[corner] for corner in ("start", "mark", "end")] == [(1, 1), (4, 4), (5, 5)]
 
 
 @pytest.fixture
@@ -1537,3 +1582,14 @@ def test_the_player_leaves_once_a_duped_token_is_gone():
     assert b.choose((2, 0), 0.1) is None
     b.observe([("Token Link", 4, 0)], 1.1)
     assert b.choose((2, 0), 1.1) == Goal("token", "Token Link", 4, 0)
+
+
+def test_a_duped_triangulate_opens_its_triangle_after_the_stand():
+    b = brain()
+    b.triangles = True
+    seen = [("Duped Triangulate Token", -3, 0), ("Precise Mark Station", 0, 0)]
+    b.observe(seen, 0)
+    b.arrived(Goal("token", "Duped Triangulate Token", -3, 0), 0)
+    assert b.choose((-3, 0), 0.1) is None and b.triangle is None
+    b.observe(seen, 1.35)
+    assert b.choose((-3, 0), 1.35).kind == "stretch"

@@ -90,7 +90,7 @@ const DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
   turn: "none",
 };
 
-const AI_PATTERNS = ["fuzzy_ai_gather", "red_ai_gather", "blue_ai_gather", "blooms_ai"];
+const AI_PATTERNS = ["fuzzy_ai_gather", "red_ai_gather", "blue_ai_gather", "white_ai_gather", "blooms_ai"];
 
 function setActiveGatherFieldData(fieldData) {
   activeGatherFieldData = normalizeGatherFieldData(fieldData);
@@ -233,9 +233,10 @@ const AI_TOKEN_ORDERS = {
   fuzzy_ai_gather: "all",
   blue_ai_gather: "all",
   red_ai_gather: "red",
+  white_ai_gather: "white",
 };
 
-// Red AI plays these itself, whatever its token list says, so its popup hides them
+// Red AI and White AI play these themselves, whatever their token list says, so their popup hides them
 const PLAYED_TARGETS = ["Activated Target", "Unactivated Target", "Fully Collected Target", "Precise Mark Target"];
 
 function parseFuzzyAITokenList(value) {
@@ -404,7 +405,7 @@ async function saveFuzzyAITokenDrafts({ fieldName, profile }, currentHive) {
   if (!selectedPatternHive()) await eel.saveDictProfileSettings({ [hiveColorSetting()]: currentHive }, profile)();
 }
 
-// Red AI always uses the red hive's order. The others use the hive color picked in the popup.
+// Red AI and White AI always use their own hive's order. The others use the hive color picked in the popup.
 function selectedPatternHive() {
   const hive = AI_TOKEN_ORDERS[getSelectedGatherPattern()];
   return hive === "all" ? undefined : hive;
