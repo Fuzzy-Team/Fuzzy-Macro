@@ -304,7 +304,7 @@ async function showFuzzyAITokenColor(color, lootOnly = false) {
       fuzzyAITokenOwner = { fieldName };
       const settings = await loadAITokenSettings(fuzzyAITokenOwner);
       if (seq !== fuzzyAITokenRenderSeq) return;
-      color = selectedPatternHive() || settings.ai_token_hive_color;
+      color = selectedPatternHive() || settings[hiveColorSetting()];
     }
     if (!fuzzyAITokenOwner) return;
     return await renderFuzzyAITokenColor(color, seq, lootOnly);
@@ -402,13 +402,18 @@ async function saveFuzzyAITokenDrafts({ fieldName, profile }, currentHive) {
     // A later write can fail and leave the popup open for another edit.
     draft.saved = snapshot;
   }
-  if (!selectedPatternHive()) await eel.saveDictProfileSettings({ ai_token_hive_color: currentHive }, profile)();
+  if (!selectedPatternHive()) await eel.saveDictProfileSettings({ [hiveColorSetting()]: currentHive }, profile)();
 }
 
 // Red AI and White AI always use their own hive's order. The others use the hive color picked in the popup.
 function selectedPatternHive() {
   const hive = AI_TOKEN_ORDERS[getSelectedGatherPattern()];
   return hive === "all" ? undefined : hive;
+}
+
+// Blue AI has its own color, so it starts on the blue order without changing Mixed AI's.
+function hiveColorSetting() {
+  return getSelectedGatherPattern() === "blue_ai_gather" ? "blue_ai_token_hive_color" : "ai_token_hive_color";
 }
 
 async function openFuzzyAITokenPopup() {

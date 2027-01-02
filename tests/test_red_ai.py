@@ -434,9 +434,13 @@ def test_red_and_white_ai_use_their_own_order_whatever_the_hive_color_setting_is
     preferred, ignored = lists("red_ai_gather")
     assert preferred.split(",") == RED_ORDER and "Inflate Balloons" in ignored and "Rage Token" not in ignored
     assert lists("white_ai_gather")[0] == preset_ranking("white")["preferred_tokens"]
-    for shape in ("fuzzy_ai_gather", "blue_ai_gather"):
-        preferred, ignored = lists(shape)
-        assert preferred == preset_ranking("blue")["preferred_tokens"] and "Rage Token" in ignored
+    preferred, ignored = lists("fuzzy_ai_gather")
+    assert preferred == preset_ranking("blue")["preferred_tokens"] and "Rage Token" in ignored
+    # Blue AI starts on the blue order, until another color is picked for it
+    macro.setdat = {"ai_token_hive_color": "red"}
+    assert lists("blue_ai_gather")[0] == preset_ranking("blue")["preferred_tokens"]
+    macro.setdat["blue_ai_token_hive_color"] = "white"
+    assert lists("blue_ai_gather")[0] == preset_ranking("white")["preferred_tokens"]
 
 
 def test_tokens():

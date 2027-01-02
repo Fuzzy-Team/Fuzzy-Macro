@@ -326,8 +326,13 @@ class GatherMixin:
         """The pattern_* names the token AI patterns read: their defaults, the field's token lists, its sprinkler and start offset."""
         overlay.on_stream = bool(self.setdat.get("stream_ai_detections", False))
         tokenOrder = AI_TOKEN_ORDERS.get(fieldSetting.get("shape"), "all")
-        #Red AI and White AI are always for that hive; the hive color setting is Mixed AI's and Blue AI's
-        hiveColor = self.setdat.get("ai_token_hive_color") if tokenOrder == "all" else tokenOrder
+        #Red AI and White AI are always for that hive; Mixed AI and Blue AI each have a hive color setting
+        if tokenOrder != "all":
+            hiveColor = tokenOrder
+        elif fieldSetting.get("shape") == BLUE_AI_GATHER_PATTERN:
+            hiveColor = self.setdat.get("blue_ai_token_hive_color", "blue")
+        else:
+            hiveColor = self.setdat.get("ai_token_hive_color")
         ranking = settingsManager.loadFuzzyAITokenRanking(field, hiveColor)
         sprinklerLabels = {
             "basic": "Sprinkler",

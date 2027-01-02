@@ -58,6 +58,25 @@ def test_switching_gather_fields_keeps_the_guide_button():
     """) == ["Gather Field 2", "Gather Field", "Guide"]
 
 
+def test_blue_ai_keeps_its_own_hive_color():
+    """Blue AI starts on the blue token order, and picking a color for it must not change Mixed AI's."""
+    assert gather_page("""
+        const settings = { ai_token_hive_color: "all", blue_ai_token_hive_color: "blue" };
+        const seen = [];
+        getSelectedGatherField = () => "pine tree";
+        loadAITokenSettings = async () => settings;
+        setFuzzyAITokenPending = () => {};
+        renderFuzzyAITokenColor = async (color) => { seen.push(color); };
+        eel = { saveDictProfileSettings: (values) => async () => { seen.push(values); } };
+        for (const pattern of ["blue_ai_gather", "fuzzy_ai_gather"]) {
+          getSelectedGatherPattern = () => pattern;
+          await showFuzzyAITokenColor();
+          await saveFuzzyAITokenDrafts({ fieldName: "pine tree", profile: "a" }, "white");
+        }
+        console.log(JSON.stringify(seen));
+    """) == ["blue", {"blue_ai_token_hive_color": "white"}, "all", {"ai_token_hive_color": "white"}]
+
+
 def test_a_profile_change_reloads_the_boost_tab_behind_another_tab():
     """The kept-sticker summary still counted the last profile's stickers."""
     source = (SCRIPTS / "script.js").read_text(encoding="utf-8")

@@ -284,6 +284,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'moon_sprouts_count': 5,
  'fireflies': False,
  'ai_token_hive_color': 'all',
+ 'blue_ai_token_hive_color': 'blue',
  # empty lists mean the default loot order for the field
  'sprouts_preferred_tokens': '',
  'sprouts_ignored_tokens': '',
