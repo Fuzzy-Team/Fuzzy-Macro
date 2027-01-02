@@ -58,8 +58,9 @@ TOKEN_AREA = ai.token_area()
 
 
 def onGatherEnd():
+    runtime = ai.runtime    # asking again after finish() can give a new state, without the offset for the walk home
     ai.finish()
-    bubbles.end_pop_star(ai.runtime, ai.log)
+    bubbles.end_pop_star(runtime, ai.log)
 
 
 def _token_labels(runtime):
