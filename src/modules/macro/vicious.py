@@ -12,6 +12,8 @@ from modules.server_list import HopHistory, ServerList, ServerListError
 
 SERVER_HOP_STAY_SECONDS = 15  # time to look around before the next hop when not waiting for night
 SERVER_HOP_MAX_FAILURES = 5
+# The first Vicious Bee defeated gives bonus Stingers, and the game gives them again 22 hours later
+DAILY_BONUS_COOLDOWN = 22 * 60 * 60
 
 
 class ViciousMixin:
@@ -74,6 +76,15 @@ class ViciousMixin:
 
     def viciousRecordDefeat(self):
         self.hourlyReport.addHourlyStat("vicious_bees", 1)
+        # Only our own Stingers count: "defeated" also shows for a bee other players killed before we got there
+        if getattr(self, "_viciousRewarded", False):
+            self._viciousRewarded = False
+            if self.viciousDailyBonusReady():
+                self.saveTiming("vicious_daily_bonus")
+
+
+    def viciousDailyBonusReady(self):
+        return self.hasRespawned("vicious_daily_bonus", DAILY_BONUS_COOLDOWN)
 
 
     def viciousSenseFight(self):
@@ -447,7 +458,7 @@ class ViciousMixin:
 
         counts = {"vicsummon": 0, "vicdead": 0}
         defeat_lines = reward_lines = 0
-        kill_ys = []
+        kill_ys, reward_ys, gifted_ys = [], [], []
         field = getattr(self, "viciousField", None)
 
         def isNextLine(box, other):
@@ -487,11 +498,16 @@ class ViciousMixin:
             if re.match(r"^(?!.*:).{0,5}(?:gifted\s+)?vicious bee (?:has been )?defeated\b", text):
                 defeat_lines += 1
                 kill_ys.append(min(point[1] for point in item[0]))
+                if "gifted" in text:
+                    gifted_ys.append(kill_ys[-1])
             if re.match(r"^\W*\+\s*\d+\s+stingers?\s*\(from vicious bee\b", text):
                 reward_lines += 1
                 kill_ys.append(min(point[1] for point in item[0]))
+                reward_ys.append(kill_ys[-1])
         counts["vicdead"] = max(defeat_lines, reward_lines)
         counts["bottom"] = max(kill_ys, default=-1)
+        counts["reward"] = max(reward_ys, default=-1)
+        counts["gifted"] = max(gifted_ys, default=-1)
         return counts
 
     def viciousNotification(self, name, frame=None):
@@ -504,6 +520,8 @@ class ViciousMixin:
         baseline = getattr(self, "_viciousAnnouncementBaseline", {})
         # Old chat lines only move upward. Half a line allows for OCR jitter.
         floor = baseline.get("bottom", -1) + 12
+        # A Gifted bee has its own daily bonus, so it leaves the normal one alone
+        self._viciousRewarded = counts["reward"] > floor and not counts["gifted"] > floor
         return count > baseline.get(name, 0) or counts["bottom"] > floor
 
 
@@ -652,7 +670,10 @@ class ViciousMixin:
         mode = self.setdat.get("macro_mode", "normal")
         if mode in ("alt", "boost", "night"):
             return False
-        return bool((mode != "quest" and self.setdat.get("stinger_hunt")) or self.pendingQuestObjectives("vicious"))
+        task = mode != "quest" and self.setdat.get("stinger_hunt")
+        if task and self.setdat.get("stinger_daily_bonus_only"):
+            task = self.viciousDailyBonusReady()
+        return bool(task or self.pendingQuestObjectives("vicious"))
 
     def stingerHuntDue(self):
         """True when it is night, there is a field to search and this night's hunt hasn't been done."""

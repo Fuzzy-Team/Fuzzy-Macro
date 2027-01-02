@@ -310,3 +310,26 @@ def test_a_new_attack_above_an_old_defeat_is_kept():
     macro.detectViciousAnnouncement(defeat, 5)
     macro.detectViciousAnnouncement("vicious bee is attacking bob in the rose field!" + defeat, 9)
     assert macro._viciousAttackTarget == ("rose", 9)
+
+
+STINGERS = "+4 Stingers (from Vicious Bee)"
+
+
+@pytest.mark.parametrize("lines, records", (
+    ([line("Vicious Bee has been defeated!", 100, 100), line(STINGERS, 100, 140)], 1),
+    # someone else killed it before we arrived
+    ([line("Vicious Bee has been defeated!", 100, 100)], 0),
+    # a Gifted bee has its own daily bonus
+    ([line("Gifted Vicious Bee has been defeated!", 100, 100), line(STINGERS, 100, 140)], 0),
+))
+def test_only_our_own_stingers_start_the_daily_bonus_wait(monkeypatch, lines, records):
+    monkeypatch.setattr(ocr, "ocrRead", lambda image: lines)
+    macro = ViciousMixin()
+    macro._viciousAnnouncementBaseline = {}
+    saved = []
+    macro.hasRespawned = lambda *_args: True
+    macro.saveTiming = saved.append
+    macro.hourlyReport = SimpleNamespace(addHourlyStat=lambda *_args: None)
+    assert macro.viciousNotification("vicdead", np.zeros((1080, 1920, 3), np.uint8))
+    macro.viciousRecordDefeat()
+    assert len(saved) == records
