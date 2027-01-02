@@ -16,6 +16,7 @@ from modules.gather_session import GatherPatternRunner, field_pattern_variables
 from modules.logging import terminal
 from modules.misc import ai_gather_common as agc
 from modules.misc import modelManager
+from modules.misc.settings_defaults import AI_TOKEN_ORDERS
 
 REPO = Path(__file__).resolve().parents[1]
 SHIPPED = REPO / "settings" / "defaults" / "patterns"
@@ -229,7 +230,7 @@ def _gather_warmup_block():
     gather = next((node for node in ast.walk(ast.parse(source))
                    if isinstance(node, ast.FunctionDef) and node.name == "gather"), None)
     block = (next((node for node in ast.walk(gather)
-                   if isinstance(node, ast.If) and ast.unparse(node.test) == "pattern in ('fuzzy_ai_gather', 'red_ai_gather')"), None)
+                   if isinstance(node, ast.If) and ast.unparse(node.test) == "pattern in AI_TOKEN_ORDERS"), None)
              if gather is not None else None)
     assert gather is not None and block is not None, "gather()'s AI warm-up block was not found"
     module = ast.Module(body=[ast.parse("preloadedAIGatherNameSpace = None").body[0], block], type_ignores=[])
@@ -256,6 +257,8 @@ def test_the_gather_call_site_hands_the_macro_to_the_warmup(tmp_path, no_models)
         "patternEnvironment": patternEnvironment,
         "patternRunner": runner,
         "terminal": terminal,
+        "AI_TOKEN_ORDERS": AI_TOKEN_ORDERS,
+        "ai_state_name": gather_session.ai_state_name,
         "InterruptRequested": InterruptRequested,
     }
     env["self"].aiGatherPatternVariables = lambda *_args: {}

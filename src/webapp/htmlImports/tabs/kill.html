@@ -28,7 +28,7 @@
             }]
           : []),
         withSubSettings(settingSwitch(`${id}_loot`, "Collect Loot", "Walk the field for loot after the kill. Off leaves right away"), true, [
-          settingButton(`${id}_loot_priority`, "Loot Priority", "What to collect after the kill, and in what order. Only used with Collect Loot With AI Gathering on", "Customize Loot", `openMobLootPopup('${id}', '${title}')`),
+          settingButton(`${id}_loot_priority`, "Loot Priority", "What to collect after the kill, and in what order. Only used with Collect Loot With Mixed AI on", "Customize Loot", `openMobLootPopup('${id}', '${title}')`),
         ]),
         settingTextbox(`${id}_min_kill_interval`, "Minimum Time Between Kills", "Minutes to wait after the last kill in any field. 0 kills whenever they respawn", "int", 3),
       ]);
@@ -39,7 +39,7 @@
       buildRegularMob("spider", "Spider", "Kill and loot the spider");
       buildRegularMob("werewolf", "Werewolf", "Kill and loot the werewolf");
       buildStandardContainer(regularMobsParent, "Loot", "", [
-        settingSwitch("bug_run_ai_loot", "Collect Loot With AI Gathering", "After a kill, walk to drops AI Gathering sees. Off uses the fixed loot walk. Falls back to that walk if AI Gathering isn't available or sees nothing"),
+        settingSwitch("bug_run_ai_loot", "Collect Loot With Mixed AI", "After a kill, walk to drops Mixed AI sees. Off uses the fixed loot walk. Falls back to that walk if Mixed AI isn't available or sees nothing"),
       ]);
       // one popup for all the mobs
       regularMobsParent.insertAdjacentHTML(
@@ -48,7 +48,7 @@
           <div id="mob-ai-token-modal" class="modal-overlay" style="display:none;">
             <div class="modal-dialog token-dialog poppins-regular">
               <h3></h3>
-              <p>Checked tokens are collected, the top ones first even when a lower one is closer. Drag to move. Only used with Collect Loot With AI Gathering on.</p>
+              <p>Checked tokens are collected, the top ones first even when a lower one is closer. Drag to move. Only used with Collect Loot With Mixed AI on.</p>
               <div class="profiles-toolbar">
                 <div class="token-presets">
                   <button type="button" class="token-move" id="default-mob-ai-tokens-button">Default Order</button>
@@ -80,7 +80,7 @@
       const killStumpSnailParent = splitPanel("kill-stump_snail", { docs: "using-the-macro/mobs-and-bosses" });
       buildTaskPage(killStumpSnailParent, "", settingSwitch("stump_snail", "Stump Snail", "Kill the Stump Snail"), [
         bossAmulet("stump_snail", "Stump Snail"),
-        settingDropdown("stump_snail_pattern", "Pattern", "How to fight the stump snail.<br><br><strong>Click</strong> - stand at the sprinkler and click<br><strong>AI Gather</strong> - gather at the sprinkler with AI Gathering, walking out for the Stump token list's tokens (Focus, Melody and so on) and back to the sprinkler. Needs the AI Gathering models", ["Click", "AI Gather"], saveProfileTriggerFunction, 12),
+        settingDropdown("stump_snail_pattern", "Pattern", "How to fight the stump snail.<br><br><strong>Click</strong> - stand at the sprinkler and click<br><strong>AI Gather</strong> - gather at the sprinkler with Mixed AI, walking out for the Stump token list's tokens (Focus, Melody and so on) and back to the sprinkler. Needs the Mixed AI models", ["Click", "AI Gather"], saveProfileTriggerFunction, 12),
         settingTextbox("stump_snail_balloon_interval", "Regain Balloons Every", "Minutes of attacking before going back to the Pine Tree field to regain balloons. 0 never does", "int", 3),
         settingSwitch("stump_snail_convert", "Convert When Backpack Is Full", "Walk back to the hive to convert when your backpack fills up, then return to the Stump Snail"),
         settingTextbox("stump_snail_max_kill_time", "Max Fight Time", "Minutes before leaving the Stump Snail and coming back after the other tasks. 0 is no limit", "int", 3),

@@ -7,12 +7,13 @@ from modules.logging import terminal
 import modules.misc.settingsManager as settingsManager
 from modules.misc import hive_colors
 from modules.misc.docs import guide
-from modules.misc.settings_defaults import FUZZY_AI_RUNTIME_DEFAULTS, hotbar_slot_for
+from modules.misc.settings_defaults import AI_TOKEN_ORDERS, FUZZY_AI_RUNTIME_DEFAULTS, hotbar_slot_for
 from modules.controls.sleep import InterruptRequested, interrupt_cleanup, is_stopped, pause_aware_time as time, paused_seconds, sleep
 from modules.gather_session import (
-    pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession, HeldCondition,
+    ai_state_name, pattern_supports_field, field_pattern_variables, convert_due, GatherPatternRunner, GatherSession,
+    HeldCondition,
 )
-from modules.quest_planning import BEESMAS_QUESTS, quest_check_due, kill_objective_mob, beesmas_task_off
+from modules.quest_planning import BEESMAS_QUESTS, ai_pattern_for_field, quest_check_due, kill_objective_mob, beesmas_task_off
 from modules.reports import pattern_trips
 from modules.screen import overlay, virtual_display
 from modules.screen.screenshot import mssScreenshot
@@ -322,10 +323,14 @@ class GatherMixin:
             sleep(0.01)
 
     def aiGatherPatternVariables(self, field, fieldSetting, sproutIdleSquare=False):
-        """The pattern_* names Fuzzy AI Gather and Red AI read: AI Gathering defaults, the field's token lists, its sprinkler and start offset."""
+        """The pattern_* names the token AI patterns read: their defaults, the field's token lists, its sprinkler and start offset."""
         overlay.on_stream = bool(self.setdat.get("stream_ai_detections", False))
-        #Red AI is always a red hive's; the hive color setting is AI Gathering's
-        hiveColor = "red" if fieldSetting.get("shape") == "red_ai_gather" else self.setdat.get("ai_token_hive_color")
+        tokenOrder = AI_TOKEN_ORDERS.get(fieldSetting.get("shape"), "all")
+        #Red AI is always a red hive's; Mixed AI has a hive color setting
+        if tokenOrder != "all":
+            hiveColor = tokenOrder
+        else:
+            hiveColor = self.setdat.get("ai_token_hive_color")
         ranking = settingsManager.loadFuzzyAITokenRanking(field, hiveColor)
         sprinklerLabels = {
             "basic": "Sprinkler",
@@ -383,8 +388,10 @@ class GatherMixin:
         """Gather for a gather-list entry while the Compare Patterns tool is on. A trip counts when it started and ended at the hive
         with the bag emptied, and the pattern ran until the gather's own limits ended it."""
         field = field.replace('_', ' ')
+        showAll = self.setdat.get("show_disabled_patterns", False)
+        #a trip only counts under the pattern that ran
+        settings = {**settings, "shape": ai_pattern_for_field(settings["shape"], field, showAll)}
         if tool["compare_patterns_mode"] == "auto":
-            showAll = self.setdat.get("show_disabled_patterns", False)
             try:
                 settings = pattern_trips.choose(field, settings, tool["compare_patterns_candidates"], self.patternTries, lambda pattern: showAll or pattern_supports_field(pattern, field))
             except Exception as error:
@@ -459,7 +466,8 @@ class GatherMixin:
         fieldSetting = {**self.fieldSettings[normalized_field], **settingsOverride}
         isSproutGather = not altMode and bool(fieldSetting.get("plant_sprout", False))
         skipTravel = bool(fieldSetting.get("skip_travel", False)) and self.location == normalized_field and not isHiveHubField
-        pattern = fieldSetting['shape']
+        anyField = self.setdat.get("show_disabled_patterns", False)
+        pattern = fieldSetting['shape'] = ai_pattern_for_field(fieldSetting['shape'], normalized_field, anyField)
         patternRunner = GatherPatternRunner(
             settingsManager.getProjectRoot(),
             pattern,
@@ -473,7 +481,7 @@ class GatherMixin:
             ),
             fatal_exceptions=(InterruptRequested,),
         )
-        if not self.setdat.get("show_disabled_patterns", False) and not pattern_supports_field(pattern, normalized_field):
+        if not anyField and not pattern_supports_field(pattern, normalized_field):
             patternRunner.mark_failed(f"Pattern cannot run in {normalized_field}")
             pattern = patternRunner.active_pattern
             fieldSetting["shape"] = pattern
@@ -499,14 +507,12 @@ class GatherMixin:
             return self.hasRespawned("wreath", cooldown) and not getattr(self, "taskHeld", lambda _id: False)("collect_wreath")
 
         preloadedAIGatherNameSpace = None
-        if pattern in ("fuzzy_ai_gather", "red_ai_gather"):
+        if pattern in AI_TOKEN_ORDERS:
             try:
                 aiPatternVariables = self.aiGatherPatternVariables(normalized_field, fieldSetting, isSproutGather)
                 pattern_ai_warmup_only = True
-                if isSproutGather and pattern == "fuzzy_ai_gather":
-                    self._fuzzy_ai_gather_state = {}
-                elif isSproutGather and pattern == "red_ai_gather":
-                    self._red_ai_gather_state = {}
+                if isSproutGather:
+                    setattr(self, ai_state_name(pattern), {})
                 preloadedAIGatherNameSpace = {**locals(), **aiPatternVariables, **field_pattern_variables(fieldSetting), **vars(patternEnvironment)}
                 pattern = patternRunner.warmup(preloadedAIGatherNameSpace, owner=self)
             except InterruptRequested:
@@ -766,7 +772,7 @@ class GatherMixin:
         gatherNameSpace["setPatternYaw"] = setPatternYaw
         # Drop any offset saved by an earlier non-walk gather so a pre-cycle exit cannot reuse it.
         if pattern in aiPatternLabels:
-            for stale_state in (getattr(self, f"_{pattern}_state", None), gatherNameSpace.get(f"_{pattern.upper()}_STATE")):
+            for stale_state in (getattr(self, ai_state_name(pattern), None), gatherNameSpace.get(ai_state_name(pattern).upper())):
                 if isinstance(stale_state, dict):
                     stale_state.pop("gather_end_offset", None)
         if isSproutGather:
@@ -859,7 +865,7 @@ class GatherMixin:
         backpackLimitLabel = "Ignored" if infiniteGather else f"{fieldSetting['backpack']}%"
         getattr(self, "noteWork", lambda _name: None)("gather") #the task rules count the run from here
         if isSproutGather:
-            self.logger.webhook("Sprouts", f"Collecting drops in {field.title()} with AI Gathering", "light green", route_category="activities")
+            self.logger.webhook("Sprouts", f"Collecting drops in {field.title()} with Mixed AI", "light green", route_category="activities")
         else:
             self.logger.webhook(f"Gathering: {field.title()}", f"Limit: {gatherTimeLimit} - {fieldSetting['shape']} - Backpack: {backpackLimitLabel}{gooStatus}", "light green", route_category="gathering")
 
@@ -1369,9 +1375,9 @@ class GatherMixin:
             if is_stopped():
                 return False
             if returnToSprinkler and pattern in aiPatternLabels:
-                runtime = getattr(self, f"_{pattern}_state", None)
+                runtime = getattr(self, ai_state_name(pattern), None)
                 if not isinstance(runtime, dict):
-                    runtime = gatherNameSpace.get(f"_{pattern.upper()}_STATE")
+                    runtime = gatherNameSpace.get(ai_state_name(pattern).upper())
                 if isinstance(runtime, dict):
                     keys = (gatherNameSpace["tcfbkey"], gatherNameSpace["afcfbkey"],
                             gatherNameSpace["tclrkey"], gatherNameSpace["afclrkey"])

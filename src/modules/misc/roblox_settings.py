@@ -8,7 +8,8 @@ import os
 import re
 import sys
 
-from modules.gather_session import AI_PATTERNS, gather_entries
+from modules.gather_session import gather_entries
+from modules.misc.settings_defaults import DEFAULT_AI_PATTERN_PRESETS
 from modules.quest_planning import quest_giver_order
 
 
@@ -105,7 +106,7 @@ def _camera_features(setdat, field_settings, hop_only):
                   or _takes_cannon_to_pepper(setdat, field_settings, mode, quests)) # its path uses Shift Lock
     if quests and not shift_lock:
         # the quest log picks the field later; AI patterns gather without Shift Lock
-        shift_lock = (any(field.get("shift_lock") and field.get("shape") not in AI_PATTERNS
+        shift_lock = (any(field.get("shift_lock") and field.get("shape") not in DEFAULT_AI_PATTERN_PRESETS
                           for field in field_settings.values())
                       or any(key.startswith("quest_objective_") and key.endswith("_shift_lock") and value == "on"
                              for key, value in setdat.items()))
