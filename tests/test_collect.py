@@ -107,33 +107,120 @@ def test_the_coconut_dispenser_waits_an_hour_after_three_failed_trips(monkeypatc
     assert macro.collectCooldowns["coconut_dispenser"] == 4 * 60 * 60  # a later collect still waits the full time
 
 
+class _Ground:
+    """A player on a line towards a prompt, and the spot two studs south of it that Stockings steps to."""
+    def __init__(self, monkeypatch, objective, zones, slide=0):
+        monkeypatch.setattr(collectibles, "is_stopped", lambda: self.stopped)
+        monkeypatch.setattr(collectibles.time, "sleep", lambda seconds: None)
+        self.stopped, self.objective, self.zones, self.slide = False, objective, zones, slide
+        self.x = self.side = self.farthest = self.lowest = 0.0
+        self.held, self.pressed = set(), []
+        self.macro = macro = MagicMock(setdat={}, collectCooldowns={objective: 3600}, unreachedDispenser=None)
+        self.forward = game_data.collectData[objective][1]
+        macro.keyboard.keyDown.side_effect = lambda key, *_a: self.held.add(key)
+        macro.keyboard.keyUp.side_effect = lambda key, *_a: self.held.discard(key)
+        macro.keyboard.tileWait.side_effect = self.tileWait
+        macro.keyboard.walk.side_effect = lambda key, t, *_a: self.move(key, t * 28)
+        macro.runPath.side_effect = lambda *_a, **_k: setattr(self, "x", 0.0)  # each try travels again
+        macro.keyboard.press.side_effect = lambda key: self.pressed.append((key, self.prompt()))
+        macro.isBesideE.side_effect = lambda words, *_a, **_k: ScreenMixin.isBesideE(
+            SimpleNamespace(getTextBesideE=self.prompt), words)
+        macro.isBesideEImage.side_effect = lambda name: self.zone() is not None and self.zone()[3]
+        macro.cdTextToSecs.return_value = 100
+
+    def zone(self):
+        return next((z for z in self.zones if z[0] <= self.x <= z[1] and (len(z) < 5 or z[4] == self.side)), None)
+
+    def prompt(self):
+        return self.zone()[2] if self.zone() else ""
+
+    def move(self, key, studs):
+        if key == "s" and self.objective == "stockings":  # a sidestep there, and the way back elsewhere
+            self.side += 1
+        else:
+            self.x += studs if key == self.forward else -studs
+        self.farthest, self.lowest = max(self.farthest, self.x), min(self.lowest, self.x)
+
+    def tileWait(self, tiles, until):
+        left = tiles * 4 - 1 / 8
+        while left > 0:
+            if self.stopped:
+                return False
+            if until():
+                self.move(self.forward, self.slide)
+                self.macro.keyboard.walkLeft = left - self.slide
+                return False
+            self.move(self.forward, min(0.25, left))
+            left -= 0.25
+        return True
+
+    def trips(self):
+        return self.macro.runPath.call_args_list.count(((f"collect/{self.objective}",), {"fileMustExist": False}))
+
+    def collect(self):
+        collectibles.CollectiblesMixin.collect(self.macro, self.objective)
+        assert not self.held
+        assert self.farthest <= 6 * 0.2 * 28 + 1e-6 and self.lowest >= -1e-6
+        return self
+
+
+TREAT = "use treat dispenser"
+
+
+@pytest.mark.parametrize("slide", [0, 7])  # the second runs on past the prompt, out of its reach
+def test_the_walk_stops_at_the_e_key_and_presses_once(monkeypatch, slide):
+    ground = _Ground(monkeypatch, "treat_dispenser", [(10, 16, TREAT, True)], slide).collect()
+    assert ground.pressed and set(ground.pressed) == {("e", TREAT)}
+    assert ground.farthest < 18
+    assert ground.trips() == 1
+
+
+def test_another_prompt_on_the_way_is_not_pressed(monkeypatch):
+    zones = [(3, 6, "convert pollen", True), (20, 25, TREAT, True)]
+    ground = _Ground(monkeypatch, "treat_dispenser", zones).collect()
+    assert ground.pressed and set(ground.pressed) == {("e", TREAT)}
+
+
+@pytest.mark.parametrize("start", [1, 14, 30])
+def test_a_cooldown_with_no_e_key_is_still_read(monkeypatch, start):
+    ground = _Ground(monkeypatch, "treat_dispenser", [(start, start + 6, TREAT + " (12:00)", False)]).collect()
+    assert ground.pressed == []
+    ground.macro.saveTiming.assert_called_once_with("treat_dispenser", remaining=100)
+
+
+def test_a_prompt_that_never_shows_fails_as_before(monkeypatch):
+    ground = _Ground(monkeypatch, "treat_dispenser", []).collect()
+    assert ground.pressed == []
+    assert ground.macro.runPath.call_count == 3
+    assert ground.macro.reset.call_count == 2
+
+
+@pytest.mark.parametrize("how", ["stop", "skip"])
+def test_stop_and_skip_end_the_walk_with_the_key_up(monkeypatch, how):
+    ground = _Ground(monkeypatch, "treat_dispenser", [])
+
+    def act():
+        if ground.x < 5:
+            return
+        if how == "skip":
+            raise KeyboardInterrupt
+        ground.stopped = True
+
+    ground.macro.raiseIfInterrupted.side_effect = act
+    if how == "skip":
+        with pytest.raises(KeyboardInterrupt):
+            ground.collect()
+    else:
+        ground.collect()
+    assert not ground.held and ground.x < 6 and ground.pressed == []
+
+
 def test_stockings_steps_back_onto_the_circle_after_passing_behind_it(monkeypatch):
-    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
-    monkeypatch.setattr(collectibles.time, "sleep", lambda seconds: None)
-    macro = MagicMock()
-    macro.collectCooldowns = {"stockings": 60 * 60}
-    keys = []
-    macro.keyboard.walk.side_effect = lambda key, *_a, **_k: keys.append(key)
-    # Landed behind the circle: the prompt only shows after stepping back and returning across it.
-    macro.isBesideE.side_effect = lambda *_a, **_k: "check inside stocking" if keys.count("s") == 2 and keys[-1] == "d" else False
-    collectibles.CollectiblesMixin.collect(macro, "stockings")
-    assert macro.keyboard.walk.call_args_list == [call(key, 0.2) for key in "aaaaaassd"]
-    assert [c.args[0] for c in macro.runPath.call_args_list].count("collect/stockings") == 1  # no second trip
-    said = " ".join(str(c.args[1]) for c in macro.logger.webhook.call_args_list)
-    assert "Failed to reach" not in said
-
-
-@pytest.mark.parametrize("prompt_after, expected", ((0, ""), (2, "aa"), (10, "aaaaaassdd")))
-def test_stockings_stops_as_soon_as_the_prompt_shows(prompt_after, expected, monkeypatch):
-    monkeypatch.setattr(collectibles, "is_stopped", lambda: False)
-    monkeypatch.setattr(collectibles.time, "sleep", lambda seconds: None)
-    macro = MagicMock()
-    macro.collectCooldowns = {"stockings": 60 * 60}
-    keys = []
-    macro.keyboard.walk.side_effect = lambda key, *_a, **_k: keys.append(key)
-    macro.isBesideE.side_effect = lambda *_a, **_k: "check inside stocking" if len(keys) >= prompt_after else False
-    collectibles.CollectiblesMixin.collect(macro, "stockings")
-    assert "".join(keys) == expected
+    # only reached from two steps to the side, on the way back
+    zones = [(10, 16, "check inside stocking", True, 2)]
+    ground = _Ground(monkeypatch, "stockings", zones).collect()
+    assert ground.pressed and set(ground.pressed) == {("e", "check inside stocking")}
+    assert ground.trips() == 1
 
 
 def test_a_missed_wreath_is_not_tried_again(monkeypatch):
