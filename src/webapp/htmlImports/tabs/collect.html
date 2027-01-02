@@ -183,6 +183,8 @@
         settingSwitch("wreath", "Honey Wreath", "Collect the honey wreath near black bear"),
         settingSwitch("gummy_beacon", "Gummy Beacon", "Collect the Gummy Beacon"),
       ]);
+      parentCollectSeasonal.lastElementChild.insertAdjacentHTML("beforeend", subSettingsHTML({ snow_machine: true },
+        settingRowHTML(settingSwitch("snow_machine_collect_tokens", "Collect Storm Snowflakes", "After using the Snow Machine, gather the storm's Snowflakes in Blue Flower with AI Gathering"))));
 
       buildStandardContainer(parentCollectSeasonal, "Petals & Blooms", "Reference guide for petals and blooms.", []);
       const seasonalContainers = parentCollectSeasonal.querySelectorAll(".standard-container");
