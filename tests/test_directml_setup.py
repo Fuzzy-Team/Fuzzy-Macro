@@ -50,15 +50,9 @@ def test_downloads_on_one_open_and_switches_on_the_next(env):
     open_twice(calls)
     assert steps(calls) == ["uninstall", "install", "check"]
     assert setup.GPU in calls[1]
-    assert not (path / "onnx-download").exists()
     assert not (path / "onnx-fetch").exists()
+    assert not (path / "onnx-download").exists()
     assert not (path / "onnx-cpu-only.txt").exists()
-
-
-def test_pip_ignores_the_users_settings(env):
-    _, calls, _ = env
-    open_twice(calls)
-    assert all("--isolated" in args for args in calls if args[0] == "-m")
 
 
 def test_failed_download_leaves_the_cpu_package_alone(env):
@@ -66,7 +60,6 @@ def test_failed_download_leaves_the_cpu_package_alone(env):
     fails.add(lambda args: "download" in args)
     setup.install()
     assert steps(calls) == ["download"]
-    assert not (path / "onnx-download").exists()
     assert not (path / "onnx-fetch" / "ready").exists()
 
 
@@ -82,12 +75,34 @@ def test_package_that_cannot_load_is_replaced_and_not_tried_again(env):
     assert calls == []
 
 
-def test_download_is_kept_when_no_package_could_be_installed(env):
+def test_cut_off_swap_is_undone_offline(env, monkeypatch):
     path, calls, fails = env
     fails.add(lambda args: "install" in args)
     open_twice(calls)
-    assert (path / "onnx-download").exists()
-    assert not (path / "onnx-cpu-only.txt").exists()
+    assert (path / "onnx-fetch" / "switching").exists()
+    fails.clear()
+    calls.clear()
+    monkeypatch.setattr(setup, "_installed", lambda package: False)
+    setup.install()
+    assert steps(calls) == ["uninstall", "install"]
+    assert "--no-index" in calls[-1] and setup.CPU in calls[-1]
+    assert not (path / "onnx-fetch").exists()
+
+
+def test_pip_ignores_the_users_settings(monkeypatch):
+    seen = {}
+    monkeypatch.setenv("PIP_TARGET", "elsewhere")
+    monkeypatch.setenv("PIP_CONFIG_FILE", "elsewhere.ini")
+
+    def run(args, **kwargs):
+        seen.update(args=args, env=kwargs["env"])
+        return setup.subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(setup.subprocess, "run", run)
+    assert setup._pip("list")
+    assert "--isolated" in seen["args"]
+    assert "PIP_TARGET" not in seen["env"]
+    assert seen["env"]["PIP_CONFIG_FILE"] == setup.os.devnull
 
 
 @pytest.mark.parametrize("error", [setup.subprocess.TimeoutExpired("pip", 600), OSError("gone")])
@@ -97,16 +112,6 @@ def test_a_step_that_times_out_counts_as_failed(monkeypatch, error):
 
     monkeypatch.setattr(setup.subprocess, "run", run)
     assert setup._python("-V") is False
-
-
-def test_environment_left_without_either_package_is_repaired(env, monkeypatch):
-    path, calls, _ = env
-    (path / "onnx-download").mkdir()
-    monkeypatch.setattr(setup, "_installed", lambda package: False)
-    setup.install()
-    assert steps(calls) == ["install"]
-    assert setup.CPU in calls[0]
-    assert not (path / "onnx-download").exists()
 
 
 @pytest.mark.parametrize("change", [
@@ -137,7 +142,10 @@ def test_directml_that_cannot_load_is_swapped_for_the_cpu_package(env, monkeypat
     monkeypatch.setattr(setup, "_installed", lambda package: package == setup.GPU)
     fails.add(lambda args: args[0] == "-c")
     setup.install()
-    assert steps(calls) == ["check", "download", "uninstall", "install"]
+    assert steps(calls) == ["check", "download"]
+    calls.clear()
+    setup.install()
+    assert steps(calls) == ["check", "uninstall", "install"]
     assert setup.CPU in calls[-1]
     assert (path / "onnx-cpu-only.txt").exists()
-    assert not (path / "onnx-download").exists()
+    assert not (path / "onnx-fetch").exists()

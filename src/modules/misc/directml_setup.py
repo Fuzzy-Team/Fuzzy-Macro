@@ -1,10 +1,10 @@
 """Windows: swap a CPU-only onnxruntime for onnxruntime-directml, so the AI models can run on the graphics card.
 
-The launcher's Python environment ships the CPU package, and it never runs install_dependencies.bat. This does the
-same switch as that file. The packages are downloaded in the background first, so a slow or missing connection never
-holds up the window, and swapped the next time the macro opens. The swap uses the installer's download folder, so
-run_macro.bat finishes one that was cut off. A DirectML package that can't load on this PC is swapped for the CPU one,
-as text reading needs onnxruntime. Call this before anything imports onnxruntime.
+The launcher's Python environment ships the CPU package, and it never runs install_dependencies.bat. The packages are
+downloaded in the background first, so a slow or missing connection never holds up the window, and swapped offline the
+next time the macro opens. A swap that was cut off is undone from those downloads on the following open. A DirectML
+package that can't load on this PC is swapped for the CPU one the same way, as text reading needs onnxruntime. The
+installer's own download folder is never touched. Call this before anything imports onnxruntime.
 """
 import importlib
 import os
@@ -42,7 +42,7 @@ def _marker(name):
 def needed():
     """The step this environment needs, else None. Only ever the macro's own x64 environment.
 
-    "repair": a switch was cut off with neither package installed.
+    "recover": a swap was cut off.
     "install": it has only the CPU package.
     "check": it has a DirectML package that hasn't been loaded here yet.
     """
@@ -51,31 +51,27 @@ def needed():
     # Never change a Python the user installed for other things
     if os.path.normcase(os.path.realpath(sys.prefix)) != os.path.normcase(os.path.realpath(_env_path())):
         return None
-    cpu, gpu = _installed(CPU), _installed(GPU)
-    if not cpu and not gpu and os.path.exists(_marker("onnx-download")):
-        return "repair"
+    if os.path.exists(os.path.join(_marker("onnx-fetch"), "switching")):
+        return "recover"
     if os.path.exists(_marker("onnx-cpu-only.txt")):
         return None
-    if gpu:
+    if _installed(GPU):
         return None if os.path.exists(_marker("onnx-directml-ok.txt")) else "check"
-    return "install" if cpu else None
+    return "install" if _installed(CPU) else None
 
 
 def _python(*args):
+    # Without the user's pip settings, as a PIP_TARGET or a pip.ini could send packages into another Python
+    env = {name: value for name, value in os.environ.items() if not name.upper().startswith("PIP_")}
+    env["PIP_CONFIG_FILE"] = os.devnull
     try:
-        return subprocess.run([sys.executable] + list(args), stdin=subprocess.DEVNULL, timeout=600).returncode == 0
+        return subprocess.run([sys.executable] + list(args), stdin=subprocess.DEVNULL, env=env, timeout=600).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False  # a step that timed out counts as failed, so what was removed gets put back
 
 
 def _pip(*args):
-    # Isolated, so a PIP_TARGET or pip.ini of the user's can't send packages into another Python
     return _python("-m", "pip", "--isolated", *args, "--disable-pip-version-check", "--no-input")
-
-
-def _download(folder, package):
-    return _pip("download", "--only-binary=:all:", "--default-timeout=20", "--retries", "1",
-                "-d", folder, "numpy<2", package)
 
 
 def _write(name, text):
@@ -83,24 +79,27 @@ def _write(name, text):
         file.write(text + "\n")
 
 
-def _fetch(staging):
-    """Download both packages, so the CPU one can be put back. Runs in the background."""
+def _fetch(folder, packages):
+    """Download the packages a swap needs. Runs in the background."""
     try:
-        if _download(staging, CPU) and _download(staging, GPU):
-            _write(os.path.join(staging, "ready"), "Both packages are here.")
-            terminal.info("Downloaded DirectML. Restart the macro to run the AI models on your graphics card.", "ai")
-        else:
-            terminal.warn("Could not download the graphics card package. The AI models run on the CPU until the next try.", "ai")
+        for package in packages:
+            if not _pip("download", "--only-binary=:all:", "--default-timeout=20", "--retries", "1",
+                        "-d", folder, "numpy<2", package):
+                terminal.warn("Could not download the AI package. It is tried again the next time the macro opens.", "ai")
+                return
+        _write(os.path.join(folder, "ready"), "The packages are here.")
+        terminal.info("Downloaded the AI package. Restart the macro to finish installing it.", "ai")
     except Exception as exc:
-        terminal.warn("Could not download DirectML: {}".format(exc), "ai")
+        terminal.warn("Could not download the AI package: {}".format(exc), "ai")
 
 
 def _to_cpu(folder):
+    """False when it couldn't be put back."""
     _pip("uninstall", "-y", GPU)
-    return _pip("install", "--force-reinstall", "--no-deps", "--no-index", "--find-links", folder, CPU)
+    return _pip("install", "--force-reinstall", "--no-deps", "--no-index", "--find-links", folder, "numpy<2", CPU)
 
 
-def _switch(folder):
+def _to_gpu(folder):
     """False when neither package is left working."""
     # The two packages share their files, so remove both before installing one.
     if (_pip("uninstall", "-y", CPU, GPU)
@@ -113,20 +112,17 @@ def _switch(folder):
     return _to_cpu(folder)
 
 
-def _repair(folder):
-    return (_pip("install", "--no-index", "--find-links", folder, "numpy<2", CPU)
-            or _pip("install", "--default-timeout=20", "--retries", "1", "numpy<2", CPU))
-
-
 def _remove_directml(folder):
+    if not _to_cpu(folder):
+        return False
     _write("onnx-cpu-only.txt", GPU + " could not load on this PC.")
     terminal.warn("DirectML can't load on this PC. The AI models run on the CPU.", "ai")
-    return _to_cpu(folder)
+    return True
 
 
-def _finish(step, folder):
-    """Change the packages, keeping the download folder until one of them works: it makes run_macro.bat, or the next
-    open, repair the environment."""
+def _swap(step, folder):
+    """Change the packages from the download. The "switching" marker stays until one of them works."""
+    _write(os.path.join(folder, "switching"), "A swap is under way.")
     done = False
     try:
         done = step(folder)
@@ -140,30 +136,24 @@ def install():
     """Never raises: the macro must still open, on the CPU, when this can't finish."""
     try:
         step = needed()
-        if not step:
+        # The installer's folder: an installation is running, or run_macro.bat is about to finish one
+        if not step or os.path.exists(_marker("onnx-download")):
             return
-        folder = os.path.join(sys.prefix, "onnx-download")
-        staging = os.path.join(sys.prefix, "onnx-fetch")
-        if step == "repair":
-            _finish(_repair, folder)
+        folder = _marker("onnx-fetch")
+        if step == "recover":
+            _swap(_to_cpu, folder)
             return
         if step == "check" and _python("-c", GPU_CHECK):
             _write("onnx-directml-ok.txt", GPU + " loads on this PC.")
             return
-        if os.path.exists(folder):
-            return  # an installation is running, or run_macro.bat is about to finish one
-        if step == "install":
-            if os.path.exists(os.path.join(staging, "ready")):
+        if os.path.exists(os.path.join(folder, "ready")):
+            if step == "install":
                 terminal.info("Installing DirectML so the AI models can run on your graphics card. This happens once.", "ai")
-                os.rename(staging, folder)
-                _finish(_switch, folder)
-            else:
-                os.makedirs(staging, exist_ok=True)
-                threading.Thread(target=_fetch, args=(staging,), daemon=True).start()
-        else:  # the DirectML package can't load, so text reading is broken until this is done
-            os.makedirs(staging, exist_ok=True)
-            if _download(staging, CPU):
-                os.rename(staging, folder)
-                _finish(_remove_directml, folder)
+            _swap(_to_gpu if step == "install" else _remove_directml, folder)
+            return
+        os.makedirs(folder, exist_ok=True)
+        # The CPU package too, so there is always one to put back
+        packages = (CPU, GPU) if step == "install" else (CPU,)
+        threading.Thread(target=_fetch, args=(folder, packages), daemon=True).start()
     except Exception as exc:
         terminal.warn("Could not install DirectML: {}".format(exc), "ai")
