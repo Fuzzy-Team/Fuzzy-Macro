@@ -1,5 +1,6 @@
 import math
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -98,6 +99,20 @@ def test_a_better_token_comes_before_waiting_under_a_duped_one(monkeypatch):
     def scan(now, arrived):
         token_scan(ns, runtime, ("Smiley", 4, 0), *([("Haste", -4, 0)] if arrived else []))
     assert seconds_under(ns, runtime, monkeypatch, scan, seconds=1.0) < 0.3
+
+
+def test_a_token_left_while_a_scan_scored_it_is_not_picked_again(monkeypatch):
+    ns, runtime = pattern(monkeypatch, ("Smiley", "Haste"))
+
+    def leave_it_now(count, candidates, key):
+        runtime["stood_under"] = {"name": "Smiley", "future_x": 4.0, "future_y": 0.0, "until": time.monotonic() + 6,
+                                  "shift": runtime.get("_anchor_shift", (0.0, 0.0))}
+        return sorted(candidates, key=key, reverse=True)[:count]
+    monkeypatch.setitem(ns, "heapq", SimpleNamespace(nlargest=leave_it_now))
+    token_scan(ns, runtime, ("Smiley", 4, 0), ("Haste", -4, 0))
+    assert [item["name"] for item in runtime["latest_targets"]] == ["Haste"]
+    token_scan(ns, runtime, ("Smiley", 4, 0))
+    assert runtime["latest_target"] is None and runtime["latest_targets"] == []
 
 
 def test_only_duped_tokens_are_placed_by_their_height():

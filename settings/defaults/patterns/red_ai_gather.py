@@ -56,9 +56,10 @@ FIELD = agc.field_bounds(
 
 
 def onGatherEnd():
+    runtime = ai.runtime    # asking again after finish() can give a new state, without the offset for the walk home
     ai.finish()
     # the next gather starts with nothing remembered
-    ai.runtime["red_brain"] = None
+    runtime["red_brain"] = None
 
 
 def _position(runtime):
