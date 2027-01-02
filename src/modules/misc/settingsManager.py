@@ -1011,7 +1011,7 @@ def saveBasicGatherSlot(
         allow_extend=allow_extend,
     )
 
-MIN_GATHER_ENTRIES = 3  # as in gather.js
+MIN_GATHER_ENTRIES = 1  # as in gather.js
 
 def setGatherEntryField(index, field, current=None, allow_extend=False, restore=True):
     """Point a gather-list entry at another field. It gets back the settings it last had there, or
@@ -1115,7 +1115,7 @@ def _rearrangeGatherEntries(index, current, to=None, profile=None):
         places.remove(index)
         if to is None:
             if len(fields) <= MIN_GATHER_ENTRIES:
-                raise MacroProfileError(f"The gather list needs at least {MIN_GATHER_ENTRIES} fields")
+                raise MacroProfileError("The gather list needs at least one field")
         elif isinstance(to, int) and 0 <= to < len(fields):
             places.insert(to, index)
         else:
