@@ -93,7 +93,31 @@ def test_the_cannon_route_to_pepper_needs_shift_lock(setdat):
     {"macro_mode": "normal", "planters_mode": 0, "cycle1_1_planter": "paper", "cycle1_1_field": "pepper"},
     {"macro_mode": "normal", "planters_mode": 1, "cycle1_1_planter": "none", "cycle1_1_field": "pepper"},
 ])
-def test_no_pepper_warning_when_nothing_goes_there(setdat):
+def test_no_gap_warning_when_nothing_goes_there(setdat):
+    assert problems({**GOOD, "ControlMode": "0"}, setdat, {}) == []
+
+
+@pytest.mark.parametrize("setdat, walkable", [
+    ({"macro_mode": "field", "fields": ["coconut"], "fields_enabled": [True]}, True),
+    ({"macro_mode": "normal", "coconut_crab": True}, True),
+    ({"macro_mode": "bug", "coconut_crab": True}, True),
+    ({"macro_mode": "normal", "coconut_dispenser": True}, False),
+    ({"macro_mode": "resources", "extreme_memory_match": True}, False),
+    ({"macro_mode": "quest", "spirit_bear_quest": True}, False),
+    ({"macro_mode": "quest", "black_bear_quest": True, "quest_play_memory_match": True}, False),
+])
+def test_the_other_routes_past_coconut_need_shift_lock(setdat, walkable):
+    off = {**GOOD, "ControlMode": "0"}
+    assert "Shift Lock" in problems(off, setdat, {})[0]
+    # Walk to Fields has its own route to the field, but the others always take the cannon
+    assert bool(problems(off, {**setdat, "walk_to_fields": True}, {})) != walkable
+
+
+@pytest.mark.parametrize("setdat", [
+    {"macro_mode": "field", "coconut_crab": True, "coconut_dispenser": True, "extreme_memory_match": True},
+    {"macro_mode": "resources", "coconut_crab": True, "spirit_bear_quest": True, "quest_play_memory_match": True},
+])
+def test_no_gap_warning_for_tasks_the_mode_skips(setdat):
     assert problems({**GOOD, "ControlMode": "0"}, setdat, {}) == []
 
 

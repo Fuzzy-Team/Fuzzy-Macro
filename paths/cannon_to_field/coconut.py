@@ -12,12 +12,7 @@ self.keyboard.keyUp("w")
 self.keyboard.slowPress("space")
 sleep(0.5)
 self.keyboard.walk("d",2.5)
-for _ in range(3):
-    self.keyboard.keyDown("w")
-    self.keyboard.slowPress('space')
-    sleep(0.2)
-    self.keyboard.keyUp("w")
-    
+self.goSidewaysThroughGap()
 self.keyboard.walk('w',2)
 self.keyboard.press("space")
 self.keyboard.walk('a',2.5)

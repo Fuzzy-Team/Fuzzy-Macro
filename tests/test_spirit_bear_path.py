@@ -42,7 +42,8 @@ def _run_spirit_bear_path(prompt_after=None, stop_before=None, stop_during_check
             stopped[0] = True
         return stopped[0]
 
-    owner = SimpleNamespace(keyboard=FakeKeyboard(), isBesideE=is_beside_e)
+    owner = SimpleNamespace(keyboard=FakeKeyboard(), isBesideE=is_beside_e,
+                            goSidewaysThroughGap=lambda: events.append(("gap",)))
     namespace = {
         "self": owner,
         "sleep": lambda seconds: events.append(("sleep", seconds)),

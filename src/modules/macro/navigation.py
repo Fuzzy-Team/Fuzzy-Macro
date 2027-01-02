@@ -142,6 +142,29 @@ class NavigationMixin:
             mouse.moveTo(self.robloxWindow.mx+370, self.robloxWindow.my+10)
         mouse.moveTo(self.robloxWindow.mx+370, self.robloxWindow.my+self.robloxWindow.yOffset+110)
 
+    def goSidewaysThroughGap(self):
+        """Go forward through the gap by the brown block below Coconut, on the way to Coconut and Pepper."""
+        # Large avatars only fit through sideways: with the camera turned left and Shift Lock on,
+        # d still goes forward
+        self.keyboard.slowPress(",")
+        self.keyboard.slowPress(",")
+        self.enableShiftLock()
+        try:
+            self.keyboard.keyDown("d")
+            sleep(0.5)
+            self.keyboard.keyDown("space")
+            sleep(2)
+            self.keyboard.keyUp("space")
+            self.keyboard.keyUp("d")
+            self.keyboard.slowPress(".")
+            self.keyboard.slowPress(".")
+        finally:
+            self.keyboard.keyUp("space")
+            self.keyboard.keyUp("d")
+            self.disableShiftLock()
+        self.moveMouseToDefault()
+        sleep(0.5)
+
     def _stepCamera(self, target, current, low, high, upKey, downKey):
         try:
             target = int(target)

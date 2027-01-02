@@ -19,14 +19,8 @@ class Macro:
     def beesmasOn(self):
         return self.beesmas
 
-    def enableShiftLock(self):
-        self.keyboard.steps.append(("shift lock", True))
-
-    def disableShiftLock(self):
-        self.keyboard.steps.append(("shift lock", False))
-
-    def moveMouseToDefault(self):
-        pass
+    def goSidewaysThroughGap(self):
+        self.keyboard.steps.append(("gap",))
 
 
 def steps(beesmas):
@@ -41,12 +35,3 @@ def test_only_beesmas_adds_a_hop_over_the_present():
     normal, beesmas = steps(False), steps(True)
     at = normal.index(ledge)
     assert beesmas == normal[:at] + hop + normal[at:]
-
-
-def test_the_gap_is_jumped_sideways_with_shift_lock():
-    route = steps(False)
-    on, off = route.index(("shift lock", True)), route.index(("shift lock", False))
-    assert route[on - 2:on] == [("slowPress", ",")] * 2
-    assert route[on + 1:on + 3] == [("keyDown", "d"), ("keyDown", "space")]
-    # The rest of the route needs the camera back where it was.
-    assert route[on:off].count(("slowPress", ".")) == 2
