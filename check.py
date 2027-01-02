@@ -31,6 +31,7 @@ PORTABLE_TESTS = [
     "tests/test_patternSync.py",
     "tests/test_pepper_present.py",
     "tests/test_ort_backend.py",
+    "tests/test_directml_setup.py",
     "tests/test_overlay.py",
     "tests/test_planter_clock.py",
     "tests/test_quest_planning.py",

@@ -63,6 +63,9 @@ if __name__ == "__main__":
         if sys.platform == "win32":
             from modules.misc.windows_certificates import trustWindowsCertificates
             trustWindowsCertificates()
+            # Before anything imports onnxruntime. The launcher's Python comes with the CPU-only package.
+            from modules.misc import directml_setup
+            directml_setup.install()
         # Check all startup imports before deleting backups, downloading models, or launching the app.
         import requests  # noqa: F401
         from modules.app import runApp, shutDown
