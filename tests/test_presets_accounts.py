@@ -195,7 +195,8 @@ def test_a_converted_profile_is_not_brought_back_or_overwritten(old_install):
 # Added around 1.5.1: the farming choices go with the preset, what belongs to the player stays in the account.
 NEW_IN_PRESET = {"quest_only_beesmas": True, "quest_goo": False, "quest_beesmas_off_tasks": ["feed"],
                  "spider_loot_preferred_tokens": "Treat", "bee_bear_quest": True,
-                 "planters_mode_before_off": 2}
+                 "planters_mode_before_off": 2,
+                 "planter_drops_after_nectar": False}
 NEW_IN_ACCOUNT = {"hotbar2_daily_limit": 5, "buff_sound": "repeat", "stream_fps": 30, "report_history_hours": 48,
                   "boost_tracker_on_top": False, "full_bag_wait": 7, "ping_sticker_pickup": True,
                   "wait_for_bees_after_death": True, "server_finder_bees": 40,

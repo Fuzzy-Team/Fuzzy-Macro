@@ -51,7 +51,7 @@ PRESET = (
     r"badge_(gather_until|gather_mins|gather_return|use_ai_gather|progress_watch)",
     # planters
     r"planters_(mode|mode_before_off|collect_loot|fast_paths)", r"manual_planters_(collect_every|collect_full|check)",
-    r"planter_(timers_hold|rule_nectar|schedule_restart|drop_order|monthly_waxes|bonus_loot)",
+    r"planter_(timers_hold|rule_nectar|schedule_restart|drop_order|monthly_waxes|bonus_loot|drops_after_nectar)",
     r"planter_slot\d_(rule|schedule|hours|times)", r"cycle\d_\d_(planter|field|gather|glitter)",
     r"auto_planters_(collect_every|collect_full|collect_auto|check)",
     r"auto_(max_planters|degradation_weight|upkeep_nectars|preset)", r"auto_priority_\d_(nectar|min)",
