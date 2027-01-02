@@ -526,6 +526,7 @@ async function renderTasksOnce(setdat) {
       { key: "mother_bear_quest", name: "Mother Bear Quest" },
       { key: "onett_quest", name: "Onett Quest" },
       { key: "spirit_bear_quest", name: "Spirit Bear Quest" },
+      { key: "bee_bear_quest", name: "Bee Bear Quest" },
       { key: "polar_bear_quest", name: "Polar Bear Quest" },
       { key: "brown_bear_quest", name: "Brown Bear Quest" },
       { key: "black_bear_quest", name: "Black Bear Quest" },

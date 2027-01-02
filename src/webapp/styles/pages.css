@@ -1694,11 +1694,17 @@
   opacity: 0.5;
 }
 
-#beesmas-task-quests {
+#beesmas-task-quests,
+#beesmas-task-line {
   margin: 0 0 0.75rem;
 }
 
-#beesmas-task-quests small {
+#beesmas-task-line[hidden] {
+  display: none;
+}
+
+#beesmas-task-quests small,
+#beesmas-task-line small {
   margin-left: 0.2rem;
   color: var(--text-dim);
 }

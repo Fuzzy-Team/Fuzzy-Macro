@@ -1319,6 +1319,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         ("mother_bear_quest", "Mother Bear"),
         ("onett_quest", "Onett"),
         ("spirit_bear_quest", "Spirit Bear"),
+        ("bee_bear_quest", "Bee Bear"),
         ("quest_progress_watch", "Keep Quest Menu Open"),
     ]
 
@@ -4314,7 +4315,8 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 "🐻 **Science Bear**": settings.get("science_bear_quest", False),
                 "🐻 **Mother Bear**": settings.get("mother_bear_quest", False),
                 "🐻 **Onett**": settings.get("onett_quest", False),
-                "🐻 **Spirit Bear**": settings.get("spirit_bear_quest", False)
+                "🐻 **Spirit Bear**": settings.get("spirit_bear_quest", False),
+                "🐝 **Bee Bear**": settings.get("bee_bear_quest", False)
             }
 
             embed = discord.Embed(title="📜 Quest Configuration", color=0x00ff00)
@@ -4330,7 +4332,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     @bot.tree.command(name="quest", description="Enable or disable a specific quest")
     @requires_discord_permission("configuration")
-    @app_commands.describe(quest="Quest name (polar_bear, brown_bear, black_bear, honey_bee, bucko_bee, riley_bee, panda_bear, science_bear, mother_bear, onett, spirit_bear)", enabled="Enable or disable")
+    @app_commands.describe(quest="Quest name (polar_bear, brown_bear, black_bear, honey_bee, bucko_bee, riley_bee, panda_bear, science_bear, mother_bear, onett, spirit_bear, bee_bear)", enabled="Enable or disable")
     @app_commands.autocomplete(quest=quest_autocomplete, enabled=boolean_autocomplete)
     async def set_quest(interaction: discord.Interaction, quest: str, enabled: str):
         """Enable or disable a specific quest"""
@@ -4338,7 +4340,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         quest_key = quest_mapping.get(quest.strip().lower().replace(" ", "_"))
         if not quest_key:
-            await interaction.response.send_message("❌ Invalid quest name. Use: polar_bear, brown_bear, black_bear, honey_bee, bucko_bee, riley_bee, panda_bear, science_bear, mother_bear, onett, or spirit_bear")
+            await interaction.response.send_message("❌ Invalid quest name. Use: polar_bear, brown_bear, black_bear, honey_bee, bucko_bee, riley_bee, panda_bear, science_bear, mother_bear, onett, spirit_bear, or bee_bear")
             return
 
         enabled_value, enabled_error = _parse_required_bool(enabled, "enabled")
