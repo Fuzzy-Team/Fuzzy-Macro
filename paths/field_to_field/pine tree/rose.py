@@ -1,2 +1,3 @@
-# Starts at the center of Pine Tree facing north and ends at the center of Rose.
-self.keyboard.tileWalk("s", 79.25)
+# Starts at the center of Pine Tree facing north and ends in Rose.
+self.keyboard.tileWalk("s", 92)
+self.keyboard.tileWalk("w", 8)

@@ -8,6 +8,7 @@ import cv2
 import pytest
 
 from modules.macro import collectibles, game_data
+from modules.macro.navigation import NavigationMixin
 from modules.macro.screen import ScreenMixin
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateTransparentImage
@@ -244,6 +245,23 @@ def test_a_backed_off_dispenser_gets_one_try_until_it_is_reached(monkeypatch):
     assert visit(arrives=True) == (1, 0)
     assert macro.unreachedDispenser is None
     assert visit() == (3, 2)
+
+
+@pytest.mark.parametrize("walking, arrives, objective, location", [
+    (True, True, "treat_dispenser", "place treat dispenser"),
+    (True, True, "mountain_booster", "place mountain booster"),
+    (True, True, "blueberry_dispenser", "place blueberry dispenser"),
+    (False, True, "treat_dispenser", "collect"),
+    (True, False, "treat_dispenser", "collect"),
+    (True, True, "coconut_dispenser", "collect"),
+])
+def test_the_next_gather_may_start_where_there_is_a_walk(monkeypatch, walking, arrives, objective, location):
+    macro, visit = _walker(monkeypatch)
+    macro.setdat = {"walk_between_fields": walking}
+    macro.location = "spawn"
+    macro.stayAt = lambda place: NavigationMixin.stayAt(macro, place)
+    visit(objective, arrives=arrives)
+    assert macro.location == location
 
 
 def test_other_dispensers_keep_three_tries(monkeypatch):

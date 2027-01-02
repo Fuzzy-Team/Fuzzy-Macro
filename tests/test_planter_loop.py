@@ -459,7 +459,7 @@ def test_quest_mode_visits_mondo_for_micro_converters(monkeypatch, tmp_path, loo
     visits = []
     _run_brown_bear_row(monkeypatch, tmp_path, "loot_5_micro-converter", "quest", {
         "task_priority_order": [], "mondo_buff": True, "mondo_buff_loot": loot,
-    }, hasMondoRespawned=lambda self: not visits, collectMondoBuff=lambda self: visits.append(1),
+    }, hasMondoRespawned=lambda self: not visits, collectMondoBuff=lambda self, **kwargs: visits.append(1),
         location=property(lambda self: "spawn", lambda self, _value: None))  # at the hive there is no reset to check after
     assert len(visits) == trips
 

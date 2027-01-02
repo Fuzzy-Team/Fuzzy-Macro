@@ -27,7 +27,7 @@ def end_of_gather(owner, returnType, walkToHive, readyAt, **gatherLocals):
     namespace = dict(vars(gather), self=owner, returnType=returnType,
                      respawnedQuestMobs=readyAt, stopGather=lambda: owner.events.append("stop gather"),
                      honeyWreathPending=False, endedForBalloon=False, endedForFullBag=False,
-                     isHiveHubField=False, isSproutGather=False, fieldSetting={}, patternRunner=SimpleNamespace(active_pattern="e_lol"))
+                     isHiveHubField=False, isSproutGather=False, nextField=None, fieldSetting={}, patternRunner=SimpleNamespace(active_pattern="e_lol"))
     if walkToHive is not None:  # None runs gather()'s own walkToHive()
         namespace["walkToHive"] = walkToHive
     namespace.update(gatherLocals)

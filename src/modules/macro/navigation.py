@@ -4,7 +4,7 @@ import numpy as np
 import modules.controls.mouse as mouse
 import modules.misc.appManager as appManager
 # path files run by runPath use time and sleep
-from modules.controls.sleep import is_stopped, pause_aware_time as time, sleep  # noqa: F401
+from modules.controls.sleep import is_stopped, pause_aware_time as time, paused_seconds, sleep  # noqa: F401
 from modules.misc.docs import guide
 from modules.macro.game_data import (
     fieldFaceNorthKeys,
@@ -17,7 +17,60 @@ from modules.macro.game_data import (
 from modules.screen.color_check import get_sample_colors, percent_pixels_similar_to_color  # noqa: F401
 from modules.screen.screenshot import mssScreenshotNP
 
-FAST_PLANTER_PATHS = False
+#the paths/field_to_field routes that a gather may use to walk on to the next field, with their length in tiles.
+#Not listed: Coconut and Pepper, pairs too far apart to beat a reset, and pairs without a walk that arrives every time
+FIELD_WALKS = {
+    "pine tree": {"rose": 100, "pumpkin": 38.5, "cactus": 44.5},
+    "rose": {"sunflower": 46},
+    "spider": {"mushroom": 36.5, "bamboo": 45.5, "strawberry": 64},
+    "strawberry": {"mushroom": 40, "spider": 45, "cactus": 83},
+    "cactus": {"pumpkin": 28.5, "pine tree": 45, "strawberry": 33.5, "rose": 95},
+    "pumpkin": {"cactus": 33, "pine tree": 34.5, "strawberry": 71},
+    "stump": {"pineapple": 46},
+    "bamboo": {"dandelion": 103, "strawberry": 105, "spider": 46.5, "blue flower": 42.5, "mushroom": 103},
+    "blue flower": {"dandelion": 58, "mushroom": 92},
+    "mushroom": {"dandelion": 33.5, "sunflower": 50, "blue flower": 90.5},
+    "dandelion": {"mushroom": 33.5, "blue flower": 58},
+    "clover": {"dandelion": 50},
+    "sunflower": {"dandelion": 59, "mushroom": 37.5},
+}
+#the tiles of paths/planter_to_center, from where a planter was placed. Planters without a path are placed at the center
+PLANTER_TO_CENTER = {
+    "bamboo": 21.5,
+    "blue flower": 23,
+    "mushroom": 19,
+    "pine tree": 19.5,
+    "pumpkin": 18.5,
+    "rose": 18,
+    "spider": 19,
+    "strawberry": 17.5,
+    "sunflower": 17.5,
+}
+#the planter spot in Cactus is at an open edge, so the player isn't always in the same place after it
+NO_PLANTER_WALKS = frozenset({"cactus"})
+#the same for paths/place_to_field, from where the player stands after a task that isn't a gather
+PLACE_WALKS = {
+    "treat dispenser": {"pineapple": 25},
+    "blueberry dispenser": {"blue flower": 38},
+    "mother bear": {"sunflower": 20},
+    "black bear": {"sunflower": 32, "dandelion": 61, "mushroom": 64},
+    "panda bear": {"blue flower": 14},
+    "mondo": {"mountain top": 27.5},
+    "mountain booster": {"mountain top": 34},
+}
+#the fields that paths/place_to_field/mondo glides to, and where else those glides can start from
+GLIDES = ("bamboo", "blue flower", "clover", "dandelion", "mushroom", "spider", "strawberry", "sunflower")
+GLIDE_STARTS = {"mondo": [], "mountain top": ["field_to_field/mountain top/glide start"],
+                "mountain booster": ["place_to_field/mountain booster/glide start"]}
+#places with a route to the Red Cannon through the Blue Portal, which takes about PORTAL_SECONDS to reach any field
+PORTAL_STARTS = ("blueberry dispenser",)
+PORTAL_SECONDS = 13
+#places to stay at after a task, because there is a way on from them
+SHORTCUT_PLACES = frozenset(PORTAL_STARTS) | frozenset(PLACE_WALKS)
+#a reset takes about 8 seconds and the cannon and its flight about 10 more, so a longer walk isn't worth it
+LONGEST_WALK_SECONDS = 15
+GLIDE_SPEED = 70 #studs/s in the game's glider script. It doesn't change with movespeed
+GLIDE_HEADINGS = ("s", "sw", "w", "nw", "n", "ne", "e", "se") #one "." apart
 
 
 class NavigationMixin:
@@ -39,7 +92,9 @@ class NavigationMixin:
 
     def faceDirection(self, field, dir):
         keys = fieldFaceNorthKeys[field]
-        if dir == "south": #invert the keys
+        if dir == "from north": #back to how the player faces after landing in the field
+            keys = ["." if x == "," else "," for x in keys or []]
+        elif dir == "south": #invert the keys
             if keys is None:
                 keys = ["."]*4
             elif len(keys) == 4:
@@ -114,26 +169,129 @@ class NavigationMixin:
         return True
 
     #after a planter is placed the player stands at its spot and location is "planter <field>".
-    #paths/field_to_field/<from>/<to>.py starts at the center of <from> facing north and ends like cannon_to_field/<to>.py
-    #returns None unless fast planter paths are on, the player just placed a planter and a path exists for the pair
-    #switched off (and hidden from settings) until the routes land reliably, so a saved setting is ignored
+    #paths/field_to_field/<from>/<to>.py starts at the center of <from> and ends in <to>, facing north all the way
     def directPath(self, field, start=None):
-        if not FAST_PLANTER_PATHS:
+        """The route to the next planter's field from the planter in start, or the last one placed. None when going home
+        first is faster or the only way."""
+        if not self.setdat.get("walk_between_fields", False):
             return None
         if start is None:
             if not self.location.startswith("planter "):
                 return None
             start = self.location[len("planter "):]
-        path = f"field_to_field/{start}/{field}"
-        return path if os.path.isfile(f"../paths/{path}.py") else None
+        tiles = FIELD_WALKS.get(start, {}).get(field)
+        if tiles is None or {start, field} & NO_PLANTER_WALKS or (f"planter {start}", field) in self.failedFieldWalks:
+            return None
+        if not self.walkIsWorthIt(PLANTER_TO_CENTER.get(start, 0) + tiles):
+            return None
+        return f"field_to_field/{start}/{field}"
 
-    #walk from the planter spot to the center of its field, then straight to another field
     def walkDirectToField(self, field):
+        """Walk from the planter spot to the center of its field, then straight to another field. Ends facing north.
+        False when stopped, or paused on the way, as the player may have been moved."""
         start = self.location[len("planter "):]
-        self.runPath(f"planter_to_center/{start}", fileMustExist=False)
-        self.runPath(f"field_to_field/{start}/{field}")
+        pausedBefore = paused_seconds()
         self.location = field
-        self.faceDirection(field, "north")
+        for route in ([f"planter_to_center/{start}"] if start in PLANTER_TO_CENTER else []) + [f"field_to_field/{start}/{field}"]:
+            self.runPath(route)
+            if is_stopped():
+                return False
+        return paused_seconds() == pausedBefore
+
+    def walkIsWorthIt(self, tiles, limit=LONGEST_WALK_SECONDS):
+        """Whether a walk takes at most limit seconds at the current movespeed."""
+        try:
+            speed = float(self.setdat.get("movespeed", 28) or 28)
+        except (TypeError, ValueError):
+            speed = 28.0
+        return speed > 0 and tiles * 4 / speed <= limit
+
+    #(start, field) walks that didn't end in the field, so each is only tried once per run
+    failedFieldWalks = frozenset()
+    walksInARow = 0 #gathers reached by walking on since the last trip from the hive
+    stayedAt = (None, 0) #the location stayAt() was called with, and how long the macro had been paused by then
+    collectSteps = 0 #steps collect() took past the end of its path to find the prompt
+
+    def stayAt(self, location):
+        """Stay where a task ended, for the next gather to go on from there."""
+        self.location = location
+        self.stayedAt = (location, paused_seconds())
+
+    def movedSinceStay(self):
+        """Whether the player died, or may have been moved during a pause, after stayAt()."""
+        location, paused = self.stayedAt
+        return self.location.startswith(("center ", "place ", "planter ")) and bool(
+            (location == self.location and paused_seconds() > paused) or self.diedAwayFromHive())
+
+    def diedAwayFromHive(self):
+        """Whether the player just died. The message is only there for a few seconds, and after it the hive's prompt shows."""
+        return bool(self.blueTextImageSearch("died") or self.isMakeHoneyPrompt())
+
+    def awayForWalk(self):
+        """The place or field the player stayed at to walk on from, or None."""
+        kind, _, start = self.location.partition(" ")
+        return start if kind in ("center", "place") else None
+
+    def fieldWalk(self, field):
+        """The fastest routes to run one after the other to a field from where the last task ended, at a place or the center
+        of a field. Empty for the same field. None when going home first is faster or the only way."""
+        start = self.awayForWalk()
+        if start is None or (start, field) in self.failedFieldWalks:
+            return None
+        if start == field:
+            return []
+        if start in GLIDE_STARTS and field in GLIDES:
+            return [*GLIDE_STARTS[start], f"place_to_field/mondo/{field}"]
+        atPlace = self.location.startswith("place ")
+        portal = atPlace and start in PORTAL_STARTS and field != "hive hub" and not self.walksToField(field)
+        tiles = (PLACE_WALKS if atPlace else FIELD_WALKS).get(start, {}).get(field)
+        if tiles is not None and self.walkIsWorthIt(tiles, PORTAL_SECONDS if portal else LONGEST_WALK_SECONDS):
+            return [f"{'place' if atPlace else 'field'}_to_field/{start}/{field}"]
+        if portal:
+            return [f"to_cannon/{start}", f"cannon_to_field/{field}"]
+        return None
+
+    def glide(self, *legs):
+        """Jump off a ledge facing south and fly legs of (heading, studs), then drop. Ends facing north."""
+        facing = 0
+        def turnTo(heading):
+            nonlocal facing
+            turn = (GLIDE_HEADINGS.index(heading) - facing + 4) % 8 - 4
+            for _ in range(abs(turn)):
+                self.keyboard.press("." if turn > 0 else ",")
+            facing += turn
+        try:
+            self.keyboard.keyDown("w", False)
+            self.keyboard.slowPress("space")
+            sleep(0.4) #the glider only opens once the player is falling
+            self.keyboard.slowPress("space")
+            end = time.time()
+            for heading, studs in legs:
+                turnTo(heading)
+                end += studs / GLIDE_SPEED #the turns count too, as the glider flies on
+                sleep(end - time.time())
+                if is_stopped():
+                    return
+            self.keyboard.slowPress("space")
+        finally:
+            self.keyboard.keyUp("w", False)
+        if is_stopped():
+            return
+        sleep(1.5)
+        if is_stopped():
+            return
+        turnTo("n")
+
+    def walkToNextField(self, routes, field):
+        """Run routes from fieldWalk(). Ends like goToField(). False when stopped or a route missed a prompt."""
+        self.location = field
+        for route in routes:
+            if self.runPath(route) is False or is_stopped():
+                return False
+        #the cannon lands facing the default way already. Walks and glides end facing north
+        if not (routes and routes[-1].startswith("cannon_to_field/")):
+            self.faceDirection(field, "from north")
+        return not is_stopped()
 
     def moveMouseToDefault(self):
         # On macOS, touching the top of the screen can leave Roblox's fullscreen bar stuck open over the

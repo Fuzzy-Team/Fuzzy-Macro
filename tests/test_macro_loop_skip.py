@@ -83,6 +83,7 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
 
         def reset(self, convert=True):
             calls.append(("reset", convert))
+            self.location = "spawn"
 
         def collect(self, name):
             calls.append(("collect", name))
@@ -128,6 +129,9 @@ def _make_stub_macro(monkeypatch, settings, task_hooks, skip_task=None):
             return False
 
         def stumpTapDue(self):
+            return False
+
+        def hasMondoRespawned(self):
             return False
 
         def hasScheduledRejoinArrived(self):
@@ -983,3 +987,82 @@ def test_a_request_is_refused_while_hopping_servers(monkeypatch):
         pass
     assert not [call for call in calls if call[0] == "collect"]
     assert ("Requested Task", "Collect Wealth Clock can't run in this macro mode") in webhooks
+
+
+@pytest.mark.parametrize("settings, due, expected", [
+    ({}, False, [("collect", "blue_booster"), ("gather", "rose")]),
+    ({"walk_between_fields": False}, False, [("collect", "blue_booster"), ("reset", True), ("gather", "rose")]),
+    ({}, True, [("collect", "blue_booster"), ("reset", True), ("gather", "rose")]),
+])
+def test_a_gather_after_a_booster_may_start_where_the_booster_is(monkeypatch, settings, due, expected):
+    """collect() leaves a place there is a walk from, and only a gather can go on from it."""
+    def collect(player, *_args):
+        if player.setdat["walk_between_fields"]:
+            player.location = "place red booster"
+        type(player).canWalkOn = lambda self: self.setdat["walk_between_fields"]
+        type(player).hasScheduledRejoinArrived = lambda self: due
+        type(player).rejoin = lambda self, *_args: False
+        return "rose"
+
+    settings = {**_booster_settings(), "walk_between_fields": True, **settings}
+    calls, _skip_task, _webhooks = _run_one_boost_pass(monkeypatch, settings, {"collect": collect})
+    assert calls[:len(expected)] == expected
+
+
+def test_a_booster_resets_as_before_when_the_backpack_is_too_full(monkeypatch):
+    def collect(player, *_args):
+        player.location = "place red booster"
+        type(player).canWalkOn = lambda self: False
+        return "rose"
+
+    calls, _skip_task, _webhooks = _run_one_boost_pass(monkeypatch, _booster_settings(), {"collect": collect})
+    assert calls[:3] == [("collect", "blue_booster"), ("reset", True), ("gather", "rose")]
+
+
+@pytest.mark.parametrize("due", [False, True])
+def test_a_trip_after_mondo_starts_at_the_hive(monkeypatch, due):
+    def collect(player, *_args):
+        type(player).hasMondoRespawned = lambda self: not visits
+        type(player).collectMondoBuff = mondo
+        return "rose"
+
+    def mondo(player, mayStay=False):
+        visits.append(mayStay)
+        player.location = "place mondo"
+        type(player).hasScheduledRejoinArrived = lambda self: due
+        type(player).rejoin = lambda self, *_args: False
+
+    visits = []
+    calls, _skip_task, _webhooks = _run_one_boost_pass(monkeypatch, {**_booster_settings(), "mondo_buff": True}, {"collect": collect})
+    assert visits == [True]
+    assert calls[:3] == [("collect", "blue_booster"), ("reset", True)] + [("reset", True) if due else ("gather", "rose")]
+
+
+def test_another_task_after_a_booster_starts_at_the_hive(monkeypatch):
+    def collect(player, *_args):
+        player.location = "place red booster"
+        type(player).canWalkOn = lambda self: True
+        type(player).pineTapDue = lambda self, _field: True
+        type(player).tapField = lambda self, _field: player.keyboard.tapped(player.location)
+        player.keyboard.tapped = starts.append
+        return "pine tree"
+
+    starts = []
+    calls, _skip_task, _webhooks = _run_one_boost_pass(
+        monkeypatch, {**_booster_settings(), "walk_between_fields": True}, {"collect": collect})
+    assert starts == ["spawn"] and calls[1] == ("reset", True)
+
+
+@pytest.mark.parametrize("due", [False, True])
+def test_a_gather_that_mondo_interrupted_may_end_on_mountain_top(monkeypatch, due):
+    """The next gather glides from there, unless something that starts at the hive comes first."""
+    def gather(player, *_args):
+        player.location = "place mondo"
+        type(player).hasScheduledRejoinArrived = lambda self: due
+        type(player).rejoin = lambda self, *_args: False
+        _args[2][0] += 600.0
+
+    calls, _skip_task, _webhooks = _run_one_boost_pass(
+        monkeypatch, _booster_settings(), {"collect": lambda *_args: "pine tree", "gather": gather})
+    first = calls.index(("gather", "pine tree"))
+    assert calls[first + 1] == (("reset", True) if due else ("gather", "pine tree"))

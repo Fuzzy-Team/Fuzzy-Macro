@@ -48,19 +48,29 @@ def hasPlanterCountMessage(text, planter, signs):
 
 
 class PlanterMixin:
+    planterWalkedFrom = None #the planter spot that goToPlanter() walked on from, or None when it came from the hive
+
     def goToPlanter(self, planter, field, method, afterCannon=None):
         global finalKey
         if is_stopped():
             return False
         #still standing at the last planter: walk straight to this field when there is a path for the pair
         direct = self.directPath(field)
+        if direct and self.movedSinceStay():
+            direct = None
+        self.planterWalkedFrom = self.location if direct else None
         if not direct and not self.travelToField(field, "Planters"):
             return False
         if is_stopped():
             return False
         self.logger.webhook("", f"Travelling: {planter.title()} Planter ({field.title()}), {method.title()}", "light blue")
         if direct:
-            self.walkDirectToField(field)
+            if not self.walkDirectToField(field):
+                if is_stopped():
+                    return False
+                self.planterWalkedFrom = None
+                if not self.travelToField(field, "Planters") or not self.goToField(field, "north"):
+                    return False
         elif not self.goToField(field, "north"):
             return False
         if is_stopped():
@@ -105,7 +115,7 @@ class PlanterMixin:
             if finalKey is not None: self.keyboard.walk(finalKey[0], finalKey[1])
             if is_stopped():
                 return False
-            self.location = f"planter {field}"
+            self.stayAt(f"planter {field}")
             return True
 
     def findPlanterInInventory(self, name, stop_event=None):
@@ -373,6 +383,8 @@ class PlanterMixin:
                 return alreadyPlaced()
             if placementError == "notinfield":
                 failMsg = f"Not in a field, couldn't place {planter.title()}"
+                if self.planterWalkedFrom: #don't try this walk again until the next start
+                    self.failedFieldWalks = self.failedFieldWalks | {(self.planterWalkedFrom, field)}
             elif placementError == "maxplanters":
                 failMsg = f"Already at max planters, couldn't place {planter.title()}"
             else:

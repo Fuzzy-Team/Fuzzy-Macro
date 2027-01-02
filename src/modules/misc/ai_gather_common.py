@@ -2556,6 +2556,12 @@ SPRINKLER_RETURN_MIN_TILES = 0.5
 SPRINKLER_RETURN_MAX_TILES = 25.0
 
 
+def can_return_to_sprinkler(runtime):
+    """Whether return_to_sprinkler() ends at the gather's starting spot, which it can't from too far away."""
+    offset = runtime.get("gather_end_offset")
+    return isinstance(offset, (tuple, list)) and len(offset) == 2 and math.hypot(*offset) <= SPRINKLER_RETURN_MAX_TILES
+
+
 def return_to_sprinkler(runtime, keyboard, tcfbkey, afcfbkey, tclrkey, afclrkey, is_stopped=None):
     """Walk back to the gather's starting spot using the offset saved at gather shutdown."""
     if not isinstance(runtime, dict):
