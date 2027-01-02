@@ -272,7 +272,8 @@ const questGiverEmojis = {
     science_bear_quest: "🔬",
     mother_bear_quest: "🐻",
     onett_quest: "🧑‍💻",
-    spirit_bear_quest: "👻"
+    spirit_bear_quest: "👻",
+    bee_bear_quest: "🐝"
 }
 
 const diceIcons = {

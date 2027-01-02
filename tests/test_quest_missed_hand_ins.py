@@ -32,6 +32,9 @@ def test_one_misread_letter_is_still_complete(text, expected):
     ("comnlete 99,999 honey conversion link.", False),
     ("complete 99,999 honey conversion links. complete!", True),
     ("complete 99,999 honey conversion links. comnlete!", True),
+    ("complete 25 anomalies.", False), ("comnlete 25 anomalies. 3/25", False), ("complete 25 anomalies. complete!", True),
+    ("complete round 8 in the retro swarm challenge.", False),
+    ("complete round 8 in the retro swarm challenge. comnlete!", True),
     ("complete1", True), ("complete 1 polar bear quest. complete!", True), ("complete1 polar bear quest.comnletetalk to", True),
 ])
 def test_an_objective_to_complete_something_is_not_the_complete_label(text, expected):
