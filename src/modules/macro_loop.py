@@ -1350,6 +1350,10 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
                 amount, item = target.split("_", 1)
                 feeds.append((item, 25 if amount == "*" else int(amount)))
                 watchTask = "feed_" + item.replace(" ", "_")
+            elif objective == "token_honey" and macro.setdat.get("honeystorm") and macro.setdat.get("honeystorm_collect_tokens"):
+                # The gather goes on as usual; the storm's tokens count towards the same row.
+                tasks = ["honeystorm"]
+                watchTask = "collect_honeystorm"
             elif quest_uses_ant_challenge(objective, macro.setdat):
                 tasks = ["ant_challenge", "ant_pass_dispenser"]
                 watchTask = objective
