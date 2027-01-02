@@ -104,3 +104,17 @@ def test_a_defeat_counts_before_the_quest_log_is_read_again(monkeypatch, remaini
     macro.stingerHunt()
     macro.huntedThisNight = False  # the next night
     assert macro.stingerHuntDue() is huntsAgain
+
+
+@pytest.mark.parametrize("only, ready, settings, due", [
+    (False, False, {}, True),
+    (True, True, {}, True),
+    (True, False, {}, False),
+    # a quest still needs its kills
+    (True, False, {"panda_quest_open": True}, True),
+])
+def test_daily_bonus_only_waits_for_the_bonus(only, ready, settings, due):
+    status = "incomplete" if settings else "complete"
+    macro = night_macro(status, stinger_hunt=True, stinger_daily_bonus_only=only)
+    macro.hasRespawned = lambda name, cooldown: ready and (name, cooldown) == ("vicious_daily_bonus", 22 * 3600)
+    assert macro.stingerHuntDue() is due

@@ -133,3 +133,16 @@ def test_a_rebuff_time_of_zero_becomes_fifteen_minutes(tmp_path, saved, after):
     store.initialize("old")
     assert store.load("old")["settings"]["AFB_rebuff"] == after
     assert f"AFB_rebuff={after}" in (tmp_path / "old" / store.PROFILE_FILE).read_text(encoding="utf-8").splitlines()
+
+
+def test_an_older_profile_hunts_every_night(tmp_path):
+    """Daily Bonus Only is newer than profiles people already have, and has to start off."""
+    fields = settingsManager.loadDefaultFields()
+    store = MacroProfileStore(str(tmp_path), settingsManager.getDefaultProfileSettings(),
+                              settingsManager.getDefaultGeneralSettings(), fields)
+    store.initialize("old")
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            kept = [row for row in path.read_text().splitlines(True) if "stinger_daily_bonus_only" not in row]
+            path.write_text("".join(kept))
+    assert store.initialize("old")["settings"]["stinger_daily_bonus_only"] is False
