@@ -749,6 +749,38 @@ def test_a_triangle_needs_a_mark_and_never_ends_on_a_near_target():
         assert red_ai.distance(end, mark) <= red_ai.MARK_REACH["Honey Mark Station"]
 
 
+def test_the_player_goes_back_to_a_triangle_a_target_pulled_off_its_mark():
+    b = triangle_brain(("Honey Mark Station", 2, 0))
+    b.speed = 8.0
+    end = b.choose((-3, 0), 0)
+    b.arrived(end, 0.4)
+    for spot, back in (((3, 0.5), None), ((3, 5), end)):
+        assert b.choose(spot, 1) == back
+    assert b.choose((3, 0.5), 1, end) == end    # a walk back is finished
+    assert b.choose((3, 5), red_ai.TRIANGLE_SECONDS - 0.1) is None      # it closes before the player is back
+
+
+def test_a_triangle_end_steps_off_a_target_onto_the_flowers():
+    # the field's limits are two tiles past the flowers, which end at y = 4
+    b = brain()
+    b.triangles, b.field = True, (-8, -6, 8, 6)
+    b.observe([("Honey Mark Station", 3.4, 4), (NEAR, 3.4, 3.2)], 0)
+    triangle = b._open_triangle((1, 4), 0)
+    assert triangle["end"][1] <= 4
+    assert red_ai.distance(triangle["end"], (3.4, 3.2)) >= red_ai.CLEAR_DISTANCE
+    assert red_ai.distance(triangle["end"], (3.4, 4)) <= red_ai.MARK_REACH["Honey Mark Station"]
+
+
+def test_the_walk_back_to_a_triangle_avoids_a_target_that_turned_up_there():
+    b = triangle_brain(("Honey Mark Station", 2, 0))
+    b.speed = 8.0
+    end = b.choose((-3, 0), 0)
+    b.arrived(end, 0.4)
+    b.observe([("Honey Mark Station", 2, 0), (NEAR, end.x, end.y)], 1)
+    back = b.choose((3, 5), 1)
+    assert back.kind == "stretch" and red_ai.distance((back.x, back.y), (end.x, end.y)) >= red_ai.CLEAR_DISTANCE
+
+
 @pytest.mark.parametrize("first", [0, 1])
 def test_a_target_overlapping_a_hit_one_is_still_walked_to(first):
     b = brain(precision=False)
