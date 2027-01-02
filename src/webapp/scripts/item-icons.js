@@ -128,6 +128,7 @@ const TASK_ICONS = {
   quest_mother_bear: "tasks/mother_bear",
   quest_onett: "tasks/onett",
   quest_spirit_bear: "tasks/spirit_bear",
+  quest_bee_bear: "tasks/bee_bear",
   quest_goo: "tasks/goo",
   quest_feed_bees: "treat",
   quest_use_jelly_beans: "jelly_beans",

@@ -1712,3 +1712,100 @@ use_500_jellybean
 manual_collect 100 royal jelly tokens
 manual_collect 1000 tokens from wild windy bee
 donate_50_cloud vial
+
+==bee bear==
+
+-beesmas begins
+pollen_honey
+pollen_white
+pollen_red
+token_snowflake
+
+-the basics of beesmas
+pollen_any
+fieldtoken_clover
+fieldtoken_mushroom
+manual_use 1 royal jelly
+feed_1_treat
+
+-our first delivery
+pollen_red
+gatherpetal_any
+token_snowflake
+kill_5_ladybug
+manual_give 1 present
+
+-beesmas is a business
+pollen_honey
+gather_spider
+token_honey
+gatherpetal_black
+token_snowflake
+collect_gingerbread
+kill_2_spider
+manual_buy 1 item from bee bear's catalog
+manual_help 1 character decorate for beesmas
+
+-sticky season
+pollengoo_any
+loot_50_gumdrops
+feed_25_strawberry
+manual_collect 10 sparkles tokens
+manual_collect 5 stickers
+manual_stick 3 stickers to the sticker stack
+manual_stick 1 sticker to your hive
+
+-snow swappers
+gather_clover
+gather_pineapple
+token_snowflake
+manual_apply 20 stacks of field boosts
+manual_collect 1 slot swapper
+manual_use 1 slot swapper
+manual_discover 1 hive combo
+collect_wreath
+
+-up on the bamboo top
+pollen_white
+gather_bamboo
+kill_25_rhinobeetle
+manual_grow 20 bamboo shoots
+loot_10_field dice
+manual_collect 5 neonberries
+token_snowflake
+manual_give 2 presents
+
+-beesmas is beaming
+gather_sunflower
+manual_level up the sunflower beams 10 times
+fieldtoken_sunflowerseed
+manual_collect 10 tokens from sticker sprouts
+manual_collect 10 oil
+collect_gingerbread
+collect_gingerbread-house
+manual_buy 2 items from bee bear's catalog
+
+-catching the festive feeling
+pollen_red
+manual_catch 50 lobs
+manual_pop 1 level 6+ bloom
+gatherpetal_violet
+manual_collect 25 stingers
+manual_level up the rosebud to level 6
+manual_defeat 50 brambles
+kill_10_scorpion
+collect_stockings
+
+-hero of the honeydays
+pollen_white
+gather_pine tree
+manual_deal 10,000 damage with brave bees
+nectar_invigorating
+manual_complete 25 anomalies
+loot_250_bitterberries
+manual_deal 10,000 damage with the firebrand
+manual_complete round 8 in the retro swarm challenge
+manual_rank up your bamboo anomaly to rank 4
+kill_3_werewolf
+manual_defeat a level 7+ snowbear
+manual_give 5 presents
