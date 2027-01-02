@@ -38,7 +38,10 @@ async function loadConfig() {
 async function savePatternSelectorSetting(ele) {
   await saveSetting(ele, "general");
   await loadGatherPatterns();
-  showGatherPatternOptions(getSelectedGatherPattern());
+  // also shows Mixed AI in place of a color's AI pattern that stopped fitting the field, and the other way around
+  await loadGatherEntryInputs();
+  await loadQuests();
+  await loadBoost();
 }
 
 //the page address picks the navigation (see index.html), so reload into the other one

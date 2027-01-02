@@ -28,6 +28,7 @@ from .pattern_names import resolve_pattern_name
 from .preset_store import ACCOUNT, KINDS, PRESET, PresetAccountStore, Selection, coerce
 from .settings_split import is_preset_setting
 from .settings_defaults import (
+    AI_TOKEN_ORDERS,
     DEFAULT_AFB,
     DEFAULT_AI_PATTERN_PRESETS,
     DEFAULT_AUTO_PLANTERS,
@@ -37,6 +38,7 @@ from .settings_defaults import (
     DEFAULT_FIELDS,
     DEFAULT_FUZZY_AI_TOKEN_RANKING,
     DEFAULT_FUZZY_AI_TOKEN_RANKINGS,
+    OLD_AI_TOKEN_RANKINGS,
     DEFAULT_GENERAL_SETTINGS,
     DEFAULT_HOTBAR_TIMINGS,
     DEFAULT_HOURLY_REPORT_HISTORY,
@@ -45,6 +47,7 @@ from .settings_defaults import (
     DEFAULT_STICKER_STACK,
     DEFAULT_TIMINGS,
     FIELD_PATTERN_PRESETS_KEY,
+    PATTERN_SCRIPTS,
 )
 
 presetName = DEFAULT_CURRENT_PROFILE
@@ -518,7 +521,7 @@ def _buildDefaultAIPatternPreset(pattern, settings=None, field_name=None):
     return preset
 
 def _ensureDefaultAIPatternPresets(settings, field_name=None):
-    """Insert default AI Gathering / Red AI / BloomsAI pattern presets when a field is missing them."""
+    """Insert the default AI pattern presets when a field is missing them."""
     presets = _getFieldPatternPresets(settings)
     missing = [pattern for pattern in DEFAULT_AI_PATTERN_PRESETS if pattern not in presets]
     if not missing:
@@ -645,7 +648,7 @@ def _tokenRankingDefaults():
     }
 
 def loadFuzzyAITokenRankings(strict=False):
-    """Load the selected preset's per-field AI Gathering token rankings."""
+    """Load the selected preset's per-field AI token rankings."""
     try:
         data = _getMacroProfileStore().token_rankings(presetName)
         if isinstance(data, dict):
@@ -691,10 +694,8 @@ def _extractFuzzyAITokenRanking(rankings, field_name, color="all"):
     # means the entry is unconfigured/corrupt. Keep a single empty list intact.
     if preferred_tokens == "" and ignored_tokens == "":
         return defaults
-    return {
-        "preferred_tokens": preferred_tokens,
-        "ignored_tokens": ignored_tokens,
-    }
+    saved = {"preferred_tokens": preferred_tokens, "ignored_tokens": ignored_tokens}
+    return defaults if not is_hive and saved in OLD_AI_TOKEN_RANKINGS else saved
 
 def loadFuzzyAITokenRanking(field_name, color="all"):
     """A field's ranking for a hive colour. A colour never saved starts from its preset."""
@@ -1304,12 +1305,12 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
                 settings["shape"] = default_pattern
                 missing_patterns.append(f"'{requested_pattern}' → '{default_pattern}'")
 
-        if settings.get("shape") in ("fuzzy_ai_gather", "red_ai_gather", "blooms_ai"):
+        if settings.get("shape") in DEFAULT_AI_PATTERN_PRESETS:
             token_model = getFuzzyAIModelPath("token_detection_standard.mlmodelc")
             token_model_onnx = getFuzzyAIModelPath("token_detection_standard.onnx")
             sprinkler_model = getFuzzyAIModelPath("sprinkler_detection_standard.mlmodelc")
             sprinkler_model_onnx = getFuzzyAIModelPath("sprinkler_detection_standard.onnx")
-            if settings.get("shape") in ("fuzzy_ai_gather", "red_ai_gather") and not os.path.exists(token_model) and not os.path.exists(token_model_onnx):
+            if settings.get("shape") in AI_TOKEN_ORDERS and not os.path.exists(token_model) and not os.path.exists(token_model_onnx):
                 warnings.append("Missing token model: src/data/models/token_detection_standard.mlmodelc or src/data/models/token_detection_standard.onnx")
             if settings.get("shape") == "blooms_ai":
                 selected_blooms_model = str(loadAllSettings().get("blooms_ai_model", "Standard")).strip().lower()
@@ -1491,6 +1492,9 @@ def getAvailablePatterns():
             if ext_lower == ".ahk" and root.lower() in python_patterns:
                 continue
             out.setdefault(root.lower(), root)
+        for name, script in PATTERN_SCRIPTS.items():
+            if script in out:
+                out[name] = name
         return sorted(out.values(), key=str.lower)
     return []
 

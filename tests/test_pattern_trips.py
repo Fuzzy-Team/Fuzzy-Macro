@@ -10,6 +10,7 @@ from unittest import mock
 import pytest
 
 from modules.misc import settingsManager
+from modules.misc.settings_defaults import PATTERN_SCRIPTS
 from modules.misc.settings_defaults import DEFAULT_GENERAL_SETTINGS
 from modules.reports import pattern_trips
 
@@ -97,6 +98,15 @@ def test_unconverted_and_deleted_patterns_do_not_get_trials():
     assert tries == {}
 
 
+def test_a_pattern_that_runs_another_patterns_file_gets_trials(monkeypatch):
+    monkeypatch.setitem(PATTERN_SCRIPTS, "renamed", "red_ai_gather")
+    patterns = Path(settingsManager.getPatternsDir())
+    for pattern, script in PATTERN_SCRIPTS.items():
+        (patterns / f"{script}.py").write_text("pass")
+        pattern_trips.record("rose", ENTRY, 100, 60)
+        assert pattern_trips.choose("rose", ENTRY, [pattern], {})["shape"] == pattern
+
+
 def test_damaged_file_starts_over_and_newer_file_is_kept(tripsFile):
     tripsFile.write_text("{")
     pattern_trips.record("rose", ENTRY, 100, 60)
@@ -157,6 +167,13 @@ def test_a_clean_trip_is_recorded_without_its_paused_time(monkeypatch):
     macro.compare(ENTRY)
     assert macro.ran["shape"] == "skillet"
     assert pattern_trips.results("pine tree")[0]["honey_per_minute"] == 300
+
+
+def test_a_color_ai_outside_its_fields_is_recorded_as_mixed_ai(monkeypatch):
+    macro = Macro(monkeypatch)
+    macro.pattern = "fuzzy_ai_gather"
+    macro.compare({**ENTRY, "shape": "red_ai_gather"})
+    assert pattern_trips.results("pine tree")[0]["pattern"] == "fuzzy_ai_gather"
 
 
 def test_a_save_failure_reaches_the_app_log(monkeypatch):

@@ -67,7 +67,7 @@ PRESET = (
 ACCOUNT = (
     # hive and the items on the hotbar
     r"bees", r"movespeed", r"haste_compensation", r"(hive_number|hive_exclude_slot|preferred_hive_slot|hive_claim_method)",
-    r"disable_tool_at_hive", r"(ai_token|badge_honey)_hive_color", r"sprinkler_(slot|type)",
+    r"disable_tool_at_hive", r"(ai_token|blue_ai_token|badge_honey)_hive_color", r"sprinkler_(slot|type)",
     r"use_sprinkler_model_for_drift_compensation", r"(goo|glitter)_slot",
     r"AFB_slot[DG]", r"sprouts_magic_bean_slot", r"tad_alt_glitter_slot",
     r"hotbar\d_.+", r"hotbar_buff_tool_slot\d_.+",

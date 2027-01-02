@@ -434,6 +434,11 @@ def test_red_ai_uses_the_red_order_whatever_the_hive_color_setting_is(monkeypatc
     assert preferred.split(",") == RED_ORDER and "Inflate Balloons" in ignored and "Rage Token" not in ignored
     preferred, ignored = lists("fuzzy_ai_gather")
     assert preferred == preset_ranking("blue")["preferred_tokens"] and "Rage Token" in ignored
+    # Blue AI starts on the blue order, until another color is picked for it
+    macro.setdat = {"ai_token_hive_color": "red"}
+    assert lists("blue_ai_gather")[0] == preset_ranking("blue")["preferred_tokens"]
+    macro.setdat["blue_ai_token_hive_color"] = "white"
+    assert lists("blue_ai_gather")[0] == preset_ranking("white")["preferred_tokens"]
 
 
 def test_tokens():

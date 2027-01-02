@@ -10,6 +10,8 @@ import pytest
 from hypothesis import example, given, strategies as st
 
 from modules.misc import hive_colors, settingsManager
+from modules.misc.ai_gather_common import LABELS_TOKENS
+from modules.misc.settings_defaults import OLD_AI_TOKEN_RANKINGS
 
 token_lists = st.text(alphabet="abcdefg,_ ", max_size=20)
 
@@ -29,6 +31,30 @@ def test_token_ranking_keeps_one_empty_list(preferred, ignored):
         assert result == settingsManager._tokenRankingDefaults()
     else:
         assert result == {"preferred_tokens": preferred, "ignored_tokens": ignored}
+
+
+def test_only_a_never_edited_token_order_moves_to_the_new_default():
+    defaults = settingsManager._tokenRankingDefaults()
+    for old in OLD_AI_TOKEN_RANKINGS:
+        assert _load(dict(old)) == defaults
+        assert _load({"standard": dict(old)}) == defaults
+        for key, token in (("preferred_tokens", "Pulse"), ("ignored_tokens", "Bomb")):
+            edited = {**old, key: f"{old[key]},{token}"}
+            assert _load(dict(edited)) == _load({"standard": dict(edited)}) == edited
+    # What 1.2.1 to 1.5.1 wrote, so a change to the token names can't stop it from being recognized
+    written = OLD_AI_TOKEN_RANKINGS[-1]["ignored_tokens"].split(",")
+    assert written[:4] == ["Honey Token", "Blueberry", "Bloom", "Duped Baby Love"] and written[-1] == "Duped White Boost"
+    assert len(written) == 61
+
+
+def test_the_default_order_takes_tokens_and_leaves_targets():
+    defaults = settingsManager._tokenRankingDefaults()
+    preferred, ignored = (defaults[key].split(",") for key in ("preferred_tokens", "ignored_tokens"))
+    known = set(LABELS_TOKENS.values())
+    assert preferred[:2] == ["Token Link", "Focus"]
+    assert set(preferred) | set(ignored) <= known and not set(preferred) & set(ignored)
+    assert {name for name in known if name.endswith("Target")} <= set(ignored)
+    assert not set(preferred) & set(hive_colors.NOT_TOKENS)
 
 
 @given(bad=st.one_of(st.none(), st.integers(), st.lists(st.text()), st.booleans()))
@@ -76,7 +102,7 @@ def test_read_settings_file_keeps_good_lines_among_bad_ones(tmp_path_factory, go
     assert settingsManager._readSettingsFileUncached(str(path), {}) == good
 
 
-def test_red_ai_ranking_is_saved_apart_from_ai_gathering():
+def test_red_ai_ranking_is_saved_apart_from_mixed_ai():
     """Red AI's order starts from the red hive's preset, and saving either order leaves the other alone."""
     flat = {"preferred_tokens": "Haste", "ignored_tokens": "Focus"}
     red = {"preferred_tokens": "Melody", "ignored_tokens": "Haste"}

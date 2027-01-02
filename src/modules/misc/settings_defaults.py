@@ -285,6 +285,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'moon_sprouts_count': 5,
  'fireflies': False,
  'ai_token_hive_color': 'all',
+ 'blue_ai_token_hive_color': 'blue',
  # empty lists mean the default loot order for the field
  'sprouts_preferred_tokens': '',
  'sprouts_ignored_tokens': '',
@@ -808,6 +809,7 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
         ('red_ai_star_refresh', True),
         ('red_ai_star_purple', '0'),
         ('red_ai_star_marks', '1'),
+        ('blue_ai_bubble_bloat', 3),
         ('sprinkler_offset_x', 0),
         ('sprinkler_offset_y', 0),
         ('spread_sprinklers', True),
@@ -919,10 +921,25 @@ DEFAULT_CURRENT_PROFILE = 'default'
 
 DEFAULT_HOURLY_REPORT_HISTORY = []
 
-DEFAULT_FUZZY_AI_TOKEN_RANKING = {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,Honey Mark Station,Honey Mark Token,Pollen Mark '
-                     'Station,Pollen Mark Token,Haste',
- 'ignored_tokens': ','.join(['Honey Token', 'Blueberry', 'Bloom']
-                            + [f'Duped {name}' for name in hive_colors.DUPEABLE_TOKENS])}
+# What a mixed hive walks across the field for. Every other token is picked up closest first, after these.
+# Targets are only worth anything when a pattern plays them, and Red AI does that.
+DEFAULT_FUZZY_AI_TOKEN_RANKING = {
+    'preferred_tokens': ','.join((
+        'Token Link', 'Focus', 'Melody', 'Baby Love', *hive_colors.BEAR_MORPHS, 'Inspire Token', 'Haste',
+        'Red Boost', 'Blue Boost', 'White Boost', 'Tabby Love', 'Triangulate Token')),
+    'ignored_tokens': ','.join((
+        'Honey Token', 'Blueberry', 'Bloom', *hive_colors.TARGETS,
+        *(f'Duped {name}' for name in hive_colors.DUPEABLE_TOKENS))),
+}
+# The defaults before that. They were written to every field's saved lists, so lists that both still equal one were never edited.
+OLD_AI_TOKEN_RANKINGS = tuple(
+    {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,'
+                         f'Honey Mark{sign},Honey Mark Token,Pollen Mark{sign},Pollen Mark Token,Haste',
+     'ignored_tokens': ignored}
+    for sign, ignored in (
+        ('', 'Honey,Blueberry'),
+        (' Station', ','.join(['Honey Token', 'Blueberry', 'Bloom']
+                              + [f'Duped {name}' for name in hive_colors.DUPEABLE_TOKENS]))))
 
 
 DEFAULT_FUZZY_AI_TOKEN_RANKINGS = {
@@ -960,9 +977,28 @@ DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
     "turn": "none",
 }
 FIELD_PATTERN_PRESETS_KEY = "pattern_presets"
+FUZZY_AI_GATHER_PATTERN = "fuzzy_ai_gather"
+RED_AI_GATHER_PATTERN = "red_ai_gather"
+BLUE_AI_GATHER_PATTERN = "blue_ai_gather"
+BLOOMS_AI_PATTERN = "blooms_ai"
 DEFAULT_AI_PATTERN_PRESETS = {
     shape: {**DEFAULT_AI_PATTERN_GATHER_SETTINGS, "shape": shape}
-    for shape in ("fuzzy_ai_gather", "red_ai_gather", "blooms_ai")
+    for shape in (
+        FUZZY_AI_GATHER_PATTERN,
+        RED_AI_GATHER_PATTERN,
+        BLUE_AI_GATHER_PATTERN,
+        BLOOMS_AI_PATTERN,
+    )
+}
+# Patterns that run another pattern's file under their own name.
+PATTERN_SCRIPTS = {
+    BLUE_AI_GATHER_PATTERN: FUZZY_AI_GATHER_PATTERN,
+}
+# AI patterns that pick up tokens, and which hive color's token order each one uses. "all" goes by the hive color setting.
+AI_TOKEN_ORDERS = {
+    FUZZY_AI_GATHER_PATTERN: "all",
+    BLUE_AI_GATHER_PATTERN: "all",
+    RED_AI_GATHER_PATTERN: "red",
 }
 # Fields whose starter AI preset differs from the one above, by field then pattern
 DEFAULT_FIELD_AI_PATTERN_PRESETS = {

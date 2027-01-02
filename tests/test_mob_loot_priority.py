@@ -85,10 +85,10 @@ def test_a_further_higher_token_beats_a_closer_lower_one_in_the_real_pattern(mon
     ns, _ = _load_fuzzy_pattern(monkeypatch)
     monkeypatch.setattr(agc, "relative_distance", lambda cx, cy, _h: (float(cx), float(cy)))
     monkeypatch.setattr(agc, "model_point_to_capture", lambda _rt, x, y: (x, y))
-    ns["PREFERRED_TOKENS"] = agc.preferred_token_weights(",".join(MOB_LOOT_TOKEN_PRIORITY["mantis"]), {})
-    ns["PREFERRED_TOKEN_RANKS"] = {name: rank for rank, name in enumerate(ns["PREFERRED_TOKENS"])}
-    ns["width"], ns["FIELD_DRIFT_COMPENSATION"] = 5, False  # as lootBySight runs it
-    ids = {name: number for number, name in ns["LABELS_TOKENS"].items()}
+    ns["ai"].preferred_tokens = agc.preferred_token_weights(",".join(MOB_LOOT_TOKEN_PRIORITY["mantis"]), {})
+    ns["TOKEN_RANKS"] = {name: rank for rank, name in enumerate(ns["ai"].preferred_tokens)}
+    ns["width"], ns["ai"].drift_compensation = 5, False  # as lootBySight runs it
+    ids = {name: number for number, name in agc.LABELS_TOKENS.items()}
     runtime = {"current_x": 0.0, "current_y": 0.0, "movement_count": 0, "homography": None}
 
     def seen(name, x):
