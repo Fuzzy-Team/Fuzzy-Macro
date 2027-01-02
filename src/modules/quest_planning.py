@@ -63,6 +63,7 @@ COLOR_FIELDS = {"blue": BLUE_FIELDS, "red": RED_FIELDS,
 AI_PATTERN_FIELDS = {
     "red_ai_gather": RED_FIELDS,
     "blue_ai_gather": (*BLUE_FIELDS, "clover", "cactus", "mountain top"),
+    "white_ai_gather": ("sunflower", "dandelion", "spider", "pineapple", "pumpkin", "coconut"),
 }
 # A petal colour on a mixed quest is a required row. Keep its name separate
 # from the field so the two colours on Bucko's card can share a Bamboo gather.
@@ -596,7 +597,7 @@ def quest_gather_settings(objective, field, settings, field_settings):
     resolved["infinite_gather"] = False
     resolved["plant_sprout"] = False
     resolved["shape"] = ai_pattern_for_field(resolved["shape"], field, settings.get("show_disabled_patterns", False))
-    if resolved["shape"] in ("fuzzy_ai_gather", "blue_ai_gather", "red_ai_gather", "blooms_ai"):
+    if resolved["shape"] in ("fuzzy_ai_gather", "blue_ai_gather", "red_ai_gather", "white_ai_gather", "blooms_ai"):
         resolved["start_location"] = "center"
         resolved["shift_lock"] = False
     return resolved

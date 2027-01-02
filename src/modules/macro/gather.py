@@ -326,7 +326,7 @@ class GatherMixin:
         """The pattern_* names the token AI patterns read: their defaults, the field's token lists, its sprinkler and start offset."""
         overlay.on_stream = bool(self.setdat.get("stream_ai_detections", False))
         tokenOrder = AI_TOKEN_ORDERS.get(fieldSetting.get("shape"), "all")
-        #Red AI is always a red hive's; Mixed AI and Blue AI each have a hive color setting
+        #Red AI and White AI are always for that hive; Mixed AI and Blue AI each have a hive color setting
         if tokenOrder != "all":
             hiveColor = tokenOrder
         elif fieldSetting.get("shape") == BLUE_AI_GATHER_PATTERN:
@@ -345,6 +345,7 @@ class GatherMixin:
         }
         return {
             "pattern_gather_under_balloons": fieldSetting.get("shape") == BLUE_AI_GATHER_PATTERN,
+            "pattern_hive_color": tokenOrder,
             **{"pattern_" + key[len("fuzzy_ai_"):]: value for key, value in FUZZY_AI_RUNTIME_DEFAULTS.items()},
             "pattern_live_overlay": bool(self.setdat.get("ai_detection_overlay", False)),
             "pattern_field_drift_compensation": bool(fieldSetting.get("field_drift_compensation", False)),
@@ -489,7 +490,7 @@ class GatherMixin:
             patternRunner.mark_failed(f"Pattern cannot run in {normalized_field}")
             pattern = patternRunner.active_pattern
             fieldSetting["shape"] = pattern
-        aiPatternLabels = {"fuzzy_ai_gather", "blue_ai_gather", "red_ai_gather", "blooms_ai"}
+        aiPatternLabels = {"fuzzy_ai_gather", "blue_ai_gather", "red_ai_gather", "white_ai_gather", "blooms_ai"}
         def shouldUseHoneyWreathReturn():
             if altMode or not fieldSetting.get("honey_wreath_return", True):
                 return False

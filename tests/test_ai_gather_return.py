@@ -350,6 +350,7 @@ def _make_walk_to_hive_harness(
             "blooms_ai": "BloomsAI",
             "red_ai_gather": "Red AI",
             "blue_ai_gather": "Blue AI",
+            "white_ai_gather": "White AI",
         },
         "ai_state_name": ai_state_name,
         "gatherNameSpace": gather_ns,

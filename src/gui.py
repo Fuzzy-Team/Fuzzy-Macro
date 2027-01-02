@@ -1007,6 +1007,7 @@ def getPatterns():
         "fuzzy_ai_gather": "Mixed AI",
         "blue_ai_gather": "Blue AI",
         "red_ai_gather": "Red AI",
+        "white_ai_gather": "White AI",
         "blooms_ai": "BloomsAI",
     }
     patterns = []
