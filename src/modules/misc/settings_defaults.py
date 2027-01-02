@@ -285,6 +285,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'moon_sprouts_count': 5,
  'fireflies': False,
  'ai_token_hive_color': 'all',
+ 'blue_ai_token_hive_color': 'blue',
  # empty lists mean the default loot order for the field
  'sprouts_preferred_tokens': '',
  'sprouts_ignored_tokens': '',
@@ -808,6 +809,7 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
         ('red_ai_star_refresh', True),
         ('red_ai_star_purple', '0'),
         ('red_ai_star_marks', '1'),
+        ('blue_ai_bubble_bloat', 3),
         ('sprinkler_offset_x', 0),
         ('sprinkler_offset_y', 0),
         ('spread_sprinklers', True),
@@ -977,6 +979,7 @@ DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
 FIELD_PATTERN_PRESETS_KEY = "pattern_presets"
 FUZZY_AI_GATHER_PATTERN = "fuzzy_ai_gather"
 RED_AI_GATHER_PATTERN = "red_ai_gather"
+BLUE_AI_GATHER_PATTERN = "blue_ai_gather"
 WHITE_AI_GATHER_PATTERN = "white_ai_gather"
 BLOOMS_AI_PATTERN = "blooms_ai"
 DEFAULT_AI_PATTERN_PRESETS = {
@@ -984,17 +987,20 @@ DEFAULT_AI_PATTERN_PRESETS = {
     for shape in (
         FUZZY_AI_GATHER_PATTERN,
         RED_AI_GATHER_PATTERN,
+        BLUE_AI_GATHER_PATTERN,
         WHITE_AI_GATHER_PATTERN,
         BLOOMS_AI_PATTERN,
     )
 }
 # Patterns that run another pattern's file under their own name.
 PATTERN_SCRIPTS = {
+    BLUE_AI_GATHER_PATTERN: FUZZY_AI_GATHER_PATTERN,
     WHITE_AI_GATHER_PATTERN: RED_AI_GATHER_PATTERN,
 }
 # AI patterns that pick up tokens, and which hive color's token order each one uses. "all" goes by the hive color setting.
 AI_TOKEN_ORDERS = {
     FUZZY_AI_GATHER_PATTERN: "all",
+    BLUE_AI_GATHER_PATTERN: "all",
     RED_AI_GATHER_PATTERN: "red",
     WHITE_AI_GATHER_PATTERN: "white",
 }
@@ -1008,6 +1014,18 @@ DEFAULT_FIELD_AI_PATTERN_PRESETS = {
             "infinite_gather": False, "use_whirlwig_fallback": False,
             "red_ai_stand_on_targets": False, "red_ai_precision_stacks": 10, "red_ai_precision_seconds": 30,
             "red_ai_purple_only": True, "red_ai_star_refresh": True, "red_ai_star_purple": 2, "red_ai_star_marks": 1,
+            "sprinkler_offset_x": 0, "sprinkler_offset_y": 0, "spread_sprinklers": True, "sprinkler_spacing": 0,
+            "alignment": 0, "repetitions": 1, "camera_tilt": 0, "camera_zoom": 0,
+        },
+    },
+    "pepper": {
+        "red_ai_gather": {
+            "shift_lock": False, "field_drift_compensation": True, "size": "m", "width": 5,
+            "invert_lr": False, "invert_fb": False, "turn": "none", "turn_times": 2, "mins": 13, "backpack": 95,
+            "return": "walk", "start_location": "center", "distance": 1, "goo": False, "goo_interval": 3,
+            "infinite_gather": False, "use_whirlwig_fallback": False,
+            "red_ai_stand_on_targets": False, "red_ai_precision_stacks": 9, "red_ai_precision_seconds": 20,
+            "red_ai_purple_only": False, "red_ai_star_refresh": True, "red_ai_star_purple": 1, "red_ai_star_marks": 2,
             "sprinkler_offset_x": 0, "sprinkler_offset_y": 0, "spread_sprinklers": True, "sprinkler_spacing": 0,
             "alignment": 0, "repetitions": 1, "camera_tilt": 0, "camera_zoom": 0,
         },

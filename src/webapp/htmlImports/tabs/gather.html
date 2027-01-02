@@ -29,6 +29,7 @@
       <button data-section="start-location" title="Start Location"><span class="long-label">Start Location</span><span class="short-label">Start</span></button>
       <button data-section="ai-tokens" title="AI Tokens" hidden><span class="long-label">AI Tokens</span><span class="short-label">Tokens</span></button>
       <button data-section="red-ai" hidden>Red AI</button>
+      <button data-section="blue-ai" hidden>Blue AI</button>
       <button data-section="pinedupe" hidden>PineDupe</button>
     </div>
     <div id="gather-settings" class="split-settings"></div>
@@ -121,7 +122,7 @@
         "AI Tokens",
         "",
         [
-          settingButton("configure-fuzzy-ai-tokens-button", "Preferred Tokens", "Choose which tokens to chase and sort them by priority. Red AI and White AI hit Precise Bee's targets first and pick up tokens in between", "Customize Tokens", "openFuzzyAITokenPopup()"),
+          settingButton("configure-fuzzy-ai-tokens-button", "Preferred Tokens", "Choose which tokens to chase and sort them by priority. Red AI and White AI hit Precise Bee's targets first and pick up tokens in between. Mixed AI and Blue AI share their orders, but Blue AI starts on the blue one and takes the tokens by your balloons first", "Customize Tokens", "openFuzzyAITokenPopup()"),
         ]
       );
       fuzzyAIContainer.insertAdjacentHTML(
@@ -182,6 +183,22 @@
           settingSwitch("red_ai_star_refresh", "Refresh Precision First", "Go for all 3 targets once when Scorching Star starts, unless you just did", triggerFunction),
           settingDropdown("red_ai_star_purple", "Purple Targets at the Start", "Go for only the purple target this many times, anywhere on the field", ["0", "1", "2", "3"], triggerFunction),
           settingDropdown("red_ai_star_marks", "Precise Marks to Keep Up", "Go for only the purple target while fewer Precise Marks than this are close by", ["0", "1", "2", "3"], triggerFunction),
+        ]
+      );
+
+      const blueAIContainer = document.createElement("div");
+      blueAIContainer.id = "blue-ai-section";
+      blueAIContainer.style.display = "none";
+      parentElement.appendChild(blueAIContainer);
+      buildStandardContainer(
+        blueAIContainer,
+        "Blue AI",
+        "",
+        [
+          settingDropdown("blue_ai_bubble_bloat", "Bubble Bloat to Keep", "During a Pop Star, pop the bubbles by your balloons before taking tokens while Bubble Bloat is below this. Once it is this high, stay under the balloons. Bubble Bloat only grows from bubbles popped during a Pop Star", [
+            { value: 0, label: "Off" },
+            ...[2, 3, 4, 5, 6].map((bloat) => ({ value: bloat, label: `x${bloat}` })),
+          ], triggerFunction),
         ]
       );
 
