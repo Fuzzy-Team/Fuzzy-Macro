@@ -927,6 +927,7 @@ class RedBrain:
         if goal is None and self._standing_under(position, now):
             return None
         if goal is None and self.triangle and (not self.triangle["reached"] or self._pulled_off(position, now, current)):
+            self._clear_end(self.triangle, now)     # a target may have turned up there since
             goal = Goal("stretch", "", *self.triangle["end"])
         if goal is None and self.search:
             goal = Goal("search", "", *self.search)
@@ -993,8 +994,15 @@ class RedBrain:
             past = 0.7 * MARK_REACH[mark["name"]]
             if self._in_field({"x": centre[0] + step_x * (past + 3), "y": centre[1] + step_y * (past + 3)}):
                 end = centre[0] + step_x * past, centre[1] + step_y * past
-        return {"start": start, "mark": centre, "end": self._clear_spot(end, self.obstacles(now)),
-                "until": now + TRIANGLE_SECONDS, "reached": False}
+        triangle = {"start": start, "mark": centre, "reach": MARK_REACH[mark["name"]], "end": end,
+                    "until": now + TRIANGLE_SECONDS, "reached": False}
+        self._clear_end(triangle, now)
+        return triangle
+
+    def _clear_end(self, triangle, now):
+        """Move a triangle's end off the targets, to a spot on the flowers and in the mark if there is one."""
+        triangle["end"] = self._clear_spot(triangle["end"], self.obstacles(now), lambda o: (
+            self._past_flowers(o), distance(o, triangle["mark"]) > triangle["reach"]))
 
     def _pulled_off(self, position, now, current):
         """Whether a target took the player to where the triangle misses its mark, with time left to walk back to its end."""
@@ -1130,15 +1138,16 @@ class RedBrain:
         return not (left + FIELD_MARGIN <= spot[0] <= right - FIELD_MARGIN
                     and bottom + FIELD_MARGIN <= spot[1] <= top - FIELD_MARGIN)
 
-    def _clear_spot(self, spot, dangers):
-        """The closest place to spot that isn't on a target, and on the flowers if there is one."""
+    @staticmethod
+    def _clear_spot(spot, dangers, drawbacks=lambda _spot: False):
+        """The closest place to spot that isn't on a target, from those with the fewest drawbacks."""
         if all(distance(spot, d) >= CLEAR_DISTANCE for d in dangers):
             return spot
         options = [(spot[0] + reach * math.cos(step * math.pi / 8), spot[1] + reach * math.sin(step * math.pi / 8))
                    for reach in (0.6, 1.2, 1.8, 2.4) for step in range(16)]
         # a little past the edge, so it doesn't step again when the target's position wobbles
         free = [o for o in options if all(distance(o, d) >= CLEAR_DISTANCE + 0.2 for d in dangers)]
-        return min(free, key=lambda o: (self._past_flowers(o), round(distance(o, spot), 3), math.hypot(*o)), default=spot)
+        return min(free, key=lambda o: (drawbacks(o), round(distance(o, spot), 3), math.hypot(*o)), default=spot)
 
 
 def same_goal(a, b):
