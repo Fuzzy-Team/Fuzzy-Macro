@@ -46,6 +46,7 @@ def test_the_default_order_takes_tokens_and_leaves_targets():
     defaults = settingsManager._tokenRankingDefaults()
     preferred, ignored = (defaults[key].split(",") for key in ("preferred_tokens", "ignored_tokens"))
     known = set(LABELS_TOKENS.values())
+    assert preferred[:2] == ["Token Link", "Focus"]
     assert set(preferred) | set(ignored) <= known and not set(preferred) & set(ignored)
     assert {name for name in known if name.endswith("Target")} <= set(ignored)
     assert not set(preferred) & set(hive_colors.NOT_TOKENS)

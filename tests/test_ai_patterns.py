@@ -47,8 +47,10 @@ def test_every_ai_pattern_is_listed_and_shipped(monkeypatch):
     assert set(AI_TOKEN_ORDERS) == set(DEFAULT_AI_PATTERN_PRESETS) - {"blooms_ai"}
 
 
-@pytest.mark.parametrize("name, script", PATTERN_SCRIPTS.items())
-def test_a_shared_pattern_runs_the_other_file_and_reports_its_errors(tmp_path, name, script):
+@pytest.mark.parametrize("name, script", {"renamed": "red_ai_gather", **PATTERN_SCRIPTS}.items())
+def test_a_shared_pattern_runs_the_other_file_and_reports_its_errors(tmp_path, monkeypatch, name, script):
+    monkeypatch.setitem(PATTERN_SCRIPTS, name, script)
+    monkeypatch.setitem(DEFAULT_AI_PATTERN_PRESETS, name, {})
     for folder in ("settings/patterns", "settings/defaults/patterns"):
         (tmp_path / folder).mkdir(parents=True)
     (tmp_path / f"settings/patterns/{script}.py").write_text(
