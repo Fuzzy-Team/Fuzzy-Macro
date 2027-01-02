@@ -27,8 +27,6 @@ STYLES = {
     "target": ((255, 193, 58), 1.0, 3),
     "ignored": ((150, 142, 134), 0.6, 1.5),
     "sprinkler": ((104, 196, 255), 0.9, 2),
-    "balloon": ((255, 146, 196), 0.9, 2),
-    "bubble": ((120, 240, 214), 0.85, 1.5),
 }
 WINDOW_TITLE = "Fuzzy Macro Detection Overlay"
 LABEL_INK = (30, 20, 12)

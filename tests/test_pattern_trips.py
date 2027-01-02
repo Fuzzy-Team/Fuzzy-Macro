@@ -10,6 +10,7 @@ from unittest import mock
 import pytest
 
 from modules.misc import settingsManager
+from modules.misc.settings_defaults import PATTERN_SCRIPTS
 from modules.misc.settings_defaults import DEFAULT_GENERAL_SETTINGS
 from modules.reports import pattern_trips
 
@@ -97,11 +98,11 @@ def test_unconverted_and_deleted_patterns_do_not_get_trials():
     assert tries == {}
 
 
-def test_blue_and_white_ai_get_trials_though_they_run_another_patterns_file():
+def test_a_pattern_that_runs_another_patterns_file_gets_trials(monkeypatch):
+    monkeypatch.setitem(PATTERN_SCRIPTS, "renamed", "red_ai_gather")
     patterns = Path(settingsManager.getPatternsDir())
-    for script in ("fuzzy_ai_gather", "red_ai_gather"):
+    for pattern, script in PATTERN_SCRIPTS.items():
         (patterns / f"{script}.py").write_text("pass")
-    for pattern in ("blue_ai_gather", "white_ai_gather"):
         pattern_trips.record("rose", ENTRY, 100, 60)
         assert pattern_trips.choose("rose", ENTRY, [pattern], {})["shape"] == pattern
 

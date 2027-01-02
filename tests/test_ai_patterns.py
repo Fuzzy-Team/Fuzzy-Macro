@@ -10,24 +10,23 @@ from modules.gather_session import PATTERN_FIELDS, GatherPatternRunner, pattern_
 from modules.misc import ai_gather_common as agc
 from modules.misc import settingsManager
 from modules.misc.settings_defaults import AI_TOKEN_ORDERS, DEFAULT_AI_PATTERN_PRESETS, PATTERN_SCRIPTS
-from modules.quest_planning import FIELDS, ai_pattern_for_field, make_quest_objectives, quest_gather_settings
+from modules.quest_planning import AI_PATTERN_FIELDS, FIELDS, ai_pattern_for_field, make_quest_objectives, quest_gather_settings
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def test_each_color_has_its_own_fields_and_mixed_ai_has_all():
-    colors = ("red_ai_gather", "blue_ai_gather", "white_ai_gather")
-    fields = [field for pattern in colors for field in PATTERN_FIELDS[pattern]]
-    assert sorted(fields) == sorted(FIELDS)
+    fields = [field for pattern in AI_PATTERN_FIELDS for field in PATTERN_FIELDS[pattern]]
+    assert len(fields) == len(set(fields)) and set(fields) <= set(FIELDS)
     assert all(pattern_supports_field("fuzzy_ai_gather", field) for field in (*FIELDS, "hive hub"))
-    assert pattern_supports_field("blue_ai_gather", "pine_tree")
-    assert not pattern_supports_field("blue_ai_gather", "pepper")
+    assert pattern_supports_field("red_ai_gather", "Pepper")
+    assert not pattern_supports_field("red_ai_gather", "pine_tree")
 
 
 def test_a_color_ai_in_the_wrong_field_becomes_mixed_ai():
     assert ai_pattern_for_field("red_ai_gather", "spider") == "fuzzy_ai_gather"
-    assert ai_pattern_for_field("white_ai_gather", "hive hub") == "fuzzy_ai_gather"
-    assert ai_pattern_for_field("blue_ai_gather", "clover") == "blue_ai_gather"
+    assert ai_pattern_for_field("red_ai_gather", "hive hub") == "fuzzy_ai_gather"
+    assert ai_pattern_for_field("red_ai_gather", "rose") == "red_ai_gather"
     assert ai_pattern_for_field("pine_dupe", "rose") == "pine_dupe"     # other limited patterns still use e_lol
 
 

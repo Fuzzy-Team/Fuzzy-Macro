@@ -41,7 +41,6 @@ const gatherFieldProperties = [
   "red_ai_star_refresh",
   "red_ai_star_purple",
   "red_ai_star_marks",
-  "blue_ai_bubble_bloat",
 ];
 let activeGatherFieldData = {};
 
@@ -90,7 +89,7 @@ const DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
   turn: "none",
 };
 
-const AI_PATTERNS = ["fuzzy_ai_gather", "red_ai_gather", "blue_ai_gather", "white_ai_gather", "blooms_ai"];
+const AI_PATTERNS = ["fuzzy_ai_gather", "red_ai_gather", "blooms_ai"];
 
 function setActiveGatherFieldData(fieldData) {
   activeGatherFieldData = normalizeGatherFieldData(fieldData);
@@ -231,12 +230,10 @@ const fuzzyAITokenNames = [
 // The AI patterns that pick up tokens, and which hive color's token order each one uses. "all" goes by the color picked in the popup.
 const AI_TOKEN_ORDERS = {
   fuzzy_ai_gather: "all",
-  blue_ai_gather: "all",
   red_ai_gather: "red",
-  white_ai_gather: "white",
 };
 
-// Red AI and White AI play these themselves, whatever their token list says, so their popup hides them
+// Red AI plays these itself, whatever its token list says, so its popup hides them
 const PLAYED_TARGETS = ["Activated Target", "Unactivated Target", "Fully Collected Target", "Precise Mark Target"];
 
 function parseFuzzyAITokenList(value) {
@@ -304,7 +301,7 @@ async function showFuzzyAITokenColor(color, lootOnly = false) {
       fuzzyAITokenOwner = { fieldName };
       const settings = await loadAITokenSettings(fuzzyAITokenOwner);
       if (seq !== fuzzyAITokenRenderSeq) return;
-      color = selectedPatternHive() || settings[hiveColorSetting()];
+      color = selectedPatternHive() || settings.ai_token_hive_color;
     }
     if (!fuzzyAITokenOwner) return;
     return await renderFuzzyAITokenColor(color, seq, lootOnly);
@@ -402,18 +399,13 @@ async function saveFuzzyAITokenDrafts({ fieldName, profile }, currentHive) {
     // A later write can fail and leave the popup open for another edit.
     draft.saved = snapshot;
   }
-  if (!selectedPatternHive()) await eel.saveDictProfileSettings({ [hiveColorSetting()]: currentHive }, profile)();
+  if (!selectedPatternHive()) await eel.saveDictProfileSettings({ ai_token_hive_color: currentHive }, profile)();
 }
 
-// Red AI and White AI always use their own hive's order. The others use the hive color picked in the popup.
+// Red AI always uses the red hive's order. The others use the hive color picked in the popup.
 function selectedPatternHive() {
   const hive = AI_TOKEN_ORDERS[getSelectedGatherPattern()];
   return hive === "all" ? undefined : hive;
-}
-
-// Blue AI has its own color, so it starts on the blue order without changing Mixed AI's.
-function hiveColorSetting() {
-  return getSelectedGatherPattern() === "blue_ai_gather" ? "blue_ai_token_hive_color" : "ai_token_hive_color";
 }
 
 async function openFuzzyAITokenPopup() {
@@ -539,10 +531,6 @@ function updateGatherPatternUI() {
   if (redAISection) {
     redAISection.style.display = pattern === "red_ai_gather" ? "block" : "none";
   }
-  const blueAISection = document.getElementById("blue-ai-section");
-  if (blueAISection) {
-    blueAISection.style.display = pattern === "blue_ai_gather" ? "block" : "none";
-  }
   const pineDupeSection = document.getElementById("pine-dupe-section");
   if (pineDupeSection) {
     pineDupeSection.style.display = pattern === "pine_dupe" ? "block" : "none";
@@ -555,7 +543,6 @@ function updateGatherPatternUI() {
   }
   document.querySelector('#gather-sections [data-section="ai-tokens"]').hidden = !picksTokens;
   document.querySelector('#gather-sections [data-section="red-ai"]').hidden = pattern !== "red_ai_gather";
-  document.querySelector('#gather-sections [data-section="blue-ai"]').hidden = pattern !== "blue_ai_gather";
   document.querySelector('#gather-sections [data-section="pinedupe"]').hidden = pattern !== "pine_dupe";
   updateSections(document.getElementById("gather-settings"));
   drawOpenGatherCard();
