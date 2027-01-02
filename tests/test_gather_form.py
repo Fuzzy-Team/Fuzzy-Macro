@@ -58,6 +58,34 @@ def test_the_defaults_take_what_the_form_shows():
     assert saved[0]["pattern_presets"] == {"e_lol": {"width": 3}, "skillet": {"shape": "skillet", "width": 1, "mins": 10}}
 
 
+@pytest.mark.parametrize("pick, stored", [(False, "red_ai_gather"), (True, "fuzzy_ai_gather")])
+def test_a_color_ai_in_another_color_field_stays_saved_until_another_pattern_is_picked(pick, stored):
+    """The page shows Mixed AI there, and editing the minutes saved that over Red AI."""
+    script = PAGE + GATHER.read_text(encoding="utf-8") + f"""
+      updateGatherPatternUI = () => {{}};
+      getSelectedGatherField = () => "pine tree";
+      gatherPatterns = [{{ value: "fuzzy_ai_gather" }}, {{ value: "red_ai_gather", supported_fields: ["rose"] }}];
+      eel.loadGatherEntry = () => async () => ({{ shape: "red_ai_gather", width: 4, mins: 20 }});
+      loadInputs = (data) => Object.assign(form, {{ shape: data.shape, width: data.width, mins: data.mins }});
+      (async () => {{
+        await loadGatherEntryInputs();
+        const shown = form.shape;
+        {"saveFieldPatternChange();" if pick else ""}
+        form.mins = 21;
+        saveField();
+        await handlers["#save-field-defaults-button"]({{ preventDefault() {{}} }});
+        await new Promise(setImmediate);
+        const off = form.shape;
+        showDisabledGatherPatterns = true;
+        eel.loadGatherEntry = () => async () => saved[saved.length - 2];
+        await loadGatherEntryInputs();
+        console.log(JSON.stringify([shown, off, form.shape, ...saved.slice(-2).map((x) => [x.shape, x.mins])]));
+      }})();"""
+    result = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == ["fuzzy_ai_gather", "fuzzy_ai_gather", stored, [stored, 21], [stored, 21]]
+
+
 # Four entries on a page whose Home order is still being saved
 LIST = """
     globalThis.toTitleCase = (text) => text;
