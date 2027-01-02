@@ -1,0 +1,18 @@
+# Starts at the foot of the hive ramp. Through the 15 Bee Gate, past Rose and the Red HQ door, then up the ladder in Red HQ.
+self.runPath("ramp_to_midway/15 bee gate")
+self.keyboard.tileWalk("w", 38)
+for _ in range(4):
+    self.keyboard.press(",")
+self.keyboard.tileWalk("d", 27)
+self.keyboard.tileWalk("w", 58)
+self.keyboard.tileWalk("a", 18.5)
+self.keyboard.tileWalk("w", 40)
+self.keyboard.tileWalk("s", 9)
+self.keyboard.tileWalk("d", 16)
+self.keyboard.tileWalk("w", 12)
+self.keyboard.tileWalk("s", 2)
+self.keyboard.tileWalk("d", 14)
+self.keyboard.tileWalk("a", 3.2)
+self.keyboard.tileWalk("w", 15)
+self.keyboard.tileWalk("a", 12.5)
+self.keyboard.tileWalk("s", 9)

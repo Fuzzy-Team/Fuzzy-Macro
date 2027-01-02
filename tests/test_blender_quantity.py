@@ -28,7 +28,8 @@ def craft(monkeypatch, box, timer, stopAtTimer=False, setdat=None):
                 "blender_repeat_inf_1": True, "blender_quantity_max_1": True, "blender_quantity_1": 1, **(setdat or {})},
         robloxWindow=SimpleNamespace(mx=0, my=0, mw=1440, mh=900, multi=1),
         logger=mock.Mock(), hourlyReport=mock.Mock(), keyboard=mock.Mock(), closeBlenderGUI=mock.Mock(),
-        set_task_status=lambda *args, **kwargs: None, travelViaCannon=lambda place: True, runPath=lambda path: None,
+        set_task_status=lambda *args, **kwargs: None, walkPath=lambda folder, place: None,
+        travelToField=lambda *args, **kwargs: True, runPath=lambda path: None,
         isBesideE=lambda texts: True, updateGUI=mock.Mock(), adjustImage=lambda folder, name: name,
         cdTextToSecs=lambda *args: ScreenMixin.cdTextToSecs(None, *args))
     blenderData = {"item": 1, "collectTime": 1}

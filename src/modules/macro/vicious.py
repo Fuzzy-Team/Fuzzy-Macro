@@ -114,7 +114,7 @@ class ViciousMixin:
     #from the hive: walk to the ramp, or take the cannon without hopping servers if it fails
     def viciousTravel(self, field):
         if self.walksToField(field):
-            self.walkToRamp()
+            self.lineUpWithRamp()
             return not is_stopped()
         return self.cannon(allowHiveResync=False, allowRejoin=False)
 

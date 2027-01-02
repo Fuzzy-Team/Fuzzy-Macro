@@ -2135,10 +2135,7 @@ class QuestMixin:
         return self.recordQuestObjectives(questGiver, questTitle, objectives, observedStatuses, observedRemaining)
 
     def goToQuestGiver(self, questGiver, reason):
-        path = f"ramp_to_quest/{questGiver}"
-        walk = bool(self.setdat.get("walk_to_fields", False)) and os.path.isfile(f"../paths/{path}.py")
-        if not walk:
-            path = f"quests/{questGiver}"
+        walkPath = self.walkPath("ramp_to_quest", questGiver)
         for _ in range(3):
             if is_stopped():
                 return False
@@ -2146,12 +2143,12 @@ class QuestMixin:
             if questGiver == "mother bear":
                 if not self.reset(convert=False):
                     return False
-            elif not self.travelToField(fieldTripFields.get(questGiver, ""), questGiver.title(), walk=walk):
+            elif not self.travelToField(fieldTripFields.get(questGiver, ""), questGiver.title(), walk=bool(walkPath)):
                 return False
             if is_stopped():
                 return False
             self.logger.webhook("",f"Travelling: {questGiver} ({reason}) ","light blue")
-            self.runPath(path)
+            self.runPath(walkPath or f"quests/{questGiver}")
             if is_stopped():
                 return False
             self.location = "quest"

@@ -486,7 +486,8 @@ def test_blender_starts_again_once_a_slot_can_be_crafted(monkeypatch, tmp_path):
     def blender(self, data):
         host = SimpleNamespace(
             setdat=self.setdat, hourlyReport=mock.Mock(), logger=mock.Mock(), set_task_status=lambda *args, **kwargs: None,
-            travelViaCannon=lambda place: trips.append(place))  # gives up on the way there
+            walkPath=lambda folder, place: None,
+            travelToField=lambda field, place, **kwargs: trips.append(place))  # gives up on the way there
         collectibles.CollectiblesMixin.blender(host, data)
 
     def run(**slots):

@@ -342,7 +342,7 @@ def test_mondo_retry_and_ant_challenge_wait_10s_after_death(monkeypatch):
 
     trips = []
     outcomes = ["died", "defeated"]
-    host.travelViaCannon = lambda ctx: (trips.append(clock.now), True)[1]
+    host.travelViaCannon = lambda *a: (trips.append(clock.now), True)[1]
     host.mondoFight = lambda *a, **kw: outcomes.pop(0)
 
     def fake_reset(convert=True, **kwargs):
@@ -364,7 +364,7 @@ def test_mondo_retry_and_ant_challenge_wait_10s_after_death(monkeypatch):
     host.lastResetTime = clock.now
     clock.now += 3.0
     ant_trips = []
-    host.travelViaCannon = lambda ctx: (ant_trips.append(clock.now), False)[1]
+    host.travelViaCannon = lambda *a: (ant_trips.append(clock.now), False)[1]
     before_ant = clock.now
     assert host.antChallenge() is False
     assert ant_trips[0] - before_ant == pytest.approx(7.0)

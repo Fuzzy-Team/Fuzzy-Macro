@@ -376,9 +376,10 @@ class CollectiblesMixin:
         if getattr(self, "beesRestingAfterDeath", False) is True and hasattr(self, "waitForBeesAtHive"):
             if not self.waitForBeesAtHive(onlyAfterDeath=True):
                 return False
-        if not self.travelViaCannon("Ant Challenge"):
+        walkPath = self.walkPath("ramp_to_collect", "ant_challenge")
+        if not self.travelToField("", "Ant Challenge", walk=bool(walkPath)):
             return False
-        self.runPath("boss/ant_challenge")
+        self.runPath(walkPath or "boss/ant_challenge")
         # The dispatcher runs this with resetAfter=False, so record where the player
         # ends up: the next travel then resets first instead of walking to the cannon
         # from the Ant Challenge area.
@@ -403,9 +404,9 @@ class CollectiblesMixin:
             else:
                 # the player is at the dispenser now, so walk back before reading the challenge prompt
                 self.logger.webhook("","Travelling: Ant Challenge","light blue")
-                if not self.travelViaCannon("Ant Challenge"):
+                if not self.travelToField("", "Ant Challenge", walk=bool(walkPath)):
                     return False
-                self.runPath("boss/ant_challenge")
+                self.runPath(walkPath or "boss/ant_challenge")
                 self.location = "ant challenge"
             time.sleep(1)
             if "need" in (self.getTextBesideE() or "").lower():
@@ -499,15 +500,16 @@ class CollectiblesMixin:
     def collectStickerPrinter(self):
         self.set_task_status("sticker_printer", activity="sticker_printer")
         reached = False
+        walkPath = self.walkPath("ramp_to_collect", "sticker_printer")
         for _ in range(2):
             if is_stopped():
                 return
             self.logger.webhook("","Travelling: Sticker Printer","light blue")
-            if not self.travelViaCannon("Sticker Printer"):
+            if not self.travelToField("", "Sticker Printer", walk=bool(walkPath)):
                 return
             if is_stopped():
                 return
-            self.runPath("collect/sticker_printer")
+            self.runPath(walkPath or "collect/sticker_printer")
             if is_stopped():
                 return
             self.location = "collect"
@@ -610,6 +612,7 @@ class CollectiblesMixin:
             self.hourlyReport.addHourlyStat("misc_time", time.time()-st)
         # A Coconut Dispenser that has not been reached since it was backed off gets one try, not three.
         tries = 1 if getattr(self, "unreachedDispenser", None) == objective else 3
+        walkPath = self.walkPath("ramp_to_collect", objective)
         for i in range(tries):
             if is_stopped():
                 updateHourlyTime()
@@ -618,7 +621,7 @@ class CollectiblesMixin:
             if objective in ["honey_dispenser", "gingerbread"]:
                 self.reset(convert=False)
             else:
-                if not self.travelToField(fieldTripFields.get(objective, ""), displayName):
+                if not self.travelToField(fieldTripFields.get(objective, ""), displayName, walk=bool(walkPath)):
                     updateHourlyTime()
                     return
             if is_stopped():
@@ -628,13 +631,14 @@ class CollectiblesMixin:
             # Special-case: run a bespoke sequence for Honey Storm instead of the
             # default path/walk system.
             if objective == "honeystorm":
-                self.runPath("collect/stockings")
+                self.runPath(walkPath or "collect/stockings")
                 if is_stopped():
                     updateHourlyTime()
                     return
-                self.keyboard.walk("a",1.25, False)
-                self.keyboard.walk("s",1.5)
-                self.keyboard.walk("d",0.45)
+                if not walkPath:
+                    self.keyboard.walk("a",1.25, False)
+                    self.keyboard.walk("s",1.5)
+                    self.keyboard.walk("d",0.45)
                 reached = self.isBesideE(objectiveData[0])
                 for _ in range(10):
                     if is_stopped():
@@ -703,7 +707,7 @@ class CollectiblesMixin:
                 })
                 return
             # Tolerate a missing path file and continue to per-objective handling.
-            self.runPath(f"collect/{objective}", fileMustExist=False)
+            self.runPath(walkPath or f"collect/{objective}", fileMustExist=False)
             if is_stopped():
                 updateHourlyTime()
                 return
@@ -1026,18 +1030,19 @@ class CollectiblesMixin:
             # first-run init and find no item. Pick the first slot now.
             blenderData["item"] = getNextItem()
 
+        walkPath = self.walkPath("ramp_to_collect", "blender")
         for _ in range(2):
             if is_stopped():
                 updateHourlyTime()
                 return
             self.logger.webhook("","Travelling: Blender","light blue")
-            if not self.travelViaCannon("Blender"):
+            if not self.travelToField("", "Blender", walk=bool(walkPath)):
                 updateHourlyTime()
                 return
             if is_stopped():
                 updateHourlyTime()
                 return
-            self.runPath("collect/blender")
+            self.runPath(walkPath or "collect/blender")
             if is_stopped():
                 updateHourlyTime()
                 return
