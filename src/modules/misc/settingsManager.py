@@ -1250,10 +1250,13 @@ def _mergeGatherImport(existing, settings, supplied):
         preset_name = old_name
     supplied_preset = presets[preset_name] if preset_name in supplied_presets else {}
 
-    remembered = _getFieldPatternPresets(existing).get(shape, presets.get(shape, {}))
+    saved_presets = _getFieldPatternPresets(existing)
+    remembered = saved_presets.get(shape, presets.get(shape, {}))
     if existing.get("shape") == shape:
         remembered = {**remembered, **_fieldSettingsWithoutPatternPresets(existing)}
 
+    # Normalization adds default presets for patterns the JSON doesn't have; the slot keeps its own.
+    presets.update({pattern: preset for pattern, preset in saved_presets.items() if pattern not in supplied_presets})
     # Normalization fills gaps; only keys present in the JSON should override a preset.
     merged = {
         **settings,
