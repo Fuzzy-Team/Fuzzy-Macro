@@ -585,7 +585,7 @@ class HiveMixin:
             self.location = "spawn"
             self.lastResetTime = time.time()
             #detect if player is at hive. Spin a max of 4 times
-            atHive = self.spinToFaceHive()
+            atHive = self.spinToFaceHive(onPad=True)
             if atHive:
                 self.turnFromHiveSide()
 
@@ -655,10 +655,14 @@ class HiveMixin:
             self.logger.webhook("", "Unable to detect that player respawned at hive", "orange", "screen")
             return _finish_reset(False)
 
-    def spinToFaceHive(self):
-        """Spin the camera up to 4 times until the hive's respawn pad or balloon shows at the bottom of the screen."""
+    def spinToFaceHive(self, onPad=False):
+        """Spin the camera up to 4 times until the hive's respawn pad or balloon shows at the bottom of the screen.
+        onPad: the player just respawned, so look across the whole pad. A pet, tokens or bees can cover its middle.
+        From spawn, other white pads could show there instead."""
+        window = self.robloxWindow
+        width = min(window.mw, max(200, window.mh//2)) if onPad else 200
         for i in range(4):
-            screen = pillowToCv2(mssScreenshot(self.robloxWindow.mx+(self.robloxWindow.mw//2-100), self.robloxWindow.my+(self.robloxWindow.mh-10), 200, 10))
+            screen = pillowToCv2(mssScreenshot(window.mx+(window.mw-width)//2, window.my+(window.mh-10), width, 10))
             hsl = cv2.cvtColor(screen, cv2.COLOR_BGR2HLS)
             mask1 = cv2.inRange(hsl, resetLower1, resetUpper1)
             mask2 = cv2.inRange(hsl, resetLower2, resetUpper2)
