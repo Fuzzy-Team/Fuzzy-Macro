@@ -1641,6 +1641,10 @@
   background-color: var(--surface-hover);
 }
 
+.beesmas-off .beesmas-only {
+  display: none;
+}
+
 .quest-giver form {
   display: flex;
   gap: 0.75rem;

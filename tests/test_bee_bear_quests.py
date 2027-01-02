@@ -1,14 +1,20 @@
 """Bee Bear has ten Beesmas quests, one at a time, and no normal quest."""
+import json
 import re
+import shutil
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from modules.macro import quests
+from modules.macro import game_data, quests
+from modules.misc import settingsManager
 from modules.macro.game_data import quest_data
 from modules.quest_planning import (BEESMAS_QUESTS, blocked_beesmas_row, empty_hand_in_switch_off, loot_tasks,
                                     make_quest_objectives, objective_matches_text)
 from test_beesmas_quests import BOTH_CARDS, logScreen, questReader, titleRead
+from test_discordBot import discord_app, profile  # noqa: F401
 
 GIVER = "bee bear"
 LINE = quest_data[GIVER]
@@ -172,3 +178,33 @@ def test_the_beequip_storage_beside_him_is_not_him(monkeypatch, prompt, reached)
     monkeypatch.setattr(quests, "sleep", lambda seconds: None)
     monkeypatch.setattr(quests, "time", SimpleNamespace(sleep=lambda seconds: None))
     assert macro.goToQuestGiver(GIVER, "test") is reached
+
+
+@pytest.mark.parametrize("on, override, shown", [(True, False, True), (False, True, True), (False, False, False)])
+def test_discord_only_lists_him_during_beesmas(discord_app, monkeypatch, on, override, shown):  # noqa: F811
+    from modules.discord_bot import discordBot
+
+    monkeypatch.setattr(game_data, "BEESMAS_ON", on)
+    settingsManager.saveDictProfileSettings({"bee_bear_quest": True, "spirit_bear_quest": True})
+    settingsManager.saveGeneralSetting("beesmas_override", override)
+    discordBot.clear_settings_cache()
+
+    def embed(command):
+        return discord_app.command(command).send_message.await_args.kwargs["embed"]
+
+    assert ("🐝 **Bee Bear**" in [field.name for field in embed("quests").fields]) is shown
+    tasks = embed("tasklist").description
+    assert "Quest: Spirit Bear" in tasks and ("Quest: Bee Bear" in tasks) is shown
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_app_only_lists_him_during_beesmas():
+    source = (Path(__file__).parents[1] / "src/webapp/scripts/script.js").read_text(encoding="utf-8")
+    start = source.index("let beesmasOn;")
+    code = source[start:source.index("\n}", start) + 2] + """
+const forced = { beesmas_override: true }, hidden = [];
+for (beesmasOn of [undefined, true, false])
+  hidden.push(taskOutOfSeason("quest_bee_bear", {}), taskOutOfSeason("quest_bee_bear", forced), taskOutOfSeason("quest_onett", {}));
+console.log(JSON.stringify(hidden));"""
+    result = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True)
+    assert json.loads(result.stdout) == [False] * 6 + [True, False, False]

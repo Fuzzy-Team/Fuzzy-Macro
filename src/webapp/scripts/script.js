@@ -532,6 +532,11 @@ eel.expose(loadInputs);
 const BEESMAS_STATUS = `<span class="beesmas-status"></span>`;
 let beesmasOn; // undefined until the app answers
 
+// Bee Bear is only in the game during Beesmas
+function taskOutOfSeason(taskId, settings) {
+  return taskId === "quest_bee_bear" && beesmasOn === false && !settings.beesmas_override;
+}
+
 function showBeesmasStatus() {
   if (beesmasOn === undefined) return;
   const forced = document.getElementById("beesmas_override")?.checked;
@@ -539,6 +544,7 @@ function showBeesmasStatus() {
   if (beesmasOn) text = "Beesmas is on. You don't need Force Beesmas On.";
   else if (forced) text = "Beesmas is off, but you forced it on";
   else text = "Beesmas is off. The macro skips its collect tasks.";
+  document.body.classList.toggle("beesmas-off", !beesmasOn && !forced);
   document.querySelectorAll(".beesmas-status").forEach((ele) => {
     ele.textContent = text;
     ele.dataset.on = Boolean(beesmasOn || forced);
@@ -549,6 +555,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (!window.eel) return;
   beesmasOn = await eel.getBeesmasOn()();
   showBeesmasStatus();
+  if (!beesmasOn) loadTasks(); // Home may have been drawn before the answer
 });
 document.addEventListener("change", (event) => {
   if (event.target.id === "beesmas_override") showBeesmasStatus();

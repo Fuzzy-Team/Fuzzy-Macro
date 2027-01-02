@@ -37,6 +37,7 @@ from modules.misc.planter_clock import planterTime
 from modules.macro.planter_plan import dueTimes
 from modules.submacros.tadAltSync import record_alt_buff_state, record_material_request
 from modules.misc.cooldowns import get_cooldown_rows, reset_cooldown
+from modules.macro import game_data
 from modules.misc.task_requests import MAX_GATHER_MINUTES, find_task, mob_back_at, requestable_tasks
 from modules.submacros import patternSync
 from modules.submacros.tadAltSync import field_alt_update, is_field_alt
@@ -1445,6 +1446,13 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         ("top", "Top"),
     ]
 
+    def _in_season(key: str, settings: Dict) -> bool:
+        """Bee Bear is only in the game during Beesmas."""
+        return key not in ("bee_bear_quest", "quest_bee_bear") or game_data.BEESMAS_ON or bool(settings.get("beesmas_override"))
+
+    def _shown_settings(items, settings: Dict):
+        return [(key, label) for key, label in items if _in_season(key, settings)]
+
     def _get_task_list_order(settings: Dict) -> List[str]:
         task_list = settings.get("task_list", None)
         if isinstance(task_list, list):
@@ -1594,7 +1602,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         elif category_key in TOGGLE_CATEGORIES:
             enabled = []
             disabled = []
-            for key, label in TOGGLE_CATEGORIES[category_key]:
+            for key, label in _shown_settings(TOGGLE_CATEGORIES[category_key], settings):
                 (enabled if _is_category_item_on(category_key, key, settings) else disabled).append(f"• {label}")
             embed.add_field(name="Enabled", value="\n".join(enabled) or "None", inline=False)
             embed.add_field(name="Disabled", value="\n".join(disabled) or "None", inline=False)
@@ -1633,6 +1641,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         )
 
         for category_key, items in TOGGLE_CATEGORIES.items():
+            items = _shown_settings(items, settings)
             enabled_count = sum(_is_category_item_on(category_key, key, settings) for key, _ in items)
             embed.add_field(
                 name=SETTINGS_CATEGORIES[category_key],
@@ -1894,7 +1903,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     def _is_task_enabled(task_id: str, settings: Dict) -> bool:
         macro_mode = settings.get("macro_mode", "normal")
 
-        if macro_mode == "alt":
+        if macro_mode == "alt" or not _in_season(task_id, settings):
             return False
         if macro_mode == "field" and not task_id.startswith("gather_"):
             return False
@@ -1949,7 +1958,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                     enabled_tasks.append(f"gather_{field_name.replace(' ', '_')}")
 
         if macro_mode == "quest":
-            for quest_key, _ in QUEST_SETTINGS:
+            for quest_key, _ in _shown_settings(QUEST_SETTINGS, settings):
                 if quest_key.endswith("_quest") and settings.get(quest_key, False):
                     quest_name = quest_key.replace("_quest", "")
                     enabled_tasks.append(f"quest_{quest_name}")
@@ -2658,7 +2667,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
             elif category_key == "macro_mode":
                 self.add_item(MacroModeSelect(settings))
             elif category_key == "quests":
-                self.add_item(ToggleSettingsSelect(settings, QUEST_SETTINGS, "Select enabled quests"))
+                self.add_item(ToggleSettingsSelect(settings, _shown_settings(QUEST_SETTINGS, settings), "Select enabled quests"))
             elif category_key == "collectibles":
                 self.add_item(ToggleSettingsSelect(settings, COLLECTIBLE_SETTINGS, "Select enabled collectibles"))
             elif category_key == "beesmas":
@@ -4068,7 +4077,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     async def quest_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Auto-complete function for quest names"""
-        quests = [key[:-len("_quest")] for key, _ in QUEST_SETTINGS if key.endswith("_quest")]
+        quests = [key[:-len("_quest")] for key, _ in _shown_settings(QUEST_SETTINGS, get_cached_settings()) if key.endswith("_quest")]
         return _name_autocomplete(quests, current)
 
     def _name_autocomplete(names, current):
@@ -4315,9 +4324,10 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 "🐻 **Science Bear**": settings.get("science_bear_quest", False),
                 "🐻 **Mother Bear**": settings.get("mother_bear_quest", False),
                 "🐻 **Onett**": settings.get("onett_quest", False),
-                "🐻 **Spirit Bear**": settings.get("spirit_bear_quest", False),
-                "🐝 **Bee Bear**": settings.get("bee_bear_quest", False)
+                "🐻 **Spirit Bear**": settings.get("spirit_bear_quest", False)
             }
+            if _in_season("bee_bear_quest", settings):
+                quest_settings["🐝 **Bee Bear**"] = settings.get("bee_bear_quest", False)
 
             embed = discord.Embed(title="📜 Quest Configuration", color=0x00ff00)
 

@@ -15,7 +15,7 @@ function questObjectiveGroup(key) {
     return questObjectiveGroups.find(group => group.kinds.includes(key.split("_")[0]));
 }
 
-// [setting name, name, bees the giver needs in your hive, note under the name]
+// [setting name, name, bees the giver needs in your hive, only there during Beesmas]
 const questGivers = [
     ["polar_bear", "Polar Bear"],
     ["brown_bear", "Brown Bear"],
@@ -28,29 +28,29 @@ const questGivers = [
     ["mother_bear", "Mother Bear"],
     ["onett", "Onett", 30],
     ["spirit_bear", "Spirit Bear", 35],
-    ["bee_bear", "Bee Bear", 0, "Only during Beesmas"],
+    ["bee_bear", "Bee Bear", 0, true],
 ];
 
 // Each giver's tile holds both of its settings. Settings search reads the hidden text.
 function buildQuestGivers(parent) {
-    buildStandardContainer(parent, "", "Turn on the quest givers to do quests for. Panda Bear, Science Bear, Mother Bear, Onett, Spirit Bear and Bee Bear also ask for things the macro can't do, and those are left for you.", [
+    buildStandardContainer(parent, "", "Turn on the quest givers to do quests for. Panda Bear, Science Bear, Mother Bear, Onett and Spirit Bear also ask for things the macro can't do, and those are left for you.", [
         withSubSettings(settingSwitch("quest_beesmas", "Do Beesmas Quests", "During Beesmas, also do the Beesmas quests of the quest givers you turn on"), true, [
             settingSwitch("quest_only_beesmas", "Only Beesmas Quests", "Leave their normal quests alone during Beesmas. Polar Bear's normal quests are still done"),
             { id: "open-beesmas-tasks-button", title: "Beesmas Tasks", desc: "Turn off the tasks of a Beesmas quest that you want to do yourself",
               type: { name: "button", text: "Choose Tasks", triggerFunction: "openBeesmasTasks()" } },
         ]),
     ]);
-    parent.lastElementChild.insertAdjacentHTML("beforeend", `<div class="quest-givers">${questGivers.map(([key, name, bees, note = bees ? `Needs ${bees} bees` : ""]) => {
-        const desc = `Complete ${name}'s quests.${bees ? ` Needs ${bees} bees in your hive (Bees in Config).` : ""}${key === "bee_bear" ? " He is only there during Beesmas, and Do Beesmas Quests must be on." : ""}`;
+    parent.lastElementChild.insertAdjacentHTML("beforeend", `<div class="quest-givers">${questGivers.map(([key, name, bees, seasonal]) => {
+        const desc = `Complete ${name}'s quests.${bees ? ` Needs ${bees} bees in your hive (Bees in Config).` : ""}${seasonal ? " Do Beesmas Quests must be on. Some of his tasks are left for you." : ""}`;
         const interruptDesc = `Interrupt gathering for mobs required by ${name}'s active quest`;
         return `
-        <div class="quest-giver">
+        <div class="quest-giver${seasonal ? " beesmas-only" : ""}">
             <form title="${desc}" onsubmit="return false">
                 ${itemIcon(TASK_ICONS, `quest_${key}`, name)}
                 <div class="task-text">
                     <label for="${key}_quest">${name}</label>
                     <p hidden>${desc}</p>
-                    ${note ? `<small>${note}</small>` : ""}
+                    ${bees ? `<small>Needs ${bees} bees</small>` : ""}
                 </div>
                 ${switchHTML(`${key}_quest`, name)}
             </form>
@@ -90,7 +90,7 @@ function showBeesmasTasks() {
         `<button type="button" data-beesmas-title="${escapeHtml(title)}" aria-pressed="${title === openBeesmasTitle}">${escapeHtml(title)}${offLabel(tasks)}</button>`).join("");
     document.getElementById("beesmas-task-quests").innerHTML = [...new Set(beesmasQuests.map(item => item.giver))].map(giver => {
         const tasks = beesmasQuests.filter(item => item.giver === giver).flatMap(item => item.tasks);
-        return `<button type="button" data-beesmas-giver="${giver}" aria-pressed="${giver === openBeesmasGiver}">${giver}${offLabel(tasks)}</button>`;
+        return `<button type="button"${giver === "Bee Bear" ? ' class="beesmas-only"' : ""} data-beesmas-giver="${giver}" aria-pressed="${giver === openBeesmasGiver}">${giver}${offLabel(tasks)}</button>`;
     }).join("");
     const macroTasks = quest.tasks.filter(task => !task.manual);
     const manualTasks = quest.tasks.filter(task => task.manual);
