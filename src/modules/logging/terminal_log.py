@@ -121,7 +121,7 @@ def read(limit=None):
                     data = start + f"\n\n{SHORTENED}\n\n".encode() + f.read(limit // 2).partition(b"\n")[2]
                 else:
                     data = f.read(limit or -1)
-        text = data.decode("utf-8", "replace")
+        text = data.decode("utf-8", "replace").replace("\r\n", "\n")
     except (KeyError, OSError):
         return ""
     home = os.path.expanduser("~")

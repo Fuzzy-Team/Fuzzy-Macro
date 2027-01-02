@@ -1521,8 +1521,8 @@ def exportDebugZip(profile_name=None):
                 )
                 if sys.platform == "win32":
                     try:
-                        from modules.misc import ort_backend
-                        sysinfo += f"graphics_cards={', '.join(ort_backend.graphics_cards()) or 'unknown'}\n"
+                        from modules.screen import desktop_duplication
+                        sysinfo += f"graphics_cards={', '.join(desktop_duplication.graphics_cards()) or 'unknown'}\n"
                     except Exception as e:
                         sysinfo += f"graphics_cards=unknown ({e})\n"
                 zf.writestr("system_info.txt", sysinfo.encode("utf-8"))

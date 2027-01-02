@@ -156,11 +156,11 @@ def test_export_debug_includes_the_recordings(recorder, monkeypatch):
 
 def test_export_debug_says_what_the_ai_runs_on(recorder, monkeypatch):
     import gui
-    from modules.misc import ort_backend
+    from modules.screen import desktop_duplication
     monkeypatch.setattr(gui.settingsManager, "exportProfile", lambda name: (True, "{}", "profile.json"))
     monkeypatch.setattr(gui.diagnostics, "savedReport", lambda: "")
     monkeypatch.setattr(gui.terminal_log, "read", lambda limit: "model.onnx runs on the CPU")
-    monkeypatch.setattr(ort_backend, "graphics_cards", lambda: ["Card A", "Card B"])
+    monkeypatch.setattr(desktop_duplication, "graphics_cards", lambda: ["Card A", "Card B"])
     monkeypatch.setattr(gui.sys, "platform", "win32")
     done, content, _ = gui.exportDebugZip("a")
     assert done is True
