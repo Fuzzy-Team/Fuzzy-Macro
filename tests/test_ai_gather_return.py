@@ -679,7 +679,7 @@ def test_wreath_wait_ends(elapsed, backpack, ready, wait, ends, claims):
     owner = _FakeOwner(FakeKeyboard(), [])
     owner.getBackpack = lambda: backpack
     env = dict(self=owner, infiniteGather=False, stopWhen=None, maxGatherTime=600, getGatherTime=lambda: elapsed,
-               honeyWreathReturnEnabled=True, isHoneyWreathReady=lambda: ready, fieldSetting={"backpack": 95},
+               honeyWreathReturnEnabled=True, isHoneyWreathReady=lambda: ready, fieldSetting={"backpack": 95}, holdTasks=False,
                gatherTime="", returnType="walk", honeyWreathPending=False, honeyWreathWaitLogged=False,
                keepGathering=True, bagAtLimit=HeldCondition(wait), time=types.SimpleNamespace(monotonic=lambda: 0))
     branch.orelse = []

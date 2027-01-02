@@ -71,8 +71,13 @@ class SproutMixin:
                 and not self.taskHeld("collect_sticker_sprout")
                 and self.stickerSproutReady()
             ):
-                self.stickerSproutInterruptRequested = True
-                self.skipTask.value = INTERRUPT_STICKER_SPROUT
+                status = self.status.value or ""
+                if self.setdat.get("finish_before_tasks", False) and (
+                        status == "converting" or status.startswith("gather_") and not self.gatherNeverEnds):
+                    self.stickerSproutWaiting = True
+                else:
+                    self.stickerSproutInterruptRequested = True
+                    self.skipTask.value = INTERRUPT_STICKER_SPROUT
             if now - self.stickerSproutLastAnnounced >= 10 * 60:
                 self.stickerSproutLastAnnounced = now
                 self.logger.webhook(

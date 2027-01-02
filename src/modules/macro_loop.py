@@ -788,6 +788,16 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
     taskFailures = {}
     skippedCalls = [] #(function name, args) of each task the user skipped this pass
 
+    def runStickerSprout():
+        nonlocal runningTask
+        countedBefore, interrupted = countedRuns["collect_sticker_sprout"], runningTask
+        runningTask = "collect_sticker_sprout"
+        countedThisPass.discard(runningTask)
+        runTask(macro.collectStickerSprout, resetAfter=False)
+        runningTask = interrupted
+        if countedRuns["collect_sticker_sprout"] != countedBefore:
+            recordRuleRun("collect_sticker_sprout")
+
     #function to run a task
     #makes it easy to do any checks after a task is complete (like stinger hunt, rejoin every, etc)
     #capFailures: the task returns a falsy value when it fails, so it is skipped after MAX_TASK_FAILURES
@@ -904,14 +914,7 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             if action in REQUEST_INTERRUPTS:
                 return resumeRequest()
             if action == INTERRUPT_STICKER_SPROUT:
-                nonlocal runningTask
-                countedBefore, interrupted = countedRuns["collect_sticker_sprout"], runningTask
-                runningTask = "collect_sticker_sprout"
-                countedThisPass.discard(runningTask)
-                runTask(macro.collectStickerSprout, resetAfter=False)
-                runningTask = interrupted
-                if countedRuns["collect_sticker_sprout"] != countedBefore:
-                    recordRuleRun("collect_sticker_sprout")
+                runStickerSprout()
                 return resumeRequest()
             if action == INTERRUPT_AFB_REROLL:
                 macro.AFBLIMIT = False
@@ -1042,6 +1045,11 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             takeSavedSettings()
             
             #do priority tasks
+            # A Sticker Sprout that waited for the gather or convert
+            if not is_stopped() and getattr(macro, "stickerSproutWaiting", False):
+                macro.stickerSproutWaiting = False
+                runStickerSprout()
+                taskCompleted = True
             # Quest and Alt modes stay isolated from priority tasks, except a Stinger Hunt or Mondo a quest needs.
             if not is_stopped() and viciousBeeIsOut():
                 macro.closeQuestMenu()
@@ -1738,16 +1746,20 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
         planterWaitUntil[slot] = time.time() + 600
         return False
 
-    def cooldownTaskReady(planters=True):
+    def profileChanged():
         nonlocal lastProfileCheck
         #gather polls this every pattern loop; rereading the profile files that often is wasted disk work
-        if planters and time.monotonic() - lastProfileCheck >= 5:
-            lastProfileCheck = time.monotonic()
-            profile = settingsManager.loadMacroProfile()
-            if (profile["profile"] != macro._loadedProfile["profile"]
-                    or profile["settings"] != macro._loadedProfile["settings"]
-                    or profile["fields"] != macro._loadedProfile["fields"]):
-                return True
+        if time.monotonic() - lastProfileCheck < 5:
+            return False
+        lastProfileCheck = time.monotonic()
+        profile = settingsManager.loadMacroProfile()
+        return (profile["profile"] != macro._loadedProfile["profile"]
+                or profile["settings"] != macro._loadedProfile["settings"]
+                or profile["fields"] != macro._loadedProfile["fields"])
+
+    def cooldownTaskReady(planters=True):
+        if planters and profileChanged():
+            return True
         with macro.timingSnapshot():
             if macro.hasScheduledRejoinArrived():
                 return True
@@ -1876,6 +1888,9 @@ def _run_macro(status, logQueue, updateGUI, run, skipTask, presence=None, discor
             skipped = questGathersSkipped()
 
             def nextTaskReady():
+                if macro.setdat.get("finish_before_tasks", False):
+                    # Ready tasks wait for the gather to end. Saved settings and a scheduled rejoin don't.
+                    return profileChanged() or macro.hasScheduledRejoinArrived()
                 if skipped and not questGathersSkipped():
                     return True  # the field can be gathered in again
                 return any(not taskHeld(taskId) for taskId in held) or cooldownTaskReady()

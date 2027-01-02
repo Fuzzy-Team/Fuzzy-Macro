@@ -706,10 +706,13 @@ class GatherMixin:
                 return
         infiniteGather = altMode or bool(fieldSetting.get("infinite_gather", False))
         maxGatherTime = fieldSetting["mins"]*60
+        # An infinite gather is never done, so tasks still interrupt it
+        self.gatherNeverEnds = infiniteGather or isHiveHubField
+        holdTasks = self.setdat.get("finish_before_tasks", False) and not self.gatherNeverEnds
         if not (stopWhen or infiniteGather):
             maxGatherTime *= self.tapGatherFactor(maxGatherTime)
         self.stampTap(normalized_field)
-        gatherTimeLimit = "Until next task" if stopWhen else "Infinite" if infiniteGather else self.convertSecsToMinsAndSecs(maxGatherTime)
+        gatherTimeLimit = "Until next task" if stopWhen and not holdTasks else "Infinite" if infiniteGather else self.convertSecsToMinsAndSecs(maxGatherTime)
         returnType = "rejoin" if isHiveHubField else fieldSetting["return"]
         pattern_blooms_ai_model = str(self.setdat.get("blooms_ai_model", "Standard"))
         pattern_pine_dupe_detection = str(fieldSetting.get("pine_dupe_detection", "Pixel"))
@@ -1227,14 +1230,15 @@ class GatherMixin:
                     self.AFB(gatherInterrupt=True)
                     return
                 #check for gather interrupts
-                elif self.stingerHuntDue():
+                elif not holdTasks and self.stingerHuntDue():
                     #rely on task function in main to execute the stinger hunt
                     stopGather()
                     self.logger.webhook("Gathering: interrupted","Stinger Hunt","orange")
                     self.reset(convert=False)
                     break
                 elif (
-                    self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "boost")
+                    not holdTasks
+                    and self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "boost")
                     and self.setdat["mondo_buff"]
                     and self.hasMondoRespawned()
                     and self.setdat["mondo_buff_interrupt_gathering"]
@@ -1244,14 +1248,15 @@ class GatherMixin:
                     self.reset(convert=False)
                     self.collectMondoBuff()
                     break
-                elif normalized_field != "stump" and self.stumpTapDue():
+                elif not holdTasks and normalized_field != "stump" and self.stumpTapDue():
                     #rely on the post-task check in main to do the tap
                     stopGather()
                     self.logger.webhook("Gathering: interrupted", "Stump Tap", "orange")
                     self.reset(convert=False)
                     break
                 elif (
-                    self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "boost")
+                    not holdTasks
+                    and self.setdat.get("macro_mode", "normal") not in ("quest", "alt", "boost")
                     and self.setdat["sticker_stack"]
                     and self.setdat.get("sticker_stack_interrupt_gathering", False)
                     and self.hasStickerStackRespawned()
@@ -1263,7 +1268,7 @@ class GatherMixin:
                     self.collect("sticker_stack")
                     getattr(self, "noteTaskRun", lambda _id: None)("collect_sticker_stack")
                     break
-                elif not altMode:
+                elif not altMode and not holdTasks:
                     questMobsByGiver = getattr(self, "questGatherInterruptMobs", {})
                     questMobs = {
                         mob
@@ -1293,7 +1298,7 @@ class GatherMixin:
                     self.logger.webhook("Gathering: Ended", f"Time: {gatherTime} - Balloon Due - Return: {returnType.title()}", "light green", "screen", route_category="gathering")
                     endedForBalloon = True
                     keepGathering = False
-                elif not infiniteGather and not stopWhen and getGatherTime() > maxGatherTime:
+                elif not infiniteGather and (holdTasks or not stopWhen) and getGatherTime() > maxGatherTime:
                     if honeyWreathReturnEnabled and isHoneyWreathReady():
                         backpackFull = isBagAtLimit()
                         # A slow or misread bag may never fill, so wait one more time limit at most and claim anyway
