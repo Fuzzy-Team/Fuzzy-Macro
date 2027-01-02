@@ -466,11 +466,11 @@ def _stripAIGatherFieldKeys(settings):
 
 def _buildDefaultAIPatternPreset(pattern, settings=None, field_name=None):
     """Build a starter AI pattern preset, keeping field-specific gather limits."""
-    return {
-        **_fieldSettingsWithoutPatternPresets(settings),
-        **DEFAULT_AI_PATTERN_PRESETS[pattern],
-        **DEFAULT_FIELD_AI_PATTERN_PRESETS.get(field_name, {}).get(pattern, {}),
-    }
+    preset = {**_fieldSettingsWithoutPatternPresets(settings), **DEFAULT_AI_PATTERN_PRESETS[pattern]}
+    # A field already on this pattern has the user's own values for it.
+    if (settings or {}).get("shape") != pattern:
+        preset.update(DEFAULT_FIELD_AI_PATTERN_PRESETS.get(field_name, {}).get(pattern, {}))
+    return preset
 
 def _ensureDefaultAIPatternPresets(settings, field_name=None):
     """Insert default AI Gathering / Red AI / BloomsAI pattern presets when a field is missing them."""

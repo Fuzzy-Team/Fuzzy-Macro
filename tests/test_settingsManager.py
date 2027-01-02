@@ -599,3 +599,8 @@ def test_rose_starts_red_ai_from_its_own_preset(profiles, monkeypatch):
     # A Red AI preset the user already has is left alone.
     red["mins"] = 12
     assert settingsManager.normalizeFieldSettings("rose", fields["rose"])["pattern_presets"]["red_ai_gather"]["mins"] == 12
+
+    # A Rose already on Red AI without a preset keeps its own values.
+    on_red = {"shape": "red_ai_gather", "mins": 12, "red_ai_precision_stacks": 6}
+    kept = settingsManager.normalizeFieldSettings("rose", on_red)["pattern_presets"]["red_ai_gather"]
+    assert (kept["mins"], kept["red_ai_precision_stacks"]) == (12, 6)
