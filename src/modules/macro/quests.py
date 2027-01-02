@@ -266,7 +266,8 @@ def readsAs(text, phrase):
 # Objectives worded with "complete". OCR can read digits as l, i, | or !.
 COMPLETE_OBJECTIVE = re.compile(
     rf"(?:{misreadPattern('complete')})[0-9li|!]*"
-    rf"(?=(?:{misreadPattern('polarbearquest')}|{misreadPattern('honeyconversionlinks')}))")
+    rf"(?=(?:{misreadPattern('polarbearquest')}|{misreadPattern('honeyconversionlinks')}"
+    rf"|{misreadPattern('anomalies')}|{misreadPattern('round')}))")
 
 
 def saysComplete(text):
