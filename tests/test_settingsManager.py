@@ -556,6 +556,25 @@ def test_gather_json_import_keeps_the_slots_other_ai_presets(gather_profile, mon
     assert presets["red_ai_gather"]["red_ai_precision_stacks"] == 7
 
 
+@pytest.mark.parametrize("entry", [0, None])
+def test_gather_json_import_keeps_every_preset_it_contains_and_the_others_saved(gather_profile, entry):
+    field = settingsManager.loadSettings()["fields"][0]
+    load = (lambda: settingsManager.loadFields()[field]) if entry is None else (lambda: settingsManager.loadGatherEntry(entry))
+    save = (lambda data: settingsManager.saveField(field, data)) if entry is None else (
+        lambda data: settingsManager.saveGatherEntry(entry, field, data))
+    save({**load(), "shape": "blooms_ai"})
+    save({**load(), "width": 7})
+    save({**load(), "shape": "e_lol"})
+    save({**load(), "width": 5})
+
+    raw = json.dumps({"shape": "red_ai_gather", "width": 4, "pattern_presets": {"e_lol": {"shape": "e_lol", "width": 8}}})
+    assert settingsManager.importFieldSettings(field, raw, entry)["success"]
+    imported = load()
+    assert (imported["shape"], imported["width"]) == ("red_ai_gather", 4)
+    widths = {pattern: preset["width"] for pattern, preset in imported["pattern_presets"].items()}
+    assert (widths["blooms_ai"], widths["e_lol"]) == (7, 8)
+
+
 def test_gather_json_import_preserves_omitted_active_setting_on_same_shape(gather_profile, monkeypatch):
     target = settingsManager.loadSettings()["fields"][1]
     shape = settingsManager.loadGatherEntry(1)["shape"]
