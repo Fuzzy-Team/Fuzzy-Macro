@@ -56,3 +56,15 @@ def test_bot_only_live_gather_routing(settings, expected):
 def test_other_delivery_modes_keep_live_gather_routes(mode, settings, expected):
     report = gathering_report(mode, **settings)
     assert (report.route, report.route_category, report.route_kind) == expected
+
+
+def test_a_report_stopped_while_it_takes_the_picture_posts_nothing(monkeypatch):
+    report = gathering_report("both", webhook_link=DEFAULT_WEBHOOK)
+    sent = []
+    monkeypatch.setattr(report, "_send_or_edit", lambda *args: sent.append(args))
+    monkeypatch.setattr(report, "_capture_honey_pollen", lambda: b"picture")
+    report._publish_current("rose", "10m", 5)
+    assert len(sent) == 1
+    monkeypatch.setattr(report, "_capture_honey_pollen", lambda: report.stop() or b"picture")
+    report._publish_current("rose", "10m", 5)
+    assert len(sent) == 1

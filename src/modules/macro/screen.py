@@ -485,9 +485,42 @@ class ScreenMixin:
 
     def blueTextImageSearch(self, text, threshold=0.7, screen=None):
         target = self.adjustImage("./images/blue", text)
+        if text == "died":
+            return self._findDeathMessage(target, threshold, self.blueTextScreen() if screen is None else screen)
         if screen is None:
             return locateImageOnScreen(target, *self._blueTextRegion(), threshold)
         return locateImageInScreen(target, screen, threshold)
+
+    def _findDeathMessage(self, target, threshold, screen):
+        """The picture is a yellow face and "You die", so other lines that start with a yellow face come close to it, such as
+        "Bumble Bee is out of energy! It's going to sleep." The matched line is read too, and skipped when it says
+        something else. One that can't be read counts as a death."""
+        for _ in range(12):  # more messages than the feed can hold at once
+            match = locateImageInScreen(target, screen, threshold, return_scale=True)
+            if not match:
+                return None
+            score, (x, y), scale = match
+            if score >= 0.85:  # a real one scores about 0.9 until it fades, the others up to about 0.75
+                return score, (x, y)
+            height, width = (round(size * scale) for size in target.shape[:2])
+            line = slice(max(0, y - height // 4), y + height * 5 // 4)
+            try:
+                # from the first letter on, without the face
+                read = ocr.ocrRead(Image.fromarray(screen[line, x + width // 4:].copy()), bgr=True)
+                text = self.convertCyrillic("".join(item[1][0] for item in read)).lower()
+            except InterruptRequested:
+                raise
+            except Exception as error:
+                terminal.warn(f"Could not read a message that looks like a death, so it counts as one: {error}")
+                return score, (x, y)
+            text = "".join(filter(str.isalpha, text))
+            if (len(text) < 4 or "died" in text or text.startswith("youd")
+                    or SequenceMatcher(None, "youdied", text[:7]).ratio() >= 0.6):
+                terminal.info(f'Death message (match {score:.2f}): "{text}"')
+                return score, (x, y)
+            screen = screen.copy()
+            screen[y:y + height] = 0  # look for the next message
+        return None
 
     def gummyBeeWantsGumdrops(self):
         """Whether the mint "The Gummy Bee wants Gumdrops" bar is showing, which the game shows when the character touches Gummy Bee.

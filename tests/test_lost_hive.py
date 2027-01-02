@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from PIL import Image
 
 from modules.macro import hive, rejoin
 from test_rejoin_offline import rejoining
@@ -23,6 +24,7 @@ def macro(monkeypatch):
     monkeypatch.setattr(hive, "mouse", MagicMock())
     monkeypatch.setattr(hive, "is_stopped", lambda: False)
     monkeypatch.setattr(hive, "locateImageOnScreen", lambda *args, **kwargs: None)
+    monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: Image.new("RGB", (w, h)))
 
     class Macro(hive.HiveMixin):
         def __getattr__(self, name):
@@ -64,7 +66,7 @@ def test_a_reset_that_ends_at_the_hive_starts_the_count_again(macro):
 def test_no_rejoin_when_the_walk_back_finds_the_hive(macro, convert, prompt):
     """Missing the respawn pad alone isn't enough: a Make Honey prompt at the player's slot shows the hive is theirs."""
     if convert:  # stands in for a conversion: the real one reports the hive when it sees the prompt
-        macro._tryConvert = lambda bypass=False, forced=None: macro.noteHiveSeen() or True
+        macro._tryConvert = lambda bypass=False, forced=None, honeyAtClaim=None: macro.noteHiveSeen() or True
     getattr(macro, prompt).return_value = True
     for _ in range(9):
         macro.reset(convert=convert)
@@ -101,7 +103,7 @@ def test_a_rejoin_says_whether_this_server_should_have_a_hive(monkeypatch, claim
 def test_the_text_check_stops_a_converting_reset_from_rejoining(macro):
     """convert() only looks for the Make Honey image, so the text check gets a say before the rejoin."""
     converted = []
-    macro._tryConvert = lambda bypass=False, forced=None: converted.append(bypass) or (True if bypass else None)
+    macro._tryConvert = lambda bypass=False, forced=None, honeyAtClaim=None: converted.append(bypass) or (True if bypass else None)
     macro.isMakeHoneyPrompt.return_value = True
     results = [macro.reset(convert=True) for _ in range(3)]
     assert not macro.rejoin.called and macro.resetsWithoutHive == 0
@@ -157,3 +159,98 @@ def test_spawn_detection_requires_repeat_sightings(monkeypatch, frames, expected
     host.detectOpenHiveSlotsFromSpawn = MagicMock(side_effect=frames)
     monkeypatch.setattr(hive.time, "sleep", lambda seconds: None)
     assert host.confirmOpenHiveSlots() == expected
+
+
+YELLOW, SNOW = (200, 160, 20), (190, 215, 235)
+
+
+@pytest.mark.parametrize("left, right, turns", [
+    (YELLOW, YELLOW, []),
+    (YELLOW, SNOW, [",", ","]),
+    (SNOW, YELLOW, [".", "."]),
+    (SNOW, SNOW, []),  # can't tell, such as at night, so the view stays
+])
+def test_a_sideways_respawn_turns_to_face_the_hive(macro, monkeypatch, left, right, turns):
+    """The pad is at the bottom of the screen from every side, so it can't tell a sideways view from the right one."""
+    monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: Image.new("RGB", (w, h), left if x < 720 else right))
+    macro.spinToFaceHive.return_value = True
+    macro.reset(convert=False)
+    pressed = [call.args[0] for call in macro.keyboard.press.call_args_list]
+    assert [key for key in pressed if key in ",."] == turns
+    assert pressed[-8:] == ["o"] * 8  # the walls are read before zooming out
+
+
+@pytest.mark.parametrize("slot, left, right, turns", [
+    (1, YELLOW, SNOW, []),  # facing hive 1 in a hive skin: hive 2 on the left, no hive on the right
+    (1, SNOW, YELLOW, [".", "."]),
+    (6, SNOW, YELLOW, []),
+    (6, YELLOW, SNOW, [",", ","]),
+])
+def test_facing_an_end_hive_with_a_skin_is_not_taken_for_sideways(macro, monkeypatch, slot, left, right, turns):
+    monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: Image.new("RGB", (w, h), left if x < 720 else right))
+    macro.setdat["hive_number"] = slot
+    macro.turnFromHiveSide()
+    assert [call.args[0] for call in macro.keyboard.press.call_args_list] == turns
+
+
+def test_a_stop_while_reading_the_walls_presses_nothing(macro, monkeypatch):
+    stopped = []
+
+    def capture(x, y, w, h):
+        stopped.append(True)
+        return Image.new("RGB", (w, h), YELLOW if x < 720 else SNOW)
+
+    monkeypatch.setattr(hive, "mssScreenshot", capture)
+    monkeypatch.setattr(hive, "is_stopped", lambda: bool(stopped))
+    macro.turnFromHiveSide()
+    assert stopped and not macro.keyboard.press.called
+
+
+def test_a_window_too_narrow_for_the_walls_is_not_judged(macro, monkeypatch):
+    """Beside a narrow window is the desktop, which could be yellow on one side."""
+    macro.robloxWindow.mw = 740
+    capture = MagicMock()
+    monkeypatch.setattr(hive, "mssScreenshot", capture)
+    macro.turnFromHiveSide()
+    assert not capture.called and not macro.keyboard.press.called
+
+
+def test_a_stop_during_the_first_turn_skips_the_second(macro, monkeypatch):
+    monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: Image.new("RGB", (w, h), YELLOW if x < 720 else SNOW))
+    monkeypatch.setattr(hive, "is_stopped", lambda: macro.keyboard.press.called)
+    macro.turnFromHiveSide()
+    assert macro.keyboard.press.call_count == 1
+
+
+def test_a_wall_hidden_for_a_moment_does_not_turn_the_camera(macro, monkeypatch):
+    views = iter([YELLOW, SNOW, YELLOW, YELLOW])
+    monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: Image.new("RGB", (w, h), next(views)))
+    macro.turnFromHiveSide()
+    assert next(views, None) is None and not macro.keyboard.press.called
+
+
+def test_a_stop_between_the_two_looks_takes_no_more_screenshots(macro, monkeypatch):
+    capture = MagicMock(side_effect=lambda x, y, w, h: Image.new("RGB", (w, h), YELLOW if x < 720 else SNOW))
+    monkeypatch.setattr(hive, "mssScreenshot", capture)
+    monkeypatch.setattr(hive, "is_stopped", lambda: capture.call_count >= 2)
+    macro.turnFromHiveSide()
+    assert capture.call_count == 2 and not macro.keyboard.press.called
+
+
+@pytest.mark.parametrize("pad, covered, left, right, found", [
+    (True, 0, SNOW, SNOW, True),
+    (True, 200, YELLOW, YELLOW, True),  # a pet or tokens over the middle of the pad
+    (True, 200, SNOW, SNOW, False),  # white beside the middle, but no hive around it
+    (True, 200, YELLOW, SNOW, False),
+    (False, 0, YELLOW, YELLOW, False),  # facing away from the hive there is no pad
+])
+def test_a_covered_respawn_pad_still_counts_between_the_hive_walls(macro, monkeypatch, pad, covered, left, right, found):
+    window = Image.new("RGB", (1440, 900), left)
+    window.paste(right, (720, 0, 1440, 900))
+    window.paste((235, 235, 235) if pad else (200, 130, 10), (420, 600, 1020, 900))
+    window.paste((40, 30, 25), (720 - covered//2, 600, 720 + covered//2, 900))
+    monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: window.crop((x, y, x+w, y+h)))
+    del macro.spinToFaceHive  # the real one
+    macro.noteHiveSeen = MagicMock()
+    macro.reset(convert=False)
+    assert macro.noteHiveSeen.called is found

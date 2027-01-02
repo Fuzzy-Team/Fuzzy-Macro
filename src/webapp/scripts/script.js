@@ -532,6 +532,11 @@ eel.expose(loadInputs);
 const BEESMAS_STATUS = `<span class="beesmas-status"></span>`;
 let beesmasOn; // undefined until the app answers
 
+// Bee Bear is only in the game during Beesmas
+function taskOutOfSeason(taskId, settings) {
+  return taskId === "quest_bee_bear" && beesmasOn === false && !settings.beesmas_override;
+}
+
 function showBeesmasStatus() {
   if (beesmasOn === undefined) return;
   const forced = document.getElementById("beesmas_override")?.checked;
@@ -539,6 +544,8 @@ function showBeesmasStatus() {
   if (beesmasOn) text = "Beesmas is on. You don't need Force Beesmas On.";
   else if (forced) text = "Beesmas is off, but you forced it on";
   else text = "Beesmas is off. The macro skips its collect tasks.";
+  document.body.classList.toggle("beesmas-off", !beesmasOn && !forced);
+  if (typeof refreshTaskCards === "function") refreshTaskCards();
   document.querySelectorAll(".beesmas-status").forEach((ele) => {
     ele.textContent = text;
     ele.dataset.on = Boolean(beesmasOn || forced);
@@ -549,10 +556,21 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (!window.eel) return;
   beesmasOn = await eel.getBeesmasOn()();
   showBeesmasStatus();
+  if (beesmasOn) return;
+  loadTasks(); // Home and Task Rules may have been drawn before the answer
+  refreshTaskRulePicker();
 });
 document.addEventListener("change", (event) => {
-  if (event.target.id === "beesmas_override") showBeesmasStatus();
+  if (event.target.id !== "beesmas_override") return;
+  showBeesmasStatus();
+  refreshTaskRulePicker();
 });
+
+// The task list beside Force Beesmas On. Drawing it again would lose a rule that is still being typed.
+async function refreshTaskRulePicker() {
+  await finishSettingSaves();
+  if (!openRuleEditor) await loadTaskRules();
+}
 
 function loadInputs(obj, save = "") {
   function setInputElementValue(ele, v) {
@@ -616,9 +634,10 @@ function loadInputs(obj, save = "") {
       // loadInputs can receive a full new profile (gui.py updateGUI) while cachedSettings still
       // holds the old one. Refresh only the Memory Match lists present in obj so the sync and the
       // save filter see the profile being loaded; partial obj objects never wipe absent lists.
+      // Server Finder reads its gear from there too.
       if (
         v !== undefined &&
-        (k === "memory_match_disabled_rewards" || k.startsWith("memory_match_disabled_rewards_"))
+        (k === "memory_match_disabled_rewards" || k.startsWith("memory_match_disabled_rewards_") || k === "server_finder_gear")
       ) {
         cachedSettings[k] = v;
       }
@@ -648,6 +667,7 @@ function loadInputs(obj, save = "") {
   // Ensure the beta commit input is never pre-filled from saved settings
   const betaEl = document.getElementById("beta_commit_hash");
   if (betaEl) betaEl.value = "";
+  if (typeof renderServerFinder === "function" && document.getElementById("server-finder-list")) renderServerFinder();
 }
 
 let dependentFieldsBatchDepth = 0;

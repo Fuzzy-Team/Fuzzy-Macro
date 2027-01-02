@@ -783,6 +783,9 @@ def _resolve_update_pattern_source(extracted):
     return None
 
 
+_NEW_DUPLICATE = re.compile(r"^(?P<base>.+?)\.new\d+(?P<ext>\..+)?$")
+
+
 def _clean_new_duplicates(dst_patterns):
     """Resolve `.newN` files left by a pattern merge: drop the copy when the base
     file exists, otherwise rename it to the base name."""
@@ -790,7 +793,7 @@ def _clean_new_duplicates(dst_patterns):
         return
     for root, dirs, files in os.walk(dst_patterns):
         for f in files:
-            m = re.match(r"^(?P<base>.+?)\.new\d+(?P<ext>\..+)?$", f)
+            m = _NEW_DUPLICATE.match(f)
             if not m:
                 continue
             src_new = os.path.join(root, f)
@@ -843,6 +846,7 @@ def _merge_patterns(src_patterns, dst_patterns, overwrite_exceptions=None):
 # Create a zip backup of `destination`, excluding protected folders/files.
 # The new zip is written beside the old one and swapped in only once complete,
 # so a failed attempt keeps the previous backup and raises.
+# An unreadable file that updates never change is left out instead.
 def _create_backup(destination, backup_path, protected_folders, protected_files):
     # Recordings are generated artifacts and can be many gigabytes. Including
     # them makes the updater appear stuck at 30% while it compresses videos.
@@ -858,13 +862,24 @@ def _create_backup(destination, backup_path, protected_folders, protected_files)
         with tmp:
             skip_abs = {backup_abs, backup_abs + ".tmp", tmp.name}
             _write_backup_zip(destination, tmp, excluded_folders, protected_files, skip_abs)
-        os.replace(tmp.name, backup_path)
+        _replace_when_free(tmp.name, backup_path)
     except BaseException:
         try:
             os.remove(tmp.name)
         except OSError:
             pass
         raise
+
+
+def _replace_when_free(source, destination):
+    """os.replace that waits a few seconds on Windows while antivirus is still checking a new file."""
+    for attempt in range(20):
+        try:
+            return os.replace(source, destination)
+        except PermissionError:
+            if sys.platform != "win32" or attempt == 19:
+                raise
+            time.sleep(0.25)
 
 
 def _raise_walk_error(error):
@@ -878,11 +893,32 @@ _PRECOMPRESSED_EXTENSIONS = frozenset({
 })
 
 
+def _backup_can_skip(relative_path):
+    """Whether an update never changes this file, so going back to the old version doesn't need it."""
+    name = relative_path.rsplit("/", 1)[-1].lower()  # Windows and macOS ignore case
+    if relative_path.startswith("settings/patterns/"):
+        return name not in PATTERN_OVERWRITE_EXCEPTIONS and not _NEW_DUPLICATE.match(name)
+    if relative_path == INSTALLED_FILES_MANIFEST.replace(os.sep, "/"):
+        return False
+    return name.endswith(".lock") or relative_path.startswith(("src/data/user/", "settings/profiles/"))
+
+
 def _write_backup_zip(destination, zip_path, excluded_folders, protected_files, skip_abs):
     excluded_set = set(excluded_folders)
     excluded_prefixes = tuple(p + os.sep for p in excluded_set)
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
-        for root, dirs, files in os.walk(destination, onerror=_raise_walk_error):
+
+    def leave_out(path, error):
+        terminal.warn(f"Left {path} out of the backup: {error}", "updater")
+
+    def raise_unless_gone(error):
+        if not isinstance(error, FileNotFoundError):  # a temporary folder can be removed while this runs
+            raise error
+        leave_out(os.path.relpath(error.filename, destination), error)
+
+    # Zip files can't hold dates before 1980 or after 2107. This uses the nearest one instead (Python 3.8 and newer).
+    dates = {"strict_timestamps": False} if sys.version_info >= (3, 8) else {}
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1, **dates) as zf:
+        for root, dirs, files in os.walk(destination, onerror=raise_unless_gone):
             rel_root = os.path.relpath(root, destination)
             rl = "" if rel_root == "." else rel_root
             if excluded_set:
@@ -905,13 +941,28 @@ def _write_backup_zip(destination, zip_path, excluded_folders, protected_files, 
                 # Links can point outside the install or back into the backup itself.
                 try:
                     mode = os.lstat(absf).st_mode
-                except FileNotFoundError:
+                except FileNotFoundError as error:
+                    leave_out(arcname, error)
                     continue
                 if not stat.S_ISREG(mode):
                     continue
                 ext = os.path.splitext(f)[1].lower()
                 compress_type = zipfile.ZIP_STORED if ext in _PRECOMPRESSED_EXTENSIONS else zipfile.ZIP_DEFLATED
-                zf.write(absf, arcname, compress_type=compress_type)
+                relative_path = arcname.replace(os.sep, "/")
+                try:
+                    # Windows opens a file another program has locked, and only refuses to read it.
+                    with open(absf, "rb") as source:
+                        source.read(1)
+                except OSError as error:
+                    # A file that is gone was a temporary one, removed since the folder was listed.
+                    if not isinstance(error, FileNotFoundError) and not _backup_can_skip(relative_path):
+                        raise OSError(f"{relative_path}: {error}") from error
+                    leave_out(relative_path, error)
+                    continue
+                try:
+                    zf.write(absf, arcname, compress_type=compress_type)
+                except Exception as error:
+                    raise OSError(f"{relative_path}: {error}") from error
 
 
 # Mark that a backup exists and should be deleted after one full macro launch.
@@ -1156,7 +1207,7 @@ def update(t="main", update_channel="stable", progress_callback=None):
     except Exception as exc:
         terminal.error(f"Backup failed: {exc}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: could not create backup")
-        msgBox("Update failed", "Could not create a backup. Update aborted.")
+        msgBox("Update failed", f"Could not create a backup. Update aborted.\n\n{exc}")
         return False
 
     zipf = None
@@ -1222,7 +1273,7 @@ def update_from_commit(commit_hash, progress_callback=None):
     except Exception as exc:
         terminal.error(f"Backup failed: {exc}", "updater")
         _report_update_progress(progress_callback, 100, "Update failed: could not create backup")
-        msgBox("Update failed", "Could not create a backup. Update aborted.")
+        msgBox("Update failed", f"Could not create a backup. Update aborted.\n\n{exc}")
         return False
 
     zipf = None

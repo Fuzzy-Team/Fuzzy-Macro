@@ -59,7 +59,7 @@
       buildStandardContainer(configHive, "Travel", "", [
         settingTextbox("movespeed", "Movespeed", "Your movespeed without any haste", "float", 5, saveGeneralTriggerFunction),
         settingSwitch("haste_compensation", "Haste Compensation", "Adjust movement to the haste and bear morph buffs on the screen"),
-        settingSwitch("walk_to_fields", "Walk to Fields", "Walk from the hive to each field instead of using the cannon. Slower than the cannon, but it doesn't depend on finding the cannon. Mushroom always walks"),
+        settingSwitch("walk_to_fields", "Walk to Fields", "Walk from the hive to each field, Black Bear, Brown Bear and Polar Bear instead of using the cannon. Slower than the cannon, but it doesn't depend on finding the cannon. Some of these walks go through Bee Gates, up to the 25 Bee Gate for Mountain Top. Most other places still use the cannon. Mushroom always walks"),
         settingSwitch("pine_tree_fast_return", "Fast Pine Tree Return", "Glide back to the hive from Pine Tree, which is faster than walking"),
         settingSwitch("fast_return_paths", "Faster Walk Home", "Use shorter walks back to the hive from Coconut, Mushroom, Pepper, Pine Tree, Pumpkin, Rose, Spider, Strawberry and Stump. Pine Tree and Pumpkin need a Glider"),
         settingSwitch("blue_hq_return", "Walk Home Through the Blue HQ", "Return from Bamboo and Blue Flower through the portal in the Blue HQ. You need 4 types of blue bees to get in. If the portal isn't found, the macro resets instead"),
@@ -190,7 +190,7 @@
       ]);
 
       buildStandardContainer(configDisplay, "Detection Overlay", "", [
-        settingSwitch("ai_detection_overlay", "Show AI Detections Over Roblox", "While Fuzzy AI Gather or Blooms AI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. " + (isMac ? "" : "Needs Windows 10 version 2004 or newer. ") + "Applies from the next gather", saveGeneralTriggerFunction),
+        settingSwitch("ai_detection_overlay", "Show AI Detections Over Roblox", "While AI Gathering, Red AI or BloomsAI is gathering, draws the tokens, target and sprinkler it detects on top of the game. The macro's own screen capture doesn't see the overlay. " + (isMac ? "" : "Needs Windows 10 version 2004 or newer. ") + "Applies from the next gather", saveGeneralTriggerFunction),
       ]);
 
       // the choice is between DirectML and the processor, so Windows only
@@ -746,7 +746,7 @@
         </div>
       `);
 
-      buildStandardContainer(configUpdates, "Export Debug", "Create a zip with your settings (webhooks, tokens and server links removed), recent logs, system and macro version, chip info, the last performance diagnostics result and recordings of the last failures.", [
+      buildStandardContainer(configUpdates, "Export Debug", "Create a zip with your settings (webhooks, tokens and server links removed), recent logs, system and macro version, chip info, graphics card, terminal log, the last performance diagnostics result and recordings of the last failures.", [
         {
           id: "export_debug_button",
           title: "Export Debug Folder",

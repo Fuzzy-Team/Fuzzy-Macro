@@ -736,7 +736,8 @@ def broadcast_to_field_alts(settings, message):
         try:
             TadAltSync._post_command(url, message)
         except Exception as error:
-            terminal.warn(f"Could not message the field alts: {error}")
+            # The error can have the webhook URL in its text
+            terminal.warn(f"Could not message the field alts: {getattr(error, 'code', None) or type(error).__name__}")
 
     threading.Thread(target=post, name="field-alt-broadcast", daemon=True).start()
 

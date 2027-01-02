@@ -302,6 +302,14 @@ class MacroProfileStore:
                 "warnings": list(warnings),
             }
 
+    @staticmethod
+    def _remember_planters_mode(before, after):
+        """Keep Manual or Auto when planters are turned off, from anywhere. Returns the keys added to after."""
+        if not before.get("planters_mode") or after.get("planters_mode"):
+            return ()
+        after["planters_mode_before_off"] = before["planters_mode"]
+        return ("planters_mode_before_off",)
+
     def apply_change(self, profile, scope, setting, value):
         """Validate and save one setting. Returns all settings (profile and general) after the change."""
         with self._lock, self._file_lock(profile):
@@ -313,14 +321,16 @@ class MacroProfileStore:
             defaults = self._profile_defaults if owner == "profile" else self._general_defaults
             self._validate(setting, value, defaults, {**profile_data, **general_data})
             target = profile_data if owner == "profile" else general_data
+            before = dict(profile_data)
             target[setting] = copy.deepcopy(value)
-            self._save(profile, filename, target, changed=(setting,))
+            self._save(profile, filename, target,
+                       changed=(setting,) + self._remember_planters_mode(before, profile_data))
             return {**profile_data, **general_data}
 
     def apply_changes(self, profile, scope, changes):
         """Validate every change first, then save them.
 
-        changes can be a function that takes the profile settings and returns the changes. It runs
+        changes can be a function that takes the scope's settings and returns the changes. It runs
         under the lock, so changes built from the current values can't undo another save."""
         if not callable(changes) and not isinstance(changes, dict):
             raise MacroProfileValidationError("changes", "expected an object")
@@ -328,7 +338,7 @@ class MacroProfileStore:
             profile_data, general_data, errors, _, _ = self._read_settings(profile)
             self._refuse_overwrite(errors, self.PROFILE_FILE, self.GENERAL_FILE)
             if callable(changes):
-                changes = changes(copy.deepcopy(profile_data))
+                changes = changes(copy.deepcopy(general_data if scope == "general" else profile_data))
             next_profile = copy.deepcopy(profile_data)
             next_general = copy.deepcopy(general_data)
             combined = {**next_profile, **next_general}
@@ -342,9 +352,10 @@ class MacroProfileStore:
             for setting, value in changes.items():
                 defaults = self._profile_defaults if owners[setting] == "profile" else self._general_defaults
                 self._validate(setting, value, defaults, combined, validation_cache=validation_cache)
+            remembered = self._remember_planters_mode(profile_data, next_profile)
             if next_profile != profile_data:
                 self._save(profile, self.PROFILE_FILE, next_profile,
-                                 changed=[key for key in changes if owners[key] == "profile"])
+                           changed=[key for key in changes if owners[key] == "profile"] + list(remembered))
             if next_general != general_data:
                 self._save(profile, self.GENERAL_FILE, next_general,
                                  changed=[key for key in changes if owners[key] == "general"])

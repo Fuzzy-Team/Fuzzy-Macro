@@ -526,6 +526,7 @@ async function renderTasksOnce(setdat) {
       { key: "mother_bear_quest", name: "Mother Bear Quest" },
       { key: "onett_quest", name: "Onett Quest" },
       { key: "spirit_bear_quest", name: "Spirit Bear Quest" },
+      { key: "bee_bear_quest", name: "Bee Bear Quest" },
       { key: "polar_bear_quest", name: "Polar Bear Quest" },
       { key: "brown_bear_quest", name: "Brown Bear Quest" },
       { key: "black_bear_quest", name: "Black Bear Quest" },
@@ -541,7 +542,7 @@ async function renderTasksOnce(setdat) {
     questTasks.sort((a, b) => a.position - b.position);
 
     for (const quest of questTasks) {
-      if (setdat[quest.key]) {
+      if (setdat[quest.key] && !taskOutOfSeason(quest.id, setdat)) {
         out += taskHTML("Quest", quest.name.replace(" Quest", ""), quest.id);
       }
     }
@@ -631,7 +632,7 @@ async function renderTasksOnce(setdat) {
     if (taskId.startsWith("quest_")) {
       const questName = taskId.replace("quest_", "");
       const questKey = `${questName}_quest`;
-      if (!setdat[questKey]) return { enabled: false };
+      if (!setdat[questKey] || taskOutOfSeason(taskId, setdat)) return { enabled: false };
       return {
         enabled: true,
         title: "Quest",

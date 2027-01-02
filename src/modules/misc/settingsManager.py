@@ -33,6 +33,7 @@ from .settings_defaults import (
     DEFAULT_AUTO_PLANTERS,
     DEFAULT_BLENDER,
     DEFAULT_CURRENT_PROFILE,
+    DEFAULT_FIELD_AI_PATTERN_PRESETS,
     DEFAULT_FIELDS,
     DEFAULT_FUZZY_AI_TOKEN_RANKING,
     DEFAULT_FUZZY_AI_TOKEN_RANKINGS,
@@ -508,12 +509,16 @@ def _defaultsForSettingsPath(path):
 def _stripAIGatherFieldKeys(settings):
     return {key: value for key, value in settings.items() if not str(key).startswith("fuzzy_ai_")}
 
-def _buildDefaultAIPatternPreset(pattern, settings=None):
+def _buildDefaultAIPatternPreset(pattern, settings=None, field_name=None):
     """Build a starter AI pattern preset, keeping field-specific gather limits."""
-    return {**_fieldSettingsWithoutPatternPresets(settings), **DEFAULT_AI_PATTERN_PRESETS[pattern]}
+    preset = {**_fieldSettingsWithoutPatternPresets(settings), **DEFAULT_AI_PATTERN_PRESETS[pattern]}
+    # A field already on this pattern has the user's own values for it.
+    if (settings or {}).get("shape") != pattern:
+        preset.update(DEFAULT_FIELD_AI_PATTERN_PRESETS.get(field_name, {}).get(pattern, {}))
+    return preset
 
-def _ensureDefaultAIPatternPresets(settings):
-    """Insert default AI Gathering / BloomsAI pattern presets when a field is missing them."""
+def _ensureDefaultAIPatternPresets(settings, field_name=None):
+    """Insert default AI Gathering / Red AI / BloomsAI pattern presets when a field is missing them."""
     presets = _getFieldPatternPresets(settings)
     missing = [pattern for pattern in DEFAULT_AI_PATTERN_PRESETS if pattern not in presets]
     if not missing:
@@ -521,7 +526,7 @@ def _ensureDefaultAIPatternPresets(settings):
 
     ensured = dict(settings)
     for pattern in missing:
-        presets[pattern] = _buildDefaultAIPatternPreset(pattern, ensured)
+        presets[pattern] = _buildDefaultAIPatternPreset(pattern, ensured, field_name)
     ensured[FIELD_PATTERN_PRESETS_KEY] = presets
     return ensured
 
@@ -552,7 +557,7 @@ def normalizeFieldSettings(field_name, settings, default_fields=None):
     if merged_presets:
         normalized[FIELD_PATTERN_PRESETS_KEY] = merged_presets
 
-    ensured = _ensureDefaultAIPatternPresets(normalized)
+    ensured = _ensureDefaultAIPatternPresets(normalized, field_name)
     coerced = _coerceNestedValues(ensured)
     if isinstance(ensured.get("shape"), str):
         coerced["shape"] = ensured["shape"]
@@ -1291,7 +1296,7 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
             settings["shape"] = requested_pattern
             installed_pattern = resolve_pattern_name(requested_pattern, available_patterns)
             # Gather recognises the AI patterns by their exact ID.
-            if installed_pattern is not None and installed_pattern.lower() in ("fuzzy_ai_gather", "blooms_ai"):
+            if installed_pattern is not None and installed_pattern.lower() in DEFAULT_AI_PATTERN_PRESETS:
                 settings["shape"] = installed_pattern.lower()
             if installed_pattern is None:
                 # Replace with first available pattern (default)
@@ -1299,12 +1304,12 @@ def importFieldSettings(field_name, json_settings, entry_index=None):
                 settings["shape"] = default_pattern
                 missing_patterns.append(f"'{requested_pattern}' → '{default_pattern}'")
 
-        if settings.get("shape") in ("fuzzy_ai_gather", "blooms_ai"):
+        if settings.get("shape") in ("fuzzy_ai_gather", "red_ai_gather", "blooms_ai"):
             token_model = getFuzzyAIModelPath("token_detection_standard.mlmodelc")
             token_model_onnx = getFuzzyAIModelPath("token_detection_standard.onnx")
             sprinkler_model = getFuzzyAIModelPath("sprinkler_detection_standard.mlmodelc")
             sprinkler_model_onnx = getFuzzyAIModelPath("sprinkler_detection_standard.onnx")
-            if settings.get("shape") == "fuzzy_ai_gather" and not os.path.exists(token_model) and not os.path.exists(token_model_onnx):
+            if settings.get("shape") in ("fuzzy_ai_gather", "red_ai_gather") and not os.path.exists(token_model) and not os.path.exists(token_model_onnx):
                 warnings.append("Missing token model: src/data/models/token_detection_standard.mlmodelc or src/data/models/token_detection_standard.onnx")
             if settings.get("shape") == "blooms_ai":
                 selected_blooms_model = str(loadAllSettings().get("blooms_ai_model", "Standard")).strip().lower()
@@ -1347,6 +1352,7 @@ def _isPlanterSettingKey(key):
     """Return True when a profile setting belongs to the planters tab."""
     if key in {
         "planters_mode",
+        "planters_mode_before_off",
         "manual_planters_collect_every",
         "manual_planters_collect_full",
         "manual_planters_check",
@@ -1508,12 +1514,12 @@ def addToProfileList(profile, setting, values):
         return {setting: saved + [value for value in values if value not in saved]}
     _getMacroProfileStore().apply_changes(profile, "profile", merge)
 
-def saveDictProfileSettings(dict, expected_profile=None):
+def saveDictProfileSettings(dict, expected_profile=None, scope="profile"):
     loadCurrentProfile()
     target = currentSelection()
     if expected_profile is not None and str(target) != expected_profile:
         raise MacroProfileError("The preset or account changed. Reopen the settings and try again.")
-    _getMacroProfileStore().apply_changes(target, "profile", dict)
+    _getMacroProfileStore().apply_changes(target, scope, dict)
 
 #increment a setting, and return all settings after the change
 def incrementProfileSetting(setting, incrValue):

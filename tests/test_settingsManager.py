@@ -9,7 +9,7 @@ from unittest import mock
 import pytest
 from hypothesis import example, given, strategies as st
 
-from modules.misc import settingsManager
+from modules.misc import hive_colors, settingsManager
 
 token_lists = st.text(alphabet="abcdefg,_ ", max_size=20)
 
@@ -74,6 +74,21 @@ def test_read_settings_file_keeps_good_lines_among_bad_ones(tmp_path_factory, go
     path = tmp_path_factory.mktemp("s") / "timings.txt"
     path.write_text("\n".join(lines))
     assert settingsManager._readSettingsFileUncached(str(path), {}) == good
+
+
+def test_red_ai_ranking_is_saved_apart_from_ai_gathering():
+    """Red AI's order starts from the red hive's preset, and saving either order leaves the other alone."""
+    flat = {"preferred_tokens": "Haste", "ignored_tokens": "Focus"}
+    red = {"preferred_tokens": "Melody", "ignored_tokens": "Haste"}
+    store = {"sunflower": dict(flat)}
+    with mock.patch.object(settingsManager, "loadFuzzyAITokenRankings", lambda strict=False: store), \
+            mock.patch.object(settingsManager, "saveFuzzyAITokenRankings", store.update):
+        assert settingsManager.loadFuzzyAITokenRanking("sunflower", "red") == hive_colors.preset_ranking("red")
+        settingsManager.saveFuzzyAITokenRanking("sunflower", red, "red")
+        assert store == {"sunflower": {"standard": flat, "red": red}}
+        settingsManager.saveFuzzyAITokenRanking("sunflower", {"preferred_tokens": "Pulse"})
+        assert settingsManager.loadFuzzyAITokenRanking("sunflower")["preferred_tokens"] == "Pulse"
+        assert settingsManager.loadFuzzyAITokenRanking("sunflower", "red") == red
 
 
 @pytest.fixture
@@ -205,6 +220,7 @@ def test_new_profiles_still_reject_special_directory_names(profiles, name):
 
 @pytest.mark.parametrize("shape, installed", [
     ("Fuzzy_AI_Gather", "fuzzy_ai_gather"),
+    ("Red_AI_Gather", "red_ai_gather"),
     ("BLOOMS_AI", "blooms_ai"),
 ])
 def test_importing_an_ai_pattern_in_another_case_stores_its_id(profiles, monkeypatch, shape, installed):
@@ -551,3 +567,20 @@ def test_gather_json_import_without_a_shape_keeps_the_slot_shape(gather_profile,
     assert default_shape != "lines"
     assert (saved["shape"], saved["width"], saved["mins"]) == ("lines", 6, 16)
     assert saved["pattern_presets"]["lines"]["width"] == 6
+
+
+def test_rose_starts_red_ai_from_its_own_preset(storage):
+    settingsManager.initializeMacroProfile()
+    fields = settingsManager.loadFields()
+    red = fields["rose"]["pattern_presets"]["red_ai_gather"]
+    assert (red["size"], red["width"], red["mins"], red["backpack"], red["red_ai_precision_stacks"], red["red_ai_star_purple"]) == ("l", 4, 7, 101, 10, 2)
+    assert fields["pepper"]["pattern_presets"]["red_ai_gather"]["size"] == "m"
+
+    # A Red AI preset the user already has is left alone.
+    red["mins"] = 12
+    assert settingsManager.normalizeFieldSettings("rose", fields["rose"])["pattern_presets"]["red_ai_gather"]["mins"] == 12
+
+    # A Rose already on Red AI without a preset keeps its own values.
+    on_red = {"shape": "red_ai_gather", "mins": 12, "red_ai_precision_stacks": 6}
+    kept = settingsManager.normalizeFieldSettings("rose", on_red)["pattern_presets"]["red_ai_gather"]
+    assert (kept["mins"], kept["red_ai_precision_stacks"]) == (12, 6)

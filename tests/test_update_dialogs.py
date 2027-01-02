@@ -53,6 +53,15 @@ def test_accepting_the_update_starts_it(updater, monkeypatch, start):
 
 
 @pytest.mark.parametrize("start", [update.update, lambda: update.update_from_commit("abc1234")])
+def test_a_failed_backup_says_why(updater, monkeypatch, start):
+    texts = []
+    monkeypatch.setattr(update, "msgBoxOkCancel", lambda title, text: True)
+    monkeypatch.setattr(update, "msgBox", lambda title, text: texts.append(text))
+    assert start() is False
+    assert len(texts) == 1 and "stop here" in texts[0] and updater == ["backup"]
+
+
+@pytest.mark.parametrize("start", [update.update, lambda: update.update_from_commit("abc1234")])
 def test_a_failed_download_says_why(updater, monkeypatch, capsys, start):
     texts = []
 

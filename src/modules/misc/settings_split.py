@@ -10,7 +10,7 @@ Each entry is a regular expression that has to match the whole setting name.
 
 import re
 
-_BEARS = r"(polar_bear|brown_bear|black_bear|honey_bee|bucko_bee|riley_bee|panda_bear|science_bear|mother_bear|onett|spirit_bear)"
+_BEARS = r"(polar_bear|brown_bear|black_bear|honey_bee|bucko_bee|riley_bee|panda_bear|science_bear|mother_bear|onett|spirit_bear|bee_bear)"
 _MOBS = r"(ladybug|rhinobeetle|scorpion|mantis|spider|werewolf)"
 _FIELDS = (r"(sunflower|dandelion|mushroom|blue_flower|clover|strawberry|spider|bamboo|pineapple|stump|cactus|pumpkin"
            r"|pine_tree|rose|mountain_top|pepper|coconut)")
@@ -50,7 +50,7 @@ PRESET = (
     r"(" + _FIELDS + r"|hive_hub|goo|honey)_badge",
     r"badge_(gather_until|gather_mins|gather_return|use_ai_gather|progress_watch)",
     # planters
-    r"planters_(mode|collect_loot|fast_paths)", r"manual_planters_(collect_every|collect_full|check)",
+    r"planters_(mode|mode_before_off|collect_loot|fast_paths)", r"manual_planters_(collect_every|collect_full|check)",
     r"planter_(timers_hold|rule_nectar|schedule_restart|drop_order|monthly_waxes|bonus_loot)",
     r"planter_slot\d_(rule|schedule|hours|times)", r"cycle\d_\d_(planter|field|gather|glitter)",
     r"auto_planters_(collect_every|collect_full|collect_auto|check)",
@@ -83,7 +83,7 @@ ACCOUNT = (
     # Discord, webhooks, server links
     r"webhook_link", r"webhook_time_format", r"enable_webhook", r"send_screenshot", r"route_.+", r"ping_.+",
     r"discord_.+", r"(fallback_)?private_server_link(_\d)?", r"hive_hub_private_server",
-    r"enable_stream", r"stream_resolution", r"pin_stream_url", r"emergency_balloon_mins",
+    r"server_finder_.+", r"enable_stream", r"stream_resolution", r"pin_stream_url", r"emergency_balloon_mins",
     # running, rejoining and safety
     r"roblox_version", r"always_rejoin", r"rejoin_(schedule_type|at_time|timezone|every|attempts)", r"auto_stop_after",
     r"inactive_honey_(reset|timeout)", r"full_bag_(timeout|wait)", r"blocked_walk_check", r"wait_for_bees_after_death",

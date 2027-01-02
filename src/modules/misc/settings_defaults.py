@@ -53,6 +53,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'mother_bear_quest_gather_interrupt': False,
  'onett_quest_gather_interrupt': False,
  'spirit_bear_quest_gather_interrupt': False,
+ 'bee_bear_quest_gather_interrupt': False,
  'stockings': False,
  'feast': False,
  'gingerbread': False,
@@ -124,6 +125,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'king_beetle_amulet': 'keep',
  'tunnel_bear': False,
  'planters_mode': 0,
+ 'planters_mode_before_off': 0,
  'manual_planters_collect_every': 1,
  'manual_planters_collect_full': False,
  'manual_planters_check': False,
@@ -321,6 +323,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'mother_bear_quest': False,
  'onett_quest': False,
  'spirit_bear_quest': False,
+ 'bee_bear_quest': False,
  'quest_progress_watch': False,
  'quest_progress_check_mode': 'interval',
  'quest_progress_check_seconds': 10,
@@ -459,6 +462,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
                          'quest_mother_bear',
                          'quest_onett',
                          'quest_spirit_bear',
+                         'quest_bee_bear',
                          'auto_field_boost',
                          'collect_sticker_stack',
                          'collect_blue_booster',
@@ -655,6 +659,10 @@ DEFAULT_GENERAL_SETTINGS = {'use_1080p_virtual_display': False,
  'server_hop_keep_hopping': False,
  'server_hop_limit': 10,
  'server_hop_stop_at_night': False,
+ 'server_finder_hive_color': 'any',
+ 'server_finder_bees': 0,
+ 'server_finder_level': 0,
+ 'server_finder_gear': {},
  'ignore_petal_quests': False,
  # values below match the fallbacks the macro already used for these settings
  'max_cannon_attempts': 3,
@@ -788,9 +796,18 @@ def _field_default(shape, size, width, invert_lr, invert_fb, turn, turn_times, m
     for key, value in (
         ('infinite_gather', False),
         ('use_whirlwig_fallback', False),
+        ('low_backpack_reset', False),
+        ('low_backpack_reset_percentage', 10),
         ('goo', False),
         ('goo_interval', 3),
         ('pine_dupe_detection', 'Pixel'),
+        ('red_ai_stand_on_targets', False),
+        ('red_ai_precision_stacks', 8),
+        ('red_ai_precision_seconds', 30),
+        ('red_ai_purple_only', True),
+        ('red_ai_star_refresh', True),
+        ('red_ai_star_purple', '0'),
+        ('red_ai_star_marks', '1'),
         ('sprinkler_offset_x', 0),
         ('sprinkler_offset_y', 0),
         ('spread_sprinklers', True),
@@ -945,7 +962,22 @@ DEFAULT_AI_PATTERN_GATHER_SETTINGS = {
 FIELD_PATTERN_PRESETS_KEY = "pattern_presets"
 DEFAULT_AI_PATTERN_PRESETS = {
     shape: {**DEFAULT_AI_PATTERN_GATHER_SETTINGS, "shape": shape}
-    for shape in ("fuzzy_ai_gather", "blooms_ai")
+    for shape in ("fuzzy_ai_gather", "red_ai_gather", "blooms_ai")
+}
+# Fields whose starter AI preset differs from the one above, by field then pattern
+DEFAULT_FIELD_AI_PATTERN_PRESETS = {
+    "rose": {
+        "red_ai_gather": {
+            "shift_lock": False, "field_drift_compensation": True, "size": "l", "width": 4,
+            "invert_lr": False, "invert_fb": False, "turn": "none", "turn_times": 3, "mins": 7, "backpack": 101,
+            "return": "walk", "start_location": "center", "distance": 1, "goo": False, "goo_interval": 3,
+            "infinite_gather": False, "use_whirlwig_fallback": False,
+            "red_ai_stand_on_targets": False, "red_ai_precision_stacks": 10, "red_ai_precision_seconds": 30,
+            "red_ai_purple_only": True, "red_ai_star_refresh": True, "red_ai_star_purple": 2, "red_ai_star_marks": 1,
+            "sprinkler_offset_x": 0, "sprinkler_offset_y": 0, "spread_sprinklers": True, "sprinkler_spacing": 0,
+            "alignment": 0, "repetitions": 1, "camera_tilt": 0, "camera_zoom": 0,
+        },
+    },
 }
 
 

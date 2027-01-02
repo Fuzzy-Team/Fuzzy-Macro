@@ -318,6 +318,21 @@ class macro(
                 )
         return settingsChanged
 
+    def applySavedSettings(self):
+        """Take up settings saved during a pass, between two of its tasks. What the pass changed in memory,
+        such as what a quest turned on, stays unless that setting was saved too.
+        Returns (something was saved, the mode or profile is another one now)."""
+        before = self._loadedProfile
+        saved = before["settings"]
+        mode = self.setdat.get("macro_mode", "normal")
+        passChanges = {key: value for key, value in self.setdat.items() if key not in saved or value != saved[key]}
+        changed = self.checkAndReloadSettings()
+        newProfile = self._loadedProfile["profile"] != before["profile"]
+        if not newProfile:
+            now = self._loadedProfile["settings"]
+            self.setdat.update({key: value for key, value in passChanges.items() if now.get(key) == saved.get(key)})
+        return changed, newProfile or self.setdat.get("macro_mode", "normal") != mode
+
     def _applySettingsState(self):
         """State derived from settings, rebuilt whenever settings reload."""
         self.collectCooldowns = {k: v[2] for k, v in mergedCollectData.items()}
@@ -894,6 +909,7 @@ class macro(
         
         # Night Hop and Server Hop do their own joining and never claim a hive.
         hopping = self.setdat.get("macro_mode", "normal") == "night"
+        conversions = self.conversions
         # Rejoin at startup unless Roblox is already open and the user has
         # explicitly disabled Always Rejoin.
         if not hopping:
@@ -928,7 +944,12 @@ class macro(
         if is_stopped():
             return False
         if not hopping:
-            self.reset(convert=True)
+            # A rejoin that finished converting has just seen the hive's prompt, so the player stands on its pad.
+            # Otherwise they can be anywhere, or still have pollen. Auto Field Boost can end the convert in a field.
+            if self.conversions > conversions and self.location == "spawn":
+                self.checkStartHoney()
+            else:
+                self.reset(convert=True)
             self.startHoneyUnchecked = False
             if is_stopped():
                 return False

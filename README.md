@@ -75,7 +75,7 @@ Use the [command-line installer](https://www.fuzzymacro.com/docs/getting-started
 | Area | What you get |
 | --- | --- |
 | **[Gather](https://www.fuzzymacro.com/docs/using-the-macro/gathering-and-converting)** | AI Gathering, BloomsAI for petals, and dozens of movement patterns. Each visit has its own time and backpack limits. You can import Python and AutoHotkey patterns. |
-| **[Quests](https://www.fuzzymacro.com/docs/using-the-macro/quests)** | Polar, Brown, Black, Panda, Science, Mother and Spirit Bear, Honey, Bucko and Riley Bee, and Onett. Can share field work across quests to save trips. |
+| **[Quests](https://www.fuzzymacro.com/docs/using-the-macro/quests)** | Polar, Brown, Black, Panda, Science, Mother and Spirit Bear, Honey, Bucko and Riley Bee, Onett, and Bee Bear during Beesmas. Can share field work across quests to save trips. |
 | **[Planters](https://www.fuzzymacro.com/docs/using-the-macro/planters)** | Auto mode by nectar, or manual mode with up to 5 cycles of 3 planters. Slot rules, harvest schedules and bonus drop ranking. |
 | **[Mobs and bosses](https://www.fuzzymacro.com/docs/using-the-macro/mobs-and-bosses)** | Ladybugs, Rhino Beetles, Mantises, Scorpions, Spider, Werewolf, Stump Snail, Coconut Crab, King Beetle, Tunnel Bear, Mondo Chick and Vicious Bee. |
 | **[Collect](https://www.fuzzymacro.com/docs/using-the-macro/collect)** | Wealth Clock, dispensers, Honey Storm, Memory Match, Wind Shrine, Ant Challenge, Sticker Printer, sprouts, badges and Beesmas activities. |
