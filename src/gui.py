@@ -1005,6 +1005,7 @@ def _unusedPatternSettings(path, modified, size):
 def getPatterns():
     labels = {
         "fuzzy_ai_gather": "Mixed AI",
+        "blue_ai_gather": "Blue AI",
         "red_ai_gather": "Red AI",
         "blooms_ai": "BloomsAI",
     }
