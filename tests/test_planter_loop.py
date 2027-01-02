@@ -386,7 +386,7 @@ def test_planter_timers_cleared_during_a_trip_stay_cleared(monkeypatch, tmp_path
 
 
 def _run_brown_bear_row(monkeypatch, tmp_path, action, mode, settings, title="brown bear's stockings", passes=3,
-                        **methods):
+                        collects=None, **methods):
     """A few passes with one unfinished Beesmas row as the only quest work."""
     settings = {**settingsManager.getDefaultProfileSettings(), "fields_enabled": [False], "bees": 50,
                 "brown_bear_quest": True, "macro_mode": mode, **settings}
@@ -397,6 +397,10 @@ def _run_brown_bear_row(monkeypatch, tmp_path, action, mode, settings, title="br
         return [action]
 
     def start(self):
+        if collects:  # the stub macro has none of its own
+            from modules import macro as macro_module
+            monkeypatch.setattr(macro_module, "collectData", dict.fromkeys(collects))
+            self.collectCooldowns = collects
         self.manualQuestNotices, self.questItemShort, self.questCollectBackoff = {}, {}, {}
         self.questMenuOpen = False
         self.buffDetector = SimpleNamespace(nectars=list(planter_plan.nectarNames), screenshotBuffArea=lambda: None,
@@ -410,6 +414,19 @@ def _run_brown_bear_row(monkeypatch, tmp_path, action, mode, settings, title="br
             row for row in rows if row["kind"] == kind and row["id"] not in self.questItemShort],
         "questWantsCollect": lambda self, name: False, "directPath": lambda self, *_args: False,
         "noteWork": lambda self, *_args: None, **methods})
+
+
+@pytest.mark.parametrize("storm, tokens", [(True, True), (True, False), (False, True)],
+                         ids=["both-on", "tokens-off", "storm-off"])
+def test_a_honey_token_row_summons_the_honey_storm_in_quest_mode(monkeypatch, tmp_path, storm, tokens):
+    collected = []
+    _run_brown_bear_row(
+        monkeypatch, tmp_path, "token_honey", "quest",
+        {"task_list": [], "task_priority_order": [], "honeystorm": storm, "honeystorm_collect_tokens": tokens},
+        collects={"honeystorm": 1}, hasRespawned=lambda self, *_args: True,
+        beesmasSkips=lambda self, _task: False, collect=lambda self, name: collected.append(name),
+        fieldSettings={}, questFieldSettings=lambda self: {})
+    assert ("honeystorm" in collected) is (storm and tokens)
 
 
 @pytest.mark.parametrize("mode", ["normal", "quest"])
