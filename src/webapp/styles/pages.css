@@ -2808,6 +2808,17 @@
   overflow-wrap: break-word; /* long pattern names */
 }
 
+.home-task-cooldown {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-task-cooldown.ready {
+  color: #4caf50;
+}
+
 .home-task-grip,
 .home-task-remove {
   display: grid;
