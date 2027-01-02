@@ -659,7 +659,7 @@ async function loadAndSaveField(ele) {
   await loadGatherEntryInputs();
 }
 
-const MIN_GATHER_FIELD_COUNT = 3;
+const MIN_GATHER_FIELD_COUNT = 1;
 
 //settings of fields whose gather-list entry has none of its own yet
 let gatherFieldDefaults = {};
@@ -725,7 +725,7 @@ function renderGatherTabs(settings) {
   const removeButton = document.getElementById("remove-field-button");
   removeButton.disabled = count <= MIN_GATHER_FIELD_COUNT;
   removeButton.title = removeButton.disabled
-    ? `Keep at least ${MIN_GATHER_FIELD_COUNT} fields`
+    ? "Keep at least one field"
     : "Remove this field";
 }
 
