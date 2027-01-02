@@ -1430,6 +1430,19 @@ def test_the_scan_loops_wait_out_the_rest():
     assert waits.pop() == pytest.approx(5, abs=0.5)
 
 
+@pytest.mark.parametrize("shown, seconds, scans", [(True, 0.02, 1), (True, 0.2, 0), (False, 0.02, 0)])
+def test_the_sprinkler_keeps_up_while_its_box_is_shown_and_the_model_is_quick(monkeypatch, shown, seconds, scans):
+    checks, found = iter([False, True]), []
+    runtime = {"ready": True, "sprinkler_session": object(), "last_anchor_time": time.time(), "boxes_shown": shown,
+               "sprinkler_scan_seconds": seconds, "current_x": 3.0,
+               "sprinkler_scanner_stop_event": SimpleNamespace(is_set=lambda: next(checks, True), wait=lambda _s: None)}
+    monkeypatch.setattr(agc, "wait_for_latest_frame", lambda *_a, **_k: ("frame", 1, 1.0))
+    monkeypatch.setattr(agc, "find_sprinkler", lambda *_a, **_k: found.append(1) or (1.0, 0.0, 1.0, "Sprinkler", 0.9))
+    agc.sprinkler_scanner_loop(runtime, 0.01, {}, {"field_drift_compensation": True, "use_sprinkler_model": True,
+                                                   "anchor_refresh_interval": 60.0, "max_passive_distance": 8.0})
+    assert len(found) == scans and runtime["current_x"] == 3.0   # the position is still corrected as rarely as before
+
+
 def test_blooms_does_not_look_for_the_sprinkler_during_its_rest(monkeypatch):
     ns = _load_blooms_pattern(monkeypatch)
     monkeypatch.setitem(ns, "_bloom_sprinkler_anchor_should_run", lambda _rt: True)

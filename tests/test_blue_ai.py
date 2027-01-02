@@ -334,11 +334,64 @@ def test_the_bubble_model_only_runs_when_blue_ai_wants_bubbles(monkeypatch, blue
     ns, runtime = pattern(monkeypatch, [], blue=blue, bloat=keep)
     macro, looks = star_macro(), []
     vars(ns["self"]).update(vars(macro))
-    monkeypatch.setattr(agc, "scan_token_frame", lambda *_: (star_frame(star), [], (0, 0, 0, 0)))
-    monkeypatch.setattr(agc, "record_scan_timing", lambda *_: None)
     monkeypatch.setattr(bubbles, "look", lambda *_: looks.append(1))
-    ns["_scan_tokens_once"](runtime)
+    for look in ns["_look_beside"](runtime, star_frame(star)):
+        look.result()
     assert len(looks) == model_runs
+
+
+def test_tokens_balloons_and_bubbles_are_looked_for_at_the_same_time_on_every_frame(monkeypatch):
+    ns, runtime = pattern(monkeypatch, [], bloat=6)
+    start_star(runtime)
+    monkeypatch.setattr(bubbles, "watch_pop_star", lambda *_: True)
+    monkeypatch.setattr(bubbles, "watch_bloat", lambda *_: None)
+    together, looked = threading.Barrier(3, timeout=10), []
+
+    def look(kind):
+        def run(_runtime, frame):
+            together.wait()   # fails unless all three run at once
+            looked.append((kind, int(frame[0, 0, 0])))
+            return []
+        return run
+    frames = iter(np.full((4, 4, 4), value, np.uint8) for value in (1, 2))
+    monkeypatch.setattr(agc, "next_scan_frame", lambda *_: next(frames))
+    monkeypatch.setattr(agc, "preprocess_token_frame", lambda _runtime, frame: frame)
+    monkeypatch.setattr(agc, "run_model", lambda runtime, _prefix, image: look("token")(runtime, image))
+    monkeypatch.setattr(agc, "decode_detections", lambda *_: [])
+    monkeypatch.setattr(balloons, "find_balloons", look("balloon"))
+    monkeypatch.setattr(bubbles, "find_bubbles", look("bubble"))
+    runtime.update(token_crop=(0, 0, 4, 4), bubble_session=object())
+    for value in (1, 2):
+        ns["_scan_tokens_once"](runtime)
+        assert sorted(looked) == [(kind, value) for kind in ("balloon", "bubble", "token")]
+        looked.clear()
+
+
+def test_a_slow_look_is_not_repeated_on_every_frame(monkeypatch):
+    clock, looks = [100.0], []
+    monkeypatch.setattr(balloons, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def find(_runtime, _frame):
+        looks.append(1)
+        clock[0] += seconds
+        return []
+    monkeypatch.setattr(balloons, "find_balloons", find)
+    for seconds, expected in ((0.01, 3), (0.2, 1)):
+        runtime = runtime_at()
+        looks.clear()
+        for _ in range(3):
+            balloons.look(runtime, None)
+            clock[0] += 0.05
+        assert len(looks) == expected
+
+
+def test_a_failed_look_beside_the_token_model_is_reported(monkeypatch):
+    monkeypatch.setattr(agc, "next_scan_frame", lambda *_: np.zeros((4, 4, 4), np.uint8))
+    monkeypatch.setattr(agc, "preprocess_token_frame", lambda _runtime, frame: frame)
+    monkeypatch.setattr(agc, "run_model", lambda *_: None)
+    monkeypatch.setattr(agc, "decode_detections", lambda *_: [])
+    with pytest.raises(ZeroDivisionError):
+        agc.scan_token_frame({"token_crop": (0, 0, 4, 4)}, 0.08, 0.5, lambda _frame: [agc.run_beside(lambda: 1 / 0)])
 
 
 def test_a_popped_bubble_follows_position_corrections(monkeypatch):

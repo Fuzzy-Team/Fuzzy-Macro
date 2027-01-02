@@ -106,10 +106,25 @@ def _discard_stale_scan(runtime, stop_event):
     return [], None
 
 
+def _look_beside(runtime, frame):
+    """Look for the balloons and bubbles at the same time as for the tokens, so they all show the same moment."""
+    if not UNDER_BALLOONS:
+        return []
+    looks = [agc.run_beside(balloons.look, runtime, frame)]
+    if BUBBLE_BLOAT and bubbles.watch_pop_star(runtime, frame, self, ai.log):
+        bubbles.watch_bloat(runtime, self, ai.log)
+    if bubbles.wanted(runtime, BUBBLE_BLOAT):
+        looks.append(agc.run_beside(bubbles.look, runtime, frame))
+    else:
+        agc.show_boxes(runtime, "bubble", [])
+    return looks
+
+
 def _scan_tokens_once(runtime):
     stop_event = runtime.get("scanner_stop_event")
     detection_start = time.time()
-    full_frame, detections, timings = agc.scan_token_frame(runtime, CONTINUOUS_SCAN_INTERVAL, ai.confidence)
+    full_frame, detections, timings = agc.scan_token_frame(
+        runtime, CONTINUOUS_SCAN_INTERVAL, ai.confidence, lambda frame: _look_beside(runtime, frame))
     if full_frame is None:
         return _discard_stale_scan(runtime, stop_event)
     # A scan that outlived its scanner being stopped must not store a target for the next gather.
@@ -117,12 +132,6 @@ def _scan_tokens_once(runtime):
         return detections, None
     if agc.capture_stalled(runtime):
         return _discard_stale_scan(runtime, stop_event)
-    if UNDER_BALLOONS:
-        balloons.look(runtime, full_frame)
-        if BUBBLE_BLOAT and bubbles.watch_pop_star(runtime, full_frame, self, ai.log):
-            bubbles.watch_bloat(runtime, self, ai.log)
-            if bubbles.wanted(runtime, BUBBLE_BLOAT):
-                bubbles.look(runtime, full_frame)
     scoring_start = time.time()
     target = ai.best_target(runtime, detections, _find_best_token)
     scoring_elapsed = time.time() - scoring_start

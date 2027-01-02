@@ -1925,7 +1925,9 @@ def sprinkler_scanner_loop(
             if not runtime.get("ready"):
                 return
             # A scan the anchor would throw away still costs CPU the token scanner needs, which doubles its time on slow Macs.
-            if apply_fn is None and not sprinkler_anchor_should_run(
+            # While the boxes are shown, a quick model scans anyway, so the sprinkler's box keeps up with the others.
+            keep_up = runtime.get("boxes_shown") and runtime.get("sprinkler_scan_seconds", math.inf) <= SLOW_SCAN_SECONDS
+            if apply_fn is None and not keep_up and not sprinkler_anchor_should_run(
                 runtime,
                 field_drift_compensation=anchor_kwargs["field_drift_compensation"],
                 use_sprinkler_model=anchor_kwargs["use_sprinkler_model"],
@@ -2220,13 +2222,30 @@ def preprocess_token_frame(runtime, cropped):
     return cv2.cvtColor(cropped, cv2.COLOR_BGR2BGRA)
 
 
-def scan_token_frame(runtime, scan_interval, confidence_threshold):
+def run_beside(fn, *args):
+    """Run fn on a thread of its own. Returns a Future with its result."""
+    future = Future()
+
+    def work():
+        try:
+            future.set_result(fn(*args))
+        except BaseException as exc:
+            future.set_exception(exc)
+    threading.Thread(target=work, daemon=True).start()
+    return future
+
+
+def scan_token_frame(runtime, scan_interval, confidence_threshold, look_beside=None):
     """Run the token model on the newest frame. Returns the frame, the detections and the seconds spent on the
-    screenshot, preprocessing, inference and decoding. The frame is None when the capture has stalled."""
+    screenshot, preprocessing, inference and decoding. The frame is None when the capture has stalled.
+
+    look_beside(frame) can start other looks at the same frame with run_beside and return them. They run at the same time
+    as the token model and are finished when this returns."""
     started = time.time()
     full_frame = next_scan_frame(runtime, scan_interval)
     if full_frame is None:
         return None, [], (time.time() - started, 0.0, 0.0, 0.0)
+    beside = look_beside(full_frame) if look_beside else []
     token_frame = crop_rect(full_frame, runtime["token_crop"])
     captured = time.time()
     image = preprocess_token_frame(runtime, token_frame)
@@ -2243,6 +2262,8 @@ def scan_token_frame(runtime, scan_interval, confidence_threshold):
             ((box[0] * scale_x, box[1] * scale_y, box[2] * scale_x, box[3] * scale_y), class_id, confidence)
             for box, class_id, confidence in detections
         ]
+    for look in beside:
+        look.result()
     decoded = time.time()
     return full_frame, detections, (captured - started, preprocessed - captured, inferred - preprocessed, decoded - inferred)
 
@@ -3019,6 +3040,8 @@ class AiPattern:
         try:
             if prepare_fn:
                 prepare_fn(runtime)
+            from modules.screen import overlay
+            runtime["boxes_shown"] = self.live_overlay or overlay.on_stream or self.record_video
             runtime["sprinkler_spots"] = sprinkler_spots(self.setting("sprinkler_spots"))
             runtime["field_dimensions"] = self.field_dimensions if self.drift_compensation else None
             runtime["field_center"] = self.setting("field_center") if self.drift_compensation else None

@@ -3,6 +3,7 @@
 No AI model knows balloons. Every balloon carries a pollen bar of the same colors and the same size in the game, though,
 so the bar's width in the picture tells how far away the balloon is."""
 import math
+import threading
 import time
 
 import cv2
@@ -14,7 +15,7 @@ from modules.misc.ai_gather_common import _CAMERA_BACK, _CAMERA_UP, _FOCAL, _PIT
 SHADE_RADIUS = 5.0            # tiles around the point under a balloon
 NEAR_SHADE = 2.0              # a token this close to the shade still counts as by the balloons
 MAX_SHADE = 4                 # more balloons than this over one spot don't make a token better
-LOOK_INTERVAL = 0.4
+SLOW_LOOK_INTERVAL = 0.4      # seconds between looks that take long. Others look at every scanned frame
 KEEP_SECONDS = 3.0            # bees, effects and other balloons cover a bar for a moment
 SAME_BALLOON = 1.5
 CIRCLE_RADIUS = 2.5
@@ -80,9 +81,19 @@ def _boxes(strips):
     return [(x, top, width, bottom - top + 1) for (x, width), (top, bottom) in bars.items()]
 
 
+def bars_of(runtime, frame):
+    """find_bars for the frame being scanned, which the looks for balloons and for bubbles share."""
+    taken = runtime.get("token_frame_time")
+    with runtime.setdefault("bars_lock", threading.Lock()):
+        last = runtime.get("bars")
+        if last is None or last[0] is not frame or last[1] != taken:
+            last = runtime["bars"] = frame, taken, find_bars(frame)
+        return last[2]
+
+
 def find_balloons(runtime, frame):
     """The points under the balloons in a frame, as tiles (right, forward) from the player."""
-    found = find_bars(frame)
+    found = bars_of(runtime, frame)
     agc.show_boxes(runtime, "balloon", [
         (x - width / 2, y - width / _BAR_SHAPE / 2, x + width / 2, y + width / _BAR_SHAPE / 2, "Balloon")
         for _spot, (x, y, width) in found])
@@ -141,17 +152,18 @@ def look(runtime, frame):
 
 
 def remember(runtime, key, find, keep_seconds):
-    """Update the spots kept under key with what find() sees, as tiles (right, forward, ...) from the player. Runs at most
-    every LOOK_INTERVAL."""
+    """Update the spots kept under key with what find() sees, as tiles (right, forward, ...) from the player. A slow
+    find() only runs every SLOW_LOOK_INTERVAL."""
     now = time.monotonic()
     with agc.scan_lock_for(runtime):
         history = runtime.get("_walk_history")
         seen = runtime.get(key)
-        if seen and seen["history"] is history and now - seen["looked"] < LOOK_INTERVAL:
+        if seen and seen["history"] is history and seen.get("slow") and now - seen["looked"] < SLOW_LOOK_INTERVAL:
             return
         x, y = agc.pose_at(runtime, runtime.get("token_frame_time"))
         shift = runtime.get("_anchor_shift", (0.0, 0.0))
     found = [(x + right, y + forward, *more) for right, forward, *more in find()]
+    slow = time.monotonic() - now > agc.SLOW_SCAN_SECONDS
     with agc.scan_lock_for(runtime):
         if history is not runtime.get("_walk_history"):
             return   # that gather is over
@@ -161,7 +173,7 @@ def remember(runtime, key, find, keep_seconds):
         found += [spot for spot in old if not shade_at([new[:2] for new in found], *spot[:2], SAME_BALLOON)]
         runtime[key] = {
             "history": history, "looked": now, "shift": runtime.get("_anchor_shift", (0.0, 0.0)), "spots": found,
-            "keep": keep_seconds}
+            "keep": keep_seconds, "slow": slow}
 
 
 def _moved(runtime, shift):
