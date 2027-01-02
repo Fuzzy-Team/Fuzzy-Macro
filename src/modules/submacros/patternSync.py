@@ -218,7 +218,7 @@ def post(settings, message):
             return True
         except urllib.error.HTTPError as error:
             if error.code != 429 or attempt:
-                terminal.warn(f"Could not post to the pattern sync webhook: {error}")
+                terminal.warn(f"Could not post to the pattern sync webhook: HTTP {error.code}")
                 return False
             try:
                 retry = float(error.headers.get("Retry-After", 1))
