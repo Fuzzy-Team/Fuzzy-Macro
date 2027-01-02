@@ -157,3 +157,12 @@ def test_cleanup_that_is_cut_off_leaves_the_swap_alone(env, monkeypatch):
     open_twice(calls)
     assert not (path / "onnx-fetch" / "ready").exists()
     assert not (path / "onnx-fetch" / "switching").exists()
+
+
+def test_recovery_finishes_when_the_ready_marker_is_already_gone(env):
+    path, calls, _ = env
+    (path / "onnx-fetch").mkdir()
+    (path / "onnx-fetch" / "switching").write_text("cut off between the two")
+    setup.install()
+    assert steps(calls) == ["uninstall", "install"]
+    assert not (path / "onnx-fetch").exists()

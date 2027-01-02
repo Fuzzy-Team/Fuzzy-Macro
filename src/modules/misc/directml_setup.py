@@ -130,8 +130,9 @@ def _swap(step, folder):
         importlib.invalidate_caches()
         if done:
             # The markers go first: cut off here, neither may outlive the downloads it stands for
-            os.remove(os.path.join(folder, "ready"))
-            os.remove(os.path.join(folder, "switching"))
+            for name in ("ready", "switching"):
+                if os.path.exists(os.path.join(folder, name)):  # an earlier cut-off cleanup may have removed it
+                    os.remove(os.path.join(folder, name))
             shutil.rmtree(folder, ignore_errors=True)
 
 
