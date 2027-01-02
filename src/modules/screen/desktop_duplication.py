@@ -34,6 +34,7 @@ DXGI_ERROR_UNSUPPORTED = 0x887A0004
 DXGI_ERROR_WAIT_TIMEOUT = 0x887A0027
 DXGI_FORMAT_B8G8R8A8_UNORM = 87
 DXGI_ADAPTER_FLAG_SOFTWARE = 2
+DXGI_COLOR_SPACE_HDR10 = 12  # RGB_FULL_G2084_NONE_P2020, what an output reports while Windows HDR is on
 D3D11_SDK_VERSION = 7
 D3D11_CREATE_DEVICE_BGRA_SUPPORT = 0x20
 D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING = 0, 3
@@ -62,6 +63,15 @@ class RECT(ctypes.Structure):
 class OUTPUT_DESC(ctypes.Structure):
     _fields_ = [("DeviceName", ctypes.c_uint16 * 32), ("DesktopCoordinates", RECT),
                 ("AttachedToDesktop", INT), ("Rotation", UINT), ("Monitor", PTR)]
+
+
+class OUTPUT_DESC1(ctypes.Structure):
+    _fields_ = OUTPUT_DESC._fields_ + [
+        ("BitsPerColor", UINT), ("ColorSpace", UINT),
+        ("RedPrimary", ctypes.c_float * 2), ("GreenPrimary", ctypes.c_float * 2),
+        ("BluePrimary", ctypes.c_float * 2), ("WhitePoint", ctypes.c_float * 2),
+        ("MinLuminance", ctypes.c_float), ("MaxLuminance", ctypes.c_float),
+        ("MaxFullFrameLuminance", ctypes.c_float)]
 
 
 class ADAPTER_DESC1(ctypes.Structure):
@@ -97,10 +107,11 @@ def _guid(text):
 
 IID_IDXGIFactory1 = _guid("770aae78-f26f-4dba-a829-253c83d1b387")
 IID_IDXGIOutput1 = _guid("00cddea8-939b-4b83-a340-a685226666cc")
+IID_IDXGIOutput6 = _guid("068346e8-aaec-4b84-add7-137f513f77a1")
 IID_ID3D11Texture2D = _guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c")
 
 # (position in the COM object's function table, result type, argument types), from the Windows SDK's
-# dxgi.h, dxgi1_2.h and d3d11.h. A wrong position or type crashes the process.
+# dxgi.h, dxgi1_2.h, dxgi1_6.h and d3d11.h. A wrong position or type crashes the process.
 QUERY_INTERFACE = (0, HRESULT, PTR, PTR)
 RELEASE = (2, UINT)
 FACTORY_ENUM_ADAPTERS1 = (12, HRESULT, UINT, PTR)
@@ -108,6 +119,7 @@ ADAPTER_GET_DESC1 = (10, HRESULT, PTR)
 ADAPTER_ENUM_OUTPUTS = (7, HRESULT, UINT, PTR)
 OUTPUT_GET_DESC = (7, HRESULT, PTR)
 OUTPUT_DUPLICATE = (22, HRESULT, PTR, PTR)
+OUTPUT_GET_DESC1 = (27, HRESULT, PTR)
 DUPLICATION_ACQUIRE = (8, HRESULT, UINT, PTR, PTR)
 DUPLICATION_RELEASE_FRAME = (14, HRESULT)
 DEVICE_CREATE_TEXTURE2D = (5, HRESULT, PTR, PTR, PTR)
@@ -180,6 +192,23 @@ def graphics_cards():
             if name not in names and not desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE:
                 names.append(name)
     return names
+
+
+def hdr_is_on():
+    """Whether Windows HDR is on for any display. Windows older than 10 1703 can't say, which counts as off."""
+    with _create_factory() as factory:
+        for adapter in _children(factory, "EnumAdapters1", FACTORY_ENUM_ADAPTERS1):
+            for output in _children(adapter, "EnumOutputs", ADAPTER_ENUM_OUTPUTS):
+                try:
+                    output6 = output.query("IDXGIOutput6", IID_IDXGIOutput6)
+                except DuplicationError:
+                    continue
+                with output6:
+                    desc = OUTPUT_DESC1()
+                    output6.check("IDXGIOutput6.GetDesc1", OUTPUT_GET_DESC1, ctypes.byref(desc))
+                if desc.ColorSpace == DXGI_COLOR_SPACE_HDR10:
+                    return True
+    return False
 
 
 def _create_device(adapter):

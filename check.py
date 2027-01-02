@@ -19,6 +19,7 @@ PORTABLE_TESTS = [
     "tests/test_blas_threads.py",
     "tests/test_convertAhkPattern.py",
     "tests/test_desktop_duplication.py",
+    "tests/test_hdr_warning.py",
     "tests/test_diagnostics.py",
     "tests/test_hive_colors.py",
     "tests/test_macro_profile.py",
