@@ -749,6 +749,27 @@ def test_a_triangle_needs_a_mark_and_never_ends_on_a_near_target():
         assert red_ai.distance(end, mark) <= red_ai.MARK_REACH["Honey Mark Station"]
 
 
+def test_the_player_goes_back_to_a_triangle_a_target_pulled_off_its_mark():
+    b = triangle_brain(("Honey Mark Station", 2, 0))
+    b.speed = 8.0
+    end = b.choose((-3, 0), 0)
+    b.arrived(end, 0.4)
+    for spot, back in (((3, 0.5), None), ((3, 5), end)):
+        assert b.choose(spot, 1) == back
+    assert b.choose((3, 0.5), 1, end) == end    # a walk back is finished
+    assert b.choose((3, 5), red_ai.TRIANGLE_SECONDS - 0.1) is None      # it closes before the player is back
+
+
+def test_stepping_off_a_target_stays_on_the_flowers():
+    # the field's limits are two tiles past the flowers, which end at y = 4
+    b = brain()
+    b.field = (-8, -6, 8, 6)
+    x, y = b._clear_spot((3.4, 4), [(3.4, 3.2)])
+    assert y <= 4 and red_ai.distance((x, y), (3.4, 3.2)) >= red_ai.CLEAR_DISTANCE
+    corner = b._clear_spot((6, 4), [(5, 3), (5, 4), (6, 3)])
+    assert corner != (6, 4)                     # only past the flowers, still better than hitting one
+
+
 @pytest.mark.parametrize("first", [0, 1])
 def test_a_target_overlapping_a_hit_one_is_still_walked_to(first):
     b = brain(precision=False)
