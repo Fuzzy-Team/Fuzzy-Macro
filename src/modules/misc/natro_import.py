@@ -21,7 +21,7 @@ TOGGLES = {
     **{f"{name}Check": _snake(name) for name in (
         "Candles", "Feast", "Honeystorm", "LidArt", "Samovar", "Stockings", "Wreath", "Gingerbread", "SnowMachine",
         "GummyBeacon", "StickerPrinter", "StickerStack", "MegaMemoryMatch", "ExtremeMemoryMatch", "WinterMemoryMatch", "MondoBuff",
-        "StingerSpider", "StingerCactus", "StingerRose", "StingerMountainTop", "StingerPepper", "KingBeetle", "TunnelBear", "StumpSnail")},
+        "StingerSpider", "StingerCactus", "StingerRose", "StingerMountainTop", "StingerPepper", "StingerClover", "KingBeetle", "TunnelBear", "StumpSnail")},
     **{f"Bugrun{name}{key}": mob + setting for key, setting in (("Check", ""), ("Loot", "_loot")) for name, mob in (
         ("Ladybugs", "ladybug"), ("RhinoBeetles", "rhinobeetle"), ("Spider", "spider"), ("Mantis", "mantis"),
         ("Scorpions", "scorpion"), ("Werewolf", "werewolf"))},
@@ -104,8 +104,6 @@ def convert(text):
             # Fuzzy's fight-until-defeat mode always loots.
             settings["mondo_buff"] = settings["mondo_buff_loot"] = False
             notes.append("Mondo Buff: Fuzzy has no equivalent for the selected action and loot settings; task left off")
-    if on("StingerCheck") and on("StingerCloverCheck"):
-        notes.append("Stinger Hunt in Clover")
     if on("ShrineCheck") and any(word(f"ShrineItem{number}") != "none" for number in (1, 2)):
         notes.append("Wind Shrine donations: choose the item in Fuzzy")
     if any(key.endswith("MatchIgnore") and value not in ("", "0") for key, value in natro.items()):

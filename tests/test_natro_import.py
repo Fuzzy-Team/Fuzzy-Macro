@@ -158,5 +158,4 @@ def test_dropped_settings_are_named():
     shrine = SAMPLE + "[Shrine]\nShrineCheck=1\nShrineItem1={}\n"
     assert "Wind Shrine" in " ".join(natro_import.convert(shrine.format("Glitter"))[1])
     assert "Wind Shrine" not in " ".join(natro_import.convert(shrine.format("None"))[1])
-    clover = natro_import.convert(with_lines("Collect", "StingerCloverCheck=1"))[1]
-    assert "Stinger Hunt in Clover" in clover
+    assert natro_import.convert(with_lines("Collect", "StingerCloverCheck=1"))[0]["settings"]["stinger_clover"] is True
