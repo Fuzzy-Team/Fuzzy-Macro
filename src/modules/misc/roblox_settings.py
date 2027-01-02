@@ -87,7 +87,7 @@ def _goes_through_gap(setdat, field_settings, mode, quests):
                    if setdat.get(f"cycle{cycle}_{slot}_planter", "none") != "none"]
     shrine = ((mode in ("normal", "resources") and setdat.get("wind_shrine"))
               or (quests and setdat.get("quest_donate_wind_shrine")))
-    crab = mode in ("normal", "bug") and setdat.get("coconut_crab")
+    crab = mode in ("normal", "bug", "resources") and setdat.get("coconut_crab")
     return "pepper" in fields or "coconut" in fields or bool(shrine or crab)
 
 

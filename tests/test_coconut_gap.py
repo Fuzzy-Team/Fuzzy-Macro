@@ -77,4 +77,5 @@ def test_the_wind_shrine_jump_starts_away_from_its_wall():
     jump = route.index(("slowPress", "space"))
     (_, back, away), (_, forward, distance) = route[jump - 1], route[jump + 1]
     assert (back, forward) == ("a", "d")
+    assert away > 0
     assert distance - away == 12  # it still ends where the macro looks for the shrine
