@@ -40,7 +40,7 @@ def test_a_bonus_planter_in_a_set_time_slot_grows_in_full(monkeypatch, tmp_path,
         "auto_priority_2_nectar": "motivating",
         "auto_planters_collect_auto": False, "auto_planters_collect_full": True,
         "planter_slot1_schedule": schedule, "planter_slot1_times": "12:00",
-        "planter_bonus_loot": False,
+        "planter_bonus_loot": False, "planter_drops_after_nectar": False,
     }
     placed, harvested = [], []
     passes = [0]
