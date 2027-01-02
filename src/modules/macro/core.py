@@ -215,6 +215,8 @@ class macro(
         self.stickerSproutDetectedAt = 0
         self.stickerSproutLastAnnounced = 0
         self.stickerSproutInterruptRequested = False
+        self.stickerSproutWaiting = False  # announced while a gather or convert had to finish first
+        self.gatherNeverEnds = False
         self.sproutBeansUsed = 0
         self.sproutLimitLoggedAt = 0 #sproutBeansUsed when the limit was last announced
 

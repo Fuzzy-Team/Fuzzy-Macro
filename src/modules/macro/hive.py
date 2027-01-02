@@ -253,7 +253,7 @@ class HiveMixin:
 
                 self.useInventoryTimers()
 
-                if self.stingerHuntDue():
+                if not self.setdat.get("finish_before_tasks", False) and self.stingerHuntDue():
                     self.hourlyReport.addHourlyStat("converting_time", time.time()-st)
                     if liveGatherReport:
                         liveGatherReport.stop()

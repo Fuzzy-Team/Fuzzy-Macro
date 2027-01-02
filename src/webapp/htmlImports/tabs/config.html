@@ -85,6 +85,7 @@
         withSubSettings(settingTextbox("max_convert_time", "Max Convert Time", "Minutes before the macro gives up on converting", "int", 2, saveGeneralTriggerFunction), {}, [
           settingDropdown("convert_timeout_behavior", "When Time Runs Out", "Go to the next task or rejoin the game", ["Move On", "Rejoin"], saveGeneralTriggerFunction),
         ]),
+        settingSwitch("finish_before_tasks", "Finish Before Other Tasks", "Finish the current gather or convert before going to a Stinger Hunt, Mondo, Sticker Sprout, Sticker Stack, Stump tap, quest mobs or a task whose cooldown ended. Some of these can be missed by then. Auto Field Boost, infinite gathers, Skip and Discord commands still act at once", saveGeneralTriggerFunction),
         settingSwitch("convert_exact_honey", "Exact Balloon Honey", "Show the honey made from the balloon as the full number in the Discord message, like 41,554,000,000 instead of 41.554B", saveGeneralTriggerFunction),
       ]);
 
