@@ -25,6 +25,7 @@ PORTABLE_TESTS = [
     "tests/test_windows_certificates.py",
     "tests/test_windows_key_timing.py",
     "tests/test_mini_window.py",
+    "tests/test_model_download.py",
     "tests/test_natro_import.py",
     "tests/test_onnx_ocr.py",
     "tests/test_patternSync.py",

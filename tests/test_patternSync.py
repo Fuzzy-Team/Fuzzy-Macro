@@ -90,3 +90,17 @@ def test_go_since():
 def test_old_barrier_expires():
     patternSync.arm(MAIN, "pine tree", 2, now=100)
     assert patternSync.pending("pine tree", now=100 + patternSync.BARRIER_SECONDS) is None
+
+
+@pytest.mark.parametrize("send", ["pattern sync", "field alts"])
+def test_a_failed_post_does_not_print_the_webhook(send, monkeypatch, capsys):
+    from modules.submacros import tadAltSync
+    address = "relay.example/hook/private-words"  # pasted without https://, which urllib repeats in its error
+    monkeypatch.setattr(patternSync, "webhook", lambda settings: address)
+    monkeypatch.setattr(tadAltSync.threading, "Thread", lambda target, **_: type("Now", (), {"start": staticmethod(target)}))
+    if send == "pattern sync":
+        assert patternSync.post({}, "go") is False
+    else:
+        tadAltSync.broadcast_to_field_alts({"account_role": "main", "field_alt_webhook": address}, "go")
+    printed = capsys.readouterr().out
+    assert "Could not" in printed and "private-words" not in printed
