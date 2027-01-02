@@ -251,6 +251,68 @@ blenderItems = ["red extract", "blue extract", "enzymes", "oil", "glue", "tropic
     "super smoothie",
     "turpentine"]
 
+# what one craft of each Blender item takes, from the wiki. Each craft makes one.
+blenderRecipes = {
+    "red extract": {"royal jelly": 10, "strawberry": 50},
+    "blue extract": {"royal jelly": 10, "blueberry": 50},
+    "enzymes": {"royal jelly": 10, "pineapple": 50},
+    "oil": {"royal jelly": 10, "sunflower seed": 50},
+    "glue": {"royal jelly": 10, "gumdrops": 50},
+    "tropical drink": {"coconut": 10, "enzymes": 2, "oil": 2},
+    "gumdrops": {"pineapple": 3, "strawberry": 3, "blueberry": 3},
+    "moon charm": {"royal jelly": 1, "pineapple": 5, "gumdrops": 5},
+    "glitter": {"moon charm": 25, "magic bean": 1},
+    "star jelly": {"royal jelly": 100, "glitter": 3},
+    "purple potion": {"neonberry": 3, "red extract": 3, "blue extract": 3, "glue": 3},
+    "soft wax": {"honeysuckle": 5, "oil": 1, "enzymes": 1, "royal jelly": 10},
+    "hard wax": {"soft wax": 3, "enzymes": 3, "bitterberry": 33, "royal jelly": 33},
+    "swirled wax": {"hard wax": 3, "soft wax": 9, "purple potion": 6, "royal jelly": 3333},
+    "caustic wax": {"hard wax": 5, "enzymes": 5, "neonberry": 25, "royal jelly": 5252},
+    "field dice": {"soft wax": 1, "whirligig": 1, "red extract": 1, "blue extract": 1},
+    "smooth dice": {"field dice": 3, "soft wax": 3, "whirligig": 3, "oil": 3},
+    "loaded dice": {"smooth dice": 3, "hard wax": 3, "oil": 3, "glue": 1},
+    "super smoothie": {"neonberry": 3, "star jelly": 3, "purple potion": 3, "tropical drink": 6},
+    "turpentine": {"super smoothie": 10, "caustic wax": 10, "star jelly": 100, "honeysuckle": 1000},
+}
+
+
+def blenderQueue(settings):
+    """(item, amount, rounds) for each Blender slot with something left to craft. The amount of a Max slot,
+    which only the game knows, is "max", and the rounds of a Max or endlessly repeating slot are "max" or
+    "endless"."""
+    queue = []
+    for slot in range(1, settings.get("blender_slots", 0) + 1):
+        item = settings.get(f"blender_item_{slot}", "none")
+        endless = settings.get(f"blender_repeat_inf_{slot}", False)
+        repeat = settings.get(f"blender_repeat_{slot}", 0)
+        if item not in blenderRecipes or not (endless or repeat > 0):
+            continue
+        useMax = settings.get(f"blender_quantity_max_{slot}", False)
+        amount = "max" if useMax else settings.get(f"blender_quantity_{slot}", 1)
+        queue.append((item, amount, "endless" if endless else "max" if useMax else repeat))
+    return queue
+
+
+def blenderMaterials(queue):
+    """The materials to have before crafting a blenderQueue. Slots take turns, as in the macro, and what an
+    earlier craft makes goes towards a later one. A Max or endless slot is counted once, and a Max amount
+    as one item."""
+    jobs = [(item, 1 if amount == "max" else amount, rounds if isinstance(rounds, int) else 1)
+            for item, amount, rounds in queue]
+    made, needed = {}, {}
+    for turn in range(max((rounds for _, _, rounds in jobs), default=0)):
+        for item, amount, rounds in jobs:
+            if turn >= rounds:
+                continue
+            for ingredient, each in blenderRecipes[item].items():
+                used = min(made.get(ingredient, 0), each * amount)
+                made[ingredient] = made.get(ingredient, 0) - used
+                if each * amount > used:
+                    needed[ingredient] = needed.get(ingredient, 0) + each * amount - used
+            made[item] = made.get(item, 0) + amount
+    return needed
+
+
 MAIN_GAME_PLACE_ID = "1537690962"
 HIVE_HUB_PLACE_ID = "15579077077"
 # Rejoin/loading screen detection: at least REJOIN_COLOR_PERCENT of the Roblox window must be

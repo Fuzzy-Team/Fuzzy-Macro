@@ -132,3 +132,38 @@ def test_track_harvest_dedupes_same_placement_across_macro_and_reset(monkeypatch
     assert saved["candy_glue_counter"] == 1
     pbl.trackHarvest("candy", "stump", True, placedTime=placed)
     assert saved["candy_glue_counter"] == 1
+
+
+def test_every_blender_item_has_a_recipe_of_known_items():
+    from modules.macro.game_data import blenderItems, blenderRecipes
+    from modules.reports.item_monitor import _item_key
+
+    assert list(blenderRecipes) == blenderItems
+    for recipe in blenderRecipes.values():
+        assert recipe and all(_item_key(name) and amount > 0 for name, amount in recipe.items())
+
+
+def test_blender_queue_counts_max_and_endless_slots_once():
+    from modules.macro.game_data import blenderMaterials, blenderQueue
+
+    settings = {
+        "blender_slots": 4,
+        "blender_item_1": "oil", "blender_quantity_1": 2, "blender_repeat_1": 3,
+        "blender_item_2": "glue", "blender_quantity_2": 4, "blender_repeat_inf_2": True,
+        "blender_item_3": "enzymes", "blender_quantity_3": 50, "blender_quantity_max_3": True, "blender_repeat_3": 9,
+        "blender_item_4": "gumdrops", "blender_repeat_4": 0,   # finished
+        "blender_item_5": "glitter", "blender_repeat_5": 1,    # past the slots in use
+    }
+    queue = blenderQueue(settings)
+    assert queue == [("oil", 2, 3), ("glue", 4, "endless"), ("enzymes", "max", "max")]
+    assert blenderMaterials(queue) == {"royal jelly": 110, "sunflower seed": 300, "gumdrops": 200, "pineapple": 50}
+
+
+def test_blender_materials_use_what_earlier_crafts_make():
+    from modules.macro.game_data import blenderMaterials
+
+    assert blenderMaterials([("enzymes", 2, 1), ("tropical drink", 1, 1)]) == {
+        "royal jelly": 20, "pineapple": 100, "coconut": 10, "oil": 2}
+    # nothing has made the enzymes yet on the first turn; the second turn uses the ones made on the first
+    needed = blenderMaterials([("tropical drink", 1, 2), ("enzymes", 2, 2)])
+    assert needed["enzymes"] == 2 and needed["pineapple"] == 200
