@@ -141,12 +141,12 @@ def test_every_started_macro_records():
 
 def test_export_debug_includes_the_recordings(recorder, monkeypatch):
     import gui
-    monkeypatch.setattr(gui.settingsManager, "exportProfile", lambda name: (True, "{}", "profile.json"))
+    monkeypatch.setattr(gui.settingsManager, "exportDebugSettings", lambda: "{}")
     monkeypatch.setattr(gui.diagnostics, "savedReport", lambda: "")
     recorder._takeFrame()
     recorder.noteMessage("", "Player died")
     save(recorder)
-    done, content, _ = gui.exportDebugZip("a")
+    done, content, _ = gui.exportDebugZip()
     assert done is True
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(content))) as archive:
         kept = sorted(name for name in archive.namelist() if name.startswith("failures/"))
@@ -157,12 +157,12 @@ def test_export_debug_includes_the_recordings(recorder, monkeypatch):
 def test_export_debug_says_what_the_ai_runs_on(recorder, monkeypatch):
     import gui
     from modules.screen import desktop_duplication
-    monkeypatch.setattr(gui.settingsManager, "exportProfile", lambda name: (True, "{}", "profile.json"))
+    monkeypatch.setattr(gui.settingsManager, "exportDebugSettings", lambda: "{}")
     monkeypatch.setattr(gui.diagnostics, "savedReport", lambda: "")
     monkeypatch.setattr(gui.terminal_log, "read", lambda limit: "model.onnx runs on the CPU")
     monkeypatch.setattr(desktop_duplication, "graphics_cards", lambda: ["Card A", "Card B"])
     monkeypatch.setattr(gui.sys, "platform", "win32")
-    done, content, _ = gui.exportDebugZip("a")
+    done, content, _ = gui.exportDebugZip()
     assert done is True
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(content))) as archive:
         assert archive.read("terminal.log") == b"model.onnx runs on the CPU"
@@ -171,12 +171,12 @@ def test_export_debug_says_what_the_ai_runs_on(recorder, monkeypatch):
 
 def test_export_debug_hides_the_stream_link_and_says_when_there_is_no_terminal_log(recorder, monkeypatch):
     import gui
-    monkeypatch.setattr(gui.settingsManager, "exportProfile", lambda name: (True, "{}", "profile.json"))
+    monkeypatch.setattr(gui.settingsManager, "exportDebugSettings", lambda: "{}")
     monkeypatch.setattr(gui.diagnostics, "savedReport", lambda: "")
     monkeypatch.setattr(gui.terminal_log, "read", lambda limit: "")
     monkeypatch.setattr(gui, "_recent_logs", [
         {"title": "Stream Started", "desc": "Stream URL: https://some-words.trycloudflare.com/?k=abc123"}])
-    done, content, _ = gui.exportDebugZip("a")
+    done, content, _ = gui.exportDebugZip()
     assert done is True
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(content))) as archive:
         logs = archive.read("logs.txt")

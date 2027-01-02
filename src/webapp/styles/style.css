@@ -1831,6 +1831,10 @@ select:focus {
   gap: 0;
 }
 
+.profiles-container + .profiles-container {
+  margin-top: 1rem;
+}
+
 .profiles-desc {
   margin-bottom: 1rem;
 }

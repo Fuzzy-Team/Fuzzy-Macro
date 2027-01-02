@@ -385,18 +385,16 @@ def _historyDir():
 def historyLimit(kind):
     """How many past reports to keep, or None to keep them all.
 
-    Every profile adds to the same history, so the highest limit of any profile counts: switching to a
-    profile with a lower one must not delete reports another profile keeps.
+    Every account adds to the same history, so the highest limit of any account counts: switching to an
+    account with a lower one must not delete reports another account keeps.
     """
     setting = HISTORY_SETTINGS[kind]
     default = settingsManager.getDefaultGeneralSettings()[setting]
     limits = []
     try:
-        for profile in settingsManager.listProfiles():
-            path = os.path.join(settingsManager.getProfilePath(profile), "generalsettings.txt")
-            limit = settingsManager.readSettingsFile(path).get(setting, default)
+        for limit in settingsManager.loadAccountValues(setting, default):
             if type(limit) is not int:  # an edited or imported True would count as 1
-                raise ValueError(f"{setting} is {limit!r} in profile {profile}")
+                raise ValueError(f"{setting} is {limit!r}")
             limits.append(limit)
     except Exception as error:
         terminal.warn(f"Could not read how many past reports to keep, so none are removed: {error}")

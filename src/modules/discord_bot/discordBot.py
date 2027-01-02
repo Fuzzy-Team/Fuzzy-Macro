@@ -392,9 +392,9 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
         "commands": ["close", "mute", "unmute"],
     },
     "profile_access": {
-        "label": "Profile Access",
+        "label": "Preset & Account Access",
         "setting": "discord_permission_profile_access_ids",
-        "commands": ["backupserver", "privateserver", "swapprofile"],
+        "commands": ["backupserver", "privateserver", "swapaccount", "swappreset"],
     },
     "streaming": {
         "label": "Streaming",
@@ -1579,7 +1579,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         """Save all changed settings in one write, off the event loop. changes can be a function, as in apply_changes."""
         if not changes:
             return True
-        # /swapprofile can run before the save does, and the changes are for the profile they were made from
+        # a /swappreset or /swapaccount can run before the save does, and the changes are for what they were made from
         profile = settingsManager.getCurrentProfile()
         try:
             await asyncio.get_running_loop().run_in_executor(None, settingsManager.saveDictProfileSettings, changes, profile)
@@ -3796,24 +3796,17 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             await interaction.response.send_message(f"❌ Error checking goo status: {str(e)}")
 
-    async def profile_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
-        """Auto-complete function for profile names"""
-        try:
-            profiles = settingsManager.listProfiles()
-            choices = []
-            for profile in profiles:
-                if current.lower() in profile.lower():
-                    choices.append(app_commands.Choice(name=profile.title(), value=profile))
-            return choices[:25]  # Discord limit is 25 choices
-        except Exception:
-            return []
+    def item_autocomplete(kind):
+        async def autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
+            try:
+                return [app_commands.Choice(name=name.title(), value=name)
+                        for name in settingsManager.listItems(kind)
+                        if current.lower() in name.lower()][:25]  # Discord limit is 25 choices
+            except Exception:
+                return []
+        return autocomplete
 
-    @bot.tree.command(name="swapprofile", description="Swap to a different profile (macro must be stopped)")
-    @requires_discord_permission("profile_access")
-    @app_commands.describe(profile="Profile name to switch to")
-    @app_commands.autocomplete(profile=profile_autocomplete)
-    async def swap_profile(interaction: discord.Interaction, profile: str):
-        """Swap to a different profile. Only works when macro is stopped."""
+    async def swap_item(interaction: discord.Interaction, kind: str, name: str):
         try:
             # Check if macro is stopped
             if run.value != 3:
@@ -3826,34 +3819,36 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 }
                 current_status = status_map.get(run.value, "Unknown")
                 await interaction.response.send_message(
-                    f"❌ Cannot swap profiles while macro is {current_status.lower()}. "
+                    f"❌ Cannot swap {kind}s while macro is {current_status.lower()}. "
                     f"Please stop the macro first using `{legacyCommands.PREFIX if prefixMode else '/'}stop` or pressing F3."
                 )
                 return
 
-            profiles = settingsManager.listProfiles()
-            if profile not in profiles:
-                # the suggestions show names in title case, and most disks open a profile by any spelling
-                profile = next((name for name in profiles if name.lower() == profile.strip().lower()), profile)
-            if profile in profiles:
+            names = settingsManager.listItems(kind)
+            if name not in names:
+                # the suggestions show names in title case, and most disks open a file by any spelling
+                name = next((saved for saved in names if saved.lower() == name.strip().lower()), name)
+            # The bot and who may use it are account settings, so a preset can always be switched back
+            if kind == "account" and name in names:
                 from modules.logging.log import delivery_uses_bot_commands
-                target = settingsManager.loadMacroProfile(profile)["settings"]
+                target = settingsManager.loadMacroProfile(
+                    settingsManager.Selection(settingsManager.getCurrentPreset(), name))["settings"]
                 allowed_ids = _parse_allowed_discord_ids(target.get(DISCORD_COMMAND_PERMISSION_CATEGORIES["profile_access"]["setting"], ""))
                 if str(interaction.user.id) not in allowed_ids | bot_owner_ids:
-                    await interaction.response.send_message(f"❌ {profile} doesn't let you swap profiles, so you couldn't switch back.", ephemeral=True)
+                    await interaction.response.send_message(f"❌ {name} doesn't let you swap accounts, so you couldn't switch back.", ephemeral=True)
                     return
                 if not (delivery_uses_bot_commands(target) and str(target.get("discord_bot_token") or "").strip()):
                     await interaction.response.send_message(
-                        f"❌ {profile} has no Discord bot set up, so this bot would go offline and only someone at the computer could switch back. "
-                        "Set up the bot in that profile in the app first, or switch there."
+                        f"❌ {name} has no Discord bot set up, so this bot would go offline and only someone at the computer could switch back. "
+                        "Set up the bot in that account in the app first, or switch there."
                     )
                     return
 
-            success, message = settingsManager.switchProfile(profile)
+            success, message = settingsManager.switchItem(kind, name)
             if success:
-                # Clear settings cache to reload new profile settings
+                # Clear settings cache to reload the new settings
                 clear_settings_cache()
-                # Update the GUI to reflect the new profile's settings
+                # Update the GUI to reflect the new settings
                 if updateGUI is not None:
                     updateGUI.value = 1
                 await interaction.response.send_message(f"✅ {message}")
@@ -3861,7 +3856,21 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
                 await interaction.response.send_message(f"❌ {message}")
 
         except Exception as e:
-            await interaction.response.send_message(f"❌ Error swapping profile: {str(e)}")
+            await interaction.response.send_message(f"❌ Error swapping {kind}: {str(e)}")
+
+    @bot.tree.command(name="swappreset", description="Swap to a different preset (macro must be stopped)")
+    @requires_discord_permission("profile_access")
+    @app_commands.describe(preset="Preset name to switch to")
+    @app_commands.autocomplete(preset=item_autocomplete("preset"))
+    async def swap_preset(interaction: discord.Interaction, preset: str):
+        await swap_item(interaction, "preset", preset)
+
+    @bot.tree.command(name="swapaccount", description="Swap to a different account (macro must be stopped)")
+    @requires_discord_permission("profile_access")
+    @app_commands.describe(account="Account name to switch to")
+    @app_commands.autocomplete(account=item_autocomplete("account"))
+    async def swap_account(interaction: discord.Interaction, account: str):
+        await swap_item(interaction, "account", account)
 
     @bot.tree.command(name = "streamurl", description = "Get the current stream URL")
     @requires_discord_permission("streaming")
@@ -4873,7 +4882,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Mob Runs**", value="`/mobs` - View mob configuration\n`/mob <mob> <true/false>` - Enable or disable mob run", inline=False)
 
-        embed.add_field(name="**Profile Management**", value="`/swapprofile <name>` - Switch to a different profile (macro must be stopped)\n`/backupserver [slot] [link]` - Show, set or clear the backup private servers", inline=False)
+        embed.add_field(name="**Presets & Accounts**", value="`/swappreset <name>` - Switch preset (macro must be stopped)\n`/swapaccount <name>` - Switch account (macro must be stopped)\n`/backupserver [slot] [link]` - Show, set or clear the backup private servers", inline=False)
 
         embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/movetask <task> <position>` - Move a task in the task list\n`/enabletask <task>` / `/disabletask <task>` - Turn a task on or off\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/cooldownreset <item>` - Make the macro try an item again now\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
         

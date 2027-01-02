@@ -22,7 +22,7 @@
         ["look", "icons/config/look.svg", "Appearance"],
         ["keys", "icons/config/keys.svg", "Keybinds & Mini Window"],
         ["updates", "icons/config/updates.svg", "Updates & Support"],
-        ["profiles", "brown_bear", "Profiles"],
+        ["profiles", "brown_bear", "Presets & Accounts"],
       ]);
 
       const configHive = splitPanel("config-hive");
@@ -436,7 +436,7 @@
 
       const configAccess = splitPanel("config-access");
       const discordRouteCategories = [
-        ["route_macro_status", "Macro", "Start, stop, pause, resume, and profile messages"],
+        ["route_macro_status", "Macro", "Start, stop, pause, resume, and preset or account messages"],
         ["route_reports", "Reports", "Hourly and final report images"],
         ["route_gathering", "Gathering", "Gathering start/end and live gather report messages"],
         ["route_combat", "Combat", "Mobs, Vicious Bee, and character death messages"],
@@ -495,8 +495,8 @@
         ],
         [
           "discord_permission_profile_access_ids",
-          "Profile Access",
-          "Commands: /backupserver, /privateserver, /swapprofile",
+          "Preset & Account Access",
+          "Commands: /backupserver, /privateserver, /swappreset, /swapaccount",
         ],
         [
           "discord_permission_streaming_ids",
@@ -746,11 +746,11 @@
         </div>
       `);
 
-      buildStandardContainer(configUpdates, "Export Debug", "Create a zip with your exported profile, recent logs, system and macro version, chip info, graphics card, terminal log, the last performance diagnostics result and recordings of the last failures.", [
+      buildStandardContainer(configUpdates, "Export Debug", "Create a zip with your settings (webhooks, tokens and server links removed), recent logs, system and macro version, chip info, graphics card, terminal log, the last performance diagnostics result and recordings of the last failures.", [
         {
           id: "export_debug_button",
           title: "Export Debug Folder",
-          desc: "Downloads a zip containing your profile export, recent logs, system info, and up to 10 recordings of failures. Whenever the macro misses a field, gets stuck, dies or can't find something, it saves small pictures from the 30 seconds before, with its messages and the keys it pressed. The pictures can show usernames, chat and anything that covers Roblox. They stay on this computer unless you share the zip",
+          desc: "Downloads a zip containing your settings, recent logs, system info, and up to 10 recordings of failures. Whenever the macro misses a field, gets stuck, dies or can't find something, it saves small pictures from the 30 seconds before, with its messages and the keys it pressed. The pictures can show usernames, chat and anything that covers Roblox. They stay on this computer unless you share the zip",
           type: {
             name: "button",
             text: "Export Debug Folder",
@@ -772,7 +772,7 @@
 
   <div id="config-profiles-tab" class="split-panel sub-tab-panel">
     <div class="split-header">
-      <h2>Profiles</h2>
+      <h2>Presets &amp; Accounts</h2>
       <input type="file" id="import-profile-file" accept=".json,.ini" style="display: none" />
       <button
         type="button"
@@ -782,58 +782,99 @@
       >Import</button>
     </div>
     <div class="split-settings">
-    <div class="standard-container profiles-container">
-      <p class="profiles-desc">Each profile saves its own settings, fields, and task priorities. New profiles start with the default settings. Import takes a Fuzzy profile (.json) or Natro Macro's settings (nm_config.ini).</p>
+    <div class="standard-container profiles-container" data-kind="account">
+      <h2>Accounts</h2>
+      <p class="profiles-desc">One per Roblox account and hive: hive details, hotbar, Blender, webhooks and app settings. Accounts are never shared.</p>
 
-      <div id="profile-status-banner" class="profile-status-slot" role="status" aria-live="polite"></div>
+      <div id="account-status-banner" class="profile-status-slot" role="status" aria-live="polite"></div>
 
       <div class="profiles-toolbar">
-        <div id="profile-filter-wrap" class="profiles-filter-wrap" hidden>
+        <div id="account-filter-wrap" class="profiles-filter-wrap" hidden>
           <input
             type="search"
-            id="profile-filter-input"
+            id="account-filter-input"
             class="textbox profiles-filter-input"
-            placeholder="Filter profiles…"
+            placeholder="Filter accounts…"
             autocomplete="off"
-            aria-label="Filter profiles"
+            aria-label="Filter accounts"
           />
         </div>
-        <span id="profile-count" class="profiles-count"></span>
+        <span id="account-count" class="profiles-count"></span>
       </div>
 
-      <div class="profile-list" id="profile-list" role="list" aria-label="Saved profiles">
-      </div>
-      <div id="profile-empty-filter" class="profiles-empty" hidden>
-        No profiles match your filter.
+      <div class="profile-list" id="account-list" role="list" aria-label="Saved accounts"></div>
+      <div id="account-empty-filter" class="profiles-empty" hidden>
+        No accounts match your filter.
       </div>
 
-      <form class="profiles-create-bar" id="create-profile-form" onsubmit="event.preventDefault(); createNewProfile();">
+      <form class="profiles-create-bar" onsubmit="event.preventDefault(); createNewItem('account');">
         <div class="profiles-create-field">
           <input
             type="text"
-            id="new-profile-name"
+            id="new-account-name"
             class="textbox profiles-create-input"
-            placeholder="New profile name…"
+            placeholder="New account name…"
             autocomplete="off"
-            aria-label="New profile name"
+            aria-label="New account name"
           />
-          <span id="new-profile-name-hint" class="profiles-name-hint" aria-live="polite"></span>
+          <span id="new-account-name-hint" class="profiles-name-hint" aria-live="polite"></span>
         </div>
-        <button type="submit" class="purple-button profiles-create-btn">Create Profile</button>
+        <button type="submit" class="purple-button profiles-create-btn">Create Account</button>
+      </form>
+    </div>
+
+    <div class="standard-container profiles-container" data-kind="preset">
+      <h2>Presets</h2>
+      <p class="profiles-desc">Your farming plan: tasks, fields, quests and planters. Export one to share it. Import takes a shared preset, an exported profile (.json) or Natro Macro's settings (nm_config.ini).</p>
+
+      <div id="preset-status-banner" class="profile-status-slot" role="status" aria-live="polite"></div>
+
+      <div class="profiles-toolbar">
+        <div id="preset-filter-wrap" class="profiles-filter-wrap" hidden>
+          <input
+            type="search"
+            id="preset-filter-input"
+            class="textbox profiles-filter-input"
+            placeholder="Filter presets…"
+            autocomplete="off"
+            aria-label="Filter presets"
+          />
+        </div>
+        <span id="preset-count" class="profiles-count"></span>
+      </div>
+
+      <div class="profile-list" id="preset-list" role="list" aria-label="Saved presets"></div>
+      <div id="preset-empty-filter" class="profiles-empty" hidden>
+        No presets match your filter.
+      </div>
+
+      <form class="profiles-create-bar" onsubmit="event.preventDefault(); createNewItem('preset');">
+        <div class="profiles-create-field">
+          <input
+            type="text"
+            id="new-preset-name"
+            class="textbox profiles-create-input"
+            placeholder="New preset name…"
+            autocomplete="off"
+            aria-label="New preset name"
+          />
+          <span id="new-preset-name-hint" class="profiles-name-hint" aria-live="polite"></span>
+        </div>
+        <button type="submit" class="purple-button profiles-create-btn">Create Preset</button>
       </form>
     </div>
     </div>
 
     <div id="duplicate-profile-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="duplicate-modal-title" style="display: none">
       <div class="modal-dialog profiles-modal-dialog" tabindex="-1">
-        <h3 id="duplicate-modal-title">Duplicate Profile</h3>
+        <h3 id="duplicate-modal-title">Duplicate</h3>
         <p>Create a copy of <strong id="duplicate-modal-source"></strong> with a new name.</p>
-        <label class="profiles-modal-label" for="duplicate-new-name">New profile name</label>
+        <label class="profiles-modal-label" for="duplicate-new-name">New name</label>
         <input
           type="text"
           id="duplicate-new-name"
           class="textbox profiles-modal-input"
-          placeholder="Enter profile name…"
+          placeholder="Enter a name…"
           autocomplete="off"
         />
         <span id="duplicate-name-hint" class="profiles-name-hint" aria-live="polite"></span>
@@ -847,29 +888,30 @@
 
     <div id="import-profile-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="import-modal-title" style="display: none">
       <div class="modal-dialog profiles-modal-dialog" tabindex="-1">
-        <h3 id="import-modal-title">Import Profile</h3>
+        <h3 id="import-modal-title">Import</h3>
         <p>File: <strong id="modal-selected-file"></strong></p>
-        <label class="profiles-modal-label" for="modal-profile-name">Profile name</label>
+        <label class="profiles-modal-label" for="modal-profile-name">Name</label>
         <input
           type="text"
           id="modal-profile-name"
           class="textbox profiles-modal-input"
-          placeholder="Enter profile name…"
+          placeholder="Enter a name…"
           autocomplete="off"
         />
         <span id="import-name-hint" class="profiles-name-hint" aria-live="polite"></span>
+        <div id="import-patterns-warning" class="profiles-modal-error" role="alert" hidden></div>
         <div id="import-modal-error" class="profiles-modal-error" role="alert" hidden></div>
         <div class="modal-actions">
           <button type="button" class="btn-cancel" onclick="hideImportModal()">Cancel</button>
-          <button type="button" class="btn-confirm" onclick="confirmImportProfile()">Import</button>
+          <button type="button" id="import-modal-confirm" class="btn-confirm" onclick="confirmImportProfile()">Import</button>
         </div>
       </div>
     </div>
 
     <div id="delete-profile-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title" style="display: none">
       <div class="modal-dialog profiles-modal-dialog" tabindex="-1">
-        <h3 id="delete-modal-title">Delete Profile</h3>
-        <p>Permanently delete <strong id="delete-modal-target"></strong> and its saved settings? You can export it first to keep a backup.</p>
+        <h3 id="delete-modal-title">Delete</h3>
+        <p>Permanently delete <strong id="delete-modal-target"></strong> and everything saved in it?</p>
         <div class="modal-actions">
           <button type="button" id="delete-modal-cancel" class="btn-cancel" onclick="hideDeleteModal()">Cancel</button>
           <button type="button" class="profiles-btn-danger-solid" onclick="confirmDeleteProfile()">Delete</button>

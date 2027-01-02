@@ -48,7 +48,7 @@ class AlarmClock:
         self._alert_thread = None
 
     def _config(self):
-        profile = settingsManager.getCurrentProfile()
+        profile = settingsManager.getCurrentAccount()
         with self._lock:
             if profile != self._profile:
                 # A duplicated or imported profile has alarms with the same ids, so ids alone can't tell them apart.

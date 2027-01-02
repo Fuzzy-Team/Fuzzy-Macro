@@ -69,13 +69,26 @@ def standalone_update(folders, monkeypatch):
 
 
 @pytest.fixture
-def exported_profile(tmp_path, monkeypatch):
-    monkeypatch.setattr(settingsManager, "getProfilesDir", lambda: str(tmp_path / "profiles"))
-    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
-    settingsManager.initializeMacroProfile("Saved Profile")
-    ok, content, filename = settingsManager.exportProfile("Saved Profile")
-    assert ok
-    return filename, content
+def exported_profile():
+    """A profile export as earlier versions wrote it: people still have these files."""
+    content = json.dumps({
+        "profile_name": "Saved Profile", "export_date": "2026-01-01T00:00:00", "version": "1.5.0",
+        "settings": {"movespeed": 29}, "fields": {"sunflower": {"gather_time": 5}}, "generalsettings": {},
+    }, indent=2)
+    return "Saved Profile.json", content
+
+
+def test_update_preserves_preset_exports_beside_launcher(standalone_update, storage):
+    installed, _ = standalone_update
+    assert settingsManager.createItem("preset", "Saved Preset")[0]
+    ok, content, filename = settingsManager.exportPreset("saved_preset")
+    assert ok, content
+    export = installed / filename
+    export.write_bytes(content.encode("utf-8"))
+
+    apply(standalone_update)
+
+    assert export.read_bytes() == content.encode("utf-8")
 
 
 @pytest.mark.parametrize("rename", [None, "my profile copy.json", "my profile copy.JSON"],

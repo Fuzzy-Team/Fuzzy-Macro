@@ -129,13 +129,13 @@ def test_two_gather_switches_at_once_are_both_kept(discord_app, monkeypatch):  #
 
 
 @pytest.mark.parametrize("task, setting", [("ladybug", "ladybug"), ("slot:0", "fields_enabled")])
-def test_a_profile_change_before_the_save_leaves_the_new_profile_alone(discord_app, monkeypatch, task, setting):  # noqa: F811
+def test_a_preset_change_before_the_save_leaves_the_new_preset_alone(discord_app, monkeypatch, task, setting):  # noqa: F811
     save(fields=["rose"], fields_enabled=[False], ladybug=False)
-    settingsManager.initializeMacroProfile("other")
+    assert settingsManager.createItem("preset", "other")[0]
     write = settingsManager.saveDictProfileSettings
 
     def swap_first(*args):
-        monkeypatch.setattr(settingsManager, "profileName", "other")
+        monkeypatch.setattr(settingsManager, "presetName", "other")
         before.append(saved(setting))
         write(*args)
     before = []
@@ -144,15 +144,15 @@ def test_a_profile_change_before_the_save_leaves_the_new_profile_alone(discord_a
     assert [saved(setting)] == before
 
 
-def test_a_panel_shows_the_new_profile_after_a_refused_change(discord_app, monkeypatch):  # noqa: F811
-    """It kept showing the old profile's switches, so the next click saved them to the new one."""
+def test_a_panel_shows_the_new_preset_after_a_refused_change(discord_app, monkeypatch):  # noqa: F811
+    """It kept showing the old preset's switches, so the next click saved them to the new one."""
     save(polar_bear_quest=False, black_bear_quest=False)
-    settingsManager.initializeMacroProfile("other")
-    settingsManager._getMacroProfileStore().apply_changes("other", "profile", {"black_bear_quest": True})
+    assert settingsManager.createItem("preset", "other")[0]
+    settingsManager._getMacroProfileStore().apply_changes(settingsManager.Selection("other", "test"), "profile", {"black_bear_quest": True})
     home = discord_app.command("settings").send_message.await_args.kwargs["view"]
     quests = discord_app.choose(home, "Choose a settings category", "quests")
-    # the app switched the profile, and the bot reads the new name with the settings
-    monkeypatch.setattr(settingsManager, "loadCurrentProfile", lambda: setattr(settingsManager, "profileName", "other"))
+    # the app switched the preset, and the bot reads the new name with the settings
+    monkeypatch.setattr(settingsManager, "loadCurrentProfile", lambda: setattr(settingsManager, "presetName", "other"))
     quests = discord_app.choose(quests, "Select enabled quests", "polar_bear_quest")
     select = next(item for item in quests.children if getattr(item, "placeholder", None) == "Select enabled quests")
     assert {option.value for option in select.options if option.default} == {"black_bear_quest"}

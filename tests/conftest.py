@@ -50,6 +50,24 @@ def statisticsFile(tmp_path, monkeypatch):
     return path
 
 
+@pytest.fixture
+def storage(tmp_path, monkeypatch):
+    """Presets, accounts and account data in a temporary folder, with "test" selected for both."""
+    from modules.misc import settingsManager
+
+    for name, folder in (("getPresetsDir", "presets"), ("getAccountsDir", "accounts"),
+                         ("getProfilesDir", "profiles"), ("getUserDataDir", "user")):
+        monkeypatch.setattr(settingsManager, name, lambda path=str(tmp_path / folder): path)
+    monkeypatch.setattr(settingsManager, "SELECTION_FILE", str(tmp_path / "selection.json"))
+    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(tmp_path / "current_profile.txt"))
+    monkeypatch.setattr(settingsManager, "FUZZY_AI_TOKEN_RANKINGS_FILE", str(tmp_path / "rankings.json"))
+    monkeypatch.setattr(settingsManager, "presetName", "test")
+    monkeypatch.setattr(settingsManager, "accountName", "test")
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    settingsManager._READ_CACHE.clear()
+    return tmp_path
+
+
 @pytest.fixture(autouse=True)
 def noRobloxLogs(monkeypatch):
     """A Roblox that is really open must not take part in the rejoin tests."""

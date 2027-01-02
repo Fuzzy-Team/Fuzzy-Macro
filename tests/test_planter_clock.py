@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -76,7 +77,7 @@ def test_an_unreadable_clock_is_not_saved_over_or_read_as_zero(clock, tmp_path, 
     clock.now += HOUR
     run_macro(clock, 60)
     assert planter_clock.heldSeconds() == HOUR
-    path = tmp_path / planter_clock.CLOCK_FILE
+    path = Path(settingsManager.getUserDataPath(planter_clock.CLOCK_FILE))
     path.write_text(broken)
     assert planter_clock.heldSeconds() == HOUR
     with pytest.raises(Exception):
@@ -85,7 +86,7 @@ def test_an_unreadable_clock_is_not_saved_over_or_read_as_zero(clock, tmp_path, 
 
 
 def test_an_empty_clock_file_starts_again(clock, tmp_path):
-    (tmp_path / planter_clock.CLOCK_FILE).write_text("")
+    Path(settingsManager.getUserDataPath(planter_clock.CLOCK_FILE)).write_text("")
     run_macro(clock, 60)
     assert planter_clock.heldSeconds() == 0
 

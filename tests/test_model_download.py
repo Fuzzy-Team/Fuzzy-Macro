@@ -255,12 +255,13 @@ def test_a_model_an_antivirus_is_still_checking_is_kept(server, models, monkeypa
 
 
 def importProfile(folder, monkeypatch):
-    monkeypatch.setattr(settingsManager, "getProfilesDir", lambda: str(folder))
+    for name, made in (("getPresetsDir", "presets"), ("getAccountsDir", "accounts")):
+        monkeypatch.setattr(settingsManager, name, lambda path=str(folder / made): path)
     monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
     data = {"profile_name": "shared", "settings": {}, "fields": {}, "generalsettings": {}}
     ok, message = settingsManager.importProfileContent(json.dumps(data), "shared")
     assert ok, message
-    return folder / "shared"
+    return folder / "presets" / "shared.json"
 
 
 def downloadModel(folder, monkeypatch):

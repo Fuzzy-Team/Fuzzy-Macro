@@ -88,17 +88,12 @@ class _Interaction:
 
 
 @pytest.fixture
-def bot(monkeypatch, tmp_path):
+def bot(monkeypatch, storage):
     """The real discordBot() closures over a throwaway profile, without logging in."""
     from modules.discord_bot import discordBot as module
 
-    monkeypatch.setattr(settingsManager, "getProfilesDir", lambda: str(tmp_path / "profiles"))
-    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(tmp_path / "current_profile.txt"))
-    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
-    monkeypatch.setattr(settingsManager, "profileName", "test")
     monkeypatch.setattr(settingsManager, "loadCurrentProfile", lambda: None)
-    settingsManager._READ_CACHE.clear()
-    settingsManager.initializeMacroProfile("test")
+    settingsManager.initializeMacroProfile()
 
     monkeypatch.setattr(module, "_patch_discord_response_footers", lambda _response_class: None)
     closures = {}

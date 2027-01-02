@@ -266,21 +266,17 @@ MAIN, FIRST, SECOND, THIRD = private_servers.LINK_SETTINGS
 
 
 @pytest.fixture
-def links(monkeypatch, tmp_path):
-    """The real gui saving to real profiles in a temporary folder, with one server listed."""
+def links(storage, monkeypatch):
+    """The real gui saving to real presets and accounts in a temporary folder, with one server listed."""
     pytest.importorskip("eel")
     pytest.importorskip("pyautogui")
     import gui
     from modules.misc import settingsManager
-    monkeypatch.setattr(settingsManager, "getProfilesDir", lambda: str(tmp_path / "profiles"))
-    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(tmp_path / "current_profile.txt"))
-    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
-    monkeypatch.setattr(settingsManager, "profileName", "a")
     for name in "ab":
-        settingsManager.ensureProfileFiles(name)
+        assert settingsManager.createItem("preset", name)[0] and settingsManager.createItem("account", name)[0]
 
     def switch(name):
-        (tmp_path / "current_profile.txt").write_text(name)
+        (storage / "selection.json").write_text(json.dumps({"preset": name, "account": name}))
 
     def saved():
         settings = settingsManager.loadAllSettings()
@@ -333,7 +329,7 @@ def test_an_answer_is_not_saved_to_a_profile_switched_to_in_between(links):
     question = links.save("a1")
     links.switch("b")
     result = links.save("a1", False, question["confirm"])
-    assert not result["ok"] and "profile changed" in result["message"]
+    assert not result["ok"] and "account changed" in result["message"]
     assert links.saved() == {}
 
 
@@ -346,7 +342,7 @@ def test_a_switch_while_the_question_is_made_does_not_move_it(links, monkeypatch
     choose = private_servers.useLinkChanges
 
     def switchFirst(settings, link):
-        monkeypatch.setattr(gui.settingsManager, "profileName", "b")
+        monkeypatch.setattr(gui.settingsManager, "accountName", "b")
         return choose(settings, link)
 
     monkeypatch.setattr(private_servers, "useLinkChanges", switchFirst)

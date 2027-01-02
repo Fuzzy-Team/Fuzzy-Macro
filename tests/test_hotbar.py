@@ -543,7 +543,7 @@ def test_material_request_is_scoped_and_expires(monkeypatch, clock, pressed):
     states = {}
     monkeypatch.setattr(sync, "time", core.time)
     monkeypatch.setattr(settingsManager, "loadCurrentProfile", lambda: None)
-    monkeypatch.setattr(settingsManager, "getCurrentProfile", lambda: "alt")
+    monkeypatch.setattr(settingsManager, "getCurrentAccount", lambda: "alt")
     monkeypatch.setattr(sync, "_load_alt_buff_states", lambda: states)
     save = settingsManager.saveUserLiteral
     monkeypatch.setattr(settingsManager, "saveUserLiteral", lambda name, value:

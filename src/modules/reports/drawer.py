@@ -419,7 +419,7 @@ class HourlyReportDrawer(CardLayoutMixin):
             (reportTitle, (255, 218, 61), 56),
             (f"Fuzzy Macro - v{getMacroVersion()}", (255, 255, 255), 56),
             (f"Runtime: {formatHMS(sessionTime)}", (79, 223, 38), 56),
-            (f"Profile: {getCurrentProfile()}", self.accentColor, 56),
+            (f"Setup: {getCurrentProfile()}", self.accentColor, 56),
             ("Made by Logan :)", (4, 180, 228), 56),
         ]
         yy = y + 34

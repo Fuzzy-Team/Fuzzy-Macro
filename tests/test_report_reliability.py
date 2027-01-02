@@ -1,4 +1,5 @@
 """Reports keep counting through spent honey, large conversions and misreads, and only read buffs from the buff bar."""
+import json
 import os
 import sys
 from datetime import datetime, timedelta
@@ -402,16 +403,15 @@ def test_no_stats_file_is_not_a_failed_history_save(monkeypatch, tmp_path, capsy
     assert not (tmp_path / "report_history").exists()
 
 
-def keepReports(monkeypatch, folder, **profiles):
-    """Save each profile with its own number of past sessions to keep; None is a profile from before the setting."""
+def keepReports(monkeypatch, folder, **accounts):
+    """Save each account with its own number of past sessions to keep; None is an account from before the setting."""
     settings = interactive.settingsManager
     monkeypatch.setattr(settings, "getUserDataDir", lambda: str(folder))
-    monkeypatch.setattr(settings, "getProfilesDir", lambda: str(folder / "profiles"))
-    monkeypatch.setattr(settings, "getProfilePath", lambda name: str(folder / "profiles" / name))
-    for name, keep in profiles.items():
-        (folder / "profiles" / name).mkdir(parents=True, exist_ok=True)
-        text = "hourly_report_time_format=24\n" + ("" if keep is None else "report_history_sessions=%s\n" % keep)
-        (folder / "profiles" / name / "generalsettings.txt").write_text(text)
+    monkeypatch.setattr(settings, "getAccountsDir", lambda: str(folder / "accounts"))
+    (folder / "accounts").mkdir(exist_ok=True)
+    for name, keep in accounts.items():
+        saved = {} if keep is None else {"report_history_sessions": keep}
+        (folder / "accounts" / (name + ".json")).write_text(json.dumps({"settings": saved}))
 
 
 def savedSessions(count):
@@ -421,18 +421,18 @@ def savedSessions(count):
     return [entry["id"] for entry in interactive.listHistory()["sessions"]]
 
 
-@pytest.mark.parametrize("profiles, kept, limit", [
+@pytest.mark.parametrize("accounts, kept, limit", [
     ({"main": None}, 10, 10),
     ({"main": 3}, 3, 3),
     ({"main": 15}, 15, 15),
     ({"main": 0}, 30, None),
-    ({"main": 3, "other": 12}, 12, 12),  # both add to one history, so switching profile must not delete reports
+    ({"main": 3, "other": 12}, 12, 12),  # both add to one history, so switching account must not delete reports
     ({"main": 3, "other": 0}, 30, None),
     ({"main": "abc"}, 30, None),  # unreadable: nothing is deleted
     ({"main": True}, 30, None),  # not a number
 ])
-def test_as_many_past_sessions_are_kept_as_the_player_asks_for(monkeypatch, tmp_path, profiles, kept, limit):
-    keepReports(monkeypatch, tmp_path, **profiles)
+def test_as_many_past_sessions_are_kept_as_the_player_asks_for(monkeypatch, tmp_path, accounts, kept, limit):
+    keepReports(monkeypatch, tmp_path, **accounts)
     assert savedSessions(30) == ["session-%d" % start for start in range(30, 30 - kept, -1)]
     assert len(list((tmp_path / "report_history").glob("session-*.json"))) == kept
     assert interactive.listHistory()["limits"] == {"sessions": limit, "hours": 24}

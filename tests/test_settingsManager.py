@@ -123,10 +123,15 @@ def test_red_and_white_ai_rankings_are_saved_apart_from_mixed_ai():
 
 
 @pytest.fixture
-def profiles(tmp_path, monkeypatch):
-    monkeypatch.setattr(settingsManager, "getProfilesDir", lambda: str(tmp_path))
-    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
-    return tmp_path
+def profiles(storage):
+    return storage
+
+
+SHARED = settingsManager.Selection("shared", "shared")
+
+
+def stored(folder):
+    return sorted(path.name for kind in ("presets", "accounts") for path in (folder / kind).glob("*"))
 
 
 @pytest.mark.parametrize("name, copy_age, replaced", [
@@ -195,9 +200,7 @@ def test_gather_pattern_filename_after_reload(profiles, monkeypatch, import_sett
     monkeypatch.setattr(gather, "compile", lambda source, path, mode: Path(path), raising=False)
     monkeypatch.setattr(gather, "exec", lambda path, ns: ns.update(opened=path), raising=False)
 
-    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
-    monkeypatch.setattr(settingsManager, "profileName", "roundtrip")
-    settingsManager.initializeMacroProfile("roundtrip")
+    settingsManager.initializeMacroProfile()
     field = settingsManager.loadSettings()["fields"][0]
     assert field == "pine tree"
     settingsManager.saveGatherEntry(0, field, {**settingsManager.loadGatherEntry(0), "shape": shape})
@@ -209,7 +212,7 @@ def test_gather_pattern_filename_after_reload(profiles, monkeypatch, import_sett
         assert result["missing_patterns"] == (["'not-installed' → 'auryn'"] if shape == "not-installed" else [])
 
     monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
-    profile = settingsManager.loadMacroProfile("roundtrip")
+    profile = settingsManager.loadMacroProfile()
     assert not profile["errors"]
     entry = gather.gather_entries(profile["profile_settings"], profile["fields"], field)[0][1]
     assert entry["shape"] == stored
@@ -224,43 +227,26 @@ def test_gather_pattern_filename_after_reload(profiles, monkeypatch, import_sett
 
 @pytest.mark.parametrize("method", ["create", "duplicate", "fuzzy_import", "natro_import"])
 def test_new_profiles_reject_dot_prefixed_names(profiles, method):
-    assert settingsManager.createProfile("source")[0]
+    assert settingsManager.createItem("preset", "source")[0]
     if method == "create":
-        result = settingsManager.createProfile("  .Evening  ")
+        result = settingsManager.createItem("preset", "  .Evening  ")
     elif method == "duplicate":
-        result = settingsManager.duplicateProfile("source", ".evening")
+        result = settingsManager.duplicateItem("preset", "source", ".evening")
     elif method == "fuzzy_import":
-        ok, content, _ = settingsManager.exportProfile("source")
+        ok, content, _ = settingsManager.exportPreset("source")
         assert ok
         result = settingsManager.importProfileContent(content, ".evening")
     else:
         ini = "[Gather]\nFieldName1=Sunflower\nFieldPattern1=Squares\n"
         result = settingsManager.importNatroConfig(ini, ".evening")
-
     ok, message = result
-    assert (ok, message, sorted(p.name for p in profiles.iterdir())) == (
-        False, "Profile name cannot start with a dot", ["source"],
-    )
+    assert (ok, message, stored(profiles)) == (False, "Name cannot start with a dot", ["source.json"])
 
 
 @pytest.mark.parametrize("name", [".", ".."])
 def test_new_profiles_still_reject_special_directory_names(profiles, name):
-    assert settingsManager.createProfile(name) == (False, "Invalid profile name")
-    assert not list(profiles.iterdir())
-
-
-def test_existing_hidden_profile_can_still_be_read_and_copied(profiles):
-    settingsManager.ensureProfileFiles(".legacy")
-    settings_file = profiles / ".legacy" / "settings.txt"
-    original = settings_file.read_bytes()
-
-    assert not settingsManager.loadMacroProfile(".legacy")["errors"]
-    assert settingsManager.listProfiles() == []
-    ok, message = settingsManager.duplicateProfile(".legacy", " Evening.v2 ")
-    assert ok, message
-    assert settingsManager.listProfiles() == ["evening.v2"]
-    assert (profiles / "evening.v2" / "settings.txt").read_bytes() == original
-    assert settings_file.read_bytes() == original
+    assert settingsManager.createItem("account", name) == (False, "Invalid name")
+    assert not stored(profiles)
 
 
 @pytest.mark.parametrize("shape, installed", [
@@ -273,9 +259,7 @@ def test_importing_an_ai_pattern_in_another_case_stores_its_id(profiles, monkeyp
     patterns.mkdir()
     (patterns / f"{installed}.py").write_text("")
     monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: str(patterns))
-    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
-    monkeypatch.setattr(settingsManager, "profileName", "roundtrip")
-    settingsManager.initializeMacroProfile("roundtrip")
+    settingsManager.initializeMacroProfile()
 
     result = settingsManager.importFieldSettings("pine tree", json.dumps({"shape": shape}), 0)
 
@@ -287,7 +271,7 @@ def import_profile(**sections):
     data = {"profile_name": "shared", "settings": {}, "fields": {}, "generalsettings": {}, **sections}
     ok, message = settingsManager.importProfileContent(json.dumps(data), "shared")
     assert ok, message
-    return message, settingsManager._getMacroProfileStore().load("shared")
+    return message, settingsManager._getMacroProfileStore().load(SHARED)
 
 
 URL = "https://example.invalid/hook"
@@ -341,7 +325,7 @@ def test_natro_import_keeps_one_line_per_setting(profiles):
     ini = f"[Gather]\nFieldName1=None\n[Boost]\nStickerPrinterEgg=basic\n webhook_link={URL}\n"
     ok, message = settingsManager.importNatroConfig(ini, "shared")
     assert ok, message
-    assert not settingsManager._getMacroProfileStore().load("shared")["settings"]["webhook_link"]
+    assert not settingsManager._getMacroProfileStore().load(SHARED)["settings"]["webhook_link"]
 
 
 @pytest.mark.parametrize("collect, enabled, loot, wait, warned", [
@@ -359,7 +343,7 @@ def test_natro_mondo_choice_survives_profile_reload(profiles, monkeypatch, colle
     ok, message = settingsManager.importNatroConfig(ini, "shared")
     assert ok, message
     monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
-    loaded = settingsManager.loadMacroProfile("shared")
+    loaded = settingsManager.loadMacroProfile(SHARED)
     assert not loaded["errors"]
     settings = loaded["settings"]
     assert (settings["mondo_buff"], settings["mondo_buff_loot"], settings["mondo_buff_wait"]) == (enabled, loot, wait)
@@ -372,21 +356,20 @@ def test_natro_disabled_mondo_keeps_fuzzy_defaults(profiles, monkeypatch):
     ok, message = settingsManager.importNatroConfig(ini, "shared")
     assert ok, message
     monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
-    settings = settingsManager.loadMacroProfile("shared")["settings"]
+    settings = settingsManager.loadMacroProfile(SHARED)["settings"]
     assert (settings["mondo_buff"], settings["mondo_buff_loot"], settings["mondo_buff_wait"]) == (False, True, 2)
     assert "Mondo Buff" not in message
 
 
-@pytest.mark.parametrize("key,value", [("note", f"1\u2028webhook_link={URL}"), ("x\nwebhook_link", URL),
-                                       ("webhook_link=x", URL)])
-def test_writers_refuse_entries_that_would_read_back_differently(profiles, key, value):
+def test_a_value_with_a_line_break_stays_one_setting(profiles, monkeypatch):
     import_profile()
-    store = settingsManager._getMacroProfileStore()
+    value = f"1\u2028webhook_link={URL}"
+    settingsManager._getMacroProfileStore().apply_change(SHARED, "general", "note", value)
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    settings = settingsManager.loadMacroProfile(SHARED)["settings"]
+    assert settings["note"] == value and not settings["webhook_link"]
     with pytest.raises(settingsManager.MacroProfileValidationError):
-        store.apply_change("shared", "general", key, value)
-    with pytest.raises(settingsManager.MacroProfileValidationError):
-        settingsManager.saveDict(str(profiles / "other.txt"), {key: value})
-    assert not store.load("shared")["settings"]["webhook_link"]
+        settingsManager.saveDict(str(profiles / "other.txt"), {"note": value})
 
 
 def test_failed_import_leaves_no_profile_behind(profiles, monkeypatch):
@@ -395,7 +378,7 @@ def test_failed_import_leaves_no_profile_behind(profiles, monkeypatch):
     monkeypatch.setattr(settingsManager.MacroProfileStore, "initialize", fail)
     data = {"profile_name": "shared", "settings": {}, "fields": {}, "generalsettings": {}}
     ok, _ = settingsManager.importProfileContent(json.dumps(data), "shared")
-    assert not ok and not list(profiles.iterdir())
+    assert not ok and not stored(profiles)
 
 
 @pytest.mark.parametrize("sections", [
@@ -408,8 +391,8 @@ def test_imported_field_settings_can_still_be_saved(profiles, sections):
     message, loaded = import_profile(**sections)
     assert "Left out" in message and not loaded["errors"]
     store = settingsManager._getMacroProfileStore()
-    store.save_gather_entry("shared", 0, loaded["settings"]["fields"][0], {})
-    store.save_field("shared", "sunflower", loaded["fields"]["sunflower"])
+    store.save_gather_entry(SHARED, 0, loaded["settings"]["fields"][0], {})
+    store.save_field(SHARED, "sunflower", loaded["fields"]["sunflower"])
 
 
 def test_import_keeps_superscript_digits(profiles):
@@ -421,8 +404,6 @@ def test_import_keeps_superscript_digits(profiles):
 def gather_profile(profiles, monkeypatch):
     bundled_patterns = f"{settingsManager.getSettingsDir()}/defaults/patterns"
     monkeypatch.setattr(settingsManager, "getPatternsDir", lambda: bundled_patterns)
-    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
-    monkeypatch.setattr(settingsManager, "profileName", "default")
     settingsManager.initializeMacroProfile()
 
 
@@ -572,9 +553,9 @@ def test_gather_json_import_preserves_omitted_active_setting_on_same_shape(gathe
 
 
 def test_blooms_ai_fills_the_bag_by_default_but_keeps_a_saved_limit(profiles, monkeypatch):
-    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
-    monkeypatch.setattr(settingsManager, "profileName", "blooms")
-    settingsManager.initializeMacroProfile("blooms")
+    monkeypatch.setattr(settingsManager, "presetName", "blooms")
+    monkeypatch.setattr(settingsManager, "accountName", "blooms")
+    settingsManager.initializeMacroProfile()
     fields = settingsManager.loadFields()
     assert {field["pattern_presets"]["blooms_ai"]["backpack"] for field in fields.values()} == {100}
     assert fields["rose"]["backpack"] == fields["rose"]["pattern_presets"]["fuzzy_ai_gather"]["backpack"] == 95
@@ -588,11 +569,12 @@ def test_blooms_ai_fills_the_bag_by_default_but_keeps_a_saved_limit(profiles, mo
 
 
 def test_an_old_profile_without_pattern_presets_keeps_its_limit_for_blooms_ai(profiles, monkeypatch):
-    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
-    monkeypatch.setattr(settingsManager, "profileName", "old")
-    (profiles / "old").mkdir()
-    (profiles / "old" / "fields.txt").write_text(repr({"rose": {"shape": "e_lol", "backpack": 80}}))
-    settingsManager.initializeMacroProfile("old")
+    monkeypatch.setattr(settingsManager, "presetName", "old")
+    monkeypatch.setattr(settingsManager, "accountName", "old")
+    (profiles / "presets").mkdir()
+    (profiles / "presets" / "old.json").write_text(
+        json.dumps({"settings": {}, "fields": {"rose": {"shape": "e_lol", "backpack": 80}}}))
+    settingsManager.initializeMacroProfile()
     rose = settingsManager.loadFields()["rose"]
     assert rose["backpack"] == rose["pattern_presets"]["blooms_ai"]["backpack"] == 80
     # Fuzzy AI Gather still starts from its bundled defaults.
@@ -721,10 +703,8 @@ def test_a_discord_edit_of_an_old_pepper_slot_keeps_the_fields_red_ai_settings(g
     assert _saved_slot()["pattern_presets"]["red_ai_gather"]["mins"] == 29
 
 
-def test_rose_and_pepper_start_red_ai_from_their_own_presets(profiles, monkeypatch):
-    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
-    monkeypatch.setattr(settingsManager, "profileName", "rosered")
-    settingsManager.initializeMacroProfile("rosered")
+def test_rose_and_pepper_start_red_ai_from_their_own_presets(storage):
+    settingsManager.initializeMacroProfile()
     fields = settingsManager.loadFields()
     red = fields["rose"]["pattern_presets"]["red_ai_gather"]
     assert (red["size"], red["width"], red["mins"], red["backpack"], red["red_ai_precision_stacks"], red["red_ai_star_purple"]) == ("l", 4, 7, 101, 10, 2)

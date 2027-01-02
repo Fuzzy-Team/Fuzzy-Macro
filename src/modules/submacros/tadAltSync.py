@@ -38,7 +38,7 @@ def record_alt_buff_state(state, active):
     if state not in ALT_BUFF_STATE_USE_WHEN.values():
         return
     settingsManager.loadCurrentProfile()
-    profile = settingsManager.getCurrentProfile()
+    profile = settingsManager.getCurrentAccount()
     now = time.time()
     seen = _load_alt_buff_states()
     # Drop every stale entry, so profiles that were deleted or renamed don't pile up
@@ -63,7 +63,7 @@ def record_material_request(settings, webhook_id, created):
     created = min(now, created)  # Discord's time is in the future when this computer's clock runs behind
     settingsManager.loadCurrentProfile()
     seen = _load_alt_buff_states()
-    profile = settingsManager.getCurrentProfile()
+    profile = settingsManager.getCurrentAccount()
     mine = seen.get(profile)
     if not isinstance(mine, dict):
         mine = {}
@@ -78,7 +78,7 @@ def record_material_request(settings, webhook_id, created):
 def active_alt_buff_states():
     """Alt side: the host buff states the current profile heard about within the TTL. Another profile's states are never included."""
     settingsManager.loadCurrentProfile()
-    states = _load_alt_buff_states().get(settingsManager.getCurrentProfile())
+    states = _load_alt_buff_states().get(settingsManager.getCurrentAccount())
     if not isinstance(states, dict):
         return set()
     now = time.time()
