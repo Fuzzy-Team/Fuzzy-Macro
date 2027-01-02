@@ -587,6 +587,24 @@ def test_gather_json_import_without_a_shape_keeps_the_slot_shape(gather_profile,
     assert saved["pattern_presets"]["lines"]["width"] == 6
 
 
+def test_a_pepper_slot_saved_before_red_ai_starts_it_from_the_field_preset(gather_profile):
+    general = {"shape": "e_lol", "mins": 8, "pattern_presets": {"fuzzy_ai_gather": {"shape": "fuzzy_ai_gather", "mins": 21}}}
+
+    def slot(**settings):
+        settingsManager.saveProfileSetting("fields", ["pepper"] + settingsManager.loadSettings()["fields"][1:])
+        settingsManager.saveProfileSetting("fields_settings", [{**general, **settings}])
+        return settingsManager.loadGatherEntry(0)
+
+    old = slot()
+    red = old["pattern_presets"]["red_ai_gather"]
+    assert (red["mins"], red["backpack"], red["red_ai_precision_stacks"]) == (13, 95, 9)
+    assert old["mins"] == 8 and old["pattern_presets"]["fuzzy_ai_gather"]["mins"] == 21
+    # Settings the slot already has for Red AI stay
+    own = {"shape": "red_ai_gather", "mins": 29}
+    assert slot(pattern_presets={"red_ai_gather": own})["pattern_presets"]["red_ai_gather"] == own
+    assert "red_ai_gather" not in slot(shape="red_ai_gather", mins=29)["pattern_presets"]
+
+
 def test_rose_and_pepper_start_red_ai_from_their_own_presets(profiles, monkeypatch):
     monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
     monkeypatch.setattr(settingsManager, "profileName", "rosered")

@@ -954,7 +954,16 @@ def loadGatherEntry(index):
     field = settings["fields"][index]
     saved = settings.get("fields_settings") or []
     own = saved[index] if index < len(saved) and isinstance(saved[index], dict) else {}
-    return {**profile["fields"].get(field, {}), **own}
+    shared = profile["fields"].get(field, {})
+    entry = {**shared, **own}
+    if FIELD_PATTERN_PRESETS_KEY in own:
+        # An entry saved before a pattern had starting settings for this field gets them from the field
+        presets = {
+            pattern: preset for pattern, preset in _getFieldPatternPresets(shared).items()
+            if pattern in DEFAULT_FIELD_AI_PATTERN_PRESETS.get(field, {}) and pattern != own.get("shape")
+        }
+        entry[FIELD_PATTERN_PRESETS_KEY] = {**presets, **_getFieldPatternPresets(own)}
+    return entry
 
 def saveGatherEntry(index, field, settings):
     existing = loadGatherEntry(index)
