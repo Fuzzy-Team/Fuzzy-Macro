@@ -71,7 +71,8 @@ let openBeesmasTitle = "";
 
 // Bee Bear has several Beesmas quests, every other giver one
 function openBeesmasQuest() {
-    const quests = beesmasQuests.filter(item => item.giver === openBeesmasGiver);
+    const hidden = document.body.classList.contains("beesmas-off") ? "Bee Bear" : "";
+    const quests = beesmasQuests.filter(item => item.giver === openBeesmasGiver && item.giver !== hidden);
     return quests.find(item => item.title === openBeesmasTitle) || quests[0] || beesmasQuests[0];
 }
 

@@ -1,4 +1,5 @@
 """Bee Bear has ten Beesmas quests, one at a time, and no normal quest."""
+import asyncio
 import json
 import re
 import shutil
@@ -195,6 +196,30 @@ def test_discord_only_lists_him_during_beesmas(discord_app, monkeypatch, on, ove
     assert ("🐝 **Bee Bear**" in [field.name for field in embed("quests").fields]) is shown
     tasks = embed("tasklist").description
     assert "Quest: Spirit Bear" in tasks and ("Quest: Bee Bear" in tasks) is shown
+
+    def suggested(command, option, text):
+        suggest = discord_app.tree.get_command(command)._params[option].autocomplete
+        return [choice.value for choice in asyncio.run(suggest(None, text))]
+
+    assert suggested("disabletask", "task", "bear") == ["quest_spirit_bear"] + ["quest_bee_bear"] * shown
+    assert suggested("quest", "quest", "bee_bear") == ["bee_bear"] * shown
+    assert suggested("setting", "setting", "bee bear") == ["bee_bear_quest_gather_interrupt", "bee_bear_quest"] * shown
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_beesmas_tasks_leaves_him_when_he_is_hidden():
+    source = (Path(__file__).parents[1] / "src/webapp/scripts/tabs/quests.js").read_text(encoding="utf-8")
+    start = source.index("function openBeesmasQuest()")
+    code = source[start:source.index("\n}", start) + 2] + """
+let off = false;
+const document = { body: { classList: { contains: () => off } } };
+const beesmasQuests = [{ giver: "Onett", title: "a" }, { giver: "Bee Bear", title: "b" }, { giver: "Bee Bear", title: "c" }];
+const openBeesmasGiver = "Bee Bear", openBeesmasTitle = "c";
+const before = openBeesmasQuest().title;
+off = true;
+console.log(before, openBeesmasQuest().giver);"""
+    result = subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True)
+    assert result.stdout.split() == ["c", "Onett"]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

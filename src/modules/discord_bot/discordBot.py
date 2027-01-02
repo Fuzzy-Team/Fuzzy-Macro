@@ -1448,7 +1448,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
     def _in_season(key: str, settings: Dict) -> bool:
         """Bee Bear is only in the game during Beesmas."""
-        return key not in ("bee_bear_quest", "quest_bee_bear") or game_data.BEESMAS_ON or bool(settings.get("beesmas_override"))
+        return "bee_bear" not in key or game_data.BEESMAS_ON or bool(settings.get("beesmas_override"))
 
     def _shown_settings(items, settings: Dict):
         return [(key, label) for key, label in items if _in_season(key, settings)]
@@ -3288,8 +3288,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         await interaction.response.send_message(f"✅ Turned {state} {name}" if saved else f"❌ Could not turn {state} {name}.")
 
     def _suggest_switchable_tasks(current: str, is_on: bool) -> List[app_commands.Choice]:
-        return [app_commands.Choice(name=name, value=key) for key, name, on in _switchable_tasks(get_cached_settings())
-                if on == is_on and current.lower() in name.lower()][:25]
+        settings = get_cached_settings()
+        return [app_commands.Choice(name=name, value=key) for key, name, on in _switchable_tasks(settings)
+                if on == is_on and _in_season(key, settings) and current.lower() in name.lower()][:25]
 
     async def enable_task_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Suggest the tasks that are off"""
@@ -4257,8 +4258,9 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
     async def setting_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
         """Suggest settings that contain every word typed"""
         words = current.lower().replace("_", " ").split()
+        settings = get_cached_settings()
         return [app_commands.Choice(name=_setting_name(key), value=key) for key in _remote_settings()
-                if all(word in key.replace("_", " ").lower() for word in words)][:25]
+                if _in_season(key, settings) and all(word in key.replace("_", " ").lower() for word in words)][:25]
 
     @bot.tree.command(name="setting", description="Show or change one on/off or number setting")
     @requires_discord_permission("configuration")
