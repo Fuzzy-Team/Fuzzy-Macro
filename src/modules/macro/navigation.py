@@ -17,7 +17,6 @@ from modules.macro.game_data import (
 from modules.screen.color_check import get_sample_colors, percent_pixels_similar_to_color  # noqa: F401
 from modules.screen.screenshot import mssScreenshotNP
 
-FAST_PLANTER_PATHS = False
 #the paths/field_to_field routes that a gather may use to walk on to the next field, with their length in tiles.
 #Not listed: Coconut and Pepper, pairs too far apart to beat a reset, and pairs without a walk that arrives every time
 FIELD_WALKS = {
@@ -35,6 +34,20 @@ FIELD_WALKS = {
     "clover": {"dandelion": 50},
     "sunflower": {"dandelion": 59, "mushroom": 37.5},
 }
+#the tiles of paths/planter_to_center, from where a planter was placed. Planters without a path are placed at the center
+PLANTER_TO_CENTER = {
+    "bamboo": 21.5,
+    "blue flower": 23,
+    "mushroom": 19,
+    "pine tree": 19.5,
+    "pumpkin": 18.5,
+    "rose": 18,
+    "spider": 19,
+    "strawberry": 17.5,
+    "sunflower": 17.5,
+}
+#the planter spot in Cactus is at an open edge, so the player isn't always in the same place after it
+NO_PLANTER_WALKS = frozenset({"cactus"})
 #the same for paths/place_to_field, from where the player stands after a task that isn't a gather
 PLACE_WALKS = {
     "treat dispenser": {"pineapple": 25},
@@ -157,24 +170,41 @@ class NavigationMixin:
 
     #after a planter is placed the player stands at its spot and location is "planter <field>".
     #paths/field_to_field/<from>/<to>.py starts at the center of <from> and ends in <to>, facing north all the way
-    #returns None unless fast planter paths are on, the player just placed a planter and a path exists for the pair
-    #switched off (and hidden from settings) until the routes land reliably, so a saved setting is ignored
     def directPath(self, field, start=None):
-        if not FAST_PLANTER_PATHS:
+        """The route to the next planter's field from the planter in start, or the last one placed. None when going home
+        first is faster or the only way."""
+        if not self.setdat.get("walk_between_fields", False):
             return None
         if start is None:
             if not self.location.startswith("planter "):
                 return None
             start = self.location[len("planter "):]
-        path = f"field_to_field/{start}/{field}"
-        return path if os.path.isfile(f"../paths/{path}.py") else None
+        tiles = FIELD_WALKS.get(start, {}).get(field)
+        if tiles is None or {start, field} & NO_PLANTER_WALKS or (f"planter {start}", field) in self.failedFieldWalks:
+            return None
+        if not self.walkIsWorthIt(PLANTER_TO_CENTER.get(start, 0) + tiles):
+            return None
+        return f"field_to_field/{start}/{field}"
 
-    #walk from the planter spot to the center of its field, then straight to another field
     def walkDirectToField(self, field):
+        """Walk from the planter spot to the center of its field, then straight to another field. Ends facing north.
+        False when stopped, or paused on the way, as the player may have been moved."""
         start = self.location[len("planter "):]
-        self.runPath(f"planter_to_center/{start}", fileMustExist=False)
-        self.runPath(f"field_to_field/{start}/{field}") #ends facing north
+        pausedBefore = paused_seconds()
         self.location = field
+        for route in ([f"planter_to_center/{start}"] if start in PLANTER_TO_CENTER else []) + [f"field_to_field/{start}/{field}"]:
+            self.runPath(route)
+            if is_stopped():
+                return False
+        return paused_seconds() == pausedBefore
+
+    def walkIsWorthIt(self, tiles, limit=LONGEST_WALK_SECONDS):
+        """Whether a walk takes at most limit seconds at the current movespeed."""
+        try:
+            speed = float(self.setdat.get("movespeed", 28) or 28)
+        except (TypeError, ValueError):
+            speed = 28.0
+        return speed > 0 and tiles * 4 / speed <= limit
 
     #(start, field) walks that didn't end in the field, so each is only tried once per run
     failedFieldWalks = frozenset()
@@ -190,7 +220,7 @@ class NavigationMixin:
     def movedSinceStay(self):
         """Whether the player died, or may have been moved during a pause, after stayAt()."""
         location, paused = self.stayedAt
-        return self.awayForWalk() is not None and bool(
+        return self.location.startswith(("center ", "place ", "planter ")) and bool(
             (location == self.location and paused_seconds() > paused) or self.diedAwayFromHive())
 
     def diedAwayFromHive(self):
@@ -215,12 +245,7 @@ class NavigationMixin:
         atPlace = self.location.startswith("place ")
         portal = atPlace and start in PORTAL_STARTS and field != "hive hub" and not self.walksToField(field)
         tiles = (PLACE_WALKS if atPlace else FIELD_WALKS).get(start, {}).get(field)
-        try:
-            speed = float(self.setdat.get("movespeed", 28) or 28)
-        except (TypeError, ValueError):
-            speed = 28.0
-        limit = PORTAL_SECONDS if portal else LONGEST_WALK_SECONDS
-        if tiles is not None and speed > 0 and tiles * 4 / speed <= limit:
+        if tiles is not None and self.walkIsWorthIt(tiles, PORTAL_SECONDS if portal else LONGEST_WALK_SECONDS):
             return [f"{'place' if atPlace else 'field'}_to_field/{start}/{field}"]
         if portal:
             return [f"to_cannon/{start}", f"cannon_to_field/{field}"]

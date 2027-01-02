@@ -1,4 +1,3 @@
-# Undo planters/pine tree.py and its final step: back to the field center.
-self.keyboard.walk("w", 0.25)
-self.keyboard.walk("s", 4, False)
-self.keyboard.walk("d", 3, False)
+# Starts in the corner where planters/pine tree.py ends, facing north, and ends at the center of Pine Tree.
+self.keyboard.multiTileWalk(["s", "d"], 16)
+self.keyboard.tileWalk("s", 3.5)

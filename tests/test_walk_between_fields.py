@@ -8,7 +8,7 @@ import pytest
 
 import flight_model as fm
 from modules import macro_loop
-from modules.macro import gather, mobs, mondo, navigation, quests
+from modules.macro import gather, mobs, mondo, navigation, planters, quests
 from modules.macro.game_data import fieldFaceNorthKeys, startLocationDimensions
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -758,3 +758,119 @@ def test_stop_after_closing_glider_does_not_turn_camera(monkeypatch):
     )
     owner.glide(("s", 10))
     assert turns == []
+
+
+class Walled(Track):
+    """Keeps to one field, as the planter walks push into its corner."""
+
+    def __init__(self, field):
+        west, east, north, south, _ = fm.FIELDS[field]
+        self.edges = west, east + (20 if field == "blue flower" else 0), north, south  # its wall is past the edge
+        x, z = fm.center(field)
+        super().__init__(x / 4, -z / 4)
+
+    def multiTileWalk(self, keys, tiles):
+        super().multiTileWalk(keys, tiles)
+        west, east, north, south = self.edges
+        self.x = min(max(self.x, west / 4), east / 4)
+        self.y = min(max(self.y, -south / 4), -north / 4)
+
+    def walk(self, key, seconds, applyHaste=True):
+        self.multiTileWalk([key], seconds * 7)
+
+    def multiWalk(self, keys, seconds, applyHaste=True):
+        self.multiTileWalk(keys, seconds * 7)
+
+
+def planter_spot(field):
+    track = Walled(field)
+    path = PATHS / "planters" / f"{field}.py"
+    if path.is_file():
+        names = {"self": SimpleNamespace(keyboard=track)}
+        exec(path.read_text(encoding="utf-8"), names)
+        if names.get("finalKey"):
+            track.walk(*names["finalKey"])
+    return track.x, track.y
+
+
+PLANTER_WALKS = [(start, field) for start, field in FIELD_WALKS if not {start, field} & navigation.NO_PLANTER_WALKS]
+
+
+@pytest.mark.parametrize("start, field", PLANTER_WALKS)
+def test_each_walk_from_a_planter_goes_over_the_center_and_ends_in_the_next_field(start, field):
+    track = Track(*planter_spot(start))
+    if start in navigation.PLANTER_TO_CENTER:
+        follow(f"planter_to_center/{start}", track)
+        assert track.tiles == pytest.approx(navigation.PLANTER_TO_CENTER[start], abs=0.1)
+    x, z = fm.center(start)
+    assert math.hypot(track.x - x / 4, track.y + z / 4) < 2
+    follow(f"field_to_field/{start}/{field}", track)
+    assert track.turned % 8 == 0
+    if (start, field) not in LINES_UP:
+        assert fm.margin(field, track.x * 4, -track.y * 4) > 0
+
+
+def test_every_field_with_a_planter_path_and_a_walk_has_a_way_back_to_its_center():
+    starts = {start for start, _ in PLANTER_WALKS if (PATHS / "planters" / f"{start}.py").is_file()}
+    assert starts == set(navigation.PLANTER_TO_CENTER) == {path.stem for path in (PATHS / "planter_to_center").glob("*.py")}
+
+
+@pytest.mark.parametrize("start, field, settings, route", [
+    ("rose", "sunflower", {}, "field_to_field/rose/sunflower"),
+    ("clover", "dandelion", {}, "field_to_field/clover/dandelion"),  # its planter is placed at the center
+    ("rose", "sunflower", {"walk_between_fields": False}, None),
+    ("rose", "clover", {}, None),
+    ("rose", "rose", {}, None),
+    ("pine tree", "rose", {}, None),  # too far with the way back to the center
+    ("pine tree", "rose", {"movespeed": 36}, "field_to_field/pine tree/rose"),
+    ("strawberry", "cactus", {}, None),
+    ("cactus", "strawberry", {}, None),
+])
+def test_which_planters_are_walked_to(start, field, settings, route):
+    owner = navigation.NavigationMixin()
+    owner.setdat = {"movespeed": 28, "walk_between_fields": True, **settings}
+    owner.location = "spawn"
+    assert owner.directPath(field) is None
+    assert owner.directPath(field, start) == route
+    owner.location = f"planter {start}"
+    assert owner.directPath(field) == route
+    owner.failedFieldWalks = {(f"planter {start}", field)}
+    assert owner.directPath(field) is None
+
+
+@pytest.mark.parametrize("moved, pausedOnTheWay, events", [
+    (False, False, ["planter_to_center/rose", "field_to_field/rose/sunflower"]),
+    (True, False, ["travel", "fly"]),
+    (False, True, ["planter_to_center/rose", "field_to_field/rose/sunflower", "travel", "fly"]),
+])
+def test_the_next_planter_is_walked_to_unless_the_player_was_moved(monkeypatch, tmp_path, moved, pausedOnTheWay, events):
+    monkeypatch.chdir(tmp_path)  # no path to the planter spot
+    monkeypatch.setattr(planters, "is_stopped", lambda: False)
+    monkeypatch.setattr(navigation, "is_stopped", lambda: False)
+    paused = [0]
+    monkeypatch.setattr(navigation, "paused_seconds", lambda: paused[0])
+    done = []
+
+    class Host(planters.PlanterMixin, navigation.NavigationMixin):
+        setdat = {"movespeed": 28, "walk_between_fields": True}
+        logger = SimpleNamespace(webhook=lambda *args, **kwargs: None)
+
+        def diedAwayFromHive(self):
+            return moved
+
+        def runPath(self, name, fileMustExist=True):
+            done.append(name)
+            paused[0] += pausedOnTheWay
+
+        def travelToField(self, field, context):
+            return done.append("travel") or True
+
+        def goToField(self, field, facing):
+            return done.append("fly") or True
+
+    owner = Host()
+    owner.stayAt("planter rose")
+    assert owner.goToPlanter("paper", "sunflower", "place")
+    assert done == events
+    assert owner.location == "planter sunflower"
+    assert owner.planterWalkedFrom == (None if "fly" in events else "planter rose")
