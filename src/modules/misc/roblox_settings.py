@@ -69,7 +69,11 @@ def _number(text):
 def _goes_through_gap(setdat, field_settings, mode, quests):
     """Whether something switched on takes a cannon route past Coconut, which needs Shift Lock for a narrow gap.
     Fields picked while running aren't counted."""
-    if mode in ("normal", "resources") and (setdat.get("coconut_dispenser") or setdat.get("extreme_memory_match")):
+    # Beesmas quests can use the crab and this Memory Match for their drops, when those are switched on
+    drops = mode == "quest" and setdat.get("quest_beesmas", True)
+    if mode in ("normal", "resources") and setdat.get("coconut_dispenser"):
+        return True
+    if (mode in ("normal", "resources") or drops) and setdat.get("extreme_memory_match"):
         return True
     if quests and (setdat.get("quest_play_memory_match") or "spirit bear" in quest_giver_order(setdat)):
         return True
@@ -87,7 +91,7 @@ def _goes_through_gap(setdat, field_settings, mode, quests):
                    if setdat.get(f"cycle{cycle}_{slot}_planter", "none") != "none"]
     shrine = ((mode in ("normal", "resources") and setdat.get("wind_shrine"))
               or (quests and setdat.get("quest_donate_wind_shrine")))
-    crab = mode in ("normal", "bug", "resources") and setdat.get("coconut_crab")
+    crab = (mode in ("normal", "bug", "resources") or drops) and setdat.get("coconut_crab")
     return "pepper" in fields or "coconut" in fields or bool(shrine or crab)
 
 

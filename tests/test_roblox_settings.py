@@ -105,6 +105,8 @@ def test_no_gap_warning_when_nothing_goes_there(setdat):
     ({"macro_mode": "normal", "coconut_dispenser": True}, False),
     ({"macro_mode": "resources", "extreme_memory_match": True}, False),
     ({"macro_mode": "quest", "spirit_bear_quest": True}, False),
+    ({"macro_mode": "quest", "coconut_crab": True}, True),
+    ({"macro_mode": "quest", "extreme_memory_match": True}, False),
     ({"macro_mode": "quest", "black_bear_quest": True, "quest_play_memory_match": True}, False),
 ])
 def test_the_other_routes_past_coconut_need_shift_lock(setdat, walkable):
@@ -117,6 +119,8 @@ def test_the_other_routes_past_coconut_need_shift_lock(setdat, walkable):
 @pytest.mark.parametrize("setdat", [
     {"macro_mode": "field", "coconut_crab": True, "coconut_dispenser": True, "extreme_memory_match": True},
     {"macro_mode": "resources", "spirit_bear_quest": True, "quest_play_memory_match": True},
+    {"macro_mode": "quest", "coconut_dispenser": True},
+    {"macro_mode": "quest", "quest_beesmas": False, "coconut_crab": True, "extreme_memory_match": True},
 ])
 def test_no_gap_warning_for_tasks_the_mode_skips(setdat):
     assert problems({**GOOD, "ControlMode": "0"}, setdat, {}) == []
