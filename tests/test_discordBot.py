@@ -496,13 +496,13 @@ def test_removing_a_slot_is_refused_if_it_moved_or_too_few_would_be_left(profile
 def test_a_one_field_gather_list_stays_that_way_when_copied_or_imported(profile):
     settingsManager.saveProfileSetting("fields", ["rose"])
     settingsManager.saveProfileSetting("fields_enabled", [True])
-    exported = settingsManager.exportProfile(settingsManager.getCurrentProfile())
+    exported = settingsManager.exportPreset("test")
     assert exported[0], exported[1]
     assert settingsManager.importProfileContent(exported[1], "imported")[0]
-    assert settingsManager.duplicateProfile(settingsManager.getCurrentProfile(), "copied")[0]
+    assert settingsManager.duplicateItem("preset", "test", "copied")[0]
     for name in ("imported", "copied"):
-        settingsManager.initializeMacroProfile(name)
-        saved = settingsManager.loadMacroProfile(name)["settings"]
+        assert settingsManager.switchItem("preset", name)[0]
+        saved = settingsManager.loadSettings()
         assert saved["fields"] == ["rose"] and saved["fields_enabled"] == [True]
 
 
