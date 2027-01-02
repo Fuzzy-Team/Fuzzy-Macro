@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from PIL import Image
 
 from modules.macro import hive, rejoin
 from test_rejoin_offline import rejoining
@@ -23,6 +24,7 @@ def macro(monkeypatch):
     monkeypatch.setattr(hive, "mouse", MagicMock())
     monkeypatch.setattr(hive, "is_stopped", lambda: False)
     monkeypatch.setattr(hive, "locateImageOnScreen", lambda *args, **kwargs: None)
+    monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: Image.new("RGB", (w, h)))
 
     class Macro(hive.HiveMixin):
         def __getattr__(self, name):
@@ -157,3 +159,66 @@ def test_spawn_detection_requires_repeat_sightings(monkeypatch, frames, expected
     host.detectOpenHiveSlotsFromSpawn = MagicMock(side_effect=frames)
     monkeypatch.setattr(hive.time, "sleep", lambda seconds: None)
     assert host.confirmOpenHiveSlots() == expected
+
+
+YELLOW, SNOW = (200, 160, 20), (190, 215, 235)
+
+
+@pytest.mark.parametrize("left, right, turns", [
+    (YELLOW, YELLOW, []),
+    (YELLOW, SNOW, [",", ","]),
+    (SNOW, YELLOW, [".", "."]),
+    (SNOW, SNOW, []),  # can't tell, such as at night, so the view stays
+])
+def test_a_sideways_respawn_turns_to_face_the_hive(macro, monkeypatch, left, right, turns):
+    """The pad is at the bottom of the screen from every side, so it can't tell a sideways view from the right one."""
+    monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: Image.new("RGB", (w, h), left if x < 720 else right))
+    macro.spinToFaceHive.return_value = True
+    macro.reset(convert=False)
+    pressed = [call.args[0] for call in macro.keyboard.press.call_args_list]
+    assert [key for key in pressed if key in ",."] == turns
+    assert pressed[-8:] == ["o"] * 8  # the walls are read before zooming out
+
+
+def test_a_stop_while_reading_the_walls_presses_nothing(macro, monkeypatch):
+    stopped = []
+
+    def capture(x, y, w, h):
+        stopped.append(True)
+        return Image.new("RGB", (w, h), YELLOW if x < 720 else SNOW)
+
+    monkeypatch.setattr(hive, "mssScreenshot", capture)
+    monkeypatch.setattr(hive, "is_stopped", lambda: bool(stopped))
+    macro.turnFromHiveSide()
+    assert stopped and not macro.keyboard.press.called
+
+
+def test_a_window_too_narrow_for_the_walls_is_not_judged(macro, monkeypatch):
+    """Beside a narrow window is the desktop, which could be yellow on one side."""
+    macro.robloxWindow.mw = 740
+    capture = MagicMock()
+    monkeypatch.setattr(hive, "mssScreenshot", capture)
+    macro.turnFromHiveSide()
+    assert not capture.called and not macro.keyboard.press.called
+
+
+def test_a_stop_during_the_first_turn_skips_the_second(macro, monkeypatch):
+    monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: Image.new("RGB", (w, h), YELLOW if x < 720 else SNOW))
+    monkeypatch.setattr(hive, "is_stopped", lambda: macro.keyboard.press.called)
+    macro.turnFromHiveSide()
+    assert macro.keyboard.press.call_count == 1
+
+
+def test_a_wall_hidden_for_a_moment_does_not_turn_the_camera(macro, monkeypatch):
+    views = iter([YELLOW, SNOW, YELLOW, YELLOW])
+    monkeypatch.setattr(hive, "mssScreenshot", lambda x, y, w, h: Image.new("RGB", (w, h), next(views)))
+    macro.turnFromHiveSide()
+    assert next(views, None) is None and not macro.keyboard.press.called
+
+
+def test_a_stop_between_the_two_looks_takes_no_more_screenshots(macro, monkeypatch):
+    capture = MagicMock(side_effect=lambda x, y, w, h: Image.new("RGB", (w, h), YELLOW if x < 720 else SNOW))
+    monkeypatch.setattr(hive, "mssScreenshot", capture)
+    monkeypatch.setattr(hive, "is_stopped", lambda: capture.call_count >= 2)
+    macro.turnFromHiveSide()
+    assert capture.call_count == 2 and not macro.keyboard.press.called
