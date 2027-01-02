@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM, INTERRUPT_RUN_TASK
 
+from modules.macro.game_data import blenderMaterials, blenderQueue, blenderRecipes
 from modules.misc import hotbar_limit
 from modules.misc.badgeData import FIELD_BADGES, setting_key as badge_setting_key
 from modules.misc.docs import docsUrl
@@ -354,7 +355,7 @@ DISCORD_COMMAND_PERMISSION_CATEGORIES = {
     "observation": {
         "label": "Observation",
         "setting": "discord_permission_observation_ids",
-        "commands": ["battery", "cooldowns", "logs", "nectar", "performance", "plantertimers", "players", "screenshot", "status", "tasklist"],
+        "commands": ["battery", "cooldowns", "logs", "materialsneeded", "nectar", "performance", "plantertimers", "players", "screenshot", "status", "tasklist"],
     },
     "macro_control": {
         "label": "Macro Control",
@@ -4508,6 +4509,44 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             await interaction.followup.send(f"❌ Error searching the inventory: {str(e)}")
 
+    async def blender_item_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice]:
+        typed = _find_item_key(current)
+        return [app_commands.Choice(name=name.title(), value=name.title()) for name in blenderRecipes if typed in _find_item_key(name)][:25]
+
+    @bot.tree.command(name="materialsneeded", description="Materials to craft a Blender item, or the whole Blender queue")
+    @requires_discord_permission("observation")
+    @app_commands.describe(item="Blender item. Leave out for the whole queue", amount="How many of the item (default 1)")
+    @app_commands.autocomplete(item=blender_item_autocomplete)
+    async def materials_needed(interaction: discord.Interaction, item: Optional[str] = None, amount: Optional[str] = None):
+        # prefix commands split "hard wax 5" into "hard" and "wax 5", so put the words back together
+        words = f"{item or ''} {amount or ''}".split()
+        count = int(words.pop()) if words and words[-1].isdecimal() else 1
+        if item or amount:
+            typed = _find_item_key("".join(words))
+            name = next((n for n in blenderRecipes if _find_item_key(n) == typed), None)
+            if name is None or not 1 <= count <= 1000000:
+                await interaction.response.send_message("❌ Give a Blender item and, if you like, an amount from 1 to 1,000,000.")
+                return
+            queue, title, lines = [(name, count, 1)], f"{name.title()} x{count:,}", []
+        else:
+            queue, title = blenderQueue(get_cached_settings()), "Blender queue"
+            if not queue:
+                await interaction.response.send_message("❌ The Blender queue has nothing left to craft.")
+                return
+            lines = []
+            for number, (name, size, rounds) in enumerate(queue, 1):
+                line = f"{number}. {name.title()} " + ("Max" if size == "max" else f"x{size:,}")
+                if rounds == "endless":
+                    line += ", repeats forever (counted once)"
+                elif rounds != "max" and rounds > 1:
+                    line += f", {rounds:,} times"
+                lines.append(line + (" (Max counted as 1 item)" if size == "max" else ""))
+            lines.append("")
+        lines += [f"**{ingredient.title()}**: {total:,}" for ingredient, total in blenderMaterials(queue).items()]
+        embed = discord.Embed(title=f"Materials needed: {title}", description="\n".join(lines), color=0x00ff00)
+        embed.set_footer(text="Your inventory is not checked, so nothing you already have is taken off.")
+        await interaction.response.send_message(embed=embed)
+
     @bot.tree.command(name="plantertimers", description="View active planter timers")
     @requires_discord_permission("observation")
     async def planter_timers(interaction: discord.Interaction):
@@ -4856,7 +4895,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Current Task**", value="`/skip` - Skip the current task\n`/reset` - Reset the character, convert and try the current task again\n`/finditem <item>` - Send a screenshot of an item in the inventory\n`/usehotbar <1-7>` - Use a hotbar slot", inline=False)
 
-        embed.add_field(name="**More**", value="`/nectar` - Show nectar percentages\n`/goostatus` - Show which fields use goo\n`/enablegoo <field>` / `/disablegoo <field>` - Turn goo on or off for a field\n`/privateserver [link]` - Show or set the private server\n`/ssa <go/approve/deny/end>` - Answer or end the SSA Roller\n`/mute` / `/unmute` - Mute or unmute the Mac", inline=False)
+        embed.add_field(name="**More**", value="`/materialsneeded [item] [amount]` - Materials for a Blender item or the whole queue\n`/nectar` - Show nectar percentages\n`/goostatus` - Show which fields use goo\n`/enablegoo <field>` / `/disablegoo <field>` - Turn goo on or off for a field\n`/privateserver [link]` - Show or set the private server\n`/ssa <go/approve/deny/end>` - Answer or end the SSA Roller\n`/mute` / `/unmute` - Mute or unmute the Mac", inline=False)
 
         permission_lines = [
             f"**{data['label']}**: `{data['setting']}`"
