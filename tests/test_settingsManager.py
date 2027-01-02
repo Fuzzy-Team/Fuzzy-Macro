@@ -587,14 +587,18 @@ def test_gather_json_import_without_a_shape_keeps_the_slot_shape(gather_profile,
     assert saved["pattern_presets"]["lines"]["width"] == 6
 
 
-def test_rose_starts_red_ai_from_its_own_preset(profiles, monkeypatch):
+def test_rose_and_pepper_start_red_ai_from_their_own_presets(profiles, monkeypatch):
     monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
     monkeypatch.setattr(settingsManager, "profileName", "rosered")
     settingsManager.initializeMacroProfile("rosered")
     fields = settingsManager.loadFields()
     red = fields["rose"]["pattern_presets"]["red_ai_gather"]
     assert (red["size"], red["width"], red["mins"], red["backpack"], red["red_ai_precision_stacks"], red["red_ai_star_purple"]) == ("l", 4, 7, 101, 10, 2)
-    assert fields["pepper"]["pattern_presets"]["red_ai_gather"]["size"] == "m"
+    pepper = fields["pepper"]["pattern_presets"]["red_ai_gather"]
+    assert (pepper["size"], pepper["width"], pepper["turn_times"], pepper["mins"], pepper["backpack"]) == ("m", 5, 2, 13, 95)
+    assert (pepper["red_ai_precision_stacks"], pepper["red_ai_precision_seconds"], pepper["red_ai_purple_only"]) == (9, 20, False)
+    assert (pepper["red_ai_star_purple"], pepper["red_ai_star_marks"]) == (1, 2)
+    assert fields["strawberry"]["pattern_presets"]["red_ai_gather"]["mins"] == fields["strawberry"]["mins"]
 
     # A Red AI preset the user already has is left alone.
     red["mins"] = 12
