@@ -69,13 +69,15 @@ def test_shift_lock_and_keys_are_released_when_the_gap_is_interrupted(monkeypatc
     assert macro.keyboard.steps[-3:] == [("keyUp", "space"), ("keyUp", "d"), ("shift lock", False)]
 
 
-def test_the_wind_shrine_jump_starts_away_from_its_wall():
+def test_the_wind_shrine_is_jumped_twice_from_just_off_its_wall():
     macro = Macro()
     macro.goToField = lambda field: None
     exec((PATHS / "collect/wind_shrine.py").read_text(), {"sleep": lambda seconds: None}, {"self": macro})
     route = macro.keyboard.steps
-    jump = route.index(("slowPress", "space"))
-    (_, back, away), (_, forward, distance) = route[jump - 1], route[jump + 1]
-    assert (back, forward) == ("a", "d")
-    assert away > 0
-    assert distance - away == 12  # it still ends where the macro looks for the shrine
+    jumps = [at for at, step in enumerate(route) if step == ("slowPress", "space")]
+    assert len(jumps) == 2
+    for jump in jumps:
+        assert route[jump - 1] == ("tileWalk", "a", 0.25)  # from 1.5 tiles away the jump falls short
+        assert route[jump + 1][:2] == ("tileWalk", "d")
+    walked = sum(step[2] * {"a": -1, "d": 1}[step[1]] for step in route[jumps[0] - 1:] if step[0] == "tileWalk" and step[1] in "ad")
+    assert walked == 12  # it ends where the macro looks for the shrine
