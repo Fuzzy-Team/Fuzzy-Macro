@@ -146,6 +146,7 @@ def _getMacroProfileStore():
             getDefaultGeneralSettings(),
             loadDefaultFields(),
             field_normalizer=normalizeFieldSettings,
+            entry_merger=mergeGatherEntry,
         )
     return _macro_profile_store
 
@@ -330,7 +331,8 @@ def ensureDefaultPatterns():
 
 def _legacyStore(profiles_dir):
     return MacroProfileStore(profiles_dir, getDefaultProfileSettings(), getDefaultGeneralSettings(),
-                             loadDefaultFields(), field_normalizer=normalizeFieldSettings)
+                             loadDefaultFields(), field_normalizer=normalizeFieldSettings,
+                             entry_merger=mergeGatherEntry)
 
 def _readLegacyProfile(path):
     """One old profile folder, upgraded to the current settings. Works on a copy: the folder is never changed."""
@@ -1001,6 +1003,18 @@ def saveField(field, settings):
     mergedSettings = _applyFieldPatternPresets(existingSettings, normalizedSettings)
     _getMacroProfileStore().save_field(currentSelection(), field, mergedSettings)
 
+def mergeGatherEntry(field, shared, own):
+    """A gather-list entry's own settings over its field's settings (shared)."""
+    entry = {**shared, **own}
+    if FIELD_PATTERN_PRESETS_KEY in own:
+        # An entry saved before a pattern had starting settings for this field gets them from the field
+        presets = {
+            pattern: preset for pattern, preset in _getFieldPatternPresets(shared).items()
+            if pattern in DEFAULT_FIELD_AI_PATTERN_PRESETS.get(field, {}) and pattern != own.get("shape")
+        }
+        entry[FIELD_PATTERN_PRESETS_KEY] = {**presets, **_getFieldPatternPresets(own)}
+    return entry
+
 def loadGatherEntry(index):
     """One gather-list entry's settings (index from 0), over its field's settings for keys it lacks."""
     loadCurrentProfile()
@@ -1011,7 +1025,7 @@ def loadGatherEntry(index):
     field = settings["fields"][index]
     saved = settings.get("fields_settings") or []
     own = saved[index] if index < len(saved) and isinstance(saved[index], dict) else {}
-    return {**profile["fields"].get(field, {}), **own}
+    return mergeGatherEntry(field, profile["fields"].get(field, {}), own)
 
 def saveGatherEntry(index, field, settings):
     existing = loadGatherEntry(index)

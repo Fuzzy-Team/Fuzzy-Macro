@@ -232,12 +232,14 @@ class MacroProfileStore:
     # Gather patterns that lost their version suffix. Saved and imported `shape` values are mapped on load.
     PATTERN_RENAMES = {"bamb_dupe_v11": "bamb_dupe", "pine_dupe_v12": "pine_dupe", "octo_v4": "octo"}
 
-    def __init__(self, profiles_dir, profile_defaults, general_defaults, field_defaults, field_normalizer=None):
+    def __init__(self, profiles_dir, profile_defaults, general_defaults, field_defaults, field_normalizer=None,
+                 entry_merger=None):
         self._profiles_dir = os.path.abspath(profiles_dir)
         self._profile_defaults = copy.deepcopy(profile_defaults)
         self._general_defaults = copy.deepcopy(general_defaults)
         self._field_defaults = copy.deepcopy(field_defaults)
         self._field_normalizer = field_normalizer
+        self._entry_merger = entry_merger
         self._lock = threading.RLock()
         self._read_cache = {}  # path -> (file stamp, parsed settings, warnings)
         self._fields_norm_cache = {}  # path -> ((file stamp, normalizer), normalized fields, changed)
@@ -685,7 +687,7 @@ class MacroProfileStore:
         remembered = copy.deepcopy(profile_data.get("fields_remembered") or [])
         field_settings = fields_data.get(field, {})
         own = entries[index] if isinstance(entries[index], dict) else {}
-        before = self._normalize_field(field, copy.deepcopy({**field_settings, **own}))
+        before = self._normalize_field(field, self._merge_entry(field, field_settings, own))
         entries[index] = self._normalize_field(field, settings)
         mark_entry_edited(remembered, index, field, before, entries[index], field_settings)
         profile_data["fields_settings"] = entries[:len(profile_data["fields"])]
@@ -729,8 +731,7 @@ class MacroProfileStore:
                 raise MacroProfileError(f"Gather field {index + 1} is no longer {field}")
             entries = list(profile_data.get("fields_settings") or [])
             own = entries[index] if index < len(entries) and isinstance(entries[index], dict) else {}
-            existing = {**fields_data.get(field, {}), **own}
-            updated = updater(copy.deepcopy(existing))
+            updated = updater(self._merge_entry(field, fields_data.get(field, {}), own))
             if not isinstance(updated, dict):
                 raise MacroProfileValidationError("fields_settings", "entry settings must be an object")
             changed += self._set_gather_entry(profile_data, fields_data, index, field, updated)
@@ -791,7 +792,7 @@ class MacroProfileStore:
             profile_data["fields_settings"] = entries[:len(fields)]
             if shift_lock is not None or field_drift_compensation is not None:
                 own = entries[index] if isinstance(entries[index], dict) else {}
-                updated = {**copy.deepcopy(fields_data[requested_field]), **copy.deepcopy(own)}
+                updated = self._merge_entry(requested_field, fields_data[requested_field], own)
                 if shift_lock is not None:
                     updated["shift_lock"] = bool(shift_lock)
                 if field_drift_compensation is not None:
@@ -839,6 +840,12 @@ class MacroProfileStore:
         if self._field_normalizer is not None:
             value = self._field_normalizer(field, value, self._field_defaults)
         return value
+
+    def _merge_entry(self, field, shared, own):
+        """A copy of a gather-list entry's own settings over its field's."""
+        if self._entry_merger is not None:
+            return copy.deepcopy(self._entry_merger(field, shared, own))
+        return copy.deepcopy({**shared, **own})
 
     def _owner(self, setting, requested_scope):
         if setting in self._profile_defaults and setting not in self._general_defaults:

@@ -50,9 +50,9 @@ class PresetAccountStore(MacroProfileStore):
     """A MacroProfileStore whose "profile" argument is a Selection."""
 
     def __init__(self, presets_dir, accounts_dir, profile_defaults, general_defaults, field_defaults,
-                 field_normalizer=None):
+                 field_normalizer=None, entry_merger=None):
         super().__init__(os.path.dirname(os.path.abspath(presets_dir)), profile_defaults, general_defaults,
-                         field_defaults, field_normalizer)
+                         field_defaults, field_normalizer, entry_merger)
         self._dirs = {PRESET: os.path.abspath(presets_dir), ACCOUNT: os.path.abspath(accounts_dir)}
         self._docs = {}  # path -> (file stamp, document)
 
