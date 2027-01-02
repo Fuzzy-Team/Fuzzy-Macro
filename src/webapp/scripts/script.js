@@ -556,11 +556,21 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (!window.eel) return;
   beesmasOn = await eel.getBeesmasOn()();
   showBeesmasStatus();
-  if (!beesmasOn) loadTasks(); // Home may have been drawn before the answer
+  if (beesmasOn) return;
+  loadTasks(); // Home and Task Rules may have been drawn before the answer
+  refreshTaskRulePicker();
 });
 document.addEventListener("change", (event) => {
-  if (event.target.id === "beesmas_override") showBeesmasStatus();
+  if (event.target.id !== "beesmas_override") return;
+  showBeesmasStatus();
+  refreshTaskRulePicker();
 });
+
+// The task list beside Force Beesmas On. Drawing it again would lose a rule that is still being typed.
+async function refreshTaskRulePicker() {
+  await finishSettingSaves();
+  if (!openRuleEditor) await loadTaskRules();
+}
 
 function loadInputs(obj, save = "") {
   function setInputElementValue(ele, v) {
