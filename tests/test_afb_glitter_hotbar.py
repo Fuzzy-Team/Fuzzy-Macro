@@ -1134,6 +1134,9 @@ def test_a_request_that_ends_the_wait_does_not_stop_the_hive_reset(tmp_path, mon
                 setRobloxWindowBounds=lambda: None)
 
         # stand-ins for the screen and for everything reset() drives outside the reset itself
+        def _waitForRespawnButton(self):
+            return None  # no respawn box to read, so reset() answers it with keys
+
         def blueTextImageSearch(self, text, threshold=0.7, screen=None):
             self.searched.append(text)
             assert text == "notinfield"
