@@ -24,6 +24,7 @@ PATTERN_FIELDS = {
     "pine_drift": {"pine tree"},
     "pepper_sense": {"pepper"},
     "rose_sense": {"rose"},
+    "smoll_cactus": {"cactus"},
     "strabry_sense": {"strawberry"},
     "target_sense": {"pepper", "rose", "strawberry"},
     **{pattern: set(fields) for pattern, fields in AI_PATTERN_FIELDS.items()},
