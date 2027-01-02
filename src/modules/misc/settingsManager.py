@@ -31,6 +31,7 @@ from .settings_defaults import (
     DEFAULT_AUTO_PLANTERS,
     DEFAULT_BLENDER,
     DEFAULT_CURRENT_PROFILE,
+    DEFAULT_FIELD_AI_PATTERN_PRESETS,
     DEFAULT_FIELDS,
     DEFAULT_FUZZY_AI_TOKEN_RANKING,
     DEFAULT_FUZZY_AI_TOKEN_RANKINGS,
@@ -463,11 +464,15 @@ def _defaultsForSettingsPath(path):
 def _stripAIGatherFieldKeys(settings):
     return {key: value for key, value in settings.items() if not str(key).startswith("fuzzy_ai_")}
 
-def _buildDefaultAIPatternPreset(pattern, settings=None):
+def _buildDefaultAIPatternPreset(pattern, settings=None, field_name=None):
     """Build a starter AI pattern preset, keeping field-specific gather limits."""
-    return {**_fieldSettingsWithoutPatternPresets(settings), **DEFAULT_AI_PATTERN_PRESETS[pattern]}
+    preset = {**_fieldSettingsWithoutPatternPresets(settings), **DEFAULT_AI_PATTERN_PRESETS[pattern]}
+    # A field already on this pattern has the user's own values for it.
+    if (settings or {}).get("shape") != pattern:
+        preset.update(DEFAULT_FIELD_AI_PATTERN_PRESETS.get(field_name, {}).get(pattern, {}))
+    return preset
 
-def _ensureDefaultAIPatternPresets(settings):
+def _ensureDefaultAIPatternPresets(settings, field_name=None):
     """Insert default AI Gathering / Red AI / BloomsAI pattern presets when a field is missing them."""
     presets = _getFieldPatternPresets(settings)
     missing = [pattern for pattern in DEFAULT_AI_PATTERN_PRESETS if pattern not in presets]
@@ -476,7 +481,7 @@ def _ensureDefaultAIPatternPresets(settings):
 
     ensured = dict(settings)
     for pattern in missing:
-        presets[pattern] = _buildDefaultAIPatternPreset(pattern, ensured)
+        presets[pattern] = _buildDefaultAIPatternPreset(pattern, ensured, field_name)
     ensured[FIELD_PATTERN_PRESETS_KEY] = presets
     return ensured
 
@@ -507,7 +512,7 @@ def normalizeFieldSettings(field_name, settings, default_fields=None):
     if merged_presets:
         normalized[FIELD_PATTERN_PRESETS_KEY] = merged_presets
 
-    ensured = _ensureDefaultAIPatternPresets(normalized)
+    ensured = _ensureDefaultAIPatternPresets(normalized, field_name)
     coerced = _coerceNestedValues(ensured)
     if isinstance(ensured.get("shape"), str):
         coerced["shape"] = ensured["shape"]
