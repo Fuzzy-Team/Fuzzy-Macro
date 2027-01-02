@@ -605,6 +605,56 @@ def test_a_pepper_slot_saved_before_red_ai_starts_it_from_the_field_preset(gathe
     assert "red_ai_gather" not in slot(shape="red_ai_gather", mins=29)["pattern_presets"]
 
 
+def _old_pepper_slot(**field_red):
+    """A Pepper slot saved before Red AI had Pepper settings, in a field whose Red AI settings were changed."""
+    fields = settingsManager.loadFields()
+    fields["pepper"]["pattern_presets"]["red_ai_gather"].update(field_red)
+    settingsManager.saveField("pepper", fields["pepper"])
+    settingsManager.saveProfileSetting("fields", ["pepper"] + settingsManager.loadSettings()["fields"][1:])
+    settingsManager.saveProfileSetting("fields_settings", [{
+        "shape": "e_lol", "mins": 8, "backpack": 80,
+        "pattern_presets": {"fuzzy_ai_gather": {"shape": "fuzzy_ai_gather", "mins": 21}},
+    }])
+
+
+def _saved_slot():
+    return settingsManager.loadSettings()["fields_settings"][0]
+
+
+def test_switching_an_old_pepper_slot_to_red_ai_from_discord_uses_the_field_preset(gather_profile):
+    _old_pepper_slot()
+    settingsManager.updateGatherEntrySetting(0, "pepper", "shape", "red_ai_gather")
+    saved = _saved_slot()
+    assert (saved["shape"], saved["mins"], saved["backpack"], saved["red_ai_precision_stacks"]) == (
+        "red_ai_gather", 13, 95, 9)
+    assert saved["pattern_presets"]["fuzzy_ai_gather"]["mins"] == 21
+
+    # What the slot then saves for Red AI is kept when it leaves Red AI and comes back
+    settingsManager.updateGatherEntrySetting(0, "pepper", "mins", 29)
+    settingsManager.updateGatherEntrySetting(0, "pepper", "shape", "e_lol")
+    settingsManager.updateGatherEntrySetting(0, "pepper", "shape", "red_ai_gather")
+    assert _saved_slot()["mins"] == 29
+
+
+@pytest.mark.parametrize("save", [
+    lambda: settingsManager.updateGatherEntrySetting(0, "pepper", "mins", 10),
+    lambda: settingsManager.saveBasicGatherSlot(0, "pepper", "pepper", True, shift_lock=True),
+], ids=["one setting", "basic form"])
+def test_a_discord_edit_of_an_old_pepper_slot_keeps_the_fields_red_ai_settings(gather_profile, save):
+    _old_pepper_slot(mins=17)
+    save()
+    presets = _saved_slot()["pattern_presets"]
+    assert (presets["red_ai_gather"]["mins"], presets["red_ai_gather"]["backpack"]) == (17, 95)
+    assert presets["fuzzy_ai_gather"]["mins"] == 21
+
+    # Settings the slot already has for Red AI win over the field's
+    entry = _saved_slot()
+    entry["pattern_presets"]["red_ai_gather"]["mins"] = 29
+    settingsManager.saveProfileSetting("fields_settings", [entry])
+    save()
+    assert _saved_slot()["pattern_presets"]["red_ai_gather"]["mins"] == 29
+
+
 def test_rose_and_pepper_start_red_ai_from_their_own_presets(profiles, monkeypatch):
     monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
     monkeypatch.setattr(settingsManager, "profileName", "rosered")
