@@ -725,7 +725,7 @@ class log:
                 fallbackWebhook = resolve_webhook_route(self.routeSettings, category, self.webhookURL)[0]
             self._send_discord_bot(route, title, desc, time, colors.get(color, colors["light blue"]), imagePath, ping_user_id, time_format, fields, fallbackWebhook=fallbackWebhook, image=image, streamPin=streamPin, extra=extra)
             return
-        terminal.warn(f"Invalid Discord route '{route}'. Expected https:// webhook or numeric channel ID.")
+        terminal.warn(f"Invalid Discord route for {category or 'messages'}. Expected https:// webhook or numeric channel ID.")
 
     def webhook(self, title, desc, color, ss=None, imagePath=None, ping_category=None, route_category=None, appLog=None, streamPin=None, extra=None):
         """appLog: (title, desc) for the app's log, when Discord's text is too technical for it.

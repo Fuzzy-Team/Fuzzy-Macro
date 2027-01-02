@@ -24,6 +24,7 @@ SRC = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SETTLE_SECONDS = 2
 MISSING = "Part of the log is missing"
 GAP = f"{MISSING} here."  # a line of its own in the file
+SHORTENED = "The middle of this log was left out because it is too long."
 TUNNEL = re.compile(r"[\w-]+\.trycloudflare\.com")  # opens the user's reports while it is up
 COLOR_CODES = re.compile(r"\033\[[\d;]*m")
 
@@ -100,13 +101,27 @@ def join():
         pass
 
 
-def read():
-    """This session's log without the user's folder name. It says so first if messages are missing from it."""
+def hide(text):
+    """The text without tokens, private links and the address of the user's stream."""
+    from modules.logging import terminal
+    return TUNNEL.sub("[hidden].trycloudflare.com", terminal.redact(text))
+
+
+def read(limit=None):
+    """This session's log without the user's folder name. It says so first if messages are missing from it.
+
+    limit: leave out the middle of a log with more bytes than this."""
     try:
         with _lock:
             complete = _settle("Exporting the log")
-            with open(os.environ[PATH_VARIABLE], encoding="utf-8", errors="replace") as f:
-                text = f.read()
+            with open(os.environ[PATH_VARIABLE], "rb") as f:
+                if limit and os.fstat(f.fileno()).st_size > limit:
+                    start = f.read(limit // 2).rpartition(b"\n")[0]
+                    f.seek(-(limit // 2), os.SEEK_END)
+                    data = start + f"\n\n{SHORTENED}\n\n".encode() + f.read().partition(b"\n")[2]
+                else:
+                    data = f.read()
+        text = data.decode("utf-8", "replace")
     except (KeyError, OSError):
         return ""
     home = os.path.expanduser("~")
@@ -167,8 +182,7 @@ def _help(path):
             if unfinished and not data:
                 lines.append(unfinished)
             # after a progress bar redraws its line, only the last version is left on the screen
-            lines = [TUNNEL.sub("[hidden].trycloudflare.com", terminal.redact(COLOR_CODES.sub("", line.rstrip("\r").rpartition("\r")[2])))
-                     for line in lines]
+            lines = [hide(COLOR_CODES.sub("", line.rstrip("\r").rpartition("\r")[2])) for line in lines]
             if lines:
                 lost = not _save(f, lines, lost)
             if not data:

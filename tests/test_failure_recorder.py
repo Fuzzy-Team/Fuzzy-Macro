@@ -159,7 +159,7 @@ def test_export_debug_says_what_the_ai_runs_on(recorder, monkeypatch):
     from modules.misc import ort_backend
     monkeypatch.setattr(gui.settingsManager, "exportProfile", lambda name: (True, "{}", "profile.json"))
     monkeypatch.setattr(gui.diagnostics, "savedReport", lambda: "")
-    monkeypatch.setattr(gui.terminal_log, "read", lambda: "model.onnx runs on the CPU")
+    monkeypatch.setattr(gui.terminal_log, "read", lambda limit: "model.onnx runs on the CPU")
     monkeypatch.setattr(ort_backend, "graphics_cards", lambda: ["Card A", "Card B"])
     monkeypatch.setattr(gui.sys, "platform", "win32")
     done, content, _ = gui.exportDebugZip("a")
@@ -167,6 +167,22 @@ def test_export_debug_says_what_the_ai_runs_on(recorder, monkeypatch):
     with zipfile.ZipFile(io.BytesIO(base64.b64decode(content))) as archive:
         assert archive.read("terminal.log") == b"model.onnx runs on the CPU"
         assert b"graphics_cards=Card A, Card B\n" in archive.read("system_info.txt")
+
+
+def test_export_debug_hides_the_stream_link_and_says_when_there_is_no_terminal_log(recorder, monkeypatch):
+    import gui
+    monkeypatch.setattr(gui.settingsManager, "exportProfile", lambda name: (True, "{}", "profile.json"))
+    monkeypatch.setattr(gui.diagnostics, "savedReport", lambda: "")
+    monkeypatch.setattr(gui.terminal_log, "read", lambda limit: "")
+    monkeypatch.setattr(gui, "_recent_logs", [
+        {"title": "Stream Started", "desc": "Stream URL: https://some-words.trycloudflare.com/?k=abc123"}])
+    done, content, _ = gui.exportDebugZip("a")
+    assert done is True
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(content))) as archive:
+        logs = archive.read("logs.txt")
+        assert b"Stream Started" in logs
+        assert b"some-words" not in logs and b"abc123" not in logs
+        assert b"not saved" in archive.read("terminal.log")
 
 
 @pytest.mark.parametrize("change", ["other window", "paused", "slow capture"])
