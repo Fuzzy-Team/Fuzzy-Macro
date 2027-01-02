@@ -9,7 +9,6 @@ from unittest import mock
 import pytest
 from hypothesis import example, given, strategies as st
 
-from modules.gather_session import gather_entries
 from modules.misc import hive_colors, settingsManager
 from modules.misc.ai_gather_common import LABELS_TOKENS
 from modules.misc.settings_defaults import OLD_AI_TOKEN_RANKINGS
@@ -665,6 +664,9 @@ def test_switching_an_old_pepper_slot_to_red_ai_from_discord_uses_the_field_pres
 
 
 def test_comparing_red_ai_on_an_old_pepper_slot_uses_the_field_preset(gather_profile):
+    pytest.importorskip("pyautogui")
+    from modules.gather_session import gather_entries
+
     _old_pepper_slot()
     settings = {**settingsManager.loadSettings(), "fields_enabled": [True]}
     (_, entry), = gather_entries(settings, settingsManager.loadFields(), "pepper")
