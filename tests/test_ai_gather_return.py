@@ -134,6 +134,33 @@ def test_start_runtime_clears_stale_gather_end_offset():
     assert runtime["ready"] is True
 
 
+@pytest.mark.parametrize("pattern", ["fuzzy_ai_gather", "red_ai_gather", "blooms_ai"])
+def test_the_walk_home_keeps_the_offset_when_a_scanner_is_still_busy(monkeypatch, pattern):
+    import threading
+    from pathlib import Path
+
+    macro = types.SimpleNamespace(logger=types.SimpleNamespace(webhook=lambda *_args, **_kwargs: None))
+    ns = dict(self=macro, size=1, sizeword="m", width=1, pattern_ai_warmup_only=True,
+              tcfbkey="w", afcfbkey="s", tclrkey="a", afclrkey="d")
+    monkeypatch.setattr(agc, "start_runtime", lambda *_: None)
+    path = Path(SRC_DIR).parent / "settings" / "defaults" / "patterns" / f"{pattern}.py"
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)
+    release = threading.Event()
+    busy = threading.Thread(target=release.wait, args=(5,), daemon=True)
+    busy.start()
+    state = ns["ai"].runtime
+    state.update(ready=True, current_x=4.0, current_y=3.0, scanner_thread=busy, scanner_stop_event=threading.Event())
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(busy, "join", lambda timeout=None: None)
+            ns["onGatherEnd"]()
+        assert busy.is_alive() and state["_retired"]
+        # The macro reads the offset from here for the walk home
+        assert getattr(macro, f"_{pattern}_state")["gather_end_offset"] == (4.0, 3.0)
+    finally:
+        release.set()
+
+
 @pytest.mark.parametrize("pattern", ["fuzzy_ai_gather", "blooms_ai"])
 @pytest.mark.parametrize("worker", ["sprinkler", "token_retry", "capture"])
 def test_late_scan_cannot_change_next_gather_offset(monkeypatch, pattern, worker):
