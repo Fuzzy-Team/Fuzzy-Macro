@@ -322,14 +322,10 @@ class ViciousMixin:
                 return
 
 
-    def viciousRecoverCannon(self, frame=None):
+    def viciousRecoverCannon(self):
         """Check the reference Fire prompt before recovering through the hive."""
-        from modules.screen.ocr import ocrRead
-        from modules.screen.screenshot import mssScreenshot
-        if frame is None:
-            win = self.robloxWindow
-            frame = mssScreenshot(win.mx, win.my, win.mw, win.mh)
-        if any("Fire" in item[1][0] for item in ocrRead(frame)):
+        # only the prompt's area: reading the whole window keeps slow computers waiting in the cannon
+        if self.isBesideE(["fire"]):
             return True
         self.disableShiftLock()
         self.viciousResetCamera()
