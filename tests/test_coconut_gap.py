@@ -80,4 +80,4 @@ def test_the_wind_shrine_is_jumped_twice_from_just_off_its_wall():
         assert route[jump - 1] == ("tileWalk", "a", 0.25)  # from 1.5 tiles away the jump falls short
         assert route[jump + 1][:2] == ("tileWalk", "d")
     walked = sum(step[2] * {"a": -1, "d": 1}[step[1]] for step in route[jumps[0] - 1:] if step[0] == "tileWalk" and step[1] in "ad")
-    assert walked == 12  # it ends where the macro looks for the shrine
+    assert walked == 15.5  # from the wall to the middle of the pad, less what the jumps lose
