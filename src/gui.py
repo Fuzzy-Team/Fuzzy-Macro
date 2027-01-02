@@ -1425,6 +1425,9 @@ def exportFieldSettings(field_name, entry_index=None):
         return None
 
 
+DEBUG_TERMINAL_BYTES = 4 * 1024 * 1024  # days of messages
+
+
 @eel.expose
 def exportDebugZip(profile_name=None):
     """Create a zip containing the exported profile, recent logs, and system info. Returns (True, base64zip, filename) or (False, error)."""
@@ -1468,9 +1471,16 @@ def exportDebugZip(profile_name=None):
                             log_lines.append(str(entry))
                     except Exception:
                         log_lines.append(str(entry))
-                zf.writestr("logs.txt", ("\n".join(log_lines)).encode("utf-8"))
+                zf.writestr("logs.txt", terminal_log.hide("\n".join(log_lines)).encode("utf-8"))
             except Exception as e:
                 zf.writestr("logs.txt", f"Failed to collect logs: {e}".encode("utf-8"))
+
+            # The terminal says whether each AI model runs on the graphics card or the CPU
+            try:
+                output = gevent.get_hub().threadpool.apply(terminal_log.read, (DEBUG_TERMINAL_BYTES,))
+                zf.writestr("terminal.log", (output or "The terminal log is empty or was not saved.").encode("utf-8", "replace"))
+            except Exception as e:
+                zf.writestr("terminal.log", f"Failed to include the terminal log: {e}".encode("utf-8"))
 
             try:
                 performance = diagnostics.savedReport()
@@ -1509,6 +1519,12 @@ def exportDebugZip(profile_name=None):
                     f"python_executable={py_exec}\n"
                     f"macro_version={macrov}\n"
                 )
+                if sys.platform == "win32":
+                    try:
+                        from modules.screen import desktop_duplication
+                        sysinfo += f"graphics_cards={', '.join(desktop_duplication.graphics_cards()) or 'unknown'}\n"
+                    except Exception as e:
+                        sysinfo += f"graphics_cards=unknown ({e})\n"
                 zf.writestr("system_info.txt", sysinfo.encode("utf-8"))
             except Exception as e:
                 zf.writestr("system_info.txt", f"Failed to gather system info: {e}".encode("utf-8"))

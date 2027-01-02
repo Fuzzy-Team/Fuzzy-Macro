@@ -261,6 +261,18 @@ def test_exported_logs_leave_out_the_user_name(tmp_path, monkeypatch):
     assert f"Saved ~{os.sep}file.txt" in terminal_log.read()
 
 
+def test_a_long_log_keeps_its_start_and_end(tmp_path, monkeypatch):
+    path = tmp_path / "terminal.log"
+    path.write_text("".join(f"message {i} é\n" for i in range(5000)), encoding="utf-8")
+    monkeypatch.setenv(terminal_log.PATH_VARIABLE, str(path))
+    monkeypatch.setattr(terminal_log, "_settle", lambda message: True)
+    lines = terminal_log.read(2000).splitlines()
+    assert lines[0] == "message 0 é" and lines[-1] == "message 4999 é"
+    assert terminal_log.SHORTENED in lines and len(lines) < 200
+    assert all(line.startswith("message ") for line in lines if line and line != terminal_log.SHORTENED)
+    assert len(terminal_log.read().splitlines()) == 5000
+
+
 def test_only_the_newest_logs_are_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", None)  # only the tidying up is tested here
     monkeypatch.setenv(terminal_log.PATH_VARIABLE, "")

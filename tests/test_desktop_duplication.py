@@ -205,6 +205,29 @@ def test_real_windows_display():
         capture.close()
 
 
+def test_graphics_cards_are_the_ones_in_the_pc(monkeypatch):
+    def card(name, flags=0):
+        letters = (ctypes.c_uint16 * 128)(*name.encode("utf-16-le")[::2])
+        return FakeObject({dd.ADAPTER_GET_DESC1: lambda out: write(out, dd.ADAPTER_DESC1(Description=letters, Flags=flags))})
+
+    cards = [card("Built-in"), card("Fast card"), card("Fast card"), card("Software", dd.DXGI_ADAPTER_FLAG_SOFTWARE)]
+    factory = FakeObject({dd.FACTORY_ENUM_ADAPTERS1: lambda index, out: cards[index].give(out) if index < len(cards)
+                          else signed(dd.DXGI_ERROR_NOT_FOUND)})
+
+    def create():
+        factory.references += 1
+        return dd._Com(ctypes.c_void_p(factory.pointer))
+
+    monkeypatch.setattr(dd, "_create_factory", create)
+    assert dd.graphics_cards() == ["Built-in", "Fast card"]
+    assert [com.references for com in [factory, *cards]] == [1] * 5
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs DXGI")
+def test_graphics_cards_can_be_read_on_windows():
+    assert all(dd.graphics_cards())
+
+
 def test_a_successful_open_resets_the_retry_delays(desktop, monkeypatch):
     now = [100.0]
     monkeypatch.setattr(dd.time, "monotonic", lambda: now[0])
