@@ -252,7 +252,7 @@ async function showQuestObjectiveSettings(key, settings) {
     document.getElementById("quest_mapping_field").closest("form").style.display = objective.field ? "none" : "flex";
     const useAntChallenge = key === "token_rage" && settings[prefix + "field"] === "auto";
     document.getElementById("quest_mapping_field").closest("form").querySelector("p").textContent = key === "token_rage"
-        ? "Auto uses Ant Challenge; choose a field to gather instead" : "Auto may change with active quests";
+        ? "Auto uses Ant Challenge and walks to nearby Rage Tokens; choose a field to gather instead" : "Auto may change with active quests";
     for (const id of ["quest_mapping_pattern", "open-quest-gather-button"]) {
         document.getElementById(id).closest("form").style.display = useAntChallenge ? "none" : "flex";
     }

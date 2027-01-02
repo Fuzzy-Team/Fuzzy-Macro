@@ -8,6 +8,8 @@ from datetime import timedelta
 import modules.controls.mouse as mouse
 import modules.misc.settingsManager as settingsManager
 from modules.gather_session import gather_entries
+from modules.macro.rage_tokens import RageTokenHunter
+from modules.quest_planning import quest_uses_ant_challenge
 from modules.misc import hotbar_limit
 from modules.misc.settings_defaults import glitter_slot, glitter_slot_label, hotbar_slot_for
 from modules.submacros import patternSync
@@ -415,10 +417,12 @@ class CollectiblesMixin:
 
         if self.isBesideE(["spen","play"], ["need"]):
             self.logger.webhook("","Start Ant Challenge","bright green", "screen")
+            rageTokens = self._rageTokenHunter()  # loaded before the challenge clock starts
             self.keyboard.press("e")
             time.sleep(1)
             self.placeSprinkler()
             if is_stopped():
+                self._closeRageTokenHunter(rageTokens)
                 return False
             # Clicks and holds land where the cursor is. Put it back in the game first: on the
             # virtual display it can be on the real screen, and a held click there never reaches Roblox.
@@ -428,6 +432,15 @@ class CollectiblesMixin:
             self.keyboard.walk("s",1.5)
             self.keyboard.walk("w",0.15)
             self.keyboard.walk("d",0.3)
+            if rageTokens:
+                try:
+                    self.configureAIGatherCamera()
+                    rageTokens.start()
+                except InterruptRequested:
+                    self._closeRageTokenHunter(rageTokens)
+                    raise
+                except Exception as error:
+                    rageTokens = self._rageTokensFailed(rageTokens, error)
             challengeStart = time.time()
 
             def clickKeepOld(keepOld=None):
@@ -481,12 +494,41 @@ class CollectiblesMixin:
                         # The cursor may have been moved while paused, so put it back in the game first.
                         self.moveMouseToDefault()
                         mouse.mouseDown()
-                    time.sleep(0.25)
+                    walked = False
+                    if rageTokens:
+                        try:
+                            walked = rageTokens.step()
+                        except InterruptRequested:
+                            raise
+                        except Exception as error:
+                            rageTokens = self._rageTokensFailed(rageTokens, error)
+                    if not walked:
+                        time.sleep(0.25)
             finally:
                 mouse.mouseUp()
+                self._closeRageTokenHunter(rageTokens)
 
         self.logger.webhook("", "Cant start ant challenge", "red", "screen", ping_category="ping_critical_errors")
         return False
+
+    def _rageTokenHunter(self):
+        """A token hunter while a quest wants Rage Tokens from the Ant Challenge, otherwise None."""
+        if not any(row["action"] == "token_rage" and quest_uses_ant_challenge(row["action"], self.setdat)
+                   for row in self.pendingQuestObjectives("token")):
+            return None
+        try:
+            return RageTokenHunter(self.robloxWindow, self.keyboard)
+        except Exception as error:
+            return self._rageTokensFailed(None, error)
+
+    def _rageTokensFailed(self, hunter, error):
+        self._closeRageTokenHunter(hunter)
+        self.logger.webhook("", f"Can't collect Rage Tokens, staying at the wall: {error}", "orange")
+        return None
+
+    def _closeRageTokenHunter(self, hunter):
+        if hunter:
+            hunter.close()
 
     def hasStickerStackRespawned(self):
         # An unreadable or unanswered dialog retries in 15 minutes without overwriting the saved buff duration.
