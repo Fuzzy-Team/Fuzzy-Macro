@@ -14,7 +14,7 @@ from modules.misc import appManager
 from modules.misc.imageManipulation import adjustImage
 from modules.screen.imageSearch import locateTransparentImage
 from modules.screen.ocr import ocrRead
-from modules.screen import ocr, virtual_display
+from modules.screen import ocr, virtual_display, windows_scale
 from modules.screen.robloxWindow import RobloxWindowBounds
 from modules.screen.screenshot import mssScreenshotNP
 from modules.screen.template_loader import read_image
@@ -422,6 +422,46 @@ class BuffDetector():
             self._digitReader = HasteCompensationRevamped(self.robloxWindow, 0)
         return self._digitReader.readStackCount(screen, tileLeft)
 
+    def _scaledStack(self, screen, iconX, buff):
+        if buff not in ("tabby_love", "polar_power", "blessing", "bloat", "inspire") or windows_scale.current() == 1:
+            return None
+        from modules.submacros.hasteCompensation import scaledDigits
+        left = int(iconX) // BUFF_TILE_WIDTH * BUFF_TILE_WIDTH
+        # Long counts use a smaller font. Enlarge before thresholding to keep narrow ones
+        # intact, then fit each digit to its own outline instead of assuming a fixed height.
+        tile = screen[24:44, left:left+43, :3]
+        if not tile.size:
+            return None
+        gray = cv2.resize(tile.min(axis=2), None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+        _, _, stats, _ = cv2.connectedComponentsWithStats((gray >= 150).astype(np.uint8))
+        digits = []
+        for x, y, w, h, area in stats[1:]:
+            if not (19 <= h <= 40 and 4 <= w <= 30 and 38 <= y+h <= 54 and area >= 35 and x >= 6 and x+w <= 124):
+                continue
+            if w < 0.39 * h:
+                value = 1
+            else:
+                part = gray[y:y+h, x:x+w]
+                scores = [cv2.matchTemplate(part, cv2.resize(mask, (w, h)), cv2.TM_CCOEFF_NORMED).item()
+                          for mask in scaledDigits()]
+                if max(scores) < 0.5:  # including the leading x
+                    continue
+                value = int(np.argmax(scores))
+            digits.append((x, x+w, str(value)))
+        digits.sort()
+        if not digits or digits[-1][1] < 96:
+            return None
+        text = ''.join(digit for _, _, digit in digits)
+        if buff == "bloat":
+            if len(text) not in (2, 3):
+                return None
+            text = text[0] + "." + text[1:]
+        elif len(text) < 2 or text.startswith("0"):
+            return None
+        if 1 < float(text) <= HOURLY_BUFF_OCR_MAX_VALUES.get(buff, 50 if buff == "inspire" else 9999):
+            return text
+        return None
+
     def _readEnlargedCount(self, tile):
         """The "x1000" style count read from the tile's bottom half at twice the size, or "0" without one."""
         bottom = cv2.resize(tile[tile.shape[0] // 2:], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
@@ -708,6 +748,14 @@ class BuffDetector():
         if bgrScreen is None or not buffRect:
             return "0"
 
+        scaled = self._scaledStack(bgrScreen, buffRect[0] + buffRect[2] // 2, buff)
+        if scaled:
+            return scaled
+        if buff == "inspire" and windows_scale.current() > 1:
+            count = self._readDigits(bgrScreen, int(buffRect[0] + buffRect[2] // 2) // BUFF_TILE_WIDTH * BUFF_TILE_WIDTH)
+            if count:
+                return str(count)
+
         height, width = bgrScreen.shape[:2]
         scale = self.robloxWindow.multi
         x = int(buffRect[0])
@@ -766,7 +814,8 @@ class BuffDetector():
         hue, saturation, value = tiles[:, :, 0], tiles[:, :, 1], tiles[:, :, 2]
         blue = (hue >= 100) & (hue <= 135) & (saturation >= 110) & (value >= 120)
         yellow = (hue >= 18) & (hue <= 40) & (saturation >= 60)
-        white = (saturation <= 40) & (value >= 215)
+        # Shrinking blends the edges of the white stack digits with their dark outline.
+        white = (saturation <= 40) & (value >= (190 if windows_scale.current() > 1 else 215))
         blueF32 = blue.astype(np.float32)
         onBalloon = cv2.matchTemplate(blueF32, balloonF32, cv2.TM_CCORR)[0] / balloonSum
         aroundIt = cv2.matchTemplate(blueF32, surroundF32, cv2.TM_CCORR)[0] / surroundSum
@@ -893,7 +942,9 @@ class BuffDetector():
                 if save:
                     cv2.imwrite(f"{buff}-{time.time()}.png", self._ensureBgrBuffScreen(tileRaw))
 
-                buffVal = self.getBuffQuantityFromImgOcrRobust(fullBuffImgBGR, transform, buff=buff)
+                buffVal = self._scaledStack(screen, res[1][0] + w // 2, buff)
+                if not buffVal:
+                    buffVal = self.getBuffQuantityFromImgOcrRobust(fullBuffImgBGR, transform, buff=buff)
                 # Apple Vision often misses Tabby Love's small "x1000" or reads only part of it. The Windows
                 # reader takes its digits for letters at any size, so it isn't asked again.
                 maxValue = HOURLY_BUFF_OCR_MAX_VALUES.get(buff)

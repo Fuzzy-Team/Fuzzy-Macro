@@ -45,15 +45,25 @@ def windows_display_scale(window=None):
         import ctypes
         from ctypes import wintypes
         user32 = ctypes.WinDLL("user32")
-        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
-        user32.MonitorFromWindow.restype = wintypes.HMONITOR
-        get_dpi = ctypes.WinDLL("shcore").GetDpiForMonitor
-        get_dpi.argtypes = [wintypes.HMONITOR, ctypes.c_int, ctypes.POINTER(wintypes.UINT), ctypes.POINTER(wintypes.UINT)]
-        monitor = user32.MonitorFromWindow(window, 1) #MONITOR_DEFAULTTOPRIMARY
-        x, y = wintypes.UINT(), wintypes.UINT()
-        if get_dpi(monitor, 0, ctypes.byref(x), ctypes.byref(y)) != 0 or not x.value: #MDT_EFFECTIVE_DPI
-            return None
-        return round(x.value * 100 / 96)
+        try:
+            user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+            user32.MonitorFromWindow.restype = wintypes.HMONITOR
+            get_dpi = ctypes.WinDLL("shcore").GetDpiForMonitor
+            get_dpi.argtypes = [wintypes.HMONITOR, ctypes.c_int, ctypes.POINTER(wintypes.UINT), ctypes.POINTER(wintypes.UINT)]
+            monitor = user32.MonitorFromWindow(window, 1) #MONITOR_DEFAULTTOPRIMARY
+            x, y = wintypes.UINT(), wintypes.UINT()
+            if monitor and get_dpi(monitor, 0, ctypes.byref(x), ctypes.byref(y)) == 0 and x.value: #MDT_EFFECTIVE_DPI
+                return round(x.value * 100 / 96)
+        except (AttributeError, OSError):
+            pass
+        # Window DPI depends on Roblox's own DPI awareness, so prefer the monitor when available.
+        if window:
+            user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+            user32.GetDpiForWindow.restype = wintypes.UINT
+            dpi = user32.GetDpiForWindow(window)
+            if dpi:
+                return round(dpi * 100 / 96)
+        return None
     except (AttributeError, OSError):
         return None
 

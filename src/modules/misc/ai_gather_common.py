@@ -6,6 +6,7 @@ import bisect
 import math
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import Future
@@ -389,8 +390,9 @@ def build_capture(viewport, capture_backend="auto"):
             monitor = primary_monitor(session.monitors)
             left = int(monitor["left"])
             top = int(monitor["top"])
-            width_px = grab_w = int(monitor["width"])
-            height_px = grab_h = int(monitor["height"])
+            grab_w, grab_h = int(monitor["width"]), int(monitor["height"])
+            scale = windows_scale.primary()
+            width_px, height_px = int(grab_w / scale), int(grab_h / scale)
         else:
             left, top, grab_w, grab_h = windows_scale.toScreenArea(left, top, width_px, height_px)
         monitor = {"left": left, "top": top, "width": grab_w, "height": grab_h}
@@ -406,7 +408,9 @@ def build_capture(viewport, capture_backend="auto"):
 
     if backend in ("auto", "pil", "pillow") and ImageGrab is not None:
         if width_px <= 0 or height_px <= 0:
-            width_px, height_px = grab_w, grab_h = _grab_pillow({}).size
+            grab_w, grab_h = _grab_pillow({}).size
+            scale = windows_scale.primary()
+            width_px, height_px = int(grab_w / scale), int(grab_h / scale)
             left = 0
             top = 0
         else:
@@ -425,7 +429,9 @@ def build_capture(viewport, capture_backend="auto"):
 
 def _grab_pillow(capture):
     from modules.screen.capture_timing import timed
-    return timed("pillow", ImageGrab.grab)(bbox=capture.get("bbox"))
+    # Pillow otherwise crops secondary-monitor coordinates out of the primary screen.
+    desktop = sys.platform == "win32" and capture.get("viewport") is not None
+    return timed("pillow", ImageGrab.grab)(bbox=capture.get("bbox"), all_screens=desktop)
 
 
 def normalize_capture_frame(frame, capture):

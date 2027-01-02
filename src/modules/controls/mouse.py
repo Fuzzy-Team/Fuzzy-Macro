@@ -99,7 +99,7 @@ def rightDragBy(x, y):
     if IS_WINDOWS:
         if robloxWindowGone():
             return False
-        #Roblox reads relative motion while the right button is held, so absolute moves don't turn the camera
+        # Roblox reads relative camera counts, already adjusted for sensitivity, not UI pixels.
         ctypes.windll.user32.mouse_event(MOUSEEVENTF_MOVE, int(x), int(y), 0, 0)
         return
     currentX, currentY = pag.position()

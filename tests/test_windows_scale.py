@@ -21,6 +21,7 @@ def windows(monkeypatch, percent, bounds=(0, 0, 1920, 1080)):
     """Windows at this display scale, with Roblox at these real bounds. Returns its bounds in the 100% view."""
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(windows_scale, "_view", None)
+    monkeypatch.setattr(windows_scale, "_tracked", None)
     monkeypatch.setattr(roblox_settings, "windows_display_scale", lambda window: percent)
     monkeypatch.setattr(appManager, "mainRobloxWindowWin", lambda: 123)
     monkeypatch.setattr(appManager, "_clientBounds", lambda window: bounds, raising=False)
@@ -65,6 +66,13 @@ def test_roblox_looks_the_size_it_would_be_at_100(monkeypatch, percent, bounds, 
     x, y, w, h = windows_scale.toScreenArea(*view)
     assert (x, y) == bounds[:2]
     assert bounds[2] - 2 <= w <= bounds[2] and bounds[3] - 2 <= h <= bounds[3]  # never past the edge
+
+
+def test_windows_restores_the_tracked_window(monkeypatch):
+    previous = windows_scale._tracked
+    with monkeypatch.context() as local:
+        windows(local, 150)
+    assert windows_scale._tracked is previous
 
 
 def test_the_scale_is_found_without_asking_for_the_window_first(monkeypatch):
@@ -121,8 +129,12 @@ def test_every_kind_of_screenshot_has_the_size_asked_for(monkeypatch, tmp_path):
         assert (image.size, image.mode, image.getpixel((0, 0))) == (size, "RGB", (90, 60, 30))
         image = screenshot.mssScreenshotPillowRGBA(*area)
         assert (image.size, image.mode, image.getpixel((0, 0))) == (size, "RGBA", (90, 60, 30, 255))
+    hidden = []
+    monkeypatch.setattr(screenshot.screen_stream, "grab_without_notifications",
+                        lambda *area: hidden.append(area) or screenshot.screen_stream.grab(*area))
     path = tmp_path / "roblox.png"
     screenshot.screenshotRobloxWindow(str(path))
+    assert hidden == [(0, 0, 1920, 1080)]
     assert cv2.imread(str(path)).shape == (720, 1280, 3)
 
 
@@ -192,6 +204,14 @@ def test_ai_gather_sees_the_100_view_and_draws_over_the_real_game(monkeypatch):
     pillow = agc.build_capture(viewport, "pillow")
     assert (pillow["bbox"], pillow["width"], pillow["height"]) == ((1920, 0, 3840, 1080), 1536, 864)
 
+    def grab(bbox, all_screens=False):
+        # Pillow crops from the primary display only unless asked for the whole desktop.
+        assert all_screens and bbox == (1920, 0, 3840, 1080)
+        return screenshot.Image.new("RGB", (1920, 1080), (1, 2, 3))
+
+    monkeypatch.setattr(agc.ImageGrab, "grab", grab)
+    assert agc.grab_frame({"capture": pillow}).shape == (864, 1536, 3)
+
     shown = []
     monkeypatch.setattr(overlay, "publish", lambda **view: shown.append(view))
     monkeypatch.setattr(overlay, "on_stream", False)
@@ -199,6 +219,62 @@ def test_ai_gather_sees_the_100_view_and_draws_over_the_real_game(monkeypatch):
     agc.publish_live_overlay({"capture": capture}, True, [(None, 0, 0.9)], None, {0: "Honey Token"}, ())
     assert (shown[0]["origin"], shown[0]["size"]) == ((1920, 0), (1920, 1080))
     assert shown[0]["boxes"] == [(100, 50, 150, 75, "Honey", "token")]
+
+
+@pytest.mark.parametrize("primary, game", [(100, 150), (150, 100), (150, 200)])
+def test_primary_monitor_uses_its_own_scale_without_a_viewport(monkeypatch, primary, game):
+    windows(monkeypatch, game, (-1920, 40, 1920, 1080))
+    monkeypatch.setattr(roblox_settings, "windows_display_scale", lambda window: game if window else primary)
+    monkeypatch.setattr(screenshot, "mw", 600)
+    monkeypatch.setattr(screenshot, "mh", 300)
+    frame = np.zeros((300, 600, 4), np.uint8)
+    grabbed = show(monkeypatch, frame)
+    monitors = [{"left": 0, "top": 0, "width": 600, "height": 300}]
+    monkeypatch.setattr("modules.screen.mss_session.new_mss", lambda: SimpleNamespace(monitors=monitors))
+    monkeypatch.setattr(agc, "_grab_pillow", lambda capture: screenshot.Image.fromarray(frame[:, :, :3]))
+    size = 60000 // primary, 30000 // primary
+    for take in (screenshot.mssScreenshot, screenshot.mssScreenshotPillowRGBA):
+        assert take().size == size
+    for backend in ("mss", "pillow"):
+        capture = agc.build_capture(None, backend)
+        assert agc.grab_frame({"capture": capture}).shape[:2] == size[::-1]
+    assert grabbed == [(0, 0, 600, 300)] * 3
+    assert windows_scale.current() == game / 100
+
+
+def test_capture_uses_one_view_even_when_roblox_moves(monkeypatch):
+    windows(monkeypatch, 150)
+    views = iter([(1.5, 0, 0), (2, -1920, 50)])
+    monkeypatch.setattr(windows_scale, "snapshot", lambda: next(views))
+    grabbed = show(monkeypatch, np.zeros((300, 600, 4), np.uint8))
+    assert screenshot.mssScreenshotNP(40, 40, 100, 50).shape == (50, 100, 4)
+    assert grabbed == [(60, 60, 150, 75)]
+
+
+@pytest.mark.parametrize("percent", [125, 150, 175, 200, 225])
+def test_zoom_keeps_more_detail_from_the_same_screen_area(monkeypatch, percent):
+    windows(monkeypatch, percent)
+    frame = np.zeros((300, 600, 4), np.uint8)
+    frame[:, ::2] = 255
+    grabbed = show(monkeypatch, frame)
+    shot = screenshot.mssScreenshotNP(40, 40, 100, 40, zoom=2)
+    x, y, w, h = grabbed[0]
+    assert (x, y, w, h) == (percent * 2 // 5, percent * 2 // 5, percent, percent * 2 // 5)
+    expected = cv2.resize(frame[y:y+h, x:x+w], (200, 80), interpolation=cv2.INTER_CUBIC if percent < 200 else cv2.INTER_AREA)
+    np.testing.assert_array_equal(shot, expected)
+
+
+@pytest.mark.parametrize("percent", [100, 125, 150, 200])
+def test_camera_drag_keeps_sensitivity_counts_at_any_scale(monkeypatch, percent):
+    windows(monkeypatch, percent, (-1920, 50, 1920, 1080))
+    events = []
+    user32 = SimpleNamespace(mouse_event=lambda *args: events.append(args))
+    monkeypatch.setattr(mouse, "ctypes", SimpleNamespace(windll=SimpleNamespace(user32=user32)), raising=False)
+    monkeypatch.setattr(mouse, "IS_WINDOWS", True)
+    monkeypatch.setattr(mouse, "MOUSEEVENTF_MOVE", 1, raising=False)
+    monkeypatch.setattr(mouse, "robloxWindowGone", lambda: False, raising=False)
+    mouse.rightDragBy(-120, 40)
+    assert events == [(1, -120, 40, 0, 0)]
 
 
 def test_the_boost_tracker_window_goes_to_the_real_right_edge(monkeypatch):

@@ -1,4 +1,5 @@
 import sys
+import time
 
 from modules.screen import screenData, virtual_display
 from operator import itemgetter
@@ -69,7 +70,23 @@ class RobloxWindowBounds:
         self.isRetina = self.display_type == "retina"
         self.multi = 2 if self.isRetina else 1 #used for pixel calculation compatibility between retina and non-retina displays
 
+    def checkDrawingScale(self):
+        if sys.platform != "win32" or not self.boundsReady:
+            return
+        from modules.screen import windows_scale
+        now = time.monotonic()
+        if now < self._nextScaleCheck:
+            return
+        # Walking past hives can check several prompts per frame. Recheck less often once the key is clear.
+        self._nextScaleCheck = now + 0.1
+        bounds = windows_scale.checkPrompt()
+        if bounds:
+            self._nextScaleCheck = now + 5
+            self.bounds = bounds
+            self.mx, self.my, self.mw, self.mh = bounds
+
     def setRobloxWindowBounds(self, setYOffset = True, cancelled = None):
+        self._nextScaleCheck = 0
         if virtual_display.active():
             result = virtual_display.prepare_window(cancelled)
             if not result.get("window_ready"):

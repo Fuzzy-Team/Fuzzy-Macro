@@ -385,10 +385,14 @@ class ViciousMixin:
         self.viciousWalk("d", 9.2 * self.setdat["hive_number"] - 4)
 
 
-    def _viciousAtCannon(self, region):
+    def _viciousAtCannon(self):
+        win = self.robloxWindow
+        # Even a 100% estimate can change when the prompt first appears.
+        win.checkDrawingScale()
         # The strict match below needs the game's exact pixels, which a shrunk screenshot doesn't have.
         if windows_scale.current() != 1.0:
             return bool(self.isBesideEImage("cannon"))
+        region = (win.mx + win.mw // 2 - 200, win.my, 400, 125)
         return self.viciousBitmapPosition("redcannon", region, 2) is not None
 
 
@@ -404,15 +408,13 @@ class ViciousMixin:
             self.viciousJump()
             self.viciousWalk("d", 3)
             self.viciousWalk("wd", 1.7)
-            win = self.robloxWindow
-            region = (win.mx + win.mw // 2 - 200, win.my, 400, 125)
             for _ in range(10):
                 self.viciousWalk("d", 1.5)
-                if not self._viciousAtCannon(region):
+                if not self._viciousAtCannon():
                     continue
                 for _ in range(9):
                     sleep(0.5)
-                    if self._viciousAtCannon(region):
+                    if self._viciousAtCannon():
                         sleep(1)
                         return True
                     self.viciousWalk("a", 1.5)

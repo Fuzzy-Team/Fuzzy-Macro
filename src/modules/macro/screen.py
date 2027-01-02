@@ -56,6 +56,8 @@ class ScreenMixin:
 
     def _besideEPromptRect(self):
         rw = self.robloxWindow
+        if hasattr(rw, "checkDrawingScale"):
+            rw.checkDrawingScale()
         return rw.mx + (rw.mw // 2 - 200), rw.my + rw.yOffset + 34, 400, 140
 
     def getTextBesideE(self):

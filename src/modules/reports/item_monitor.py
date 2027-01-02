@@ -24,9 +24,10 @@ from PIL import Image, ImageDraw
 from modules import bitmap_matcher
 from modules.misc.formatting import formatHMS, millify
 from modules.reports.drawer import _loadIcon
-from modules.screen.screenshot import mssScreenshotPillowRGBA
+from modules.screen import windows_scale
+from modules.screen.screenshot import mssScreenshotNP, mssScreenshotPillowRGBA
 
-# Capture size (client pixels at 1x). Retina uses * multi.
+# Capture size in client pixels at 1x.
 HAYSTACK_W = 349
 HAYSTACK_H = 49
 OCR_EXTRA_H = 150  # Stacked rows above the template area (~13 rows), for text reading.
@@ -356,9 +357,9 @@ class ItemMonitor:
         self._banner_cache = OrderedDict()
 
     def _scale(self) -> int:
-        return 2 if getattr(self.robloxWindow, "isRetina", False) else max(
-            1, int(round(getattr(self.robloxWindow, "multi", 1) or 1))
-        )
+        if getattr(self.robloxWindow, "isRetina", False) or windows_scale.current() > 1:
+            return 2
+        return max(1, int(round(getattr(self.robloxWindow, "multi", 1) or 1)))
 
     def _reads_items(self) -> bool:
         """Whether items are counted by text reading. The templates only match text drawn by Windows at 1x."""
@@ -433,9 +434,9 @@ class ItemMonitor:
             self.start_time = float(data["start_time"])
 
     def _create_haystack(self, stickers=False):
-        # On macOS, window bounds and mssScreenshotPillowRGBA use logical points while
-        # returning physical (backing) pixels; on Windows both use the same pixels.
-        coord_scale = 1 if sys.platform == "darwin" else self._scale()
+        # Scaled Windows and Retina both use logical bounds but supply 2x pixels for OCR.
+        scaled_windows = windows_scale.current() > 1
+        coord_scale = 1 if sys.platform == "darwin" or scaled_windows else self._scale()
         w = HAYSTACK_W * coord_scale
         h = HAYSTACK_H * coord_scale
         rw = getattr(self.robloxWindow, "mw", 0) or 0
@@ -449,6 +450,9 @@ class ItemMonitor:
         left = int(self.robloxWindow.mx + rw - w)
         top = int(self.robloxWindow.my + rh - h)
         try:
+            if scaled_windows:
+                pixels = mssScreenshotNP(left, top, w, h, zoom=2)
+                return Image.fromarray(cv2.cvtColor(pixels, cv2.COLOR_BGRA2RGB)).convert("RGBA")
             shot = mssScreenshotPillowRGBA(left, top, w, h)
             return shot if shot.mode == "RGBA" else shot.convert("RGBA")
         except Exception:
@@ -773,9 +777,6 @@ class ItemMonitor:
             return None
         if now is None:
             now = time.time() * 1000
-        if not self._reads_items():
-            # Other items on these screens are counted by the templates alone.
-            rows = tuple(row for row in rows if is_sticker(row[0]))
         self._prune_ocr_series(now)
         by_source = {}
         batch_sources = {}
@@ -835,8 +836,10 @@ class ItemMonitor:
         digest = job["digest"]
         rows = job["rows"]
         self._note_stickers(rows or (), job["captured"], job["wanted"][1])
-        # Beside a template match only the stickers count: the templates counted the rest.
-        counted = tuple(row for row in rows or () if not job["extra"] or is_sticker(row[0]))
+        # A Windows scale correction during the read must not switch which items the templates own.
+        counted = rows or ()
+        if job["extra"] or not job["reads_items"]:
+            counted = tuple(row for row in counted if is_sticker(row[0]))
         result = None
         if job.get("ended"):
             # Finish against the old totals, then retire them without caching this pre-gap result.
@@ -853,7 +856,7 @@ class ItemMonitor:
             # still-visible rows are not counted again.
             retry = previous is not None and not previous[1]
             self._last_ocr_banner = (digest, rows, time.time() * 1000, job["captured"])
-            result = self._record_ocr_rows(rows, retry, now=job["captured"], wanted=job["wanted"])
+            result = self._record_ocr_rows(counted, retry, now=job["captured"], wanted=job["wanted"])
         else:
             # A worker exception, unlike an import failure, can be transient.
             self._schedule_ocr_retry(digest)
@@ -882,14 +885,15 @@ class ItemMonitor:
         """Queue a capture behind the busy job. ``banner`` is the arguments for _ocr_fallback."""
         job = self._ocr_job
         waiting = job.setdefault("waiting", deque())
-        image, _now, wanted, extra = banner
+        image, _now, wanted, extra, reads_items = banner
         # With no ping to catch, only the first crop after a gap is worth keeping.
         if not wanted[1] and (waiting or not job.get("ended")):
             return
         if waiting and not waiting[-1][1]:
-            last_image, _, last_wanted, last_extra = waiting[-1][0]
+            last_image, _, last_wanted, last_extra, last_reads_items = waiting[-1][0]
+            same_mode = (last_wanted, last_extra, last_reads_items) == (wanted, extra, reads_items)
             # A still pop-up must not push out others, and a full list gives up its newest.
-            if ((last_wanted, last_extra) == (wanted, extra) and last_image.tobytes() == image.tobytes()) \
+            if (same_mode and last_image.tobytes() == image.tobytes()) \
                     or len(waiting) >= OCR_WAITING_MAX:
                 waiting.pop()
         if len(waiting) < OCR_WAITING_MAX:
@@ -902,11 +906,14 @@ class ItemMonitor:
             delay = min(previous[3] * 2, OCR_MAX_RETRY_MS)
         self._last_ocr_banner = (digest, None, time.time() * 1000 + delay, delay)
 
-    def _ocr_fallback(self, haystack: Image.Image, image=None, captured=None, wanted=COUNT_ONLY, extra=False):
+    def _ocr_fallback(self, haystack: Image.Image, image=None, captured=None, wanted=COUNT_ONLY, extra=False,
+                      reads_items=None):
         """OCR a banner the templates missed, or with extra, the rows beside one they matched.
-        Returns immediately; a worker reads it. Non-Retina Windows screens read only for the sticker ping.
+        Returns immediately; a worker reads it. Windows at 100% reads only for the sticker ping.
         """
-        if not (wanted[1] or (self._reads_items() and wanted[0])) or self._ocr_unavailable:
+        if reads_items is None:
+            reads_items = self._reads_items()
+        if not (wanted[1] or (reads_items and wanted[0])) or self._ocr_unavailable:
             return None
         if image is None:
             image = self._isolate_ocr_banner(haystack)
@@ -915,9 +922,9 @@ class ItemMonitor:
         now = time.time() * 1000 if captured is None else captured
         if self._ocr_job is not None:
             # A sticker can show and go during a slow read.
-            self._wait_for_reader((image, now, wanted, extra))
+            self._wait_for_reader((image, now, wanted, extra, reads_items))
             return None
-        digest = hash(image.tobytes())
+        digest = (reads_items, hash(image.tobytes()))
         if extra:
             last = self._extra_banner
             if last is not None and last[0] == digest and (last[1] or now < last[2]):
@@ -931,18 +938,19 @@ class ItemMonitor:
             if cached[1]:
                 self._note_stickers(cached[1], now, wanted[1])
                 _, rows, polled, seen = cached
+                counted = rows if reads_items else tuple(row for row in rows if is_sticker(row[0]))
                 if polled > seen and now - polled < OCR_ABSENT_MS:
                     # Identical pixels just after a slow poll confirm continuity,
                     # not a new drop. Refresh only the visible series, even if
                     # the poll took longer than the series TTL.
-                    for key, source, _ in rows:
+                    for key, source, _ in counted:
                         stream = (key, self._canonical_ocr_source(key, source, seen))
                         if stream not in self._ocr_series:
                             continue  # not counted on this screen
                         high, prev, _, missed = self._ocr_series[stream]
                         self._ocr_series[stream] = (high, prev, now, missed)
                 else:
-                    self._record_ocr_rows(rows, now=now, wanted=wanted)
+                    self._record_ocr_rows(counted, now=now, wanted=wanted)
                 self._last_ocr_banner = (digest, rows, now, now)
                 return None
             if now < cached[2]:
@@ -953,7 +961,7 @@ class ItemMonitor:
             self._ocr_unavailable = True
             return None
         job = {"digest": digest, "rows": None, "unavailable": False, "captured": now, "wanted": wanted,
-               "extra": extra}
+               "extra": extra, "reads_items": reads_items}
 
         def run():
             try:
@@ -1037,9 +1045,10 @@ class ItemMonitor:
         completed = self._poll_ocr_job()
         if callable(wanted):
             wanted = wanted()
+        reads_items = self._reads_items()
         haystack = self._create_haystack(bool(wanted[1]))
         self.query_total += bool(wanted[0])
-        reading = bool(wanted[1]) or (self._reads_items() and bool(wanted[0]))
+        reading = bool(wanted[1]) or (reads_items and bool(wanted[0]))
         previous_blank = self._ocr_blank
         self._ocr_blank = False
         if haystack is None or not self.item_templates:
@@ -1068,7 +1077,7 @@ class ItemMonitor:
                 else:
                     ocr_banner = None
                 if ocr_banner is not None:
-                    self._ocr_fallback(haystack, ocr_banner, wanted=wanted)
+                    self._ocr_fallback(haystack, ocr_banner, wanted=wanted, reads_items=reads_items)
                     return completed
                 self._last_ocr_banner = None
                 # Only two successive captures with neither kind of banner
@@ -1117,12 +1126,12 @@ class ItemMonitor:
             result = self._record_detection(matched_key, n, wanted)
             if wanted[1]:
                 # A sticker can be stacked above the matched item.
-                self._ocr_fallback(self._ocr_frame(haystack), wanted=wanted, extra=True)
+                self._ocr_fallback(self._ocr_frame(haystack), wanted=wanted, reads_items=reads_items, extra=True)
             return result
 
         if not reading:
             return None
-        self._ocr_fallback(self._ocr_frame(haystack), wanted=wanted)
+        self._ocr_fallback(self._ocr_frame(haystack), wanted=wanted, reads_items=reads_items)
         return completed
 
     @staticmethod

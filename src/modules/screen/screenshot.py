@@ -66,25 +66,35 @@ def _grabMss(x, y, w, h):
     return sct_img
 
 
-def _grabScaled(x, y, w, h, wholeScreen=False):
-    """BGRA array of this area, shrunk to how it looks at a Windows display scale of 100%. None when it isn't scaled.
-    wholeScreen takes the display at 0, 0 instead of an area."""
-    scale = windows_scale.current()
-    if scale == 1.0:
-        return None
+def grabRealPixels(x, y, w, h, hide_notifications=False):
+    """BGRA pixels before Windows scale correction, also used to measure Roblox's drawing scale."""
+    grab = screen_stream.grab_without_notifications if hide_notifications else screen_stream.grab
+    screen = grab(x, y, w, h)
+    return np.asarray(_grabMss(x, y, w, h)) if screen is None else screen
+
+
+def _grabScaled(x, y, w, h, wholeScreen=False, zoom=1, hide_notifications=False):
+    """Read the same physical area at 1x, or at 2x for readers that need fine detail."""
     if wholeScreen:
+        # The default capture is always the primary display, even when Roblox is elsewhere.
+        scale = windows_scale.primary()
+        if scale == 1.0:
+            return None
         area = 0, 0, mw, mh
         w, h = mw / scale, mh / scale
     else:
-        area = windows_scale.toScreenArea(x, y, w, h)
-    screen = screen_stream.grab(*area)
-    if screen is None:
-        screen = np.asarray(_grabMss(*area))
-    return cv2.resize(screen, (int(w), int(h)), interpolation=cv2.INTER_AREA)
+        view = windows_scale.snapshot()
+        if view[0] == 1.0:
+            return None
+        area = windows_scale.toScreenArea(x, y, w, h, view)
+    screen = grabRealPixels(*area, hide_notifications=hide_notifications)
+    size = int(w) * zoom, int(h) * zoom
+    interpolation = cv2.INTER_CUBIC if size[0] > screen.shape[1] else cv2.INTER_AREA
+    return cv2.resize(screen, size, interpolation=interpolation)
 
 
 #returns an NP array, useful for cv2
-def mssScreenshotNP(x,y,w,h, save = False):
+def mssScreenshotNP(x,y,w,h, save = False, *, zoom=1):
     heartbeat()
     x, y = virtual_display.to_global(x, y)
     if usePillow:
@@ -94,7 +104,7 @@ def mssScreenshotNP(x,y,w,h, save = False):
         screen_bgra = cv2.cvtColor(screen, cv2.COLOR_RGB2BGRA)
         return screen_bgra
 
-    screen = _grabScaled(x, y, w, h)
+    screen = _grabScaled(x, y, w, h, zoom=zoom)
     if screen is not None:
         if save: cv2.imwrite(f"screen-{time.time()}.png", screen[:, :, :3])
         return screen
@@ -121,7 +131,7 @@ def mssScreenshot(x=0,y=0,w=None,h=None, save = False, filename=None, hide_notif
         if save: img.save(filename if filename else f"screen-{time.time()}.png")
         return img
 
-    screen = _grabScaled(x, y, w, h, wholeScreen)
+    screen = _grabScaled(x, y, w, h, wholeScreen, hide_notifications=hide_notifications)
     if screen is None and not virtual_display.active():
         grab = screen_stream.grab_without_notifications if hide_notifications else screen_stream.grab
         screen = grab(x, y, w, h)
