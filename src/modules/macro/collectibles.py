@@ -600,6 +600,43 @@ class CollectiblesMixin:
             self.saveTiming(objective, remaining=wait)
         self.collectBackedOff = objective
 
+    def gatherStormTokens(self, field, tokens):
+        """AI Gather for a minute from where the player stands in the field, going for a storm's tokens first."""
+        # The default token lists can ignore a storm's tokens. Allow them for this gather only, on top of the
+        # user's token lists for the field.
+        ranking = settingsManager.loadFuzzyAITokenRanking(field, self.setdat.get("ai_token_hive_color"))
+        ignored = [t for t in ranking["ignored_tokens"].split(",") if t.strip() not in tokens]
+        self.gather(field, {
+            "shape": "fuzzy_ai_gather",
+            "shift_lock": False,
+            "field_drift_compensation": True,
+            "skip_travel": True,
+            "honey_wreath_return": False,
+            "size": "s",
+            "width": 5,
+            "turn": "none",
+            "turn_times": 0,
+            "mins": 1,
+            "fuzzy_ai_preferred_tokens": ",".join(tokens + [ranking["preferred_tokens"]]),
+            "fuzzy_ai_ignored_tokens": ",".join(ignored),
+            "fuzzy_ai_allow_tokens": tokens,
+        })
+
+    def gatherSnowstorm(self):
+        # Snowflakes fall on every field and the storm is over in about half a minute, too soon to travel from the
+        # hive. Blue Flower is beside Blue HQ: collect/snow_machine leaves the camera facing as it does at the hive,
+        # so walking right goes off the roof into it.
+        self.keyboard.walk("d", 4)
+        if is_stopped():
+            return
+        self.location = "blue flower"
+        time.sleep(0.5)
+        if not self.placeSprinkler():
+            self.logger.webhook("", "Failed to land in Blue Flower", "orange", "screen")
+            self.reset(convert=True)
+            return
+        self.gatherStormTokens("blue flower", ["Snowflake", "Duped Snowflake"])
+
     def collect(self, objective):
         self.set_task_status(objective, activity=objective)
         reached = None
@@ -681,26 +718,7 @@ class CollectiblesMixin:
                     self.logger.webhook("", "Failed to land in Clover", "orange", "screen")
                     self.reset(convert=True)
                     return
-                # The storm drops Honey Tokens, which the default token lists ignore. Allow them for this
-                # gather only, on top of the user's Clover token lists.
-                honeyTokens = ["Honey Token", "Duped Honey Token"]
-                ranking = settingsManager.loadFuzzyAITokenRanking("clover", self.setdat.get("ai_token_hive_color"))
-                ignored = [t for t in ranking["ignored_tokens"].split(",") if t.strip() not in honeyTokens]
-                self.gather("clover", {
-                    "shape": "fuzzy_ai_gather",
-                    "shift_lock": False,
-                    "field_drift_compensation": True,
-                    "skip_travel": True,
-                    "honey_wreath_return": False,
-                    "size": "s",
-                    "width": 5,
-                    "turn": "none",
-                    "turn_times": 0,
-                    "mins": 1,
-                    "fuzzy_ai_preferred_tokens": ",".join(honeyTokens + [ranking["preferred_tokens"]]),
-                    "fuzzy_ai_ignored_tokens": ",".join(ignored),
-                    "fuzzy_ai_allow_tokens": honeyTokens,
-                })
+                self.gatherStormTokens("clover", ["Honey Token", "Duped Honey Token"])
                 return
             # Tolerate a missing path file and continue to per-objective handling.
             self.runPath(f"collect/{objective}", fileMustExist=False)
@@ -917,6 +935,11 @@ class CollectiblesMixin:
             else:
                 time.sleep(0.1)
                 self.logger.webhook("", f"Collected: {displayName}", "bright green", "screen")
+                if objective == "snow_machine" and self.setdat.get("snow_machine_collect_tokens", False) and not is_stopped():
+                    self.saveTiming(objective)
+                    updateHourlyTime()
+                    self.gatherSnowstorm()
+                    return
         if is_stopped():
             updateHourlyTime()
             return

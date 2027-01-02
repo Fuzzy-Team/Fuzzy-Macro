@@ -133,3 +133,14 @@ def test_a_rebuff_time_of_zero_becomes_fifteen_minutes(tmp_path, saved, after):
     store.initialize("old")
     assert store.load("old")["settings"]["AFB_rebuff"] == after
     assert f"AFB_rebuff={after}" in (tmp_path / "old" / store.PROFILE_FILE).read_text(encoding="utf-8").splitlines()
+
+
+def test_an_older_profile_gets_the_snow_machine_gather_switched_off(tmp_path):
+    store = MacroProfileStore(str(tmp_path), settingsManager.getDefaultProfileSettings(),
+                              settingsManager.getDefaultGeneralSettings(), settingsManager.loadDefaultFields(),
+                              field_normalizer=settingsManager.normalizeFieldSettings)
+    store.initialize("old")
+    path = tmp_path / "old" / store.PROFILE_FILE
+    lines = path.read_text(encoding="utf-8").splitlines()
+    path.write_text("\n".join(line for line in lines if not line.startswith("snow_machine_collect_tokens=")), encoding="utf-8")
+    assert store.load_settings("old")["settings"]["snow_machine_collect_tokens"] is False

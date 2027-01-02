@@ -58,6 +58,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'gingerbread': False,
  'samovar': False,
  'snow_machine': False,
+ 'snow_machine_collect_tokens': False,
  'lid_art': False,
  'candles': False,
  'gummy_beacon': False,

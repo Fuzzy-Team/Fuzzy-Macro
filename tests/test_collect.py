@@ -492,3 +492,57 @@ def test_memory_match_result_is_reported_unless_stopped(monkeypatch, result):
     assert ("Completed: Extreme Memory Match" in messages) == (result == "confirmed")
     assert ("Could not confirm completion of Extreme Memory Match" in messages) == (result == "unconfirmed")
     assert macro.saveTiming.called == (result != "stopped")
+
+
+def _snow_machine(monkeypatch, prompt="activate snow machine", enabled=True, landed=True):
+    macro, _visit = _walker(monkeypatch)
+    monkeypatch.setattr(collectibles.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(collectibles.settingsManager, "loadFuzzyAITokenRanking",
+                        lambda *_args: {"preferred_tokens": "Token Link", "ignored_tokens": "Snowflake,Treat"})
+    macro.collectCooldowns = {"snow_machine": 2 * 60 * 60}
+    macro.setdat = {"snow_machine_collect_tokens": enabled}
+    macro.isBesideE.return_value = prompt
+    macro.isBesideEImage.return_value = True
+    macro.cdTextToSecs.return_value = 3600
+    macro.placeSprinkler.return_value = landed
+    for name in ("gatherSnowstorm", "gatherStormTokens"):
+        setattr(macro, name, getattr(collectibles.CollectiblesMixin, name).__get__(macro))
+    return macro
+
+
+def test_a_used_snow_machine_gathers_the_snowflakes(monkeypatch):
+    macro = _snow_machine(monkeypatch)
+    order = []
+    macro.saveTiming.side_effect = lambda *_a, **_k: order.append("timing")
+    macro.gather.side_effect = lambda *_a, **_k: order.append("gather")
+    collectibles.CollectiblesMixin.collect(macro, "snow_machine")
+    assert order == ["timing", "gather"]  # a gather that is cut short must not send it back to the machine
+    macro.saveTiming.assert_called_once_with("snow_machine")
+    assert call("d", 4) in macro.keyboard.walk.call_args_list
+    field, settings = macro.gather.call_args.args
+    assert field == macro.location == "blue flower"
+    assert settings["shape"] == "fuzzy_ai_gather" and settings["skip_travel"] and settings["mins"] == 1
+    assert settings["fuzzy_ai_preferred_tokens"] == "Snowflake,Duped Snowflake,Token Link"
+    assert settings["fuzzy_ai_ignored_tokens"] == "Treat"
+    assert settings["fuzzy_ai_allow_tokens"] == ["Snowflake", "Duped Snowflake"]
+
+
+@pytest.mark.parametrize("prompt, enabled", [
+    ("activate snow machine", False),
+    ("snow machine (1:00:00)", True),
+    (False, True),
+], ids=["switch-off", "cooldown", "not-reached"])
+def test_the_snow_machine_only_gathers_after_a_real_use(monkeypatch, prompt, enabled):
+    macro = _snow_machine(monkeypatch, prompt, enabled)
+    macro.leaveUnreached = MagicMock()
+    collectibles.CollectiblesMixin.collect(macro, "snow_machine")
+    macro.gather.assert_not_called()
+    assert call("d", 4) not in macro.keyboard.walk.call_args_list
+
+
+def test_a_missed_landing_after_the_snow_machine_resets(monkeypatch):
+    macro = _snow_machine(monkeypatch, landed=False)
+    collectibles.CollectiblesMixin.collect(macro, "snow_machine")
+    macro.gather.assert_not_called()
+    macro.reset.assert_called_with(convert=True)
+    macro.saveTiming.assert_called_once_with("snow_machine")
