@@ -398,7 +398,7 @@ def test_blue_ai_works_without_the_bubble_model(monkeypatch, tmp_path):
     ns["_load_bubble_model"](runtime)
     assert runtime["bubble_session"] is None
     bubbles.look(runtime, np.zeros((1080, 1920, 4), np.uint8))
-    assert walk_cycles(ns, runtime, 1)[0] != (0.0, 0.0)
+    assert math.dist(walk_cycles(ns, runtime, 1)[0], (3.0, 0.0)) < 2.0   # a step toward the balloon
 
 
 def test_a_bubble_model_that_fails_is_not_run_again(monkeypatch):
