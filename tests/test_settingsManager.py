@@ -11,7 +11,7 @@ from hypothesis import example, given, strategies as st
 
 from modules.misc import hive_colors, settingsManager
 from modules.misc.ai_gather_common import LABELS_TOKENS
-from modules.misc.settings_defaults import OLD_AI_PREFERRED_TOKENS
+from modules.misc.settings_defaults import OLD_AI_TOKEN_RANKINGS
 
 token_lists = st.text(alphabet="abcdefg,_ ", max_size=20)
 
@@ -35,11 +35,16 @@ def test_token_ranking_keeps_one_empty_list(preferred, ignored):
 
 def test_only_a_never_edited_token_order_moves_to_the_new_default():
     defaults = settingsManager._tokenRankingDefaults()
-    for old in OLD_AI_PREFERRED_TOKENS:
-        assert _load({"preferred_tokens": old, "ignored_tokens": "Honey Token"}) == defaults
-        assert _load({"standard": {"preferred_tokens": old, "ignored_tokens": "Honey Token"}}) == defaults
-    edited = {"preferred_tokens": OLD_AI_PREFERRED_TOKENS[-1] + ",Bomb", "ignored_tokens": "Honey Token"}
-    assert _load(edited) == edited
+    for old in OLD_AI_TOKEN_RANKINGS:
+        assert _load(dict(old)) == defaults
+        assert _load({"standard": dict(old)}) == defaults
+        for key, token in (("preferred_tokens", "Pulse"), ("ignored_tokens", "Bomb")):
+            edited = {**old, key: f"{old[key]},{token}"}
+            assert _load(dict(edited)) == _load({"standard": dict(edited)}) == edited
+    # What 1.2.1 to 1.5.1 wrote, so a change to the token names can't stop it from being recognized
+    written = OLD_AI_TOKEN_RANKINGS[-1]["ignored_tokens"].split(",")
+    assert written[:4] == ["Honey Token", "Blueberry", "Bloom", "Duped Baby Love"] and written[-1] == "Duped White Boost"
+    assert len(written) == 61
 
 
 def test_the_default_order_takes_tokens_and_leaves_targets():

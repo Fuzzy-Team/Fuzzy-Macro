@@ -931,10 +931,15 @@ DEFAULT_FUZZY_AI_TOKEN_RANKING = {
         'Honey Token', 'Blueberry', 'Bloom', *hive_colors.TARGETS,
         *(f'Duped {name}' for name in hive_colors.DUPEABLE_TOKENS))),
 }
-# The defaults before that. They were written to every field's saved order, so an order that still equals one was never edited.
-OLD_AI_PREFERRED_TOKENS = tuple(
-    f'Token Link,Focus,Melody,Blue Boost,Honey Mark{sign},Honey Mark Token,Pollen Mark{sign},Pollen Mark Token,Haste'
-    for sign in ('', ' Station'))
+# The defaults before that. They were written to every field's saved lists, so lists that both still equal one were never edited.
+OLD_AI_TOKEN_RANKINGS = tuple(
+    {'preferred_tokens': 'Token Link,Focus,Melody,Blue Boost,'
+                         f'Honey Mark{sign},Honey Mark Token,Pollen Mark{sign},Pollen Mark Token,Haste',
+     'ignored_tokens': ignored}
+    for sign, ignored in (
+        ('', 'Honey,Blueberry'),
+        (' Station', ','.join(['Honey Token', 'Blueberry', 'Bloom']
+                              + [f'Duped {name}' for name in hive_colors.DUPEABLE_TOKENS]))))
 
 
 DEFAULT_FUZZY_AI_TOKEN_RANKINGS = {
