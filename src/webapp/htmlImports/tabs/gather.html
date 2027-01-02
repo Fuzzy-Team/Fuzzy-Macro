@@ -53,7 +53,7 @@
         settingSwitch("field_drift_compensation", "Field Drift Compensation", "Move the player to the supreme saturator (non-AI) or sprinkler of choice (AI) between gather patterns", triggerFunction),
       ]);
       buildStandardContainer(parentElement, "Pattern", "", [
-        settingDropdown("shape", "Shape", "The movement pattern", [], patternTriggerFunction),
+        settingSearchDropdown("shape", "Shape", "The movement pattern", [], patternTriggerFunction),
         settingDropdown("size", "Size", "Affects each pattern differently. Generally affects the overall area covered by the pattern", ["XS", "S", "M", "L", "XL"], triggerFunction),
         settingDropdown("width", "Width", "Affects each pattern differently. Generally affects the number of repetitions of each loop. For cornerx patterns, also affects the distance the macro travels to the corner", [1, 2, 3, 4, 5, 6, 7, 8], triggerFunction),
         settingTextbox("alignment", "Alignment", "Studs the pattern moves to line itself back up after its repetitions. Only for patterns that align", "int", 3, triggerFunction),
