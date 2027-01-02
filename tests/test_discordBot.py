@@ -481,9 +481,24 @@ def test_removing_a_slot_is_refused_if_it_moved_or_too_few_would_be_left(profile
     with pytest.raises(settingsManager.MacroProfileError):
         settingsManager.removeGatherEntry(0, "clover")
     assert settingsManager.removeGatherEntry(0, "rose") == 3
+    assert settingsManager.removeGatherEntry(0, "clover") == 2
+    assert settingsManager.removeGatherEntry(0, "bamboo") == 1
     with pytest.raises(settingsManager.MacroProfileError):
-        settingsManager.removeGatherEntry(0, "clover")
-    assert settingsManager.loadSettings()["fields"] == ["clover", "bamboo", "rose"]
+        settingsManager.removeGatherEntry(0, "rose")
+    assert settingsManager.loadSettings()["fields"] == ["rose"]
+
+
+def test_a_one_field_gather_list_stays_that_way_when_copied_or_imported(profile):
+    settingsManager.saveProfileSetting("fields", ["rose"])
+    settingsManager.saveProfileSetting("fields_enabled", [True])
+    exported = settingsManager.exportProfile(settingsManager.getCurrentProfile())
+    assert exported[0], exported[1]
+    assert settingsManager.importProfileContent(exported[1], "imported")[0]
+    assert settingsManager.duplicateProfile(settingsManager.getCurrentProfile(), "copied")[0]
+    for name in ("imported", "copied"):
+        settingsManager.initializeMacroProfile(name)
+        saved = settingsManager.loadMacroProfile(name)["settings"]
+        assert saved["fields"] == ["rose"] and saved["fields_enabled"] == [True]
 
 
 def test_a_slot_shown_for_another_profile_is_left_alone(profile):
