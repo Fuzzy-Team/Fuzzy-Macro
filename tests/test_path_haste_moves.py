@@ -17,10 +17,14 @@ PATHS = [
     ("collect/wealth_clock", slice(-1, None)),
     ("collect/mega_memory_match", slice(-3, None)),  # the hold before these runs into a wall
     ("collect/samovar", slice(0, 5)),
+    ("collect/robo_pass_dispenser", slice(-3, None)),
     ("collect/claim/stockings", slice(None)),
+    ("field_to_hive/blue flower", slice(None)),
+    ("field_to_hive/clover", slice(None)),
     ("field_to_hive/pine tree", slice(7, 8)),
     ("field_to_hive/pineapple", slice(0, 7)),  # with Haste its hop goes further on purpose
     ("field_to_hive/stump", slice(None)),
+    ("planters/cactus", slice(None)),
     ("quests/riley bee", slice(-1, None)),
     ("quests/bucko bee", slice(-1, None)),
     ("vic/kill_vic/spider", slice(None)),
@@ -222,3 +226,32 @@ def test_hops_release_their_movement_key_when_tileWait_raises(monkeypatch, name)
         if key in "wasd":
             (held.add if down else held.discard)(key)
     assert not held
+
+
+def test_robo_pass_walk_lines_up_with_the_machine(monkeypatch):
+    # without the step right, the walk goes past the machine and off the edge
+    walks = Player(monkeypatch, 29, 1).holds("collect/robo_pass_dispenser")[-3:]
+    assert [key for key, _ in walks] == ["w", "d", "w"]
+    assert [studs / 4 for _, studs in walks] == pytest.approx([12, 1.5, 12], abs=0.1)
+
+
+# the field's depth in tiles, from the edge the gather can end at to the wall behind the field
+@pytest.mark.parametrize("field, depth", [("clover", 29), ("blue flower", 17)])
+def test_walk_home_crosses_the_field_to_the_wall_behind_it(monkeypatch, field, depth):
+    key, studs = Player(monkeypatch, 29, 1).holds(f"field_to_hive/{field}")[0]
+    assert key == "w" and studs / 4 > depth
+
+
+@pytest.mark.parametrize("field", ["clover", "blue flower"])
+def test_skip_leaves_the_walk_home_before_the_next_step(monkeypatch, field):
+    class Skipped(Exception):
+        pass
+
+    def skip(seconds):
+        raise Skipped
+
+    player = Player(monkeypatch, 29, 1)
+    player.clock = SimpleNamespace(sleep=skip)  # a waiting Skip or Reset is raised where a path sleeps
+    with pytest.raises(Skipped):
+        player.holds(f"field_to_hive/{field}")
+    assert {key for key, _, _ in player.events} & set("wasd") == {"w"}

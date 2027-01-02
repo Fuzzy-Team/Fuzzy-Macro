@@ -31,4 +31,5 @@ for _ in range(24):
         break
     self.keyboard.press("space", 0.08)
     self.keyboard.tileWalk("d", 1.5)
-    sleep(0.55)
+    # His prompt can take a second to slide in after landing, and checking sooner hops past him.
+    sleep(1.2)
