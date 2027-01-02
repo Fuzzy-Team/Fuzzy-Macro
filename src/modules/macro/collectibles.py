@@ -70,6 +70,56 @@ def showsCooldown(prompt):
     return bool(re.search(r"\d\s*:\s*\d", inside)) or not re.search(r"[a-z]{3}", inside.lower())
 
 
+def walkToPrompt(macro, key, words):
+    """Walk towards a prompt that the path stopped short of. Returns its text, or False."""
+    armed = True  # False while an E key that was already read and turned down is still up
+    seen = False
+
+    def eKeyCameUp():
+        nonlocal armed, seen
+        macro.raiseIfInterrupted()
+        if not macro.isBesideEImage("ebutton"):
+            armed = True
+            return False
+        seen = armed
+        return seen
+
+    back = {"w": "s", "s": "w", "a": "d", "d": "a"}[key]
+    tiles = 6 * 0.2 * 28 / 4  # no further than six walks of 0.2
+    while tiles > 0 and not is_stopped():
+        seen = False
+        try:
+            macro.keyboard.keyDown(key, False)
+            macro.keyboard.tileWait(tiles, until=eKeyCameUp)
+        finally:
+            macro.keyboard.keyUp(key, False)
+        if not seen:
+            break
+        tiles = macro.keyboard.walkLeft / 4
+        reached = macro.isBesideE(words)
+        if reached:
+            return reached
+        armed = False
+        if not is_stopped() and not macro.isBesideEImage("ebutton"):  # slid past it
+            macro.keyboard.walk(back, 0.1)
+            reached = macro.isBesideE(words)
+            if reached:
+                return reached
+            macro.keyboard.walk(key, 0.1)
+
+    if is_stopped():
+        return False
+    reached = macro.isBesideE(words)
+    # A cooldown, a locked item and a full stock of passes show no E key, so the walk can pass them.
+    # Go back over it, reading as it goes.
+    for _ in range(5):
+        if reached or is_stopped():
+            break
+        macro.keyboard.walk(back, 0.2)
+        reached = macro.isBesideE(words)
+    return reached
+
+
 class CollectiblesMixin:
     def fireflyField(self, field):
         """With Fireflies on and night detected, the first firefly field in the gather list to gather in
@@ -708,17 +758,22 @@ class CollectiblesMixin:
                 updateHourlyTime()
                 return
             reached = self.isBesideE(objectiveData[0])
-            steps = [] if objectiveData[1] is None else [objectiveData[1]] * 6
+            if not reached and objectiveData[1] is not None:
+                reached = walkToPrompt(self, objectiveData[1], objectiveData[0])
             # A long glide lands between the Stockings circle and the fireplace, and the steps left pass behind
             # the circle. Step back level with it and return across it. From against the fireplace that takes two steps.
-            if objective == "stockings": steps += ["s", "s"] + ["d"] * 6
-            for key in steps:
-                if reached: break
-                if is_stopped():
-                    updateHourlyTime()
-                    return
-                self.keyboard.walk(key, 0.2)
-                reached = self.isBesideE(objectiveData[0])
+            if objective == "stockings" and not reached and not is_stopped():
+                self.keyboard.walk(objectiveData[1], 5 * 0.2)  # back to where the walk towards it ended
+                for key in ["s", "s"] + ["d"] * 6:
+                    if is_stopped():
+                        break
+                    self.keyboard.walk(key, 0.2)
+                    reached = self.isBesideE(objectiveData[0])
+                    if reached:
+                        break
+            if is_stopped():
+                updateHourlyTime()
+                return
             if reached: break
             self.logger.webhook("", f"Failed to reach {displayName}", "orange", "screen")
             if objective == "buy_ant_pass":
