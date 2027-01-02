@@ -546,7 +546,7 @@ class MacroProfileStore:
 
         lists = [profile_data.get(key) for key in ("fields", "fields_enabled")]
         #both lists stay the same length, so a field's flag is always at its own index
-        target = max([3] + [len(value) for value in lists if isinstance(value, list)])
+        target = max([1] + [len(value) for value in lists if isinstance(value, list)])
         for key in ("fields", "fields_enabled"):
             value = profile_data.get(key)
             default = self._profile_defaults.get(key, [])

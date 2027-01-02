@@ -149,6 +149,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'planter_drop_order': [],
  'planter_monthly_waxes': False,
  'planter_bonus_loot': False,
+ 'planter_drops_after_nectar': True,
  'memory_match': False,
  'mega_memory_match': False,
  'extreme_memory_match': False,
