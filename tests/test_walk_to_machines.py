@@ -65,7 +65,9 @@ def quick(monkeypatch):
     ("mountain_booster", True, False, ["ramp", "ramp_to_collect/mountain_booster"]),
     ("red_booster", False, True, ["ramp", "collect/red_booster"]),  # starts at a field
     ("red_booster", True, False, ["cannon", "collect/red_booster"]),
-    ("strawberry_dispenser", True, True, ["cannon", "collect/strawberry_dispenser"]),  # no walking route
+    ("strawberry_dispenser", True, False, ["ramp", "ramp_to_collect/strawberry_dispenser"]),
+    ("ant_pass_dispenser", True, False, ["ramp", "ramp_to_collect/ant_pass_dispenser"]),
+    ("coconut_dispenser", True, True, ["cannon", "collect/coconut_dispenser"]),  # no walking route
 ])
 def test_the_cannon_is_only_used_without_a_walking_route(objective, walkToMachines, walkToFields, trip):
     host = Host(walkToMachines, walkToFields)
@@ -99,14 +101,55 @@ def test_the_sticker_printer_and_blender_walk_too(walkToMachines, start, route):
     assert host.trip == [start, f"{route}/blender"] * 2
 
 
+@pytest.mark.parametrize("walkToMachines, trip, keys", [
+    (True, ["ramp", "ramp_to_collect/mondo_buff"], []),
+    (False, ["cannon"], ["e", "w", "d"]),
+])
+def test_mondo_is_walked_to_without_the_cannon_keys(walkToMachines, trip, keys, monkeypatch):
+    class Hunter(mobs.MobMixin, Host):
+        isMondoPrepWindow = mock.Mock(side_effect=InterruptedError)  # arrived
+
+    monkeypatch.setattr(mobs, "sleep", lambda seconds: None)
+    monkeypatch.setattr(mobs, "is_stopped", lambda: False)
+    host = Hunter(walkToMachines)
+    with pytest.raises(InterruptedError):
+        host.collectMondoBuff()
+    assert host.trip == trip
+    assert [args[0] for name, args, _ in host.keyboard.method_calls if name != "tileWalk"] == keys
+
+
+def test_stop_during_the_walk_to_mondo_ends_the_trip(monkeypatch):
+    class Hunter(mobs.MobMixin, Host):
+        clear_task_status = mock.Mock()
+
+    host = Hunter(True)
+    monkeypatch.setattr(mobs, "is_stopped", lambda: "ramp_to_collect/mondo_buff" in host.trip)
+    assert host.collectMondoBuff() is False
+    assert host.clear_task_status.called
+    assert host.logger.webhook.call_count == 1  # only "Travelling"
+
+
+@pytest.mark.parametrize("walkToMachines, trip", [
+    (True, ["ramp", "ramp_to_collect/ant_challenge"]), (False, ["cannon", "boss/ant_challenge"]),
+])
+def test_ant_challenge_walks_again_after_fetching_a_pass(walkToMachines, trip):
+    host = Host(walkToMachines)
+    host.setdat["ant_pass_dispenser"] = True
+    host.questCollectBackoff = {}
+    host.getTextBesideE = lambda: "you need an ant pass"
+    host.collect = lambda objective: host.trip.append(objective)
+    assert host.antChallenge() is False
+    assert host.trip == trip + ["ant_pass_dispenser"] + trip
+
+
 def test_every_route_belongs_to_a_machine():
     assert WALKED
-    assert set(WALKED) <= {*collectData, *fieldBoosterData, "sticker_printer", "blender"}
+    assert set(WALKED) <= {*collectData, *fieldBoosterData, "sticker_printer", "blender", "ant_challenge", "mondo_buff"}
 
 
-@pytest.mark.parametrize("route", [f"ramp_to_collect/{place}" for place in WALKED] + ["ramp_to_field/cactus"])
+@pytest.mark.parametrize("route", [f"ramp_to_collect/{place}" for place in WALKED if "ant" not in place.split("_")] + ["ramp_to_field/cactus"])
 def test_the_routes_only_walk_and_turn(route):
-    """No jumps or gliders, so a new player can use them. Runs the legs the routes share too."""
+    """No jumps or gliders, except in the tunnel to the ants. Runs the legs the routes share too."""
     host = Host(True)
     host.setdat["movespeed"] = 28
     host.runPath = lambda path: NavigationMixin.runPath(host, path)

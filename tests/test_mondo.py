@@ -27,7 +27,8 @@ def test_mondo_is_left_alone_after_three_more_deaths(monkeypatch, fights, trips,
         logger = MagicMock()
         keyboard = MagicMock()
         hourlyReport = MagicMock()
-        travelViaCannon = MagicMock(return_value=True)
+        travelToField = MagicMock(return_value=True)
+        walkPath = lambda self, folder, place: None
         getCurrentMinute = lambda self: 5
         getTiming = lambda self, name: timings.get(name, 0)
         saveTiming = lambda self, name: timings.__setitem__(name, now[0])
@@ -44,7 +45,7 @@ def test_mondo_is_left_alone_after_three_more_deaths(monkeypatch, fights, trips,
     host = Host()
     assert host.hasMondoRespawned()
     host.collectMondoBuff()
-    assert host.travelViaCannon.call_count == trips
+    assert host.travelToField.call_count == trips
     assert host.hasMondoRespawned() is not done
     now[0] += 20 * 60 + 1
     assert host.hasMondoRespawned()

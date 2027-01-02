@@ -92,17 +92,25 @@ class MobMixin:
             if not self.waitForBeesAtHive(onlyAfterDeath=True):
                 self.clear_task_status()
                 return False
-        if not self.travelViaCannon("Mondo Buff"):
+        walkPath = self.walkPath("ramp_to_collect", "mondo_buff")
+        if not self.travelToField("", "Mondo Buff", walk=bool(walkPath)):
             self.clear_task_status()
             return False
         if is_stopped():
             self.clear_task_status()
             return False
-        self.keyboard.press("e")
-        sleep(2.5)
+        if walkPath:
+            self.runPath(walkPath)
+            if is_stopped():
+                self.clear_task_status()
+                return False
+        else:
+            self.keyboard.press("e")
+            sleep(2.5)
         self.logger.webhook("","Collecting: Mondo Buff","yellow", "screen")
-        self.keyboard.walk("w",1)
-        self.keyboard.walk("d",3)
+        if not walkPath:
+            self.keyboard.walk("w",1)
+            self.keyboard.walk("d",3)
         #arrived before the hour: wait for mondo to spawn so the timers and 15min limit start from the spawn
         while self.isMondoPrepWindow() and not is_stopped():
             sleep(0.5)

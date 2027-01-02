@@ -376,9 +376,10 @@ class CollectiblesMixin:
         if getattr(self, "beesRestingAfterDeath", False) is True and hasattr(self, "waitForBeesAtHive"):
             if not self.waitForBeesAtHive(onlyAfterDeath=True):
                 return False
-        if not self.travelViaCannon("Ant Challenge"):
+        walkPath = self.walkPath("ramp_to_collect", "ant_challenge")
+        if not self.travelToField("", "Ant Challenge", walk=bool(walkPath)):
             return False
-        self.runPath("boss/ant_challenge")
+        self.runPath(walkPath or "boss/ant_challenge")
         # The dispatcher runs this with resetAfter=False, so record where the player
         # ends up: the next travel then resets first instead of walking to the cannon
         # from the Ant Challenge area.
@@ -403,9 +404,9 @@ class CollectiblesMixin:
             else:
                 # the player is at the dispenser now, so walk back before reading the challenge prompt
                 self.logger.webhook("","Travelling: Ant Challenge","light blue")
-                if not self.travelViaCannon("Ant Challenge"):
+                if not self.travelToField("", "Ant Challenge", walk=bool(walkPath)):
                     return False
-                self.runPath("boss/ant_challenge")
+                self.runPath(walkPath or "boss/ant_challenge")
                 self.location = "ant challenge"
             time.sleep(1)
             if "need" in (self.getTextBesideE() or "").lower():
