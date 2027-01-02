@@ -585,3 +585,17 @@ def test_gather_json_import_without_a_shape_keeps_the_slot_shape(gather_profile,
     assert default_shape != "lines"
     assert (saved["shape"], saved["width"], saved["mins"]) == ("lines", 6, 16)
     assert saved["pattern_presets"]["lines"]["width"] == 6
+
+
+def test_rose_starts_red_ai_from_its_own_preset(profiles, monkeypatch):
+    monkeypatch.setattr(settingsManager, "CURRENT_PROFILE_FILE", str(profiles / "current_profile.txt"))
+    monkeypatch.setattr(settingsManager, "profileName", "rosered")
+    settingsManager.initializeMacroProfile("rosered")
+    fields = settingsManager.loadFields()
+    red = fields["rose"]["pattern_presets"]["red_ai_gather"]
+    assert (red["size"], red["width"], red["mins"], red["backpack"], red["red_ai_precision_stacks"], red["red_ai_star_purple"]) == ("l", 4, 7, 101, 10, 2)
+    assert fields["pepper"]["pattern_presets"]["red_ai_gather"]["size"] == "m"
+
+    # A Red AI preset the user already has is left alone.
+    red["mins"] = 12
+    assert settingsManager.normalizeFieldSettings("rose", fields["rose"])["pattern_presets"]["red_ai_gather"]["mins"] == 12
