@@ -211,6 +211,12 @@ class ViciousMixin:
         self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
         result = self.runPath(approach)
         self.viciousReportFight("Stinger Hunt", result)
+        # This ends the hunt, which would drop a warning for another field read on the way
+        target = getattr(self, "_viciousAttackTarget", None)
+        if not result and target is not None and target[0] != self.viciousField:
+            announced = self.viciousFightAnnouncedField()
+            if announced is not None:
+                return announced
         return result
 
     def viciousSearchRoute(self):
@@ -273,6 +279,9 @@ class ViciousMixin:
             return result
         self.runPath("vic/travel/cactus_to_rose")
         result = search("Rose", "vic/kill_vic/rose")
+        if result is None:
+            # No field is left to check before, so take a warning read while checking Rose
+            result = self.viciousFightAnnouncedField()
         if result is None:
             self.disableShiftLock()
             self.logger.webhook("Stinger Hunt", "Finished checking fields, no Vicious Bee found", "dark brown", "screen")
