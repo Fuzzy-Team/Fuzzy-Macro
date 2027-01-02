@@ -66,8 +66,17 @@ def _number(text):
         return None
 
 
-def _takes_cannon_to_pepper(setdat, field_settings, mode, quests):
-    """Whether something switched on goes to Pepper by cannon. Fields picked while running aren't counted."""
+def _goes_through_gap(setdat, field_settings, mode, quests):
+    """Whether something switched on takes a cannon route past Coconut, which needs Shift Lock for a narrow gap.
+    Fields picked while running aren't counted."""
+    # Beesmas quests can use the crab and this Memory Match for their drops, when those are switched on
+    drops = mode == "quest" and setdat.get("quest_beesmas", True)
+    if mode in ("normal", "resources") and setdat.get("coconut_dispenser"):
+        return True
+    if (mode in ("normal", "resources") or drops) and setdat.get("extreme_memory_match"):
+        return True
+    if quests and (setdat.get("quest_play_memory_match") or "spirit bear" in quest_giver_order(setdat)):
+        return True
     if setdat.get("walk_to_fields"):
         return False
     fields = []
@@ -82,7 +91,8 @@ def _takes_cannon_to_pepper(setdat, field_settings, mode, quests):
                    if setdat.get(f"cycle{cycle}_{slot}_planter", "none") != "none"]
     shrine = ((mode in ("normal", "resources") and setdat.get("wind_shrine"))
               or (quests and setdat.get("quest_donate_wind_shrine")))
-    return "pepper" in fields or bool(shrine)
+    crab = (mode in ("normal", "bug", "resources") or drops) and setdat.get("coconut_crab")
+    return "pepper" in fields or "coconut" in fields or bool(shrine or crab)
 
 
 def _camera_features(setdat, field_settings, hop_only):
@@ -103,7 +113,7 @@ def _camera_features(setdat, field_settings, hop_only):
     if mode != "alt":
         fields.append(field_settings.get(setdat.get("cooldown_field"), {}))
     shift_lock = (vic or any(field.get("shift_lock") for field in fields)
-                  or _takes_cannon_to_pepper(setdat, field_settings, mode, quests)) # its path uses Shift Lock
+                  or _goes_through_gap(setdat, field_settings, mode, quests))
     if quests and not shift_lock:
         # the quest log picks the field later; AI patterns gather without Shift Lock
         shift_lock = (any(field.get("shift_lock") and field.get("shape") not in DEFAULT_AI_PATTERN_PRESETS
