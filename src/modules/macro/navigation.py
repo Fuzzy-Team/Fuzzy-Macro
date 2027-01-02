@@ -190,10 +190,11 @@ class NavigationMixin:
         )
 
     #the walking route from the foot of the ramp to a place outside the fields, or None to take the cannon
-    #folder: ramp_to_collect or ramp_to_quest
+    #folder: ramp_to_collect for a machine, ramp_to_quest for a quest giver
     def walkPath(self, folder, place):
         path = f"{folder}/{place}"
-        return path if self.setdat.get("walk_to_fields", False) and os.path.isfile(f"../paths/{path}.py") else None
+        setting = "walk_to_machines" if folder == "ramp_to_collect" else "walk_to_fields"
+        return path if self.setdat.get(setting, False) and os.path.isfile(f"../paths/{path}.py") else None
 
     #get ready for goToField: the cannon, or the foot of the ramp when the field is walked to
     #walk: go to the ramp whatever the field is, for places outside the fields that have their own ramp path
