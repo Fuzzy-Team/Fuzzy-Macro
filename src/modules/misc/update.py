@@ -781,6 +781,9 @@ def _resolve_update_pattern_source(extracted):
     return None
 
 
+_NEW_DUPLICATE = re.compile(r"^(?P<base>.+?)\.new\d+(?P<ext>\..+)?$")
+
+
 def _clean_new_duplicates(dst_patterns):
     """Resolve `.newN` files left by a pattern merge: drop the copy when the base
     file exists, otherwise rename it to the base name."""
@@ -788,7 +791,7 @@ def _clean_new_duplicates(dst_patterns):
         return
     for root, dirs, files in os.walk(dst_patterns):
         for f in files:
-            m = re.match(r"^(?P<base>.+?)\.new\d+(?P<ext>\..+)?$", f)
+            m = _NEW_DUPLICATE.match(f)
             if not m:
                 continue
             src_new = os.path.join(root, f)
@@ -890,20 +893,25 @@ _PRECOMPRESSED_EXTENSIONS = frozenset({
 
 def _backup_can_skip(relative_path):
     """Whether an update never changes this file, so going back to the old version doesn't need it."""
-    name = relative_path.rsplit("/", 1)[-1]
-    return name.endswith(".lock") or (
-        relative_path.startswith(("src/data/user/", "settings/profiles/", "settings/patterns/"))
-        and name not in PATTERN_OVERWRITE_EXCEPTIONS
-    )
+    name = relative_path.rsplit("/", 1)[-1].lower()  # Windows and macOS ignore case
+    if relative_path.startswith("settings/patterns/"):
+        return name not in PATTERN_OVERWRITE_EXCEPTIONS and not _NEW_DUPLICATE.match(name)
+    if relative_path == INSTALLED_FILES_MANIFEST.replace(os.sep, "/"):
+        return False
+    return name.endswith(".lock") or relative_path.startswith(("src/data/user/", "settings/profiles/"))
 
 
 def _write_backup_zip(destination, zip_path, excluded_folders, protected_files, skip_abs):
     excluded_set = set(excluded_folders)
     excluded_prefixes = tuple(p + os.sep for p in excluded_set)
 
+    def leave_out(path, error):
+        terminal.warn(f"Left {path} out of the backup: {error}", "updater")
+
     def raise_unless_gone(error):
         if not isinstance(error, FileNotFoundError):  # a temporary folder can be removed while this runs
             raise error
+        leave_out(os.path.relpath(error.filename, destination), error)
 
     # Zip files can't hold dates before 1980 or after 2107. This uses the nearest one instead (Python 3.8 and newer).
     dates = {"strict_timestamps": False} if sys.version_info >= (3, 8) else {}
@@ -931,7 +939,8 @@ def _write_backup_zip(destination, zip_path, excluded_folders, protected_files, 
                 # Links can point outside the install or back into the backup itself.
                 try:
                     mode = os.lstat(absf).st_mode
-                except FileNotFoundError:
+                except FileNotFoundError as error:
+                    leave_out(arcname, error)
                     continue
                 if not stat.S_ISREG(mode):
                     continue
@@ -942,17 +951,14 @@ def _write_backup_zip(destination, zip_path, excluded_folders, protected_files, 
                     # Windows opens a file another program has locked, and only refuses to read it.
                     with open(absf, "rb") as source:
                         source.read(1)
-                except FileNotFoundError:
-                    continue  # a temporary file that was removed since the folder was listed
                 except OSError as error:
-                    if not _backup_can_skip(relative_path):
+                    # A file that is gone was a temporary one, removed since the folder was listed.
+                    if not isinstance(error, FileNotFoundError) and not _backup_can_skip(relative_path):
                         raise OSError(f"{relative_path}: {error}") from error
-                    terminal.warn(f"Left {relative_path} out of the backup: {error}", "updater")
+                    leave_out(relative_path, error)
                     continue
                 try:
                     zf.write(absf, arcname, compress_type=compress_type)
-                except FileNotFoundError:
-                    continue
                 except Exception as error:
                     raise OSError(f"{relative_path}: {error}") from error
 

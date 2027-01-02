@@ -272,25 +272,30 @@ def test_the_backup_works_on_python_3_7(tmp_path, monkeypatch):
 
 
 FILES = {"src/main.py": "a", "src/data/user/statistics.json": "a", "src/data/models/bee.onnx": "a",
-         "src/data/models/.download.lock": "", "settings/patterns/mine.py": "a", "settings/patterns/blooms_ai.py": "a"}
+         "src/data/models/.download.lock": "", "settings/patterns/mine.py": "a", "settings/patterns/BLOOMS_AI.py": "a",
+         "settings/patterns/mine.new1.py": "a", "settings/profiles/a/red_ai_gather.py": "a", "src/data/user/installed_files.json": "{}"}
 
 
 @pytest.mark.parametrize("name, error", [
     ("statistics.json", PermissionError(13, "locked")),
     (".download.lock", PermissionError(13, "locked")),
     ("mine.py", PermissionError(13, "locked")),
+    ("red_ai_gather.py", PermissionError(13, "locked")),  # only special in the patterns folder
     ("main.py", FileNotFoundError(2, "gone")),
 ])
-def test_the_backup_goes_on_without_a_file_it_does_not_need(tmp_path, monkeypatch, name, error):
+def test_the_backup_goes_on_without_a_file_it_does_not_need(tmp_path, monkeypatch, capsys, name, error):
     installed = tmp_path / "installed"
     write(installed, FILES)
     refuse(monkeypatch, name, error)
     assert backed_up(installed, tmp_path / "backup.zip") == {file for file in FILES if not file.endswith(name)}
+    assert re.search(f"Left .*{re.escape(name)} out of the backup", capsys.readouterr().out)
 
 
 @pytest.mark.parametrize("name, reads", [
     ("main.py", 0),
-    ("blooms_ai.py", 0),  # updates replace this pattern
+    ("BLOOMS_AI.py", 0),  # updates replace this pattern, in any case on Windows and macOS
+    ("mine.new1.py", 0),  # updates delete or rename these copies
+    ("installed_files.json", 0),  # updates write a new one
     ("bee.onnx", 0),      # and can replace or remove a model
     ("statistics.json", 1),  # a cut-off copy must not pass for the file
 ])
