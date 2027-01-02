@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, urlsplit
 from typing import List, Optional, Dict, Tuple
 from modules.controls.sleep import INTERRUPT_SKIP, INTERRUPT_RESET, INTERRUPT_AFB_REROLL, INTERRUPT_COLLECT_PLANTER, INTERRUPT_FIND_ITEM, INTERRUPT_RUN_TASK
 
-from modules.misc import hotbar_limit
+from modules.misc import hotbar_limit, temperature
 from modules.misc.badgeData import FIELD_BADGES, setting_key as badge_setting_key
 from modules.misc.docs import docsUrl
 from modules.misc import settingsManager
@@ -3623,15 +3623,19 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
         except Exception as e:
             await interaction.response.send_message(f"An error occurred: {e}")
 
-    @bot.tree.command(name = "performance", description = "Show CPU and RAM usage")
+    @bot.tree.command(name = "performance", description = "Show CPU, RAM and Mac temperature")
     @requires_discord_permission("observation")
     async def performance(interaction: discord.Interaction):
         await interaction.response.defer()
-        cpu, used, total, percent, macro_cpu, macro_ram = await asyncio.get_running_loop().run_in_executor(None, _read_performance)
+        loop = asyncio.get_running_loop()
+        cpu, used, total, percent, macro_cpu, macro_ram = await loop.run_in_executor(None, _read_performance)
+        reading = await loop.run_in_executor(None, temperature.describe)
         gb = 1024 ** 3
         embed = discord.Embed(title="Performance", color=0x00ff00)
         embed.add_field(name="CPU", value=f"{cpu:.0f}%", inline=True)
         embed.add_field(name="RAM", value=f"{used / gb:.1f} / {total / gb:.1f} GB ({percent:.0f}%)", inline=True)
+        if reading:
+            embed.add_field(name=reading[0], value=reading[1], inline=True)
         embed.add_field(name="Fuzzy Macro", value=f"{macro_cpu:.1f}% CPU, {macro_ram / 1024 ** 2:.0f} MB RAM", inline=False)
         await interaction.followup.send(embed=embed)
 
@@ -4844,7 +4848,7 @@ def discordBot(token, run, status, skipTask, recentLogs=None, pin_requests=None,
 
         embed.add_field(name="**Profile Management**", value="`/swapprofile <name>` - Switch to a different profile (macro must be stopped)\n`/backupserver [slot] [link]` - Show, set or clear the backup private servers", inline=False)
 
-        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/movetask <task> <position>` - Move a task in the task list\n`/enabletask <task>` / `/disabletask <task>` - Turn a task on or off\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/cooldownreset <item>` - Make the macro try an item again now\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU and RAM usage\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
+        embed.add_field(name="**Status & Monitoring**", value="`/status` - Get macro status and current task\n`/tasklist` - Show enabled task order, current task, and next task\n`/movetask <task> <position>` - Move a task in the task list\n`/enabletask <task>` / `/disabletask <task>` - Turn a task on or off\n`/cooldowns` - Show when each enabled collectible and machine is ready\n`/cooldownreset <item>` - Make the macro try an item again now\n`/players` - Get a picture of the player list\n`/logs` - Show recent macro actions\n`/battery` - Check battery status\n`/performance` - Show CPU, RAM and Mac temperature\n`/stream <enable/disable/status>` - Control stream\n`/streamurl` - Get stream URL\n`/hourlyreport` - Generate and send the hourly report\n`/session` - Generate and send the final session report\n`/interactivereport` - Get a link to the interactive hourly and session report", inline=False)
         
         embed.add_field(name="**Advanced**", value="`/amulet <keep/replace>` - Choose amulet action\n`/close <both/roblox/macro>` - Close both, Roblox only, or macro only", inline=False)
 
