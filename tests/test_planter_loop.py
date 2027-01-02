@@ -40,7 +40,7 @@ def test_a_bonus_planter_in_a_set_time_slot_grows_in_full(monkeypatch, tmp_path,
         "auto_priority_2_nectar": "motivating",
         "auto_planters_collect_auto": False, "auto_planters_collect_full": True,
         "planter_slot1_schedule": schedule, "planter_slot1_times": "12:00",
-        "planter_bonus_loot": False,
+        "planter_bonus_loot": False, "planter_drops_after_nectar": False,
     }
     placed, harvested = [], []
     passes = [0]
@@ -155,6 +155,24 @@ def test_ready_sprouts_leave_spare_time_for_planters(monkeypatch, tmp_path, due)
     expected = [("harvest", "clover")] if due else []
     assert actions == expected + [("place", "clover"), ("gather", "sunflower")]
     assert settingsManager.loadUserLiteral("manualplanters.txt")["harvestTimes"][0] == now[0] + HOUR
+
+
+@pytest.mark.parametrize("wait, level, drops", [(False, 10.0, True), (True, 10.0, False), (True, 60.0, True)],
+                         ids=["off", "under-target", "target-met"])
+def test_planter_drops_can_wait_for_the_nectar_targets(monkeypatch, tmp_path, wait, level, drops):
+    settings = {
+        **settingsManager.getDefaultProfileSettings(),
+        "task_list": ["planters"], "task_priority_order": ["planters"], "planters_mode": 2,
+        "auto_max_planters": 1, "auto_planter_candy": True, "auto_field_stump": True,
+        "auto_priority_0_nectar": "satisfying", "auto_priority_0_min": 50, "auto_priority_2_nectar": "none",
+        "auto_upkeep_nectars": 1, "planter_bonus_loot": True, "planter_drops_after_nectar": wait,
+    }
+    asked = []
+    monkeypatch.setattr(planter_plan, "readNectar", lambda _detector: dict.fromkeys(planter_plan.nectarNames, level))
+    monkeypatch.setattr(planter_bonus_loot, "choosePicks", lambda *_args: ([("candy", "stump")], []))
+    _run_passes(monkeypatch, tmp_path, settings, 1, {},
+                placePlanter=lambda self, planter, field, *_args: asked.append((planter, field)) or True)
+    assert (("candy", "stump") in asked) is drops
 
 
 def test_a_short_planter_file_does_not_stop_a_protect_nectar_slot(monkeypatch, tmp_path):
