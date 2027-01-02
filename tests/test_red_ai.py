@@ -1147,6 +1147,40 @@ def test_searching_comes_after_targets_and_before_tokens():
     assert filling.choose((0, 0), 0.1).kind == "target"
 
 
+@pytest.mark.parametrize("triangles", [False, True])
+@pytest.mark.parametrize("flowers, center, start", [
+    ((21, 27), (0, 0), (0, 0)),         # Pepper, from its middle
+    ((21, 27), (0, 6), (0, 0)),         # a gather started near its camera side
+    ((21, 27), (0, 0), (0, -8.5)),      # already next to the edge
+    ((21, 27), (0, 0), (13, -12)),      # tracked past a corner
+])
+def test_searching_never_leaves_the_flowers(flowers, center, start, triangles):
+    area = agc.token_area(flowers, center)
+    made = RedBrain(RED_ORDER, (), 17, agc.field_bounds(flowers, center, 2), token_area=area, triangles=triangles)
+    made.read_buffs(0, (10, 60), False, False)
+    at = start
+    for step in range(red_ai.SEARCH_STEPS):
+        made.search_back(at)
+        if made.search is None:
+            break
+        goal = made.choose(at, step)
+        assert goal == Goal("search", "", *made.search)
+        assert goal.y < at[1] and agc.in_area(area, goal.x, goal.y)
+        at = goal.x, goal.y
+        made.arrived(goal, step)
+    made.search_back((at[0], min(at[1], area[1])))
+    assert made.search is None          # at the edge there is nowhere left to go
+
+
+def test_searching_keeps_to_the_leash_where_the_fields_edges_are_unknown():
+    red = brain()                       # a leash of 8 tiles
+    red.search_back((0, -6))
+    assert red.search == (0, -8)
+    for spot in ((0, -8), (0, -11), (9, 0)):
+        red.search_back(spot)
+        assert red.search is None
+
+
 def test_a_correction_moves_everything_placed_from_the_old_position():
     red = brain()
     red.observe([(NEAR, 2, 0), ("Token Link", 1, 1), ("Precise Mark", 3, 3)], 0.0)

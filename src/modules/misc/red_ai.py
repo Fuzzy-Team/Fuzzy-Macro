@@ -658,8 +658,15 @@ class RedBrain:
         self.under = self.search = None
 
     def search_back(self, position):
-        """Walk towards the camera to bring the sprinkler into view. Targets still come first."""
-        self.search = position[0], position[1] - SEARCH_STEP
+        """Walk towards the camera to bring the sprinkler into view, but not off the flowers. Targets still come first."""
+        x, y = position
+        if self.token_area is None:
+            bottom = -math.sqrt(max(self.leash ** 2 - x ** 2, 0.0))
+        else:
+            left, bottom, right, _top = self.token_area
+            x = min(max(x, left), right)
+        to = max(y - SEARCH_STEP, bottom)
+        self.search = (x, to) if to < y - REACHED else None
 
     @staticmethod
     def _remember(known, name, x, y, now, radius):
