@@ -343,7 +343,7 @@ def _beesmas_task_need(objective, settings, field_settings):
             item = QUEST_ITEMS[quest_item(objective)][0].title()
         return f"Needs {item} on in Quest Items" if item else None
     if kind == "vicious" and not any(settings.get("stinger_" + field) for field in
-                                     ("pepper", "mountain_top", "rose", "cactus", "spider")):
+                                     ("pepper", "mountain_top", "rose", "cactus", "spider", "clover")):
         return "Needs a Stinger Hunt field on"
     if kind == "loot":
         return None if loot_tasks(objective, settings) else "Needs a task or Memory Match that drops it"

@@ -340,7 +340,7 @@ class macro(
         self.enableNightDetection = bool(self.setdat["stinger_hunt"] or self.setdat.get("moon_sprouts_enable", False)
                                          or self.setdat.get("fireflies", False) or needs_night_detection(self.setdat))
         #fields vic can appear in, filtered to the ones the player enabled
-        vicFields = ["pepper", "mountain top", "rose", "cactus", "spider"]
+        vicFields = ["pepper", "mountain top", "rose", "cactus", "spider", "clover"]
         self.vicFields = [x for x in vicFields if self.setdat["stinger_{}".format(x.replace(" ","_"))]]
 
     #get the size of the roblox window and update the relevant variables

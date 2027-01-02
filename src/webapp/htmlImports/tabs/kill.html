@@ -74,6 +74,7 @@
         settingSwitch("stinger_rose", "Rose", "Search for vicious bee in rose field"),
         settingSwitch("stinger_mountain_top", "Mountain Top", "Search for vicious bee in mountain top field"),
         settingSwitch("stinger_pepper", "Pepper", "Search for vicious bee in pepper field"),
+        settingSwitch("stinger_clover", "Clover", "Search for vicious bee in clover field, by walking over it until the bee appears"),
       ]);
 
       const bossAmulet = (id, boss, note = "") => settingDropdown(`${id}_amulet`, "Amulet", `What to do with the ${boss} amulet.${note}<br><br><strong>Keep</strong> - select the 'keep old' option<br><strong>Replace</strong> - select the 'replace' option<br><strong>Stop</strong> - Do not select any option, stop the macro until the amulet is kept/replaced<br><strong>Wait for command</strong> - Do not select any option, stop the macro until it receives a command to keep or replace the amulet. (Requires a discord bot)`, ["Keep", "Replace", "Stop", "Wait for command"]);

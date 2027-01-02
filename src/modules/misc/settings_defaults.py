@@ -118,6 +118,7 @@ DEFAULT_PROFILE_SETTINGS = {'fields_enabled': [True, False, False, False, False]
  'stinger_rose': True,
  'stinger_mountain_top': True,
  'stinger_pepper': True,
+ 'stinger_clover': False,
  'mob_target_sense': False,
  'coconut_crab': False,
  'king_beetle': False,

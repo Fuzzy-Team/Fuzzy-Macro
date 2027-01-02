@@ -104,3 +104,82 @@ def test_a_defeat_counts_before_the_quest_log_is_read_again(monkeypatch, remaini
     macro.stingerHunt()
     macro.huntedThisNight = False  # the next night
     assert macro.stingerHuntDue() is huntsAgain
+
+
+def clover_macro(monkeypatch, warnAfter=None, field="clover", seenAtEnd=False):
+    """Run the real Clover sweep, tracking where the walks leave the player, in tiles from the middle."""
+    monkeypatch.setattr(vicious, "sleep", lambda seconds: None)
+
+    class Macro(vicious.ViciousMixin):
+        setdat = {}
+        vicFields = ["clover"]
+        logger = SimpleNamespace(webhook=lambda *_args, **_kwargs: None)
+        x = y = walks = 0
+        farthest = 0
+        fought = None
+        visited = []
+
+        def viciousWalk(self, key, tiles):
+            dx, dy = {"w": (0, 1), "s": (0, -1), "d": (1, 0), "a": (-1, 0)}[key]
+            self.x, self.y = self.x + dx * tiles, self.y + dy * tiles
+            self.farthest = max(self.farthest, abs(self.x), abs(self.y))
+            self.visited.append((round(self.x, 3), round(self.y, 3)))
+            self.walks += 1
+            if self.walks == warnAfter:
+                self._viciousAttackTarget = (field, 0)
+
+        def viciousFight(self):
+            self.fought = (round(self.x, 3), round(self.y, 3))
+            return True
+
+        def viciousFightAnnouncedField(self):
+            target, self._viciousAttackTarget = getattr(self, "_viciousAttackTarget", None), None
+            if target is None:
+                return None
+            self.fought = target[0]
+            return True
+
+        def checkIfVicSummoned(self):
+            return seenAtEnd
+
+        def goToField(self, *_args, **_kwargs):
+            return True
+
+        reset = viciousTravel = goToField
+        set_task_status = ensure_shift_lock_off = viciousResetCamera = viciousActivateChat = viciousReportFight = lambda self, *_args, **_kwargs: None
+        checkPauseAndWait = lambda self: False
+        _viciousAnnouncementCounts = lambda self: {}
+
+    macro = Macro()
+    return macro, macro.viciousSearchRoute()
+
+
+def test_clover_sweep_covers_the_field_and_stays_inside(monkeypatch):
+    macro, result = clover_macro(monkeypatch)
+    assert result is False and macro.fought is None
+    half = vicious.CLOVER_SWEEP_HALF
+    assert macro.farthest == pytest.approx(half)
+    assert (macro.x, macro.y) == pytest.approx((half, half))
+    assert {x for x, y in macro.visited if y in (half, -half)} >= {-half + i * 2.75 for i in range(9)}
+
+
+def test_a_warning_stops_the_clover_sweep_and_fights_from_the_middle(monkeypatch):
+    macro, result = clover_macro(monkeypatch, warnAfter=20)
+    assert result is True and macro.fought == (0, 0)
+    assert macro.walks <= 22  # the piece being walked and the two back to the middle
+
+
+def test_a_warning_for_another_field_leaves_clover(monkeypatch):
+    macro, result = clover_macro(monkeypatch, warnAfter=5, field="rose")
+    assert result is True and macro.fought == "rose" and macro.walks == 5
+
+
+def test_a_warning_still_on_screen_after_the_sweep_is_fought(monkeypatch):
+    macro, result = clover_macro(monkeypatch, seenAtEnd=True)
+    assert result is True and macro.fought == (0, 0)
+
+
+def test_clover_is_checked_after_the_other_fields(monkeypatch):
+    monkeypatch.setattr(vicious.ViciousMixin, "viciousSearchClover", lambda self: True, raising=False)
+    result, checked = search_route(monkeypatch, ALL_FIELDS + ["clover"])
+    assert result is True and checked[-1] == "Rose"

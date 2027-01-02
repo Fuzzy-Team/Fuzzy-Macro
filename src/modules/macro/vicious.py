@@ -12,6 +12,10 @@ from modules.server_list import HopHistory, ServerList, ServerListError
 
 SERVER_HOP_STAY_SECONDS = 15  # time to look around before the next hop when not waiting for night
 SERVER_HOP_MAX_FAILURES = 5
+# Clover is searched by walking over it until the hidden spike is touched. In tiles of 4 studs, from the middle:
+# the field is about 26 tiles across, so this stays a tile or more inside its edges.
+CLOVER_SWEEP_HALF = 11
+CLOVER_SWEEP_LANES = 9
 
 
 class ViciousMixin:
@@ -233,6 +237,8 @@ class ViciousMixin:
         result = self.viciousFightAnnouncedField()
         if result is not None:
             return result
+        if self.vicFields == ["clover"]:
+            return bool(self.viciousSearchClover())
         self.logger.webhook("Stinger Hunt", "Hive ready, checking fields starting with Pepper", "dark brown", "screen")
         self.runPath("vic/travel/hive_to_pepper")
         result = search("Pepper", "vic/kill_vic/pepper")
@@ -273,10 +279,69 @@ class ViciousMixin:
             return result
         self.runPath("vic/travel/cactus_to_rose")
         result = search("Rose", "vic/kill_vic/rose")
+        if result is None and "clover" in self.vicFields:
+            result = self.viciousSearchClover()
         if result is None:
             self.disableShiftLock()
             self.logger.webhook("Stinger Hunt", "Finished checking fields, no Vicious Bee found", "dark brown", "screen")
         return result or False
+
+
+    def viciousSearchClover(self):
+        """Walk Clover until a Vicious Bee is summoned, then fight it there. The camera can't be relied on
+        here, and touching the hidden spike shows the same attack warning as anywhere else.
+
+        Returns None when no bee was found, like the other fields."""
+        result = self.viciousFightAnnouncedField()
+        if result is not None:
+            return result
+        self.viciousField = "clover"
+        self.set_task_status("stinger_hunt", activity="Clover")
+        self.ensure_shift_lock_off(reason="Search Clover")
+        self.viciousResetCamera()
+        if not (self.reset(convert=False) and self.viciousTravel("clover") and self.goToField("clover", "north")):
+            return False
+        self.viciousActivateChat()
+        self._viciousAnnouncementBaseline = self._viciousAnnouncementCounts()
+
+        half = CLOVER_SWEEP_HALF
+        spacing = 2 * half / (CLOVER_SWEEP_LANES - 1)
+        legs = [("s", half), ("a", half)]
+        for lane in range(CLOVER_SWEEP_LANES):
+            if lane:
+                legs.append(("d", spacing))
+            legs.append(("s" if lane % 2 else "w", 2 * half))
+        steps = {"w": (0, 1), "s": (0, -1), "d": (1, 0), "a": (-1, 0)}
+        x = y = 0
+        for key, tiles in legs:
+            # Short pieces, so the walk stops soon after the warning is read
+            pieces = int(-(-tiles // 4))
+            for _ in range(pieces):
+                if self.checkPauseAndWait():
+                    return False
+                if getattr(self, "_viciousAttackTarget", None) is not None:
+                    break
+                self.viciousWalk(key, tiles / pieces)
+                x += steps[key][0] * tiles / pieces
+                y += steps[key][1] * tiles / pieces
+            if getattr(self, "_viciousAttackTarget", None) is not None:
+                break
+
+        target = getattr(self, "_viciousAttackTarget", None)
+        if target is not None and target[0] != "clover":
+            return self.viciousFightAnnouncedField()
+        if target is None and not self.checkIfVicSummoned():
+            self.logger.webhook("Stinger Hunt", "Clover: no Vicious Bee found", "dark brown", "screen")
+            return None
+        self._viciousAttackTarget = None
+        self.logger.webhook("Stinger Hunt", "Vicious Bee summoned in Clover, fighting", "yellow", "screen", ping_category="ping_vicious_bee")
+        # back to the middle, where the fight pattern has room
+        for key, tiles in (("a" if x > 0 else "d", abs(x)), ("s" if y > 0 else "w", abs(y))):
+            if tiles:
+                self.viciousWalk(key, tiles)
+        result = self.viciousFight()
+        self.viciousReportFight("Stinger Hunt", result)
+        return result
 
 
     def viciousJump(self):
