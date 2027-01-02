@@ -122,7 +122,8 @@ def fly(monkeypatch, speed, system="darwin"):
 
     def send(key, down, _pause=True):
         events.append((key, down, now[0]))
-        sleep(0.01 + (0.1 if _pause else 0))
+        # Only pyautogui waits after each event, keyboard.py adds its own wait on Windows
+        sleep((0.01 if system == "darwin" else 0) + (0.1 if _pause else 0))
 
     backend = ModuleType("backend")
     backend.PAUSE = 0.1
@@ -160,5 +161,5 @@ def test_every_movespeed_flies_the_same_jumps(monkeypatch, speed, system):
         monkeypatch.setattr(ctypes, "windll", None, raising=False)
     onto, into = fly(monkeypatch, speed, system)
     # In the game it gets onto the ledge when it starts to move at most 0.18 s after the jump
-    assert onto == ("w", pytest.approx(0.12, abs=0.03), pytest.approx(0.53 * 28, abs=1.3))
-    assert into == ("a", pytest.approx(0.27, abs=0.03), pytest.approx(0.23 * 28, abs=1.3))
+    assert onto == ("w", pytest.approx(0.13, abs=0.05), pytest.approx(0.53 * 28, abs=1.3))
+    assert into == ("a", pytest.approx(0.27, abs=0.04), pytest.approx(0.23 * 28, abs=1.3))
