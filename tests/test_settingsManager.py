@@ -534,6 +534,28 @@ def test_gather_json_import_only_overrides_options_present_in_partial_presets(ga
         assert (actual["width"], actual["mins"], actual["infinite_gather"]) == (5, 12, True)
 
 
+@pytest.mark.parametrize("shape", ["lines", "red_ai_gather"])
+def test_gather_json_import_keeps_the_slots_other_ai_presets(gather_profile, monkeypatch, shape):
+    target = settingsManager.loadSettings()["fields"][1]
+    outgoing = settingsManager.loadGatherEntry(1)["shape"]
+    _save_gather_shape(target, "red_ai_gather")
+    _save_gather_shape(target, "red_ai_gather", mins=29, red_ai_precision_stacks=7)
+    _save_gather_shape(target, "blooms_ai")
+    _save_gather_shape(target, "blooms_ai", mins=31)
+    _save_gather_shape(target, outgoing)
+
+    # The import brings its own pattern's preset, which still replaces the slot's
+    raw = json.dumps({"shape": shape, "mins": 11, "pattern_presets": {shape: {"shape": shape, "mins": 11}}})
+    assert settingsManager.importFieldSettings(target, raw, 1)["success"]
+    monkeypatch.setattr(settingsManager, "_macro_profile_store", None)
+    saved = settingsManager.loadGatherEntry(1)
+    assert (saved["shape"], saved["mins"]) == (shape, 11)
+    presets = saved["pattern_presets"]
+    assert presets["blooms_ai"]["mins"] == 31
+    assert presets["red_ai_gather"]["mins"] == (11 if shape == "red_ai_gather" else 29)
+    assert presets["red_ai_gather"]["red_ai_precision_stacks"] == 7
+
+
 def test_gather_json_import_preserves_omitted_active_setting_on_same_shape(gather_profile, monkeypatch):
     target = settingsManager.loadSettings()["fields"][1]
     shape = settingsManager.loadGatherEntry(1)["shape"]
@@ -588,7 +610,8 @@ def test_gather_json_import_without_sprinkler_spread_keeps_the_fields_choice(gat
     assert settingsManager.importFieldSettings(target, json.dumps({"shape": "squares"}), entry)["success"]
     saved = settingsManager.loadFields()[target] if entry is None else settingsManager.loadGatherEntry(entry)
     assert saved["shape"] == "squares"
-    for settings in (saved, saved["pattern_presets"]["blooms_ai"]):
+    # Switching to a pattern puts its preset over the current settings
+    for settings in (saved, {**saved, **saved["pattern_presets"]["blooms_ai"]}):
         assert {key: settings[key] for key in choice} == choice
 
 
